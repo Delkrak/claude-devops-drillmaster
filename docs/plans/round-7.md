@@ -105,7 +105,8 @@ Each step ends in one local commit with typecheck and tests green. Nothing is pu
 - 🟩 Unit and API tests for each step above (302), and `/code-review`: ten findings, all fixed.
 - 🟩 The simulated run (2026-11-24T23-50-22, $3.98): findings only; the LLM Owner chose five changes of
   seven; one plan, approved once; workflow 2.0.0 with one experiment on policy friction.
-- 🟧 A copy of Keeper's data still reads: its six old versions and experiments show as before.
+- 🟩 A copy of Keeper's data still reads (now 13.0.0: 15 versions, 8 retrospectives, 9 experiments judged): the
+  changes page, the pages and the retrospective's opening, with no question left stranded.
 
 ## Estimate
 
