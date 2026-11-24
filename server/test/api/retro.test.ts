@@ -127,6 +127,7 @@ describe('the improvement loop', () => {
     const replanned = await tool('workflow_retrospective', { action: 'propose', agreed: 'Add a build stage that runs the tests. Leave the measures as they are.' })
     expect(replanned.value).toMatchObject({ plan: 2, changes: [{ change: 'add a build stage whose first step runs the tests' }] })
     expect(await ownerAnswers(app, PROJECT, () => 'Approve', SESSION)).toMatch(/approved plan 2\. Apply it/)
+    expect((await tool('workflow_retrospective', { action: 'propose', agreed: 'something else' })).value).toMatch(/Owner approved plan 2 of \w+: apply it/)
   })
 
   it('applies the approved plan as one workflow version, with one experiment and its baseline', async () => {

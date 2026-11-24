@@ -145,12 +145,14 @@ describe("reading Drillmaster's answers", () => {
     expect(readRetroAnswer(w0, { findings, proposals: [{ change: 'ignored', ops: [] }] })).toEqual({ findings: expect.objectContaining({ should: 's' }) })
   })
 
-  it('keeps the changes of a plan in order, each applying on the ones before, and drops one that would not apply', () => {
+  it('keeps the changes of a plan in order, each applying on the ones before; from one that would not apply, it drops the rest', () => {
     const read = readPlanAnswer(w0, {
       changes: [
-        { change: 'bad', purpose: 'p', ops: [{ op: 'remove_stage', stage: '3' }] },
         { change: 'policy', purpose: 'p', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }] },
         { change: 'stage', purpose: 'p', ops: [{ op: 'add_stage', name: 'build', purpose: 'the change works', steps: [testStep] }] },
+        { change: 'bad', purpose: 'p', ops: [{ op: 'remove_stage', stage: '3' }] },
+        { change: 'after it', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', instruction: 'Run it twice.' }] },
+        null,
       ],
       experiment: { measure: 'minutes_per_item', purpose: 'faster', target: 5, judge_after: 2 },
     })
@@ -158,8 +160,18 @@ describe("reading Drillmaster's answers", () => {
       [1, 'policy'],
       [2, 'stage'],
     ])
-    expect(read.dropped).toEqual([{ change: 'bad', error: 'There is no stage 3 in workflow 0.0.0.' }])
+    expect(read.dropped).toEqual([
+      { change: 'bad', error: 'There is no stage 3 in workflow 0.0.0.' },
+      { change: 'after it', error: 'It comes after "bad", which could not apply.' },
+      { change: 'change 5', error: 'It comes after "bad", which could not apply.' },
+    ])
     expect(read.experiment).toEqual({ measure: 'minutes_per_item', purpose: 'faster', target: 5, judge_after: 2 })
+  })
+
+  it('reads an experiment it cannot use as none given, and says a plan that only ends experiments is not measured', () => {
+    const endOnly = readPlanAnswer({ ...WORKFLOW_3, experiments: [{ ...EXPERIMENT_1, id: 4 }] }, { changes: [{ change: 'keep 4', purpose: 'p', ops: [{ op: 'end_experiment', id: 4, outcome: 'kept' }] }], experiment: 'none' })
+    expect(endOnly.experiment).toMatchObject({ measure: WORKFLOW_3.objective.measures[0] })
+    expect(endOnly.experiment_problem).toBe('These changes only end experiments or change what is measured, so there is nothing to measure.')
   })
 
   it('keeps every change Owner agreed, however many', () => {

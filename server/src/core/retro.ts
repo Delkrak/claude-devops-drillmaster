@@ -476,7 +476,13 @@ function lastRetrospectiveLines(state: ProjectState, events: readonly Drillmaste
   const changes = events.filter((event): event is Extract<DrillmasterEvent, { type: 'workflow_changed' }> => event.type === 'workflow_changed' && event.retro_id === retro.retro_id)
   if (retro.plan) {
     const { plan } = retro
-    const outcome = plan.applied ? `applied as workflow ${changes.find((change) => change.plan === plan.n)?.workflow.version ?? '?'}` : plan.decided === 'declined' ? 'declined by Owner' : 'not decided'
+    const outcome = plan.applied
+      ? `applied as workflow ${changes.find((change) => change.plan === plan.n)?.workflow.version ?? '?'}`
+      : plan.decided === 'declined'
+        ? 'declined by Owner'
+        : plan.decided === 'approved'
+          ? 'approved by Owner, not applied'
+          : 'not decided'
     return [`- the plan (purpose: ${plan.experiment.purpose}), ${outcome}:`, ...plan.changes.map((planned) => `  - "${planned.change}" (purpose: ${planned.purpose})`)]
   }
   if (retro.proposals.length === 0) return ['- no plan: Owner agreed no change']
@@ -678,14 +684,14 @@ export function readRetroAnswer(workflow: WorkflowDocument, answer: unknown, too
   }
 }
 
-const PlanExperimentAnswer = z.object({
+const PlanExperimentAnswer = z.preprocess((value) => (typeof value === 'object' && value !== null ? value : {}), z.object({
   measure: z.string().catch(''),
   purpose: z.string().catch(''),
   hypothesis: z.string().optional().catch(undefined),
   null_hypothesis: z.string().optional().catch(undefined),
   target: z.number().nullable().optional().catch(undefined),
   judge_after: z.number().int().positive().optional().catch(undefined),
-})
+}))
 
 /**
  * Drillmaster's plan, checked change by change in order against the workflow as the changes before
@@ -699,8 +705,13 @@ export function readPlanAnswer(workflow: WorkflowDocument, answer: unknown, deli
   const dropped: { change: string; error: string }[] = []
   let workflowAfterEarlierChanges = workflow
   for (const [index, rawChange] of planAnswer.changes.entries()) {
-    const candidate = rawChange as Partial<PlanChange>
+    const candidate = (typeof rawChange === 'object' && rawChange !== null ? rawChange : {}) as Partial<PlanChange>
     const change = typeof candidate.change === 'string' ? candidate.change : `change ${index + 1}`
+    // A change can build on the ones before it, by the numbers they leave: after one that can't apply, the rest can't be trusted.
+    if (dropped.length) {
+      dropped.push({ change, error: `It comes after "${dropped[0]!.change}", which could not apply.` })
+      continue
+    }
     try {
       const ops = z.array(WorkflowOp).min(1).parse(candidate.ops)
       workflowAfterEarlierChanges = { ...applyWorkflowOps(workflowAfterEarlierChanges, ops), version: workflowAfterEarlierChanges.version }
@@ -721,8 +732,10 @@ export function readPlanAnswer(workflow: WorkflowDocument, answer: unknown, deli
     ...(experimentAnswer.judge_after ? { judge_after: experimentAnswer.judge_after } : {}),
   }
   const ops = changes.flatMap((planned) => z.array(WorkflowOp).parse(planned.ops))
-  const noImprovement = opensWorkflowExperiment(ops) ? cannotShowImprovement(measure, experiment.target, deliveredItems) : undefined
-  return { changes, experiment, dropped, ...(noImprovement ? { experiment_problem: noImprovement } : {}) }
+  const experimentProblem = opensWorkflowExperiment(ops)
+    ? cannotShowImprovement(measure, experiment.target, deliveredItems)
+    : 'These changes only end experiments or change what is measured, so there is nothing to measure.'
+  return { changes, experiment, dropped, ...(experimentProblem ? { experiment_problem: experimentProblem } : {}) }
 }
 
 export function buildPostMortemPrompt(item: WorkItemState, workflow: WorkflowDocument, events: readonly DrillmasterEvent[]) {

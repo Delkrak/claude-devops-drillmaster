@@ -13,27 +13,27 @@ measure over the same 3 work items, so no verdict could be told apart (Dispatche
 Round 6 (custom measures, 0.4.0) is merged; its plan is in `docs/plans/round-6.md`.
 
 Owner's decisions (grilled, and changed where they pulled apart):
-- 🟧 **Discuss, then one plan.** `run` gives Drillmaster's findings only. Owner and Agent discuss them
+- 🟩 **Discuss, then one plan.** `run` gives Drillmaster's findings only. Owner and Agent discuss them
   in chat as long as needed. Then Drillmaster writes one plan from the findings and what Owner agreed,
   in Owner's words: every change, and one experiment for them all. Owner approves or declines the
   plan as a whole, in one AskUserQuestion. To leave a change out, Owner says so in the discussion and
   Drillmaster plans again.
-- 🟧 **One experiment per plan,** applied as one workflow version: one measure, one baseline, one
+- 🟩 **One experiment per plan,** applied as one workflow version: one measure, one baseline, one
   target, one verdict. Set-level is enough: if a plan doesn't help, the next retrospective discusses
   what to undo.
-- 🟧 **Overlap across retrospectives is allowed and flagged,** as today: an experiment opened while
+- 🟩 **Overlap across retrospectives is allowed and flagged,** as today: an experiment opened while
   another runs on the same measure says that their effects mix.
-- 🟧 **No limit** on how many changes a plan holds: Owner decides in the discussion.
-- 🟧 **Drillmaster writes the changes:** Agent passes what Owner agreed in words; Drillmaster turns
+- 🟩 **No limit** on how many changes a plan holds: Owner decides in the discussion.
+- 🟩 **Drillmaster writes the changes:** Agent passes what Owner agreed in words; Drillmaster turns
   it into workflow operations.
 
 Defaults I chose (say if not):
-- 🟧 A note on the plan decides nothing (0.4.0): Agent talks it through with Owner, calls `propose`
+- 🟩 A note on the plan decides nothing (0.4.0): Agent talks it through with Owner, calls `propose`
   again, and asks about the new plan. Decline leaves the workflow as it is.
-- 🟧 `propose` can be called again until the plan is approved; each call replaces the plan.
-- 🟧 Old retrospectives (a proposal per version, an experiment per proposal) stay readable as they
+- 🟩 `propose` can be called again until the plan is approved; each call replaces the plan.
+- 🟩 Old retrospectives (a proposal per version, an experiment per proposal) stay readable as they
   were; nothing is re-written.
-- 🟧 Version 0.5.0: the tool's contract changes (`run` no longer returns proposals).
+- 🟩 Version 0.5.0: the tool's contract changes (`run` no longer returns proposals).
 - 🟧 Not in this round: setup writing `.drillmaster` into the worktree instead of the start folder.
 
 ## Build order
@@ -43,7 +43,7 @@ Each step ends in one local commit with typecheck and tests green. Nothing is pu
 ### 0. 🟩 The plan in the repository
 `docs/plans/round-7.md` and its row in `docs/plans/README.md`.
 
-### 1. 🟧 `run` gives findings only (core and app)
+### 1. 🟩 `run` gives findings only (core and app)
 - `core/retro.ts`: `buildRetroPrompt` asks for findings and the opening only; its JSON contract loses
   `proposals`. `readRetroAnswer` reads findings only.
 - `app.ts` `runRetrospective`: appends `retrospective_ran` with `proposals: []`, returns the findings
@@ -51,7 +51,7 @@ Each step ends in one local commit with typecheck and tests green. Nothing is pu
   `workflow_retrospective({action: 'propose', agreed: '<what Owner agreed, in Owner's words>'})`.
 - Tests: `test/unit/retro.test.ts`, `test/api/retro.test.ts` updated.
 
-### 2. 🟧 `propose` writes one plan (core and app)
+### 2. 🟩 `propose` writes one plan (core and app)
 - New action `propose { agreed: string }` in `RetroArgs` (`app.ts` :151), the tool description
   (:345) and its schema (:352).
 - `core/retro.ts` `buildProposePrompt`: the findings, Owner's agreed points, the workflow, the
@@ -66,14 +66,14 @@ Each step ends in one local commit with typecheck and tests green. Nothing is pu
 - Tests: a plan from agreed points, more than four changes kept, a second `propose` replacing the plan,
   the plan's measure checked.
 
-### 3. 🟧 Owner decides the plan once
+### 3. 🟩 Owner decides the plan once
 - `core/questions.ts`: a new question kind `retro_plan`, "Plan of retro_x: N changes. Approve it?",
   Approve or Decline, the preview listing every change with its purpose, then the experiment (measure,
   target, judged after how many items, the baseline and how many items it comes from).
 - `owner_decided` records the plan approved or declined; a note leaves it undecided, as in 0.4.0.
 - Tests in `test/unit/questions.test.ts`: the plan's question and preview; approve, decline, a note.
 
-### 4. 🟧 `apply` makes one version and one experiment
+### 4. 🟩 `apply` makes one version and one experiment
 - `app.ts` `applyApprovedProposals` (renamed for the plan): refuses unless the latest plan is approved;
   applies its changes' ops in order as one `applyWorkflowOps` (one version, the highest level), pushes
   once, appends one `workflow_changed` with `retro_id` and `plan: true`.
@@ -85,7 +85,7 @@ Each step ends in one local commit with typecheck and tests green. Nothing is pu
 - Tests: `test/api/retro.test.ts` (a plan of three changes: one version, one experiment),
   `test/api/drillmaster-repository.test.ts` (one push), `test/unit/changes-page.test.ts`.
 
-### 5. 🟧 Skills, docs, simulator
+### 5. 🟩 Skills, docs, simulator
 - `skills/retrospective/SKILL.md`: run, show the findings, discuss them with Owner, propose with what
   Owner agreed, show the plan, ask Owner once, apply, report.
 - README steps 10 to 13 and the sequence diagram; `skills/concept/SKILL.md` on experiments.
@@ -93,7 +93,7 @@ Each step ends in one local commit with typecheck and tests green. Nothing is pu
   agreeing; the scenarios' scripted retrospective lines; `assertions.ts`: one experiment per
   retrospective version.
 
-### 6. 🟧 Finish
+### 6. 🟩 Finish
 - `/code-review` on the round's diff, findings fixed; a clean-code pass.
 - Version 0.5.0, bundle rebuilt.
 - Local CI on Windows and Linux in Docker; the simulated run `capture-refine-build-deliver` with an
@@ -102,9 +102,9 @@ Each step ends in one local commit with typecheck and tests green. Nothing is pu
 
 ## Verification
 
-- 🟧 Unit and API tests for each step above.
-- 🟧 The simulated run: the retrospective discusses, plans, Owner approves the plan once, and `apply`
-  makes one version with one experiment.
+- 🟩 Unit and API tests for each step above (302), and `/code-review`: ten findings, all fixed.
+- 🟩 The simulated run (2026-11-24T23-50-22, $3.98): findings only; the LLM Owner chose five changes of
+  seven; one plan, approved once; workflow 2.0.0 with one experiment on policy friction.
 - 🟧 A copy of Keeper's data still reads: its six old versions and experiments show as before.
 
 ## Estimate

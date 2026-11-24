@@ -1097,7 +1097,7 @@ export class Drillmaster {
     const state = foldState(events)
     const retro = state.latestRetroId ? state.retros[state.latestRetroId] : undefined
     if (!retro) throw new UserError('There is no workflow retrospective yet. Run one first (workflow_retrospective run).')
-    if (retro.plan?.applied) throw new UserError(`The plan of ${retro.retro_id} is applied. Run a new retrospective for further changes.`, 409)
+    refuseToReplacePlan(retro)
     const findings = events.find((event): event is Extract<DrillmasterEvent, { type: 'retrospective_ran' }> => event.type === 'retrospective_ran' && event.retro_id === retro.retro_id)!.findings
     const { answer } = await this.ports.reviewer
       .review({ kind: PLAN_REVIEW_KIND, prompt: buildPlanPrompt(state, events, findings, agreed, TOOLS), minTimeoutMs: RETROSPECTIVE_TIMEOUT_MS })
@@ -1109,6 +1109,9 @@ export class Drillmaster {
       throw new UserError(`Drillmaster planned no change that applies to the workflow.${plan.dropped.length ? ` Left out: ${plan.dropped.map((left) => `${left.change} (${left.error})`).join('; ')}.` : ''} Talk it through with Owner, and propose again in other words.`, 409)
     }
     return this.withProjectLock(projectDir, async (projectId, project) => {
+      const now = foldState(await this.ports.store.read(projectId))
+      if (now.latestRetroId !== retro.retro_id) throw new UserError(`A new retrospective (${now.latestRetroId}) ran while Drillmaster planned. Discuss its findings with Owner, and propose again.`, 409)
+      refuseToReplacePlan(now.retros[retro.retro_id]!)
       await this.appendEvent(project, { type: 'retrospective_planned', retro_id: retro.retro_id, agreed, ...plan })
       const planned = foldState(await this.ports.store.read(projectId))
       const question = pendingOwnerQuestions(planned).filter((candidate) => candidate.kind === 'retro_plan')
@@ -1128,7 +1131,13 @@ export class Drillmaster {
       const retro = state.latestRetroId ? state.retros[state.latestRetroId] : undefined
       if (!retro) throw new UserError('There is no workflow retrospective yet. Run one first.')
       const plan = retro.plan
-      if (!plan) throw new UserError(`${retro.retro_id} has no plan yet. Discuss the findings with Owner, then propose what Owner agreed.`, 409)
+      if (!plan) {
+        const unapplied = retro.proposals.filter((proposal) => !retro.applied.includes(proposal.id) && !retro.declined.includes(proposal.id))
+        if (unapplied.length) {
+          throw new UserError(`${retro.retro_id} was made before retrospectives made one plan; its proposals ${unapplied.map((proposal) => proposal.id).join(', ')} are not applied, and no longer can be. Run a new retrospective, and agree with Owner again what to change.`, 409)
+        }
+        throw new UserError(`${retro.retro_id} has no plan yet. Discuss the findings with Owner, then propose what Owner agreed.`, 409)
+      }
       if (plan.applied) throw new UserError(`Plan ${plan.n} of ${retro.retro_id} is already applied.`, 409)
       if (plan.decided !== 'approved') {
         throw new UserError(plan.decided === 'declined' ? `Owner declined plan ${plan.n}.` : `Owner has not approved plan ${plan.n}. Owner approves it in AskUserQuestion: ask Owner.`, 403)
@@ -1136,7 +1145,7 @@ export class Drillmaster {
       const workflow = state.workflow!
       const title = planTitle(retro.retro_id, plan)
       const changed = applyPlan(workflow, plan, measureDeliveredItems(events), this.ports.clock.now().slice(0, 10), title)
-      await this.pushWorkflowFirst(project, workflow, changed.workflow, `workflow ${changed.workflow.version}: ${title}`, 0)
+      await this.pushWorkflowFirst(project, workflow, changed.workflow, `workflow ${changed.workflow.version}: ${title}`)
       await this.appendEvent(project, { type: 'workflow_changed', workflow: changed.workflow, reason: title, level: changed.level, retro_id: retro.retro_id, plan: plan.n })
       const openedExperiment = changed.workflow.experiments.find((experiment) => !workflow.experiments.some((earlier) => earlier.id === experiment.id))
       const openItems = Object.values(state.workItems).filter((item) => item.status === 'active').map((item) => item.work_item_id)
@@ -1152,13 +1161,12 @@ export class Drillmaster {
   }
 
   /** A workflow change applies only once main of the Drillmaster repository has it. */
-  private async pushWorkflowFirst(project: ProjectRef, current: WorkflowDocument, next: WorkflowDocument, message: string, appliedSoFar: number) {
+  private async pushWorkflowFirst(project: ProjectRef, current: WorkflowDocument, next: WorkflowDocument, message: string) {
     const publisher = this.publisherFor(project)
     if (!publisher) return
     await this.inRepositoryChain(project, () => publisher.pushWorkflow(current, next, message)).catch((error: unknown) => {
       const reason = error instanceof Error ? error.message : String(error)
-      const applied = appliedSoFar ? ` The ${appliedSoFar} change${appliedSoFar > 1 ? 's' : ''} before it applied.` : ''
-      throw new UserError(`The Drillmaster repository didn't take workflow ${next.version}, so it doesn't apply: ${reason}.${applied} Run the retrospective again.`, 409)
+      throw new UserError(`The Drillmaster repository didn't take workflow ${next.version}, so it doesn't apply: ${reason}. Owner's approval stands: once the repository takes it, apply again.`, 409)
     })
   }
 
@@ -1278,6 +1286,12 @@ function parseToolArgs<T>(schema: z.ZodType<T>, toolArgs: unknown): T {
   const parsed = schema.safeParse(toolArgs ?? {})
   if (!parsed.success) throw new UserError(z.prettifyError(parsed.error))
   return parsed.data
+}
+
+/** A plan stays while Owner has approved it or it is applied: propose replaces only an undecided or declined one. */
+function refuseToReplacePlan(retro: RetroState) {
+  if (retro.plan?.applied) throw new UserError(`The plan of ${retro.retro_id} is applied. Run a new retrospective for further changes.`, 409)
+  if (retro.plan?.decided === 'approved') throw new UserError(`Owner approved plan ${retro.plan.n} of ${retro.retro_id}: apply it (workflow_retrospective apply). Changes after that come from a new retrospective.`, 409)
 }
 
 const jsonResult = (value: unknown): ToolResult => ({

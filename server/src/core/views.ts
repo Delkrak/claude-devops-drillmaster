@@ -43,8 +43,8 @@ function retrospectiveViewsNewestFirst(state: ProjectState, events: readonly Dri
       const proposalStatus = (proposalId: number): ProposalStatus =>
         retro.applied.includes(proposalId) ? 'applied' : retro.approved.includes(proposalId) ? 'approved' : retro.declined.includes(proposalId) ? 'declined' : 'open'
       const decisions = events
-        .filter((event): event is Extract<DrillmasterEvent, { type: 'owner_decided' }> => event.type === 'owner_decided' && event.retro_id === retroEvent.retro_id)
-        .map((decision) => ({ at: decision.at, prompt: decision.prompt }))
+        .filter((event): event is Extract<DrillmasterEvent, { type: 'owner_decided' | 'plan_decided' }> => (event.type === 'owner_decided' || event.type === 'plan_decided') && event.retro_id === retroEvent.retro_id)
+        .map((decision) => ({ at: decision.at, prompt: decision.prompt, ...(decision.type === 'plan_decided' ? { plan: decision.plan, approved: decision.approved } : {}), ...(decision.comment ? { comment: decision.comment } : {}) }))
       return {
         retro_id: retroEvent.retro_id,
         at: retroEvent.at,
