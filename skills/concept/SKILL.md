@@ -184,11 +184,14 @@ item as a whole. They may discuss it first, but each writes its own:
 A workflow retrospective is the only place the workflow changes. Owner calls for it, and
 Drillmaster carries it out from the workflow post mortems and work reports. It answers: what should
 have happened, what happened, why, what to keep and what to improve. Drillmaster may look at the
-work traces for further investigation. Its outcome is workflow changes.
+work traces for further investigation. Owner and Agent discuss the findings; Drillmaster then plans
+the changes Owner agreed, and Owner approves the plan as a whole. Its outcome is one workflow
+version, and one workflow experiment for its changes together.
 
 > *Example:* five work items in a row reported *"the spec never named what to reuse"*. At the
-> workflow retrospective, Drillmaster proposes a workflow experiment: one new rule in the issue
-> work policy (*the spec names the parts it reuses*). Owner approves it, so the workflow now holds
+> workflow retrospective, Owner and Agent discuss it, and Owner agrees to one new rule in the issue
+> work policy (*the spec names the parts it reuses*). Drillmaster plans it as a workflow experiment,
+> and Owner approves the plan, so the workflow now holds
 > Owner's objective, the work stages and their work steps, the work policies with the new rule, and
 > this workflow experiment. Drillmaster watches the next work items. At the next workflow
 > retrospective, the impediment is gone and Owner steps in less, without slowing delivery: keep the
@@ -196,9 +199,9 @@ work traces for further investigation. Its outcome is workflow changes.
 
 #### Workflow experiment
 
-A workflow experiment is a workflow change on trial. It names its purpose (the impediment it
-removes or the better way it delivers), the measure it must not worsen, and that measure's baseline
-when it starts. It is kept only when it serves its purpose and the measure holds; otherwise, it is
+A workflow experiment is a workflow change on trial: a retrospective's plan, all its changes
+together. It names its purpose (the impediment it removes or the better way it delivers), the
+measure it must not worsen, and that measure's baseline when it starts. It is kept only when it serves its purpose and the measure holds; otherwise, it is
 rethought.
 
 ## Putting it together

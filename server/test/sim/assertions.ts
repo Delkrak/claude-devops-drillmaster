@@ -49,7 +49,7 @@ export function checkRun(events: readonly DrillmasterEvent[], facts: RunFacts): 
   const storedText = JSON.stringify(events)
   const leakedToken =
     /"(?:agent_)?token\\?"\s*:\s*\\?"(?!\[redacted\])[A-Za-z0-9_-]{16,}/.test(storedText) || /agent_token:\s*(?!\[redacted\])[A-Za-z0-9_-]{16,}/.test(storedText)
-  const decidedThroughQuestion = events.some((event) => (event.type === 'owner_decided' || event.type === 'gate_verdict' || event.type === 'step_skip_decided') && event.via === 'question')
+  const decidedThroughQuestion = events.some((event) => (event.type === 'owner_decided' || event.type === 'plan_decided' || event.type === 'gate_verdict' || event.type === 'step_skip_decided') && event.via === 'question')
 
   const deliveredMeasures = measureDeliveredItems(events)
   const firstRetroAt = facts.retros > 0 ? (retros[0]?.at ?? '') : ''
