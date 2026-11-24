@@ -93,7 +93,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-JCFVGWJP.js";
+} from "./chunk-IJK4LV3Q.js";
 import {
   VERSION,
   __commonJS,
@@ -105,7 +105,7 @@ import {
   readProjectServerInfo,
   requestJson,
   runningProjectServer
-} from "./chunk-V4S4BLH3.js";
+} from "./chunk-EBUMZ4NA.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -7955,39 +7955,36 @@ function stepSkipQuestion(state, item) {
     multiSelect: false
   };
 }
-function proposalQuestions(state) {
+function planQuestion(state) {
   const retro = state.latestRetroId ? state.retros[state.latestRetroId] : void 0;
-  if (!retro) return [];
-  const decided = /* @__PURE__ */ new Set([...retro.approved, ...retro.declined, ...retro.applied]);
-  return retro.proposals.filter((proposal) => !decided.has(proposal.id)).map((proposal) => ({
-    kind: "proposal",
+  const plan = retro?.plan;
+  if (!retro || !plan || plan.decided || plan.applied) return void 0;
+  return {
+    kind: "retro_plan",
     retro_id: retro.retro_id,
-    proposal: proposal.id,
-    question: `Proposal ${proposal.id} of ${retro.retro_id}: ${proposal.change}. Approve it?`,
-    header: header(`Proposal ${proposal.id}`),
+    plan: plan.n,
+    question: `Plan ${plan.n} of ${retro.retro_id}: ${plan.changes.length} change${plan.changes.length === 1 ? "" : "s"} to the workflow, applied together. Approve it?`,
+    header: "Plan",
     options: withPreview(
       [
-        { label: APPROVE, description: "Apply it as a workflow experiment. With a note, nothing is decided yet: Agent talks it through with you." },
+        { label: APPROVE, description: "Apply every change as one workflow version, measured as one experiment. With a note, nothing is decided yet: Agent talks it through with you and plans again." },
         { label: DECLINE, description: "Leave the workflow as it is. Say why in a note." }
       ],
-      withOwnerComment(proposalPreview(proposal), state.ownerComments[questionKeyOf({ kind: "proposal", retro_id: retro.retro_id, proposal: proposal.id })])
+      withOwnerComment(planPreview(plan), state.ownerComments[questionKeyOf({ kind: "retro_plan", retro_id: retro.retro_id, plan: plan.n })])
     ),
     multiSelect: false
-  }));
+  };
 }
-function proposalPreview(proposal) {
+function planPreview(plan) {
+  const { experiment } = plan;
   return [
-    `## Proposal ${proposal.id}: ${proposal.change}`,
+    `## The changes (${plan.changes.length})`,
+    ...plan.changes.map((planned) => `${planned.id}. ${planned.change}: ${planned.purpose || "no purpose given"}`),
     "",
-    "## Why",
-    proposal.purpose || "Not said.",
-    "",
-    "## What should happen",
-    proposal.hypothesis || "Not said.",
-    ...proposal.null_hypothesis ? ["", "## What would show it made no difference", proposal.null_hypothesis] : [],
-    "",
-    `## How it is judged`,
-    `On ${proposal.measure}${proposal.target !== void 0 && proposal.target !== null ? `, aiming for ${proposal.target}` : ""}, after ${proposal.judge_after ?? 3} delivered work items.`
+    "## How the plan is judged",
+    plan.experiment_problem ? `Not measured: ${plan.experiment_problem}` : `On ${experiment.measure}${experiment.target !== void 0 && experiment.target !== null ? `, aiming for ${experiment.target}` : ""}, after ${experiment.judge_after ?? 3} delivered work items.`,
+    ...experiment.hypothesis ? ["", "## What should happen", experiment.hypothesis] : [],
+    ...plan.dropped.length ? ["", "## Left out, as they could not apply", ...plan.dropped.map((left) => `- ${left.change}: ${left.error}`)] : []
   ].join("\n");
 }
 function ownerInputQuestions(state, item) {
@@ -8014,7 +8011,7 @@ function pendingOwnerQuestions(state) {
     ...items.flatMap((item) => ownerGateQuestion(state, item) ?? []),
     ...items.flatMap((item) => stepSkipQuestion(state, item) ?? []),
     ...items.flatMap((item) => item.status === "active" ? ownerInputQuestions(state, item) : []),
-    ...proposalQuestions(state)
+    ...[planQuestion(state)].filter((question) => question !== void 0)
   ];
 }
 var askUserQuestionInput = (questions) => ({
@@ -8030,7 +8027,7 @@ function readApproval(ownerAnswer) {
 var QUESTION_SUBJECTS = {
   owner_gate: (question) => `the Owner gate of step ${"stage" in question ? `${question.stage}.${question.step}` : ""}`,
   step_skip: (question) => `skipping step ${"stage" in question ? `${question.stage}.${question.step}` : ""}`,
-  proposal: (question) => `proposal ${"proposal" in question ? question.proposal : ""}`
+  retro_plan: (question) => `plan ${"plan" in question ? question.plan : ""}`
 };
 function leftUndecided(question, comment) {
   return {
@@ -8073,24 +8070,16 @@ function decideOwnerQuestion(state, question, ownerAnswer) {
         ]
       };
     }
-    case "proposal": {
+    case "retro_plan": {
       const approval = readApproval(ownerAnswer);
       if (approval.decision === "undecided") return leftUndecided(question, approval.comment);
       const approved = approval.decision === "approved";
       const reason = approval.decision === "rejected" ? approval.reason : "";
       return {
-        events: [
-          {
-            type: "owner_decided",
-            retro_id: question.retro_id,
-            approved: approved ? [question.proposal] : [],
-            declined: approved ? [] : [question.proposal],
-            prompt: ownerAnswer.answer,
-            via: "question",
-            ...reason ? { comment: reason } : {}
-          }
-        ],
-        lines: [`Owner ${approved ? "approved" : "declined"} proposal ${question.proposal}${reason ? ` ("${quote(reason)}")` : ""}.`]
+        events: [{ type: "plan_decided", retro_id: question.retro_id, plan: question.plan, approved, prompt: ownerAnswer.answer, via: "question", ...reason ? { comment: reason } : {} }],
+        lines: [
+          approved ? `Owner approved plan ${question.plan}. Apply it with workflow_retrospective({action: "apply"}).` : `Owner declined plan ${question.plan}${reason ? ` ("${quote(reason)}")` : ""}. The workflow stays as it is; talk it through with Owner, and plan again with workflow_retrospective({action: "propose"}) if Owner wants another plan.`
+        ]
       };
     }
     case "step_skip": {
@@ -8616,8 +8605,8 @@ function readLateMeasuresAnswer(workflow, unjudged, answer) {
 
 // src/core/retro.ts
 var RETRO_REVIEW_KIND = "retrospective";
+var PLAN_REVIEW_KIND = "retrospective_plan";
 var POST_MORTEM_REVIEW_KIND = "post_mortem";
-var MAX_PROPOSALS = 4;
 var DEFAULT_JUDGE_AFTER = 3;
 var MAX_EVENTS_IN_POST_MORTEM_PROMPT = 200;
 var MAX_ANSWER_IN_ERROR2 = 300;
@@ -8956,25 +8945,25 @@ function applyWorkflowOps(current, ops, makeGuid = newGuid) {
   if (!parsed.success) throw new InvalidChange(`The changed workflow is invalid: ${external_exports.prettifyError(parsed.error)}`);
   return parsed.data;
 }
-function applyProposal(current, proposal, deliveredItems, today) {
-  const ops = external_exports.array(WorkflowOp).parse(proposal.ops);
+function applyPlan(current, plan, deliveredItems, today, title) {
+  const ops = plan.changes.flatMap((planned) => external_exports.array(WorkflowOp).parse(planned.ops));
   const next = applyWorkflowOps(current, ops);
-  if (opensWorkflowExperiment(ops)) {
-    const named = currentMeasureName(proposal.measure);
+  if (opensWorkflowExperiment(ops) && !plan.experiment_problem) {
+    const named = currentMeasureName(plan.experiment.measure);
     const measure = isMeasureOf(next, named) ? named : current.objective.measures[0];
     const experimentId = Math.max(0, ...current.experiments.map((experiment) => experiment.id), ...next.experiments.map((experiment) => experiment.id)) + 1;
     next.experiments.push({
       id: experimentId,
-      change: proposal.change,
-      purpose: proposal.purpose,
-      hypothesis: proposal.hypothesis ?? proposal.purpose,
-      null_hypothesis: proposal.null_hypothesis ?? noDifference(proposal.change, measure),
+      change: title,
+      purpose: plan.experiment.purpose,
+      hypothesis: plan.experiment.hypothesis ?? plan.experiment.purpose,
+      null_hypothesis: plan.experiment.null_hypothesis ?? noDifference(title, measure),
       measure,
       baseline: measureBaseline(deliveredItems, measure),
       baseline_sd: measureBaselineSd(deliveredItems, measure),
       ...baselineItemsOf(deliveredItems, measure),
-      target: proposal.target ?? null,
-      judge_after: proposal.judge_after ?? DEFAULT_JUDGE_AFTER,
+      target: plan.experiment.target ?? null,
+      judge_after: plan.experiment.judge_after ?? DEFAULT_JUDGE_AFTER,
       affects: next.stages.flatMap((stage) => stage.steps).filter((step) => !stepUnchanged(current, next, step.guid)).map((step) => step.guid),
       version: next.version,
       started: today
@@ -8982,6 +8971,7 @@ function applyProposal(current, proposal, deliveredItems, today) {
   }
   return { workflow: WorkflowDocument.parse(next), level: levelOfOps(ops) };
 }
+var planTitle = (retroId, plan) => `plan ${plan.n} of ${retroId}: ${plan.changes.map((planned) => planned.change).join("; ")}`;
 var noDifference = (change, measure) => `"${change}" makes no difference to ${measure}.`;
 var WORKFLOW_OP_REFERENCE = `Operations. They name what they change by reference: a stage by its number ("1"), a step by "<stage>.<step>" ("1.2"), a rule by "<policy> <rule id>" ("pr 1.1"), a work item input by its name. Stages and steps are renumbered after each operation; refer to them as they are after the previous operation. An input stays at its step when the step's number changes.
 {"op":"add_stage","name":"build","purpose":"<what the stage achieves>","after":"1","steps":[{"name":"write the tests first","instruction":"<the work to do in this step, as an order to Agent>","gate":"self","rules":["test 1.1"],"report":["test result"]}]}   (after: the stage it follows, "0" to put it first; omit to append)
@@ -9024,6 +9014,12 @@ function lastRetrospectiveLines(state, events) {
   const retro = state.latestRetroId ? state.retros[state.latestRetroId] : void 0;
   if (!retro) return ["- none: this is the first retrospective"];
   const changes = events.filter((event) => event.type === "workflow_changed" && event.retro_id === retro.retro_id);
+  if (retro.plan) {
+    const { plan } = retro;
+    const outcome = plan.applied ? `applied as workflow ${changes.find((change) => change.plan === plan.n)?.workflow.version ?? "?"}` : plan.decided === "declined" ? "declined by Owner" : "not decided";
+    return [`- the plan (purpose: ${plan.experiment.purpose}), ${outcome}:`, ...plan.changes.map((planned) => `  - "${planned.change}" (purpose: ${planned.purpose})`)];
+  }
+  if (retro.proposals.length === 0) return ["- no plan: Owner agreed no change"];
   return retro.proposals.map((proposal) => {
     const outcome = retro.applied.includes(proposal.id) ? `applied as workflow ${changes.find((change) => change.proposal === proposal.id)?.workflow.version ?? "?"}` : retro.declined.includes(proposal.id) ? "declined by Owner" : "not decided";
     return `- proposal ${proposal.id} "${proposal.change}" (purpose: ${proposal.purpose}${proposal.hypothesis ? `; hypothesis: ${proposal.hypothesis}` : ""}): ${outcome}`;
@@ -9068,13 +9064,10 @@ function buildRetroPrompt(state, events, tools) {
     "You are Drillmaster, carrying out a workflow retrospective that Owner called for. The workflow retrospective is the only place the workflow changes.",
     "Open by judging the last retrospective's actions (findings.opening): for each change it applied, did it do what it was meant to, judged by its experiment's verdict and what happened since? Say plainly which ones did not.",
     "Then answer: what should have happened, what happened, why, what to keep and what to improve. Base it on the workflow post mortems, the work reports, the verdicts and Owner's inputs, above all the occurrences of the measures Drillmaster judged: what the workflow counts as going wrong, at the step that should have caught it.",
-    "Every impediment is rust: propose deliberate workflow changes that remove impediments or deliver better ways. Each proposal is one change on trial, with a purpose, a hypothesis, a null hypothesis, a target on its measure, and how many delivered items to judge it after.",
-    "Work stages hold the work. Propose the work Agent must do (a step with an instruction), not only checks on it. Every stage has a purpose, and every step an instruction written as an order to Agent. If a stage or step has no purpose or instruction yet, fill it in.",
-    "Judge every running workflow experiment with the server's verdict below: end it 'kept' when the verdict is keep, and 'rethought' (plus any replacement change) when it is rethink. Leave running ones alone.",
-    "Judge each proposal on a measure that can still drop: one that is 0 over the last delivered items cannot show an improvement, and a target must be below the baseline. Such a proposal is dropped.",
-    `Propose at most ${MAX_PROPOSALS} changes: few, small and high-value, so each can be measured. A rule must say how it is verified. A work gate references specific rules. Work item inputs are options set at work_start or at a work step (for example whether it is a bug or a feature): steps and stages apply by them (if), and measures are split by them.`,
-    `Write keep and improve as lists. In each entry, ${FEEDBACK_REFS_HELP} An entry about a tool is feedback on Drillmaster itself, which the workflow can't change; say so rather than propose a workflow change around it.`,
-    "Each proposal lists in relies_on the references of what it builds on. A proposal that relies on something another proposal adds must come after it.",
+    "Every impediment is rust: say in improve what would remove it or deliver a better way, as a workflow change Owner can agree to. Make no changes yourself: Owner and Agent discuss your findings first, and you plan the changes Owner agrees afterwards.",
+    "Work stages hold the work: the work Agent must do (a step with an instruction), not only checks on it. Say where a stage or step lacks a purpose or an instruction.",
+    "Say for every running workflow experiment what the server's verdict below means: end it 'kept' when the verdict is keep, and 'rethought' when it is rethink; leave running ones alone.",
+    `Write keep and improve as lists. In each entry, ${FEEDBACK_REFS_HELP} An entry about a tool is feedback on Drillmaster itself, which the workflow can't change; say so.`,
     "",
     "Drillmaster's tools, and what each accepts (the workflow works within these; it can't change them):",
     ...tools.map((tool) => `- ${tool.name}: ${tool.description.replace(/\n/g, " ")}`),
@@ -9109,11 +9102,45 @@ function buildRetroPrompt(state, events, tools) {
     "Work reports, verdicts and post mortems:",
     ...reportLines.length ? reportLines : ["- none"],
     "",
+    "Answer with JSON only:",
+    `{"findings":{"opening":"<how the last retrospective's actions did>","should":"...","did":"...","why":"...","keep":[{"refs":["step 1.2"],"text":"..."}],"improve":[{"refs":["rule pr 1.1"],"text":"..."}]}}`
+  ].join("\n");
+}
+function buildPlanPrompt(state, events, findings, agreed, tools) {
+  const workflow = state.workflow;
+  const allDelivered = measureDeliveredItems(events);
+  const measureLines = [...workflow.objective.measures, ...workflow.measures.map((measure) => measure.name).filter((name) => !workflow.objective.measures.includes(name))].map(
+    (measure) => `- ${measure}: judged on ${itemsWithMeasure(allDelivered, measure).length} delivered work items, last ${BASELINE_WINDOW} ${averageMeasure(lastItemsWithMeasure(allDelivered, measure), measure) ?? "n/a"}`
+  );
+  const experimentLines = judgeExperiments(workflow, allDelivered).map(
+    (verdict) => `- experiment ${verdict.id} on ${verdict.measure}: ${verdict.status === "running" ? "still running" : verdict.status}${verdict.overlapping.length ? `, alongside experiment ${verdict.overlapping.join(", ")} on the same measure` : ""}`
+  );
+  return [
+    "You are Drillmaster. Owner and Agent discussed your retrospective findings below, and Owner agreed what to change. Plan exactly those changes, in Owner's words where you can: every one of them, and nothing Owner did not agree to.",
+    "Each change has a purpose and the workflow operations that make it, in order: each change's operations see the workflow as the changes before it leave it. A rule must say how it is verified; a work gate references specific rules; every stage has a purpose and every step an instruction written as an order to Agent.",
+    "The plan is applied as one workflow version and measured as one workflow experiment: give it one measure (one of the objective's), a purpose, a hypothesis, a null hypothesis, a target below the measure's baseline (lower is better), and how many delivered work items to judge it after. End a running experiment with an end_experiment operation where the findings say so.",
+    "",
+    "What Owner agreed:",
+    agreed,
+    "",
+    "Your findings:",
+    JSON.stringify(findings),
+    "",
+    "Drillmaster's tools, and what each accepts (the workflow works within these; it can't change them):",
+    ...tools.map((tool) => `- ${tool.name}: ${tool.description.replace(/\n/g, " ")}`),
+    "",
+    `Current workflow (version ${workflow.version}):`,
+    workflowForReading(workflow),
+    "",
+    `Measures (Owner's objective: "${workflow.objective.text}"):`,
+    ...measureLines,
+    "Running workflow experiments:",
+    ...experimentLines.length ? experimentLines : ["- none"],
+    "",
     WORKFLOW_OP_REFERENCE,
-    "Proposals are applied in order: each proposal's operations see the workflow as the proposals before it leave it. Prefer proposals that stand on their own, so Owner can approve any of them.",
     "",
     "Answer with JSON only:",
-    `{"findings":{"opening":"<how the last retrospective's actions did>","should":"...","did":"...","why":"...","keep":[{"refs":["step 1.2"],"text":"..."}],"improve":[{"refs":["rule pr 1.1"],"text":"..."}]},"proposals":[{"id":1,"change":"<one line>","purpose":"<the impediment it removes or the better way it delivers>","measure":"<one of the objective measures>","hypothesis":"<what will improve, and why>","null_hypothesis":"<the change makes no difference to the measure>","target":<the measure value that counts as success, lower is better>,"judge_after":<delivered items to judge it after, e.g. 3>,"relies_on":["step 1.2"],"ops":[...]}]}`
+    '{"changes":[{"change":"<one line>","purpose":"<the impediment it removes or the better way it delivers>","ops":[...]}],"experiment":{"measure":"<one of the objective measures>","purpose":"<what the plan as a whole is for>","hypothesis":"<what will improve, and why>","null_hypothesis":"<the plan makes no difference to the measure>","target":<the measure value that counts as success>,"judge_after":<delivered items to judge it after, e.g. 3>}}'
   ].join("\n");
 }
 var ROLE_LABELS = { start: "started it", resume: "took it up again", retrospective: "called a retrospective", input: "input" };
@@ -9127,29 +9154,6 @@ var FeedbackAnswer = external_exports.preprocess(
   external_exports.array(external_exports.preprocess((entry) => typeof entry === "string" ? { refs: [], text: entry } : entry, FeedbackInput.extend({ refs: external_exports.array(external_exports.string()).default([]) }).loose()))
 );
 var Findings = external_exports.object({ opening: external_exports.string().default(""), should: external_exports.string(), did: external_exports.string(), why: external_exports.string(), keep: FeedbackAnswer, improve: FeedbackAnswer });
-var resolvesIn = (workflow, ref, toolNames) => {
-  try {
-    return resolveRef(workflow, ref, { toolNames });
-  } catch (error) {
-    if (error instanceof InvalidReference) return void 0;
-    throw error;
-  }
-};
-function proposalsReliedOn(relies, current, earlier, afterOwnOps, toolNames) {
-  const beforeOwnOps = earlier.at(-1)?.after ?? current;
-  const dependsOn = /* @__PURE__ */ new Set();
-  for (const ref of relies) {
-    const target = resolvesIn(beforeOwnOps, ref, toolNames);
-    if (!target) {
-      if (resolvesIn(afterOwnOps, ref, toolNames)) continue;
-      throw new InvalidChange(`It relies on ${ref}, which workflow ${current.version} doesn't have and no earlier proposal adds.`);
-    }
-    if (target.guid === null || refOfGuid(current, target.guid)) continue;
-    const adder = earlier.find((proposal) => refOfGuid(proposal.after, target.guid));
-    if (adder) dependsOn.add(adder.id);
-  }
-  return [...dependsOn];
-}
 var baselineItemsOf = (deliveredItems, measure) => {
   const count = lastItemsWithMeasure(deliveredItems, measure).length;
   return count < BASELINE_WINDOW ? { baseline_items: count } : {};
@@ -9163,66 +9167,57 @@ function cannotShowImprovement(measure, target, deliveredItems) {
   if (typeof target === "number" && target >= baseline) return `Its target ${target} on ${measure} is not below the baseline ${baseline}, so meeting it shows no improvement.`;
   return void 0;
 }
-function readRetroAnswer(workflow, answer, toolNames = [], deliveredItems = []) {
+function readRetroAnswer(workflow, answer, toolNames = []) {
   const retroAnswer = typeof answer === "string" ? extractFirstJsonObject(answer) : answer;
   const parsedFindings = Findings.safeParse(retroAnswer?.findings);
   if (!parsedFindings.success) throw new InvalidAnswer(`The retrospective has no findings: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR2)}`);
-  const findings = {
-    ...parsedFindings.data,
-    keep: resolveFeedback(workflow, parsedFindings.data.keep, toolNames, "drop"),
-    improve: resolveFeedback(workflow, parsedFindings.data.improve, toolNames, "drop")
-  };
-  const proposals = [];
-  const workflowAfterProposal = [];
-  const dropped = [];
-  let workflowAfterEarlierProposals = workflow;
-  const rawProposals = Array.isArray(retroAnswer.proposals) ? retroAnswer.proposals : [];
-  for (const [proposalIndex, rawProposal] of rawProposals.entries()) {
-    const candidate = rawProposal;
-    const change = typeof candidate.change === "string" ? candidate.change : `proposal ${proposalIndex + 1}`;
-    if (proposals.length >= MAX_PROPOSALS) {
-      dropped.push({ change, error: `A retrospective makes at most ${MAX_PROPOSALS} proposals.` });
-      continue;
+  return {
+    findings: {
+      ...parsedFindings.data,
+      keep: resolveFeedback(workflow, parsedFindings.data.keep, toolNames, "drop"),
+      improve: resolveFeedback(workflow, parsedFindings.data.improve, toolNames, "drop")
     }
+  };
+}
+var PlanExperimentAnswer = external_exports.object({
+  measure: external_exports.string().catch(""),
+  purpose: external_exports.string().catch(""),
+  hypothesis: external_exports.string().optional().catch(void 0),
+  null_hypothesis: external_exports.string().optional().catch(void 0),
+  target: external_exports.number().nullable().optional().catch(void 0),
+  judge_after: external_exports.number().int().positive().optional().catch(void 0)
+});
+function readPlanAnswer(workflow, answer, deliveredItems = []) {
+  const planAnswer = typeof answer === "string" ? extractFirstJsonObject(answer) : answer;
+  if (!planAnswer || !Array.isArray(planAnswer.changes)) throw new InvalidAnswer(`Drillmaster's plan has no changes: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR2)}`);
+  const changes = [];
+  const dropped = [];
+  let workflowAfterEarlierChanges = workflow;
+  for (const [index, rawChange] of planAnswer.changes.entries()) {
+    const candidate = rawChange;
+    const change = typeof candidate.change === "string" ? candidate.change : `change ${index + 1}`;
     try {
-      const ops = external_exports.array(WorkflowOp).min(1).parse(candidate.ops);
-      const named = typeof candidate.measure === "string" ? currentMeasureName(candidate.measure) : "";
-      const measure = isMeasureOf(workflowAfterEarlierProposals, named) ? named : workflow.objective.measures[0];
-      const noImprovement = opensWorkflowExperiment(ops) ? cannotShowImprovement(measure, candidate.target, deliveredItems) : void 0;
-      if (noImprovement) {
-        dropped.push({ change, error: noImprovement });
-        continue;
-      }
-      const reliesOn = Array.isArray(candidate.relies_on) ? candidate.relies_on.filter((ref) => typeof ref === "string") : [];
-      const afterOwnOps = { ...applyWorkflowOps(workflowAfterEarlierProposals, ops), version: workflowAfterEarlierProposals.version };
-      let dependsOn = proposalsReliedOn(reliesOn, workflow, workflowAfterProposal, afterOwnOps, toolNames);
-      if (dependsOn.length === 0) {
-        try {
-          applyWorkflowOps(workflow, ops);
-        } catch {
-          dependsOn = proposals.map((earlier) => earlier.id);
-        }
-      }
-      workflowAfterEarlierProposals = afterOwnOps;
-      workflowAfterProposal.push({ id: proposals.length + 1, after: afterOwnOps });
-      proposals.push({
-        id: proposals.length + 1,
-        change,
-        purpose: typeof candidate.purpose === "string" ? candidate.purpose : "",
-        measure,
-        ...typeof candidate.hypothesis === "string" ? { hypothesis: candidate.hypothesis } : {},
-        ...typeof candidate.null_hypothesis === "string" ? { null_hypothesis: candidate.null_hypothesis } : {},
-        ...typeof candidate.target === "number" ? { target: candidate.target } : {},
-        ...Number.isInteger(candidate.judge_after) && candidate.judge_after > 0 ? { judge_after: candidate.judge_after } : {},
-        ...reliesOn.length ? { relies_on: reliesOn } : {},
-        ops,
-        ...dependsOn.length ? { depends_on: dependsOn } : {}
-      });
+      const ops2 = external_exports.array(WorkflowOp).min(1).parse(candidate.ops);
+      workflowAfterEarlierChanges = { ...applyWorkflowOps(workflowAfterEarlierChanges, ops2), version: workflowAfterEarlierChanges.version };
+      changes.push({ id: changes.length + 1, change, purpose: typeof candidate.purpose === "string" ? candidate.purpose : "", ops: ops2 });
     } catch (error) {
       dropped.push({ change, error: error instanceof external_exports.ZodError ? external_exports.prettifyError(error) : String(error.message) });
     }
   }
-  return { findings, proposals, dropped };
+  const experimentAnswer = PlanExperimentAnswer.parse(planAnswer.experiment ?? {});
+  const named = currentMeasureName(experimentAnswer.measure);
+  const measure = isMeasureOf(workflowAfterEarlierChanges, named) ? named : workflow.objective.measures[0];
+  const experiment = {
+    measure,
+    purpose: experimentAnswer.purpose || changes.map((planned) => planned.purpose).filter(Boolean).join(" ") || "the changes Owner agreed",
+    ...experimentAnswer.hypothesis ? { hypothesis: experimentAnswer.hypothesis } : {},
+    ...experimentAnswer.null_hypothesis ? { null_hypothesis: experimentAnswer.null_hypothesis } : {},
+    ...experimentAnswer.target !== void 0 ? { target: experimentAnswer.target } : {},
+    ...experimentAnswer.judge_after ? { judge_after: experimentAnswer.judge_after } : {}
+  };
+  const ops = changes.flatMap((planned) => external_exports.array(WorkflowOp).parse(planned.ops));
+  const noImprovement = opensWorkflowExperiment(ops) ? cannotShowImprovement(measure, experiment.target, deliveredItems) : void 0;
+  return { changes, experiment, dropped, ...noImprovement ? { experiment_problem: noImprovement } : {} };
 }
 function buildPostMortemPrompt(item, workflow, events) {
   const itemEvents = eventsOfWorkItem(events, item.work_item_id);
@@ -9272,12 +9267,19 @@ function readPostMortemAnswer(answer, workflow, toolNames, itemEventIds = /* @__
     ...withMeasured(readMeasuredAnswer(workflow, itemEventIds, parsed.data.measured))
   };
 }
-var toRetroView = (event, dropped = []) => ({
+var toRetroView = (event) => ({
   retro_id: event.retro_id,
   work_items: event.work_items,
-  findings: event.findings,
-  proposals: event.proposals.map((proposal) => ({ ...proposal, level: levelOfOps(external_exports.array(WorkflowOp).parse(proposal.ops)) })),
-  dropped
+  findings: event.findings
+});
+var toPlanView = (retroId, plan) => ({
+  retro_id: retroId,
+  plan: plan.n,
+  changes: plan.changes.map((planned) => ({ ...planned, level: levelOfOps(external_exports.array(WorkflowOp).parse(planned.ops)) })),
+  level: levelOfOps(plan.changes.flatMap((planned) => external_exports.array(WorkflowOp).parse(planned.ops))),
+  experiment: plan.experiment,
+  ...plan.experiment_problem ? { experiment_problem: plan.experiment_problem } : {},
+  dropped: plan.dropped
 });
 
 // src/core/render.ts
@@ -9589,6 +9591,7 @@ function retrospectiveViewsNewestFirst(state, events) {
       work_items: retroEvent.work_items,
       findings: retroEvent.findings,
       proposals: retroEvent.proposals.map((proposal) => ({ ...proposal, status: proposalStatus(proposal.id) })),
+      plan: retro.plan ? { ...retro.plan, status: retro.plan.applied ? "applied" : retro.plan.decided ?? "open" } : null,
       decisions
     };
   }).reverse();
@@ -9710,7 +9713,7 @@ function changesView(events, at) {
       from_version: change.workflow_version ?? null,
       version: to.version,
       change: change.reason,
-      purpose: proposal?.purpose ?? null,
+      purpose: proposal?.purpose ?? (change.plan !== void 0 ? experiment?.purpose ?? null : null),
       hypothesis: experiment?.hypothesis || proposal?.hypothesis || null,
       measure: experiment?.measure ?? null,
       before: verdict?.baseline ?? null,
@@ -10144,7 +10147,8 @@ var RetroArgs = external_exports.discriminatedUnion("action", [
     folder: external_exports.string().regex(/^[A-Za-z0-9_-]+$/, "a folder name has letters, digits, _ and - only").optional()
   }).strict(),
   external_exports.object({ action: external_exports.literal("run") }).strict(),
-  external_exports.object({ action: external_exports.literal("apply"), proposal: external_exports.number().int().positive().optional() }).strict()
+  external_exports.object({ action: external_exports.literal("propose"), agreed: external_exports.string().min(1) }).strict(),
+  external_exports.object({ action: external_exports.literal("apply") }).strict()
 ]);
 var WorkStatusArgs = external_exports.object({
   token: tokenField,
@@ -10318,13 +10322,14 @@ var TOOLS = [
     description: [
       "The only place the workflow changes. Owner calls for it, and Drillmaster carries it out.",
       `- setup {objective, measures, define_measures, drillmaster_repository, folder}: once per project, when Owner sets the objective. Creates workflow 0.0.0, which holds only the objective and its measures, in the Drillmaster repository, and writes .drillmaster in the work folder. A measure is one Drillmaster counts (${Object.keys(COUNTED_MEASURES).join(", ")}) or one in define_measures, which Drillmaster judges for each delivered work item from its definition.`,
-      `- run: Drillmaster's findings (should, did, why, and keep and improve as lists that name what each is about) and at most ${MAX_PROPOSALS} numbered proposals, from the post mortems, work reports, Owner's inputs, the measures and the experiments' verdicts. Show them to Owner as they are.`,
-      "- apply: applies every proposal Owner approved, in order (or only `proposal`). Each makes the next workflow version and opens a workflow experiment with its measure's baseline."
+      "- run: Drillmaster's findings (should, did, why, and keep and improve as lists that name what each is about), from the post mortems, work reports, Owner's inputs, the measures and the experiments' verdicts. No changes yet: show them to Owner as they are, and discuss them with Owner until Owner agrees what to change.",
+      "- propose {agreed}: Drillmaster plans the changes Owner agreed, given in Owner's words: every change, in order, applied together as one workflow version and measured as one workflow experiment. Owner approves or declines the plan as a whole in AskUserQuestion. Calling it again replaces a plan Owner has not approved.",
+      "- apply: applies the plan Owner approved as one workflow version, and opens its workflow experiment with the measure's baseline."
     ].join("\n"),
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["setup", "run", "apply"] },
+        action: { type: "string", enum: ["setup", "run", "propose", "apply"] },
         objective: { type: "string", description: "setup: what Owner wants Drillmaster to achieve with the workflow." },
         measures: { type: "array", items: { type: "string" }, description: "setup: the names of the measures of the objective: counted ones, and ones in define_measures." },
         define_measures: {
@@ -10344,7 +10349,7 @@ var TOOLS = [
         },
         drillmaster_repository: { type: "string", description: "setup: the private git repository (URL or path) that keeps the project's workflow and history: the Drillmaster repository." },
         folder: { type: "string", description: "setup: the project's folder in the Drillmaster repository (default: the work folder's name). One repository can hold several projects." },
-        proposal: { type: "integer", minimum: 1, description: "apply: only this proposal from the latest run." }
+        agreed: { type: "string", description: "propose: what Owner agreed to change after discussing the findings, in Owner's words: every change, and anything Owner wants left out." }
       },
       required: ["action"]
     }
@@ -10633,7 +10638,9 @@ var Drillmaster = class {
               note: "Workflow 0.0.0 holds only the objective. Agent does its best, Owner steps in where needed, and the workflow grows from that. Commit .drillmaster with the code: it is how Drillmaster knows this folder."
             });
           }
-          return jsonResult(retroArgs.action === "run" ? await this.runRetrospective(projectDir) : await this.applyApprovedProposals(projectDir, retroArgs.proposal));
+          if (retroArgs.action === "run") return jsonResult(await this.runRetrospective(projectDir));
+          if (retroArgs.action === "propose") return jsonResult(await this.planRetrospective(projectDir, retroArgs.agreed));
+          return jsonResult(await this.applyApprovedPlan(projectDir));
         }
         default:
           throw new UserError(`Unknown tool: ${toolName}`, 404);
@@ -10984,54 +10991,74 @@ ${renderAskOwner(askOwner)}`, { ...answer, ask_owner: askOwner });
     const { answer } = await this.ports.reviewer.review({ kind: RETRO_REVIEW_KIND, prompt: buildRetroPrompt(state, events, TOOLS), minTimeoutMs: RETROSPECTIVE_TIMEOUT_MS }).catch((error) => {
       throw new UserError(`Drillmaster could not carry out the retrospective: ${error instanceof Error ? error.message : String(error)}`);
     });
-    const retroResult = readRetroAnswer(state.workflow, answer, TOOL_NAMES, measureDeliveredItems(events));
-    return this.withProjectLock(projectDir, async (projectId, project) => {
+    const { findings } = readRetroAnswer(state.workflow, answer, TOOL_NAMES);
+    return this.withProjectLock(projectDir, async (_projectId, project) => {
       const storedEvent = await this.appendEvent(project, {
         type: "retrospective_ran",
         retro_id: this.ports.ids.next("retro"),
         work_items: reviewedItems.map((item) => item.work_item_id),
-        findings: retroResult.findings,
-        proposals: retroResult.proposals
+        findings,
+        proposals: []
       });
-      const proposalQuestions2 = pendingOwnerQuestions(foldState(await this.ports.store.read(projectId))).filter((question) => question.kind === "proposal");
       return {
-        ...toRetroView(storedEvent, retroResult.dropped),
-        ...proposalQuestions2.length ? { ask_owner: askUserQuestionInput(proposalQuestions2) } : {},
-        note: proposalQuestions2.length ? "Show Owner the findings and every proposal as they are, numbered. Then ask Owner to decide with AskUserQuestion, passing ask_owner exactly as it is (leave answers out). Owner decides; then apply the approved ones (workflow_retrospective apply)." : "No workflow changes proposed. Show Owner the findings."
+        ...toRetroView(storedEvent),
+        note: "Show Owner the findings as they are. Then discuss them with Owner: what to change, and what not. Change nothing yourself. When Owner has agreed what to change, call workflow_retrospective({action: 'propose', agreed: '<what Owner agreed, in Owner's words>'})."
       };
     });
   }
-  applyApprovedProposals(projectDir, onlyProposalId) {
+  /** Drillmaster's plan of the changes Owner agreed after discussing the latest retrospective's findings. */
+  async planRetrospective(projectDir, agreed) {
+    const events = await this.events(projectDir);
+    const state = foldState(events);
+    const retro = state.latestRetroId ? state.retros[state.latestRetroId] : void 0;
+    if (!retro) throw new UserError("There is no workflow retrospective yet. Run one first (workflow_retrospective run).");
+    if (retro.plan?.applied) throw new UserError(`The plan of ${retro.retro_id} is applied. Run a new retrospective for further changes.`, 409);
+    const findings = events.find((event) => event.type === "retrospective_ran" && event.retro_id === retro.retro_id).findings;
+    const { answer } = await this.ports.reviewer.review({ kind: PLAN_REVIEW_KIND, prompt: buildPlanPrompt(state, events, findings, agreed, TOOLS), minTimeoutMs: RETROSPECTIVE_TIMEOUT_MS }).catch((error) => {
+      throw new UserError(`Drillmaster could not plan the changes: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    const plan = readPlanAnswer(state.workflow, answer, measureDeliveredItems(events));
+    if (plan.changes.length === 0) {
+      throw new UserError(`Drillmaster planned no change that applies to the workflow.${plan.dropped.length ? ` Left out: ${plan.dropped.map((left) => `${left.change} (${left.error})`).join("; ")}.` : ""} Talk it through with Owner, and propose again in other words.`, 409);
+    }
+    return this.withProjectLock(projectDir, async (projectId, project) => {
+      await this.appendEvent(project, { type: "retrospective_planned", retro_id: retro.retro_id, agreed, ...plan });
+      const planned = foldState(await this.ports.store.read(projectId));
+      const question = pendingOwnerQuestions(planned).filter((candidate) => candidate.kind === "retro_plan");
+      return {
+        ...toPlanView(retro.retro_id, planned.retros[retro.retro_id].plan),
+        ask_owner: askUserQuestionInput(question),
+        note: "Show Owner the plan as it is: every change with its level, and how the plan is measured. Then ask Owner to decide it with AskUserQuestion, passing ask_owner exactly as it is (leave answers out). Once Owner approves, apply it (workflow_retrospective apply)."
+      };
+    });
+  }
+  /** The plan Owner approved, applied as one workflow version with one workflow experiment. */
+  applyApprovedPlan(projectDir) {
     return this.withProjectLock(projectDir, async (projectId, project) => {
       const events = await this.ports.store.read(projectId);
       const state = foldState(events);
       const retro = state.latestRetroId ? state.retros[state.latestRetroId] : void 0;
       if (!retro) throw new UserError("There is no workflow retrospective yet. Run one first.");
-      if (onlyProposalId !== void 0) refuseUnapprovedProposal(retro, onlyProposalId);
-      const toApply = onlyProposalId !== void 0 ? [onlyProposalId] : retro.approved.filter((proposalId) => !retro.applied.includes(proposalId));
-      if (toApply.length === 0) throw new UserError("Owner has approved no proposal that is still to apply. Ask Owner.", 403);
-      let workflow = state.workflow;
-      const applied = [];
-      const appliedIds = [...retro.applied];
-      for (const proposalId of [...toApply].sort((a, b) => a - b)) {
-        const proposal = retro.proposals.find((candidate) => candidate.id === proposalId);
-        const unappliedDependencies = (proposal.depends_on ?? []).filter((dependencyId) => !appliedIds.includes(dependencyId));
-        if (unappliedDependencies.length) {
-          throw new UserError(`Proposal ${proposalId} builds on proposal ${unappliedDependencies.join(", ")}, which is not applied. Owner must approve ${unappliedDependencies.length > 1 ? "those" : "it"} too.`, 409);
-        }
-        const changed = applyProposal(workflow, proposal, measureDeliveredItems(events), this.ports.clock.now().slice(0, 10));
-        await this.pushWorkflowFirst(project, workflow, changed.workflow, `workflow ${changed.workflow.version}: ${proposal.change}`, applied.length);
-        await this.appendEvent(project, { type: "workflow_changed", workflow: changed.workflow, reason: proposal.change, level: changed.level, retro_id: retro.retro_id, proposal: proposalId });
-        const openedExperiment = changed.workflow.experiments.find((experiment) => !workflow.experiments.some((earlier) => earlier.id === experiment.id));
-        applied.push({ proposal: proposalId, workflow_version: changed.workflow.version, level: changed.level, change: proposal.change, experiment: openedExperiment ?? null });
-        appliedIds.push(proposalId);
-        workflow = changed.workflow;
+      const plan = retro.plan;
+      if (!plan) throw new UserError(`${retro.retro_id} has no plan yet. Discuss the findings with Owner, then propose what Owner agreed.`, 409);
+      if (plan.applied) throw new UserError(`Plan ${plan.n} of ${retro.retro_id} is already applied.`, 409);
+      if (plan.decided !== "approved") {
+        throw new UserError(plan.decided === "declined" ? `Owner declined plan ${plan.n}.` : `Owner has not approved plan ${plan.n}. Owner approves it in AskUserQuestion: ask Owner.`, 403);
       }
+      const workflow = state.workflow;
+      const title = planTitle(retro.retro_id, plan);
+      const changed = applyPlan(workflow, plan, measureDeliveredItems(events), this.ports.clock.now().slice(0, 10), title);
+      await this.pushWorkflowFirst(project, workflow, changed.workflow, `workflow ${changed.workflow.version}: ${title}`, 0);
+      await this.appendEvent(project, { type: "workflow_changed", workflow: changed.workflow, reason: title, level: changed.level, retro_id: retro.retro_id, plan: plan.n });
+      const openedExperiment = changed.workflow.experiments.find((experiment) => !workflow.experiments.some((earlier) => earlier.id === experiment.id));
       const openItems = Object.values(state.workItems).filter((item) => item.status === "active").map((item) => item.work_item_id);
       return {
-        applied,
-        workflow_version: workflow.version,
-        ...openItems.length ? { note: `Open work items (${openItems.join(", ")}) stay on their workflow version; each moves to ${workflow.version} at the next step that allows an update.` } : {}
+        plan: plan.n,
+        workflow_version: changed.workflow.version,
+        level: changed.level,
+        changes: plan.changes.map((planned) => planned.change),
+        experiment: openedExperiment ?? null,
+        ...openItems.length ? { note: `Open work items (${openItems.join(", ")}) stay on their workflow version; each moves to ${changed.workflow.version} at the next step that allows an update.` } : {}
       };
     });
   }
@@ -11157,16 +11184,6 @@ var jsonResult = (value) => ({
   structuredContent: value
 });
 var workResult = (markdown, answer) => ({ content: [{ type: "text", text: markdown }], structuredContent: answer });
-function refuseUnapprovedProposal(retro, proposalId) {
-  if (!retro.proposals.some((candidate) => candidate.id === proposalId)) throw new UserError(`The latest retrospective has no proposal ${proposalId}.`);
-  if (retro.applied.includes(proposalId)) throw new UserError(`Proposal ${proposalId} is already applied.`);
-  if (!retro.approved.includes(proposalId)) {
-    throw new UserError(
-      retro.declined.includes(proposalId) ? `Owner declined proposal ${proposalId}.` : `Owner has not approved proposal ${proposalId}. Owner approves it in AskUserQuestion: ask Owner.`,
-      403
-    );
-  }
-}
 
 // src/daemon/http.ts
 import http from "node:http";

@@ -9,7 +9,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-V4S4BLH3.js";
+} from "./chunk-EBUMZ4NA.js";
 
 // src/projectServer.ts
 import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
@@ -20678,7 +20678,7 @@ function migrateWorkflow(raw, previous) {
 }
 
 // src/core/state.ts
-var questionKeyOf = (question) => question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`;
+var questionKeyOf = (question) => question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`;
 function foldState(events) {
   const state = {
     initialized: false,
@@ -20707,10 +20707,14 @@ function foldState(events) {
         state.workflow = workflow;
         state.versions.push(workflow);
         if (event.retro_id && event.proposal !== void 0) state.retros[event.retro_id]?.applied.push(event.proposal);
+        if (event.retro_id && event.plan !== void 0) {
+          const plan = state.retros[event.retro_id]?.plan;
+          if (plan?.n === event.plan) plan.applied = true;
+        }
         break;
       }
       case "retrospective_ran":
-        state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [] };
+        state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null };
         state.latestRetroId = event.retro_id;
         break;
       case "owner_decided": {
@@ -20719,6 +20723,27 @@ function foldState(events) {
           retro.approved = [.../* @__PURE__ */ new Set([...retro.approved, ...event.approved])];
           retro.declined = [.../* @__PURE__ */ new Set([...retro.declined, ...event.declined])];
         }
+        break;
+      }
+      case "retrospective_planned": {
+        const retro = state.retros[event.retro_id];
+        if (retro) {
+          retro.plan = {
+            n: (retro.plan?.n ?? 0) + 1,
+            agreed: event.agreed,
+            changes: event.changes,
+            experiment: event.experiment,
+            ...event.experiment_problem ? { experiment_problem: event.experiment_problem } : {},
+            dropped: event.dropped,
+            decided: null,
+            applied: false
+          };
+        }
+        break;
+      }
+      case "plan_decided": {
+        const plan = state.retros[event.retro_id]?.plan;
+        if (plan?.n === event.plan) plan.decided = event.approved ? "approved" : "declined";
         break;
       }
       case "owner_commented":
