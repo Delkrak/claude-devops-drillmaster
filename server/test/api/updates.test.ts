@@ -3,7 +3,7 @@ import { Drillmaster } from '../../src/app.js'
 import type { UpdateLevel } from '../../src/core/updates.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
 import { VERSION } from '../../src/version.js'
-import { ownerAnswers, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
+import { FINDINGS, ownerAnswers, planOf, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
 const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
@@ -26,8 +26,10 @@ async function project(dir: string, workflow: WorkflowDocument, script: Record<s
   const item = async () => (await app.state(dir)).workItems[workItemId]!
   const gate = (step: string, rules: string[]) => app.callTool(dir, 'work_gate', { token, step, self_check: rules.flatMap(check), text: 'done' })
   const changeWorkflow = async (ops: unknown[]) => {
-    ports.reviewer.enqueue('retrospective', { findings: { should: 's', did: 'd', why: 'w', keep: [], improve: [] }, proposals: [{ change: 'the change', purpose: 'p', measure: 'gate_rejections_per_item', ops }] })
+    ports.reviewer.enqueue('retrospective', FINDINGS)
+    ports.reviewer.enqueue('retrospective_plan', planOf([{ change: 'the change', ops }]))
     await app.callTool(dir, 'workflow_retrospective', { action: 'run' })
+    await app.callTool(dir, 'workflow_retrospective', { action: 'propose', agreed: 'the change' })
     await ownerAnswers(app, dir, () => 'Approve')
     return (await app.callTool(dir, 'workflow_retrospective', { action: 'apply' })).structuredContent as { workflow_version: string; note?: string }
   }

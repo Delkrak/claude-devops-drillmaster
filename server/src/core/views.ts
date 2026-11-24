@@ -51,6 +51,7 @@ function retrospectiveViewsNewestFirst(state: ProjectState, events: readonly Dri
         work_items: retroEvent.work_items,
         findings: retroEvent.findings,
         proposals: retroEvent.proposals.map((proposal) => ({ ...proposal, status: proposalStatus(proposal.id) })),
+        plan: retro.plan ? { ...retro.plan, status: retro.plan.applied ? 'applied' : (retro.plan.decided ?? 'open') } : null,
         decisions,
       }
     })

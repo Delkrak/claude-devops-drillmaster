@@ -81,6 +81,15 @@ export const WORKFLOW_DM: WorkflowDocument = {
   ),
 }
 
+/** A retrospective's findings, as Drillmaster answers `run`. */
+export const FINDINGS = { findings: { should: 's', did: 'd', why: 'w', keep: [], improve: [] } }
+
+/** Drillmaster's plan of the changes Owner agreed, as it answers `propose`. */
+export const planOf = (changes: { change: string; purpose?: string; ops: unknown[] }[], measure = 'gate_rejections_per_item') => ({
+  changes: changes.map((change) => ({ purpose: 'p', ...change })),
+  experiment: { measure, purpose: 'p' },
+})
+
 /** Seeds a project's events directly, as if earlier workflow retrospectives had happened. */
 export async function seedWorkflow(ports: Ports, dir: string, workflow: WorkflowDocument) {
   const project = folderKey(dir)

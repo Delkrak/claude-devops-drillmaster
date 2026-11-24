@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
 import { migrateWorkflow } from '../../src/core/workflow.js'
-import { ownerAnswers, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
+import { FINDINGS, ownerAnswers, planOf, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
 const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
@@ -58,11 +58,10 @@ describe('a work item in phases, one session each', () => {
     await tool('work_gate', { token, step: '1.1', self_check: check('test 1.1'), text: 'green' })
     await tool('work_gate', { token, step: '1.2', self_check: check('pr 1.1'), text: 'PR #5' })
 
-    ports.reviewer.enqueue('retrospective', {
-      findings: { should: 's', did: 'd', why: 'w', keep: [], improve: [] },
-      proposals: [{ change: 'email the stakeholders', purpose: 'p', measure: 'gate_rejections_per_item', ops: [{ op: 'add_step', stage: '1', step: { name: 'send email', instruction: 'Email them.', gate: 'self', rules: [], report: [] } }] }],
-    })
+    ports.reviewer.enqueue('retrospective', FINDINGS)
+    ports.reviewer.enqueue('retrospective_plan', planOf([{ change: 'email the stakeholders', ops: [{ op: 'add_step', stage: '1', step: { name: 'send email', instruction: 'Email them.', gate: 'self', rules: [], report: [] } }] }]))
     await tool('workflow_retrospective', { action: 'run' })
+    await tool('workflow_retrospective', { action: 'propose', agreed: 'email the stakeholders' })
     await ownerAnswers(app, '/projects/phases-update', () => 'Approve', 'wednesday')
     await tool('workflow_retrospective', { action: 'apply' })
 

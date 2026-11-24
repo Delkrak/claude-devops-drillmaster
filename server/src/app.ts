@@ -12,17 +12,21 @@ import { handleHook, HOOK_EVENTS, type HookPayload } from './core/hooks.js'
 import { buildLateMeasuresPrompt, itemsToJudgeLate, LATE_MEASURES_REVIEW_KIND, readLateMeasuresAnswer } from './core/judgedMeasures.js'
 import { averageMeasure, COUNTED_MEASURES, currentMeasureName, eventsOfWorkItem, lastItemsWithMeasure, measureDeliveredItems, OWNER_FRICTION } from './core/measures.js'
 import {
-  applyProposal,
+  applyPlan,
+  buildPlanPrompt,
   buildPostMortemPrompt,
   buildRetroPrompt,
   deliveredSinceLastRetro,
   InvalidChange,
-  MAX_PROPOSALS,
+  planTitle,
+  PLAN_REVIEW_KIND,
   POST_MORTEM_REVIEW_KIND,
+  readPlanAnswer,
   readPostMortemAnswer,
   readRetroAnswer,
   retrospectiveDue,
   RETRO_REVIEW_KIND,
+  toPlanView,
   toRetroView,
 } from './core/retro.js'
 import { askUserQuestionInput, pendingOwnerQuestions } from './core/questions.js'
@@ -160,7 +164,8 @@ const RetroArgs = z.discriminatedUnion('action', [
     })
     .strict(),
   z.object({ action: z.literal('run') }).strict(),
-  z.object({ action: z.literal('apply'), proposal: z.number().int().positive().optional() }).strict(),
+  z.object({ action: z.literal('propose'), agreed: z.string().min(1) }).strict(),
+  z.object({ action: z.literal('apply') }).strict(),
 ])
 
 const WorkStatusArgs = z
@@ -346,13 +351,14 @@ export const TOOLS: ToolDefinition[] = [
     description: [
       'The only place the workflow changes. Owner calls for it, and Drillmaster carries it out.',
       `- setup {objective, measures, define_measures, drillmaster_repository, folder}: once per project, when Owner sets the objective. Creates workflow 0.0.0, which holds only the objective and its measures, in the Drillmaster repository, and writes .drillmaster in the work folder. A measure is one Drillmaster counts (${Object.keys(COUNTED_MEASURES).join(', ')}) or one in define_measures, which Drillmaster judges for each delivered work item from its definition.`,
-      `- run: Drillmaster's findings (should, did, why, and keep and improve as lists that name what each is about) and at most ${MAX_PROPOSALS} numbered proposals, from the post mortems, work reports, Owner's inputs, the measures and the experiments' verdicts. Show them to Owner as they are.`,
-      "- apply: applies every proposal Owner approved, in order (or only `proposal`). Each makes the next workflow version and opens a workflow experiment with its measure's baseline.",
+      "- run: Drillmaster's findings (should, did, why, and keep and improve as lists that name what each is about), from the post mortems, work reports, Owner's inputs, the measures and the experiments' verdicts. No changes yet: show them to Owner as they are, and discuss them with Owner until Owner agrees what to change.",
+      '- propose {agreed}: Drillmaster plans the changes Owner agreed, given in Owner\'s words: every change, in order, applied together as one workflow version and measured as one workflow experiment. Owner approves or declines the plan as a whole in AskUserQuestion. Calling it again replaces a plan Owner has not approved.',
+      "- apply: applies the plan Owner approved as one workflow version, and opens its workflow experiment with the measure's baseline.",
     ].join('\n'),
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['setup', 'run', 'apply'] },
+        action: { type: 'string', enum: ['setup', 'run', 'propose', 'apply'] },
         objective: { type: 'string', description: 'setup: what Owner wants Drillmaster to achieve with the workflow.' },
         measures: { type: 'array', items: { type: 'string' }, description: 'setup: the names of the measures of the objective: counted ones, and ones in define_measures.' },
         define_measures: {
@@ -372,7 +378,7 @@ export const TOOLS: ToolDefinition[] = [
         },
         drillmaster_repository: { type: 'string', description: "setup: the private git repository (URL or path) that keeps the project's workflow and history: the Drillmaster repository." },
         folder: { type: 'string', description: "setup: the project's folder in the Drillmaster repository (default: the work folder's name). One repository can hold several projects." },
-        proposal: { type: 'integer', minimum: 1, description: 'apply: only this proposal from the latest run.' },
+        agreed: { type: 'string', description: "propose: what Owner agreed to change after discussing the findings, in Owner's words: every change, and anything Owner wants left out." },
       },
       required: ['action'],
     },
@@ -696,7 +702,9 @@ export class Drillmaster {
               note: 'Workflow 0.0.0 holds only the objective. Agent does its best, Owner steps in where needed, and the workflow grows from that. Commit .drillmaster with the code: it is how Drillmaster knows this folder.',
             })
           }
-          return jsonResult(retroArgs.action === 'run' ? await this.runRetrospective(projectDir) : await this.applyApprovedProposals(projectDir, retroArgs.proposal))
+          if (retroArgs.action === 'run') return jsonResult(await this.runRetrospective(projectDir))
+          if (retroArgs.action === 'propose') return jsonResult(await this.planRetrospective(projectDir, retroArgs.agreed))
+          return jsonResult(await this.applyApprovedPlan(projectDir))
         }
         default:
           throw new UserError(`Unknown tool: ${toolName}`, 404)
@@ -1067,58 +1075,78 @@ export class Drillmaster {
       .catch((error: unknown) => {
         throw new UserError(`Drillmaster could not carry out the retrospective: ${error instanceof Error ? error.message : String(error)}`)
       })
-    const retroResult = readRetroAnswer(state.workflow, answer, TOOL_NAMES, measureDeliveredItems(events))
-    return this.withProjectLock(projectDir, async (projectId, project) => {
+    const { findings } = readRetroAnswer(state.workflow, answer, TOOL_NAMES)
+    return this.withProjectLock(projectDir, async (_projectId, project) => {
       const storedEvent = await this.appendEvent(project, {
         type: 'retrospective_ran',
         retro_id: this.ports.ids.next('retro'),
         work_items: reviewedItems.map((item) => item.work_item_id),
-        findings: retroResult.findings,
-        proposals: retroResult.proposals,
+        findings,
+        proposals: [],
       })
-      const proposalQuestions = pendingOwnerQuestions(foldState(await this.ports.store.read(projectId))).filter((question) => question.kind === 'proposal')
       return {
-        ...toRetroView(storedEvent as Extract<DrillmasterEvent, { type: 'retrospective_ran' }>, retroResult.dropped),
-        ...(proposalQuestions.length ? { ask_owner: askUserQuestionInput(proposalQuestions) } : {}),
-        note: proposalQuestions.length
-          ? 'Show Owner the findings and every proposal as they are, numbered. Then ask Owner to decide with AskUserQuestion, passing ask_owner exactly as it is (leave answers out). Owner decides; then apply the approved ones (workflow_retrospective apply).'
-          : 'No workflow changes proposed. Show Owner the findings.',
+        ...toRetroView(storedEvent as Extract<DrillmasterEvent, { type: 'retrospective_ran' }>),
+        note: "Show Owner the findings as they are. Then discuss them with Owner: what to change, and what not. Change nothing yourself. When Owner has agreed what to change, call workflow_retrospective({action: 'propose', agreed: '<what Owner agreed, in Owner's words>'}).",
       }
     })
   }
 
-  private applyApprovedProposals(projectDir: string, onlyProposalId: number | undefined) {
+  /** Drillmaster's plan of the changes Owner agreed after discussing the latest retrospective's findings. */
+  private async planRetrospective(projectDir: string, agreed: string) {
+    const events = await this.events(projectDir)
+    const state = foldState(events)
+    const retro = state.latestRetroId ? state.retros[state.latestRetroId] : undefined
+    if (!retro) throw new UserError('There is no workflow retrospective yet. Run one first (workflow_retrospective run).')
+    if (retro.plan?.applied) throw new UserError(`The plan of ${retro.retro_id} is applied. Run a new retrospective for further changes.`, 409)
+    const findings = events.find((event): event is Extract<DrillmasterEvent, { type: 'retrospective_ran' }> => event.type === 'retrospective_ran' && event.retro_id === retro.retro_id)!.findings
+    const { answer } = await this.ports.reviewer
+      .review({ kind: PLAN_REVIEW_KIND, prompt: buildPlanPrompt(state, events, findings, agreed, TOOLS), minTimeoutMs: RETROSPECTIVE_TIMEOUT_MS })
+      .catch((error: unknown) => {
+        throw new UserError(`Drillmaster could not plan the changes: ${error instanceof Error ? error.message : String(error)}`)
+      })
+    const plan = readPlanAnswer(state.workflow!, answer, measureDeliveredItems(events))
+    if (plan.changes.length === 0) {
+      throw new UserError(`Drillmaster planned no change that applies to the workflow.${plan.dropped.length ? ` Left out: ${plan.dropped.map((left) => `${left.change} (${left.error})`).join('; ')}.` : ''} Talk it through with Owner, and propose again in other words.`, 409)
+    }
+    return this.withProjectLock(projectDir, async (projectId, project) => {
+      await this.appendEvent(project, { type: 'retrospective_planned', retro_id: retro.retro_id, agreed, ...plan })
+      const planned = foldState(await this.ports.store.read(projectId))
+      const question = pendingOwnerQuestions(planned).filter((candidate) => candidate.kind === 'retro_plan')
+      return {
+        ...toPlanView(retro.retro_id, planned.retros[retro.retro_id]!.plan!),
+        ask_owner: askUserQuestionInput(question),
+        note: 'Show Owner the plan as it is: every change with its level, and how the plan is measured. Then ask Owner to decide it with AskUserQuestion, passing ask_owner exactly as it is (leave answers out). Once Owner approves, apply it (workflow_retrospective apply).',
+      }
+    })
+  }
+
+  /** The plan Owner approved, applied as one workflow version with one workflow experiment. */
+  private applyApprovedPlan(projectDir: string) {
     return this.withProjectLock(projectDir, async (projectId, project) => {
       const events = await this.ports.store.read(projectId)
       const state = foldState(events)
       const retro = state.latestRetroId ? state.retros[state.latestRetroId] : undefined
       if (!retro) throw new UserError('There is no workflow retrospective yet. Run one first.')
-      if (onlyProposalId !== undefined) refuseUnapprovedProposal(retro, onlyProposalId)
-      const toApply = onlyProposalId !== undefined ? [onlyProposalId] : retro.approved.filter((proposalId) => !retro.applied.includes(proposalId))
-      if (toApply.length === 0) throw new UserError('Owner has approved no proposal that is still to apply. Ask Owner.', 403)
-
-      let workflow = state.workflow!
-      const applied: { proposal: number; workflow_version: string; level: string; change: string; experiment: unknown }[] = []
-      const appliedIds = [...retro.applied]
-      for (const proposalId of [...toApply].sort((a, b) => a - b)) {
-        const proposal = retro.proposals.find((candidate) => candidate.id === proposalId)!
-        const unappliedDependencies = (proposal.depends_on ?? []).filter((dependencyId) => !appliedIds.includes(dependencyId))
-        if (unappliedDependencies.length) {
-          throw new UserError(`Proposal ${proposalId} builds on proposal ${unappliedDependencies.join(', ')}, which is not applied. Owner must approve ${unappliedDependencies.length > 1 ? 'those' : 'it'} too.`, 409)
-        }
-        const changed = applyProposal(workflow, proposal, measureDeliveredItems(events), this.ports.clock.now().slice(0, 10))
-        await this.pushWorkflowFirst(project, workflow, changed.workflow, `workflow ${changed.workflow.version}: ${proposal.change}`, applied.length)
-        await this.appendEvent(project, { type: 'workflow_changed', workflow: changed.workflow, reason: proposal.change, level: changed.level, retro_id: retro.retro_id, proposal: proposalId })
-        const openedExperiment = changed.workflow.experiments.find((experiment) => !workflow.experiments.some((earlier) => earlier.id === experiment.id))
-        applied.push({ proposal: proposalId, workflow_version: changed.workflow.version, level: changed.level, change: proposal.change, experiment: openedExperiment ?? null })
-        appliedIds.push(proposalId)
-        workflow = changed.workflow
+      const plan = retro.plan
+      if (!plan) throw new UserError(`${retro.retro_id} has no plan yet. Discuss the findings with Owner, then propose what Owner agreed.`, 409)
+      if (plan.applied) throw new UserError(`Plan ${plan.n} of ${retro.retro_id} is already applied.`, 409)
+      if (plan.decided !== 'approved') {
+        throw new UserError(plan.decided === 'declined' ? `Owner declined plan ${plan.n}.` : `Owner has not approved plan ${plan.n}. Owner approves it in AskUserQuestion: ask Owner.`, 403)
       }
+      const workflow = state.workflow!
+      const title = planTitle(retro.retro_id, plan)
+      const changed = applyPlan(workflow, plan, measureDeliveredItems(events), this.ports.clock.now().slice(0, 10), title)
+      await this.pushWorkflowFirst(project, workflow, changed.workflow, `workflow ${changed.workflow.version}: ${title}`, 0)
+      await this.appendEvent(project, { type: 'workflow_changed', workflow: changed.workflow, reason: title, level: changed.level, retro_id: retro.retro_id, plan: plan.n })
+      const openedExperiment = changed.workflow.experiments.find((experiment) => !workflow.experiments.some((earlier) => earlier.id === experiment.id))
       const openItems = Object.values(state.workItems).filter((item) => item.status === 'active').map((item) => item.work_item_id)
       return {
-        applied,
-        workflow_version: workflow.version,
-        ...(openItems.length ? { note: `Open work items (${openItems.join(', ')}) stay on their workflow version; each moves to ${workflow.version} at the next step that allows an update.` } : {}),
+        plan: plan.n,
+        workflow_version: changed.workflow.version,
+        level: changed.level,
+        changes: plan.changes.map((planned) => planned.change),
+        experiment: openedExperiment ?? null,
+        ...(openItems.length ? { note: `Open work items (${openItems.join(', ')}) stay on their workflow version; each moves to ${changed.workflow.version} at the next step that allows an update.` } : {}),
       }
     })
   }
@@ -1259,13 +1287,3 @@ const jsonResult = (value: unknown): ToolResult => ({
 
 const workResult = (markdown: string, answer: unknown): ToolResult => ({ content: [{ type: 'text', text: markdown }], structuredContent: answer as Record<string, unknown> })
 
-function refuseUnapprovedProposal(retro: RetroState, proposalId: number) {
-  if (!retro.proposals.some((candidate) => candidate.id === proposalId)) throw new UserError(`The latest retrospective has no proposal ${proposalId}.`)
-  if (retro.applied.includes(proposalId)) throw new UserError(`Proposal ${proposalId} is already applied.`)
-  if (!retro.approved.includes(proposalId)) {
-    throw new UserError(
-      retro.declined.includes(proposalId) ? `Owner declined proposal ${proposalId}.` : `Owner has not approved proposal ${proposalId}. Owner approves it in AskUserQuestion: ask Owner.`,
-      403,
-    )
-  }
-}

@@ -1,10 +1,14 @@
-import type { Artifact, DrillmasterEvent, Proposal, WorkTrace } from './events.js'
+import type { Artifact, DrillmasterEvent, PlanChange, PlanExperiment, Proposal, WorkTrace } from './events.js'
 import { stepGuidAt } from './refs.js'
 import { findRule, migrateWorkflow, toSemver, type WorkflowDocument } from './workflow.js'
 
 /** A question of Drillmaster's to Owner by its key, the same each time it is asked, for Owner's words on it. */
-export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; retro_id: string; proposal: number }>) =>
-  question.kind === 'proposal' ? `proposal ${question.retro_id} ${question.proposal}` : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`
+export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; retro_id: string; proposal: number; plan: number }>) =>
+  question.kind === 'proposal'
+    ? `proposal ${question.retro_id} ${question.proposal}`
+    : question.kind === 'retro_plan'
+      ? `retro_plan ${question.retro_id} ${question.plan}`
+      : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`
 
 export interface WorkItemState {
   work_item_id: string
@@ -47,13 +51,27 @@ export interface SessionState {
   work_item_id: string | null
 }
 
+/** A retrospective's latest plan: what Owner agreed, and whether Owner approved it and it was applied. */
+export interface RetroPlan {
+  n: number
+  agreed: string
+  changes: PlanChange[]
+  experiment: PlanExperiment
+  experiment_problem?: string
+  dropped: { change: string; error: string }[]
+  decided: 'approved' | 'declined' | null
+  applied: boolean
+}
+
 export interface RetroState {
   retro_id: string
   at: string
+  /** Before retrospectives made one plan: each proposal decided and applied on its own. */
   proposals: Proposal[]
   approved: number[]
   declined: number[]
   applied: number[]
+  plan: RetroPlan | null
 }
 
 export interface ProjectState {
@@ -99,10 +117,14 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         state.workflow = workflow
         state.versions.push(workflow)
         if (event.retro_id && event.proposal !== undefined) state.retros[event.retro_id]?.applied.push(event.proposal)
+        if (event.retro_id && event.plan !== undefined) {
+          const plan = state.retros[event.retro_id]?.plan
+          if (plan?.n === event.plan) plan.applied = true
+        }
         break
       }
       case 'retrospective_ran':
-        state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [] }
+        state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null }
         state.latestRetroId = event.retro_id
         break
       case 'owner_decided': {
@@ -111,6 +133,27 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
           retro.approved = [...new Set([...retro.approved, ...event.approved])]
           retro.declined = [...new Set([...retro.declined, ...event.declined])]
         }
+        break
+      }
+      case 'retrospective_planned': {
+        const retro = state.retros[event.retro_id]
+        if (retro) {
+          retro.plan = {
+            n: (retro.plan?.n ?? 0) + 1,
+            agreed: event.agreed,
+            changes: event.changes,
+            experiment: event.experiment,
+            ...(event.experiment_problem ? { experiment_problem: event.experiment_problem } : {}),
+            dropped: event.dropped,
+            decided: null,
+            applied: false,
+          }
+        }
+        break
+      }
+      case 'plan_decided': {
+        const plan = state.retros[event.retro_id]?.plan
+        if (plan?.n === event.plan) plan.decided = event.approved ? 'approved' : 'declined'
         break
       }
       case 'owner_commented':

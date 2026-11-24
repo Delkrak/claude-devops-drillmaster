@@ -82,7 +82,7 @@ export function changesView(events: readonly DrillmasterEvent[], at?: string): C
         from_version: change.workflow_version ?? null,
         version: to.version,
         change: change.reason,
-        purpose: proposal?.purpose ?? null,
+        purpose: proposal?.purpose ?? (change.plan !== undefined ? (experiment?.purpose ?? null) : null),
         hypothesis: experiment?.hypothesis || proposal?.hypothesis || null,
         measure: experiment?.measure ?? null,
         before: verdict?.baseline ?? null,

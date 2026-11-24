@@ -27,7 +27,7 @@ export type OwnerQuestion = {
   multiSelect: false
 } & (
   | { kind: 'owner_gate'; work_item_id: string; stage: number; step: number }
-  | { kind: 'proposal'; retro_id: string; proposal: number }
+  | { kind: 'retro_plan'; retro_id: string; plan: number }
   | { kind: 'owner_input'; work_item_id: string; stage: number | null; step: number | null; input: string }
   | { kind: 'step_skip'; work_item_id: string; stage: number; step: number }
 )
@@ -120,43 +120,41 @@ function stepSkipQuestion(state: ProjectState, item: WorkItemState): OwnerQuesti
   }
 }
 
-function proposalQuestions(state: ProjectState): OwnerQuestion[] {
+/** The latest retrospective's plan, while Owner has not decided it: one question for all its changes. */
+function planQuestion(state: ProjectState): OwnerQuestion | undefined {
   const retro = state.latestRetroId ? state.retros[state.latestRetroId] : undefined
-  if (!retro) return []
-  const decided = new Set([...retro.approved, ...retro.declined, ...retro.applied])
-  return retro.proposals
-    .filter((proposal) => !decided.has(proposal.id))
-    .map((proposal) => ({
-      kind: 'proposal' as const,
-      retro_id: retro.retro_id,
-      proposal: proposal.id,
-      question: `Proposal ${proposal.id} of ${retro.retro_id}: ${proposal.change}. Approve it?`,
-      header: header(`Proposal ${proposal.id}`),
-      options: withPreview(
-        [
-          { label: APPROVE, description: 'Apply it as a workflow experiment. With a note, nothing is decided yet: Agent talks it through with you.' },
-          { label: DECLINE, description: 'Leave the workflow as it is. Say why in a note.' },
-        ],
-        withOwnerComment(proposalPreview(proposal), state.ownerComments[questionKeyOf({ kind: 'proposal', retro_id: retro.retro_id, proposal: proposal.id })]),
-      ),
-      multiSelect: false as const,
-    }))
+  const plan = retro?.plan
+  if (!retro || !plan || plan.decided || plan.applied) return undefined
+  return {
+    kind: 'retro_plan',
+    retro_id: retro.retro_id,
+    plan: plan.n,
+    question: `Plan ${plan.n} of ${retro.retro_id}: ${plan.changes.length} change${plan.changes.length === 1 ? '' : 's'} to the workflow, applied together. Approve it?`,
+    header: 'Plan',
+    options: withPreview(
+      [
+        { label: APPROVE, description: 'Apply every change as one workflow version, measured as one experiment. With a note, nothing is decided yet: Agent talks it through with you and plans again.' },
+        { label: DECLINE, description: 'Leave the workflow as it is. Say why in a note.' },
+      ],
+      withOwnerComment(planPreview(plan), state.ownerComments[questionKeyOf({ kind: 'retro_plan', retro_id: retro.retro_id, plan: plan.n })]),
+    ),
+    multiSelect: false,
+  }
 }
 
-/** Owner's inputs of a work item that are due, set at work_start or at a step it passed, and not set yet. */
-function proposalPreview(proposal: ProjectState['retros'][string]['proposals'][number]) {
+/** What Owner approves in a plan: each change and why, then how the plan as a whole is measured. */
+function planPreview(plan: NonNullable<ProjectState['retros'][string]['plan']>) {
+  const { experiment } = plan
   return [
-    `## Proposal ${proposal.id}: ${proposal.change}`,
+    `## The changes (${plan.changes.length})`,
+    ...plan.changes.map((planned) => `${planned.id}. ${planned.change}: ${planned.purpose || 'no purpose given'}`),
     '',
-    '## Why',
-    proposal.purpose || 'Not said.',
-    '',
-    '## What should happen',
-    proposal.hypothesis || 'Not said.',
-    ...(proposal.null_hypothesis ? ['', '## What would show it made no difference', proposal.null_hypothesis] : []),
-    '',
-    `## How it is judged`,
-    `On ${proposal.measure}${proposal.target !== undefined && proposal.target !== null ? `, aiming for ${proposal.target}` : ''}, after ${proposal.judge_after ?? 3} delivered work items.`,
+    '## How the plan is judged',
+    plan.experiment_problem
+      ? `Not measured: ${plan.experiment_problem}`
+      : `On ${experiment.measure}${experiment.target !== undefined && experiment.target !== null ? `, aiming for ${experiment.target}` : ''}, after ${experiment.judge_after ?? 3} delivered work items.`,
+    ...(experiment.hypothesis ? ['', '## What should happen', experiment.hypothesis] : []),
+    ...(plan.dropped.length ? ['', '## Left out, as they could not apply', ...plan.dropped.map((left) => `- ${left.change}: ${left.error}`)] : []),
   ].join('\n')
 }
 
@@ -187,7 +185,7 @@ export function pendingOwnerQuestions(state: ProjectState): OwnerQuestion[] {
     ...items.flatMap((item) => ownerGateQuestion(state, item) ?? []),
     ...items.flatMap((item) => stepSkipQuestion(state, item) ?? []),
     ...items.flatMap((item) => (item.status === 'active' ? ownerInputQuestions(state, item) : [])),
-    ...proposalQuestions(state),
+    ...[planQuestion(state)].filter((question) => question !== undefined),
   ]
 }
 
@@ -224,7 +222,7 @@ function readApproval(ownerAnswer: OwnerAnswer): Approval {
 const QUESTION_SUBJECTS: Record<Exclude<OwnerQuestion['kind'], 'owner_input'>, (question: OwnerQuestion) => string> = {
   owner_gate: (question) => `the Owner gate of step ${'stage' in question ? `${question.stage}.${question.step}` : ''}`,
   step_skip: (question) => `skipping step ${'stage' in question ? `${question.stage}.${question.step}` : ''}`,
-  proposal: (question) => `proposal ${'proposal' in question ? question.proposal : ''}`,
+  retro_plan: (question) => `plan ${'plan' in question ? question.plan : ''}`,
 }
 
 /** Owner's words on a question Owner did not decide: kept, so the question shows them when asked again. */
@@ -272,24 +270,18 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
         ],
       }
     }
-    case 'proposal': {
+    case 'retro_plan': {
       const approval = readApproval(ownerAnswer)
       if (approval.decision === 'undecided') return leftUndecided(question, approval.comment)
       const approved = approval.decision === 'approved'
       const reason = approval.decision === 'rejected' ? approval.reason : ''
       return {
-        events: [
-          {
-            type: 'owner_decided',
-            retro_id: question.retro_id,
-            approved: approved ? [question.proposal] : [],
-            declined: approved ? [] : [question.proposal],
-            prompt: ownerAnswer.answer,
-            via: 'question',
-            ...(reason ? { comment: reason } : {}),
-          },
+        events: [{ type: 'plan_decided', retro_id: question.retro_id, plan: question.plan, approved, prompt: ownerAnswer.answer, via: 'question', ...(reason ? { comment: reason } : {}) }],
+        lines: [
+          approved
+            ? `Owner approved plan ${question.plan}. Apply it with workflow_retrospective({action: "apply"}).`
+            : `Owner declined plan ${question.plan}${reason ? ` ("${quote(reason)}")` : ''}. The workflow stays as it is; talk it through with Owner, and plan again with workflow_retrospective({action: "propose"}) if Owner wants another plan.`,
         ],
-        lines: [`Owner ${approved ? 'approved' : 'declined'} proposal ${question.proposal}${reason ? ` ("${quote(reason)}")` : ''}.`],
       }
     }
     case 'step_skip': {

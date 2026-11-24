@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { averageMeasure, measureBaseline, measureDeliveredItems } from '../../src/core/measures.js'
-import { applyWorkflowOps, applyProposal, InvalidChange, levelOfOps, readPostMortemAnswer, readRetroAnswer, WorkflowOp } from '../../src/core/retro.js'
+import { applyPlan, applyWorkflowOps, InvalidChange, levelOfOps, readPlanAnswer, readPostMortemAnswer, readRetroAnswer, WorkflowOp } from '../../src/core/retro.js'
 import { workflowZero } from '../../src/core/workflow.js'
 import { EXPERIMENT_1, OBJECTIVE, WORKFLOW_3 } from '../helpers.js'
 
@@ -86,7 +86,7 @@ describe('workflow operations', () => {
   })
 })
 
-describe('applying a proposal', () => {
+describe('applying a plan', () => {
   const items = [1, 2, 3].map((n) => ({
     work_item_id: `wi_${n}`,
     issue: `#${n}`,
@@ -98,16 +98,24 @@ describe('applying a proposal', () => {
     values: { gate_rejections_per_item: n, review_rounds_per_item: 0, minutes_per_item: 1, tool_calls_per_item: 5 },
   }))
 
-  it("opens a workflow experiment with the measure's baseline", () => {
-    const next = applyProposal(w0, { id: 1, change: 'add a test step', purpose: 'Owner had to ask for tests', measure: 'gate_rejections_per_item', hypothesis: 'a test step stops the asking', target: 1, judge_after: 2, ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }, { op: 'add_stage', name: 'build', purpose: 'the change works', steps: [testStep] }] }, items, '2026-11-09')
+  it("applies every change as one version, opening one workflow experiment with the measure's baseline", () => {
+    const plan = {
+      changes: [
+        { id: 1, change: 'add a test policy', purpose: 'a rule for tests', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }] },
+        { id: 2, change: 'add a test step', purpose: 'Owner had to ask for tests', ops: [{ op: 'add_stage', name: 'build', purpose: 'the change works', steps: [testStep] }] },
+      ],
+      experiment: { measure: 'gate_rejections_per_item', purpose: 'Owner stops asking for tests', hypothesis: 'a test step stops the asking', target: 1, judge_after: 2 },
+    }
+    const next = applyPlan(w0, plan, items, '2026-11-09', 'plan 1 of retro_1: add a test policy; add a test step')
     expect(next.level).toBe('major')
+    expect(next.workflow).toMatchObject({ version: '1.0.0', policies: [{ name: 'test' }], stages: [{ name: 'build' }] })
     expect(next.workflow.experiments).toEqual([
       {
         id: 1,
-        change: 'add a test step',
-        purpose: 'Owner had to ask for tests',
+        change: 'plan 1 of retro_1: add a test policy; add a test step',
+        purpose: 'Owner stops asking for tests',
         hypothesis: 'a test step stops the asking',
-        null_hypothesis: '"add a test step" makes no difference to gate_rejections_per_item.',
+        null_hypothesis: '"plan 1 of retro_1: add a test policy; add a test step" makes no difference to gate_rejections_per_item.',
         measure: 'gate_rejections_per_item',
         baseline: 2,
         baseline_sd: 0.82,
@@ -123,7 +131,8 @@ describe('applying a proposal', () => {
 
   it('judging an experiment ends it without opening a new one', () => {
     const withExperiment = { ...WORKFLOW_3, experiments: [{ ...EXPERIMENT_1, id: 4 }] }
-    const next = applyProposal(withExperiment, { id: 1, change: 'keep experiment 4', purpose: 'it worked', measure: 'owner_friction_per_item', ops: [{ op: 'end_experiment', id: 4, outcome: 'kept' }] }, items, '2026-11-09')
+    const plan = { changes: [{ id: 1, change: 'keep experiment 4', purpose: 'it worked', ops: [{ op: 'end_experiment', id: 4, outcome: 'kept' }] }], experiment: { measure: 'owner_friction_per_item', purpose: 'p' } }
+    const next = applyPlan(withExperiment, plan, items, '2026-11-09', 'plan 1')
     expect(next.workflow.experiments).toEqual([])
     expect(next).toMatchObject({ level: 'patch', workflow: { version: '3.0.1' } })
   })
@@ -132,37 +141,30 @@ describe('applying a proposal', () => {
 describe("reading Drillmaster's answers", () => {
   const findings = { should: 's', did: 'd', why: 'w', keep: 'k', improve: 'i' }
 
-  it('keeps valid proposals, renumbered, and drops the ones that would not apply', () => {
-    const read = readRetroAnswer(w0, {
-      findings,
-      proposals: [
-        { id: 7, change: 'bad', purpose: 'p', measure: 'owner_friction_per_item', ops: [{ op: 'remove_stage', stage: '3' }] },
-        { id: 8, change: 'good', purpose: 'p', measure: 'owner_friction_per_item', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }] },
+  it('reads findings only: the changes come from the plan of what Owner agreed', () => {
+    expect(readRetroAnswer(w0, { findings, proposals: [{ change: 'ignored', ops: [] }] })).toEqual({ findings: expect.objectContaining({ should: 's' }) })
+  })
+
+  it('keeps the changes of a plan in order, each applying on the ones before, and drops one that would not apply', () => {
+    const read = readPlanAnswer(w0, {
+      changes: [
+        { change: 'bad', purpose: 'p', ops: [{ op: 'remove_stage', stage: '3' }] },
+        { change: 'policy', purpose: 'p', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }] },
+        { change: 'stage', purpose: 'p', ops: [{ op: 'add_stage', name: 'build', purpose: 'the change works', steps: [testStep] }] },
       ],
+      experiment: { measure: 'minutes_per_item', purpose: 'faster', target: 5, judge_after: 2 },
     })
-    expect(read.proposals.map((p) => [p.id, p.change])).toEqual([[1, 'good']])
+    expect(read.changes.map((change) => [change.id, change.change])).toEqual([
+      [1, 'policy'],
+      [2, 'stage'],
+    ])
     expect(read.dropped).toEqual([{ change: 'bad', error: 'There is no stage 3 in workflow 0.0.0.' }])
+    expect(read.experiment).toEqual({ measure: 'minutes_per_item', purpose: 'faster', target: 5, judge_after: 2 })
   })
 
-  it('keeps a proposal that builds on an earlier one, and says so', () => {
-    const read = readRetroAnswer(w0, {
-      findings,
-      proposals: [
-        { change: 'policy', purpose: 'p', measure: 'owner_friction_per_item', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }] },
-        { change: 'stage', purpose: 'p', measure: 'owner_friction_per_item', ops: [{ op: 'add_stage', name: 'build', purpose: 'the change works', steps: [testStep] }] },
-        { change: 'objective', purpose: 'p', measure: 'minutes_per_item', ops: [{ op: 'set_objective', measures: ['minutes_per_item'] }] },
-      ],
-    })
-    expect(read.proposals.map((p) => [p.id, p.depends_on])).toEqual([[1, undefined], [2, [1]], [3, undefined]])
-    expect(read.dropped).toEqual([])
-  })
-
-  it('keeps at most four proposals, with their hypotheses', () => {
-    const proposal = (n: number) => ({ change: `objective ${n}`, purpose: 'p', measure: 'minutes_per_item', hypothesis: 'faster', target: 5, judge_after: 2, ops: [{ op: 'set_objective', text: `objective ${n}` }] })
-    const read = readRetroAnswer(w0, { findings, proposals: [1, 2, 3, 4, 5].map(proposal) })
-    expect(read.proposals).toHaveLength(4)
-    expect(read.proposals[0]).toMatchObject({ hypothesis: 'faster', target: 5, judge_after: 2 })
-    expect(read.dropped).toEqual([{ change: 'objective 5', error: 'A retrospective makes at most 4 proposals.' }])
+  it('keeps every change Owner agreed, however many', () => {
+    const change = (n: number) => ({ change: `objective ${n}`, purpose: 'p', ops: [{ op: 'set_objective', text: `objective ${n}` }] })
+    expect(readPlanAnswer(w0, { changes: [1, 2, 3, 4, 5, 6].map(change), experiment: { measure: 'minutes_per_item', purpose: 'p' } }).changes).toHaveLength(6)
   })
 
   it('sets the version level from what changes', () => {
@@ -189,21 +191,7 @@ describe("reading Drillmaster's answers", () => {
     expect(read.findings.improve).toEqual([{ refs: [{ ref: 'tool work_deliver', guid: null }], text: 'take .js files' }])
   })
 
-  it('makes a proposal depend on the earlier one that adds what it relies on', () => {
-    const lintRule = { op: 'add_policy', name: 'lint', rules: [{ id: '1.1', rule: 'no lint errors', verified_by: 'npm run lint' }] }
-    const read = readRetroAnswer(WORKFLOW_3, {
-      findings,
-      proposals: [
-        { change: 'time it', purpose: 'p', measure: 'minutes_per_item', ops: [{ op: 'set_objective', measures: ['minutes_per_item'] }] },
-        { change: 'lint rule', purpose: 'p', measure: 'gate_rejections_per_item', ops: [lintRule] },
-        { change: 'lint step', purpose: 'p', measure: 'gate_rejections_per_item', relies_on: ['rule lint 1.1', 'step 1.1'], ops: [{ op: 'change_step', step: '1.1', rules: ['test 1.1', 'lint 1.1'] }] },
-        { change: 'own rule', purpose: 'p', measure: 'gate_rejections_per_item', relies_on: ['rule own 1.1'], ops: [{ op: 'add_policy', name: 'own', rules: [{ id: '1.1', rule: 'r', verified_by: 'v' }] }] },
-      ],
-    })
-    expect(read.proposals.map((p) => [p.change, p.depends_on])).toEqual([['time it', undefined], ['lint rule', undefined], ['lint step', [2]], ['own rule', undefined]])
-    const nothing = { change: 'nothing there', purpose: 'p', measure: 'gate_rejections_per_item', relies_on: ['step 7.1'], ops: [{ op: 'set_objective', text: 'x' }] }
-    expect(readRetroAnswer(WORKFLOW_3, { findings, proposals: [nothing] }).dropped).toEqual([{ change: 'nothing there', error: "It relies on step 7.1, which workflow 3.0.0 doesn't have and no earlier proposal adds." }])
-  })
+
 })
 
 describe('measures', () => {
@@ -253,8 +241,8 @@ describe('the measures a retrospective defines', () => {
     const added = applyWorkflowOps(w0, [{ op: 'add_measure', measure: policyFriction }])
     expect(added).toMatchObject({ version: '0.0.1', measures: [policyFriction] })
     expect(levelOfOps([{ op: 'add_measure', measure: policyFriction }])).toBe('patch')
-    const proposal = { id: 1, change: 'measure policy friction', purpose: 'see where rules miss', measure: 'gate_rejections_per_item', ops: [{ op: 'add_measure', measure: policyFriction }] }
-    expect(applyProposal(w0, proposal, [], '2026-11-24').workflow.experiments).toEqual([])
+    const plan = { changes: [{ id: 1, change: 'measure policy friction', purpose: 'see where rules miss', ops: [{ op: 'add_measure', measure: policyFriction }] }], experiment: { measure: 'gate_rejections_per_item', purpose: 'p' } }
+    expect(applyPlan(w0, plan, [], '2026-11-24', 'plan 1').workflow.experiments).toEqual([])
     const changed = applyWorkflowOps(added, [{ op: 'change_measure', measure: 'policy friction', show: false }])
     expect(changed.measures).toEqual([{ ...policyFriction, show: false }])
     expect(applyWorkflowOps(changed, [{ op: 'remove_measure', measure: 'policy friction' }]).measures).toEqual([])

@@ -23,9 +23,13 @@ export interface WorkflowChanged extends EventEnvelope {
   reason: string
   level?: VersionLevel
   retro_id?: string
+  /** The proposal it applied, before retrospectives made one plan. */
   proposal?: number
+  /** The plan of the retrospective it applied. */
+  plan?: number
 }
 
+/** A retrospective's proposal, from before Drillmaster made one plan of what Owner agreed. */
 export interface Proposal {
   id: number
   change: string
@@ -55,7 +59,50 @@ export interface RetrospectiveRan extends EventEnvelope {
   retro_id: string
   work_items: string[]
   findings: RetroFindings
+  /** Empty since retrospectives make one plan of what Owner agreed (retrospective_planned). */
   proposals: Proposal[]
+}
+
+/** One change of a retrospective's plan: what Owner agreed, as workflow operations. */
+export interface PlanChange {
+  id: number
+  change: string
+  purpose: string
+  ops: unknown[]
+}
+
+/** The one workflow experiment a plan opens, for all its changes together. */
+export interface PlanExperiment {
+  measure: string
+  purpose: string
+  hypothesis?: string
+  null_hypothesis?: string
+  target?: number | null
+  judge_after?: number
+}
+
+/** Drillmaster's plan of the changes Owner agreed after discussing a retrospective's findings. */
+export interface RetrospectivePlanned extends EventEnvelope {
+  type: 'retrospective_planned'
+  retro_id: string
+  /** What Owner agreed, in Owner's words, as Agent passed it on. */
+  agreed: string
+  changes: PlanChange[]
+  experiment: PlanExperiment
+  /** Why the plan's measure could never show an improvement: the plan then applies without an experiment. */
+  experiment_problem?: string
+  dropped: { change: string; error: string }[]
+}
+
+/** Owner approved or declined a retrospective's plan as a whole, in AskUserQuestion. */
+export interface PlanDecided extends EventEnvelope {
+  type: 'plan_decided'
+  retro_id: string
+  plan: number
+  approved: boolean
+  prompt: string
+  via: 'question'
+  comment?: string
 }
 
 /** 'prompt' is from Drillmaster before 0.3, when Owner's chat words could decide. */
@@ -369,6 +416,8 @@ export type DrillmasterEvent =
   | ComplaintsGrouped
   | RetrospectiveRan
   | OwnerDecided
+  | RetrospectivePlanned
+  | PlanDecided
   | OwnerAsked
   | OwnerCommented
 

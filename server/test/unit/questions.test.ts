@@ -68,32 +68,37 @@ describe("Owner's pending questions", () => {
     expect(preview).toContain('## The rules it must meet\n- pr 1.1: the PR says what it changes (verified by reading the PR description)')
   })
 
-  it('asks one question per open proposal', () => {
+  it("asks one question for a retrospective's plan, with every change and how it is judged beside it", () => {
     const retro = asEvents([
+      { type: 'retrospective_ran', retro_id: 'retro_1', work_items: [], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] },
       {
-        type: 'retrospective_ran',
+        type: 'retrospective_planned',
         retro_id: 'retro_1',
-        work_items: [],
-        findings: { should: '', did: '', why: '', keep: '', improve: '' },
-        proposals: [
-          { id: 1, change: 'add a lint step', purpose: 'Owner fixed lint', hypothesis: 'no more lint fixes', measure: 'owner_friction_per_item', ops: [] },
-          { id: 2, change: 'time it', purpose: 'see speed', measure: 'minutes_per_item', ops: [] },
+        agreed: 'lint, and time it',
+        changes: [
+          { id: 1, change: 'add a lint step', purpose: 'Owner fixed lint', ops: [] },
+          { id: 2, change: 'time it', purpose: 'see speed', ops: [] },
         ],
+        experiment: { measure: 'owner_friction_per_item', purpose: 'fewer fixes', hypothesis: 'no more lint fixes', target: 0, judge_after: 2 },
+        dropped: [{ change: 'broken', error: 'There is no stage 9.' }],
       },
-      { type: 'owner_decided', retro_id: 'retro_1', approved: [], declined: [2], prompt: 'not 2' },
     ])
-    const proposals = pendingOwnerQuestions(foldState([...base, ...retro])).filter((question) => question.kind === 'proposal')
-    expect(proposals).toEqual([
+    const plans = pendingOwnerQuestions(foldState([...base, ...retro])).filter((question) => question.kind === 'retro_plan')
+    expect(plans).toEqual([
       expect.objectContaining({
-        question: 'Proposal 1 of retro_1: add a lint step. Approve it?',
-        header: 'Proposal 1',
+        question: 'Plan 1 of retro_1: 2 changes to the workflow, applied together. Approve it?',
+        header: 'Plan',
         options: [
-          { label: 'Approve', description: 'Apply it as a workflow experiment. With a note, nothing is decided yet: Agent talks it through with you.', preview: expect.stringContaining('## Why\nOwner fixed lint\n\n## What should happen\nno more lint fixes') },
-          { label: 'Decline', description: 'Leave the workflow as it is. Say why in a note.', preview: expect.stringContaining('On owner_friction_per_item') },
+          expect.objectContaining({ label: 'Approve', preview: expect.stringContaining('## The changes (2)\n1. add a lint step: Owner fixed lint\n2. time it: see speed') }),
+          expect.objectContaining({ label: 'Decline', preview: expect.stringContaining('On owner_friction_per_item, aiming for 0, after 2 delivered work items.') }),
         ],
       }),
     ])
+    expect(plans[0]!.options[0]!.preview).toContain('## Left out, as they could not apply\n- broken: There is no stage 9.')
+    const decided = foldState([...base, ...retro, ...asEvents([{ type: 'plan_decided', retro_id: 'retro_1', plan: 1, approved: false, prompt: 'Decline', via: 'question' }])])
+    expect(pendingOwnerQuestions(decided).filter((question) => question.kind === 'retro_plan')).toEqual([])
   })
+
 })
 
 describe('Owner decides through AskUserQuestion', () => {

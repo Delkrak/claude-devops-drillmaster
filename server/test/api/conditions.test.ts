@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
-import { ownerAnswers, seedWorkflow, testPorts, OBJECTIVE } from '../helpers.js'
+import { FINDINGS, OBJECTIVE, ownerAnswers, planOf, seedWorkflow, testPorts } from '../helpers.js'
 
 const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
 const option = (value: string) => ({ value, description: `a ${value}` })
@@ -118,8 +118,10 @@ describe('steps and stages that apply by the work item inputs', () => {
     const { token, item } = await start([{ name: 'kind', value: 'feature' }])
     await gate(token, '1.1', [{ name: 'user_visible', value: 'no' }])
     await gate(token, '2.1')
-    ports.reviewer.enqueue('retrospective', { findings: { should: 's', did: 'd', why: 'w', keep: [], improve: [] }, proposals: [{ change: 'features too', purpose: 'p', measure: 'gate_rejections_per_item', ops: [{ op: 'change_step', step: '3.1', if: '' }] }] })
+    ports.reviewer.enqueue('retrospective', FINDINGS)
+    ports.reviewer.enqueue('retrospective_plan', planOf([{ change: 'features too', ops: [{ op: 'change_step', step: '3.1', if: '' }] }]))
     await app.callTool('/projects/if-update', 'workflow_retrospective', { action: 'run' })
+    await app.callTool('/projects/if-update', 'workflow_retrospective', { action: 'propose', agreed: 'features too' })
     await ownerAnswers(app, '/projects/if-update', () => 'Approve')
     expect((await app.callTool('/projects/if-update', 'workflow_retrospective', { action: 'apply' })).structuredContent).toMatchObject({ workflow_version: '2.0.0' })
     const built = await gate(token, '3.2')
