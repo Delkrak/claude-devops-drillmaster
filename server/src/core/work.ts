@@ -28,11 +28,28 @@ export type GateArgs = { stage: number; step: number; self_check: SelfCheck[]; t
 export type DeliverArgs = { pr: string; summary: string; artifacts: Artifact[] }
 export type PostMortemArgs = { keep: Feedback[]; change: Feedback[]; experiment_reflections: ExperimentReflection[] }
 /** A work item runs on its own workflow version; it moves to a newer one only at an update step. */
+/**
+ * The workflow version a work item runs on, as the work item sees it: an Owner gate that Owner
+ * approved once, and that a workflow update sent the work item back through, is a Drillmaster gate.
+ */
 export function workflowOfWorkItem(state: ProjectState, item: WorkItemState): WorkflowDocument {
   const workflow = findVersion(state, item.workflow_version)
   if (!workflow) throw new Error(`Work item ${item.work_item_id} runs on unknown workflow version ${item.workflow_version}`)
-  return workflow
+  const forDrillmaster = new Set(item.owner_gates_for_drillmaster)
+  const judgedByOwner = (step: WorkStep) => step.gate === 'owner' && !forDrillmaster.has(step.guid)
+  if (workflow.stages.every((stage) => stage.steps.every((step) => step.gate !== 'owner' || judgedByOwner(step)))) return workflow
+  return {
+    ...workflow,
+    stages: workflow.stages.map((stage) => ({
+      ...stage,
+      steps: stage.steps.map((step) => (step.gate !== 'owner' || judgedByOwner(step) ? step : { ...step, gate: 'drillmaster', instruction: `${OWNER_APPROVED_ONCE} ${step.instruction}`.trim() })),
+    })),
+  }
 }
+
+/** What Agent reads at an Owner gate that Drillmaster now judges for Owner. */
+export const OWNER_APPROVED_ONCE =
+  'Owner approved this gate before a workflow update sent the work item back through it, so Drillmaster judges it for Owner this time: hand it in with one self check per rule, and Owner is not asked.'
 
 /** An update as a tool's answer tells it. */
 export const describeUpdate = (update: ItemUpdate) => ({ from_version: update.from.version, to_version: update.to.version, kept: update.kept, changes: update.changes })

@@ -43,6 +43,13 @@ export interface WorkItemState {
   stage_guids: string[] | null
   resumed: number
   last_update: { from_version: string; to_version: string } | null
+  /** GUIDs of the steps whose Owner gate Owner approved. */
+  owner_approved_step_guids: string[]
+  /**
+   * Of those, the steps a workflow update sent the work item back through: Owner has approved them
+   * once, so Drillmaster judges their gate for Owner from then on.
+   */
+  owner_gates_for_drillmaster: string[]
   post_mortems: ('agent' | 'drillmaster')[]
 }
 
@@ -194,6 +201,8 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
           stage_guids: event.stage_guids ?? null,
           resumed: 0,
           last_update: null,
+          owner_approved_step_guids: [],
+          owner_gates_for_drillmaster: [],
           post_mortems: [],
         }
         break
@@ -224,6 +233,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
           if (!event.accepted) item.rejections++
           const guid = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step)
           if (event.accepted && guid) item.passed_step_guids.push(guid)
+          if (event.accepted && guid && event.by === 'owner' && !item.owner_approved_step_guids.includes(guid)) item.owner_approved_step_guids.push(guid)
         }
         break
       }
@@ -251,8 +261,10 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         const item = state.workItems[event.work_item_id]
         if (item) {
           const kept = new Set(event.kept)
+          const sentBack = item.owner_approved_step_guids.filter((guid) => !kept.has(guid) && !item.owner_gates_for_drillmaster.includes(guid))
           Object.assign(item, {
             workflow_version: event.to_version,
+            owner_gates_for_drillmaster: [...item.owner_gates_for_drillmaster, ...sentBack],
             stage: event.resumes_at.stage,
             step: event.resumes_at.step,
             pending_gate: null,

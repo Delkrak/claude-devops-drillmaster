@@ -139,6 +139,8 @@ A retrospective can change the workflow while a work item is open. The work item
 version until it reaches a step that allows an update. Then it moves to the latest version, keeps
 the steps it did that are unchanged, and resumes at the first step that changed or is still to do,
 which can be an earlier one. The result says what changed and shows that step in full. Do it.
+An Owner gate Owner already approved is then judged by Drillmaster for Owner: the step says so, and
+you hand it in with one self check per rule, as at any Drillmaster gate. Don't ask Owner.
 
 ## When you're lost
 

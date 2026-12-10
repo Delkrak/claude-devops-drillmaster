@@ -242,7 +242,10 @@ else is a patch. Every event records the workflow and Drillmaster versions it wa
 at least that much, the work item moves to it. It keeps every step it passed or skipped that is
 unchanged (the step, its stage and the policies of its rules, matched by GUID), and resumes at the
 first one that isn't, even an earlier one. So a step added to a stage that is done doesn't call for
-a new approval, while a changed step is done again.
+a new approval, while a changed step is done again. An Owner gate that Owner already approved, and
+that the update sends the work item back through, is a Drillmaster gate from then on: Drillmaster
+judges it for Owner, with what Owner approved and what the update changed, and Owner is not asked
+again.
 
 **Skippable steps.** A step can be skippable (`"skippable": "self" | "drillmaster" | "owner"`), for
 example a production test that not every work item needs. Agent asks with `work_skip` at that

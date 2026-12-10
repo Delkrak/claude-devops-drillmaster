@@ -45,6 +45,7 @@ export function buildGatePrompt(workflow: WorkflowDocument, item: WorkItemState,
     `The work step's instruction to Agent: ${step.instruction || 'not stated'}`,
     `The work step requires reporting: ${step.report.length ? step.report.join('; ') : 'nothing extra'}.`,
     '',
+    ...ownerApprovedOnceLines(item, step.guid, itemEvents),
     'Rules this gate references:',
     ...(ruleLines.length ? ruleLines : ['- none']),
     '',
@@ -63,6 +64,21 @@ export function buildGatePrompt(workflow: WorkflowDocument, item: WorkItemState,
     'Reject when any referenced rule is not met or the evidence is not backed by the work traces, and cite that rule.',
     'back_to is only for a rejection: the work step the work goes back to (this one or an earlier one).',
   ].join('\n')
+}
+
+/** At an Owner gate Drillmaster judges for Owner: what Owner approved there, and the update since. */
+function ownerApprovedOnceLines(item: WorkItemState, stepGuid: string, itemEvents: readonly DrillmasterEvent[]) {
+  if (!item.owner_gates_for_drillmaster.includes(stepGuid)) return []
+  const approvedAt = itemEvents.findLastIndex((event) => event.type === 'gate_verdict' && event.by === 'owner' && event.accepted && event.step_guid === stepGuid)
+  const approvedReport = itemEvents.slice(0, Math.max(approvedAt, 0)).findLast((event): event is GateSubmitted => event.type === 'gate_submitted' && event.step_guid === stepGuid)
+  const updates = itemEvents.slice(approvedAt + 1).filter((event) => event.type === 'work_item_updated')
+  return [
+    'This is an Owner gate that Owner approved before a workflow update sent the work item back through it, so you judge it for Owner.',
+    'Accept when what Owner approved still holds after the change and the rules are met; reject when the work now differs from what Owner approved in a way Owner would want to see.',
+    ...(approvedReport ? [`What Owner approved: ${JSON.stringify(approvedReport.text)}`] : []),
+    ...updates.map((event) => `- ${JSON.stringify(event)}`),
+    '',
+  ]
 }
 
 function inputQuestionLines(inputs: readonly WorkItemInput[]) {

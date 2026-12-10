@@ -26,6 +26,9 @@ Owner's decisions (grilled, and changed where they pulled apart):
 - 🟩 **No limit** on how many changes a plan holds: Owner decides in the discussion.
 - 🟩 **Drillmaster writes the changes:** Agent passes what Owner agreed in words; Drillmaster turns
   it into workflow operations.
+- 🟩 **Owner approves an Owner gate once.** When a workflow update sends a work item back through an
+  Owner gate Owner already approved, Drillmaster judges it for Owner, with what Owner approved and
+  what the update changed. An Owner gate Owner hasn't approved yet still goes to Owner.
 
 Defaults I chose (say if not):
 - 🟩 A note on the plan decides nothing (0.4.0): Agent talks it through with Owner, calls `propose`
@@ -100,9 +103,19 @@ Each step ends in one local commit with typecheck and tests green. Nothing is pu
   LLM Owner (about $3-6) shows a discussed retrospective applied as one version.
 - The plans marked built.
 
+### 7. 🟩 Owner gates after a workflow update
+- `state.ts`: a work item keeps the steps whose Owner gate Owner approved, and, on
+  `work_item_updated`, those of them it is sent back through (`owner_gates_for_drillmaster`).
+- `work.ts` `workflowOfWorkItem`: the item's view of its version makes those steps Drillmaster gates,
+  their instruction saying why; `updates.ts` compares versions as written.
+- `review.ts` `buildGatePrompt`: at such a gate, what Owner approved and the updates since.
+- README "Updates" and `skills/work/SKILL.md`; tests in `test/api/updates.test.ts`.
+
 ## Verification
 
 - 🟩 Unit and API tests for each step above (302), and `/code-review`: ten findings, all fixed.
+- 🟩 Step 7: an Owner gate approved, then sent back by an update, is judged by Drillmaster with no
+  question to Owner; one never approved still asks Owner (338 tests).
 - 🟩 The simulated run (2026-11-24T23-50-22, $3.98): findings only; the LLM Owner chose five changes of
   seven; one plan, approved once; workflow 2.0.0 with one experiment on policy friction.
 - 🟩 A copy of Keeper's data still reads (now 13.0.0: 15 versions, 8 retrospectives, 9 experiments judged): the
