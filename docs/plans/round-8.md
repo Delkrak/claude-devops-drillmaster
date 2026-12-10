@@ -123,8 +123,10 @@ reviewer saw "yes" with no question. Owner: "drillmaster should get all agents c
 - 🟩 An input set from Owner's words, a plan accepted in chat at `apply` (words from another session
   don't count), a failed reading that asks Owner, and Approve with a note.
 - 🟩 `/code-review`: four findings, all fixed.
-- 🟧 Tested with Owner in a sandbox: an input set from Owner's answer to Agent's own question
-  (passed); "yes" in chat after Agent's question (failed, fixed by step 6, to test again).
+- 🟩 Tested with Owner in a sandbox on Claude Code 2.1.341: the input `value` set from Owner's
+  answer to Agent's own question; then "yes" in chat after Agent's question "Do you approve the
+  spec?" passed the 1.2 Owner gate as Owner's decision via chat. Before step 6 the same "yes" was
+  not read, as Agent's question was not recorded.
 
 ## Estimate
 
