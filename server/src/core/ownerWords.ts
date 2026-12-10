@@ -56,9 +56,23 @@ function windowStart(events: readonly DrillmasterEvent[], window: WordsWindow) {
   return start
 }
 
-/** What Owner said in a question's window, oldest first: the latest MAX_OWNER_WORDS of it. */
+const RETROSPECTIVE_TOOL = /(?:^|__)workflow_retrospective$/
+
+/** The session that proposed the plan: the last to call workflow_retrospective before it was planned. */
+function planSession(events: readonly DrillmasterEvent[], retroId: string) {
+  const proposed = events.findLastIndex((event) => event.type === 'retrospective_planned' && event.retro_id === retroId)
+  const call = events.slice(0, Math.max(proposed, 0)).findLast((event): event is WorkTrace => event.type === 'work_trace' && RETROSPECTIVE_TOOL.test(event.tool ?? ''))
+  return call?.session_id
+}
+
+/**
+ * What Owner said in a question's window, oldest first: the latest MAX_OWNER_WORDS of it. A work
+ * item's words are those on it; a plan's are those in the session that proposed it.
+ */
 export function ownerWordsIn(events: readonly DrillmasterEvent[], window: WordsWindow): OwnerWords[] {
-  const ofWorkItem = (trace: WorkTrace) => window.since === 'plan' || trace.work_item_id === window.work_item_id
+  const session = window.since === 'plan' ? planSession(events, window.retro_id) : undefined
+  if (window.since === 'plan' && !session) return []
+  const ofWorkItem = (trace: WorkTrace) => (window.since === 'plan' ? trace.session_id === session : trace.work_item_id === window.work_item_id)
   return events
     .slice(windowStart(events, window))
     .flatMap((event) => {

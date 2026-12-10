@@ -863,7 +863,7 @@ export class Drillmaster {
     const answer = requested.answer.skip === 'pending' && requested.answer.decided_by === 'drillmaster' ? await this.judgeSkip(projectDir, requested.workItemId) : requested.answer
     const state = await this.state(projectDir)
     const markdown = render.renderSkipOutcome(work.workflowOfWorkItem(state, state.workItems[requested.workItemId]!), answer)
-    return this.withOwnerQuestions(projectDir, requested.workItemId, markdown, answer)
+    return this.withOwnerQuestions(projectDir, requested.workItemId, markdown, answer as unknown as Record<string, unknown>)
   }
 
   /** Judged outside the project lock, like a Drillmaster gate. */
@@ -959,13 +959,26 @@ export class Drillmaster {
    * The result, with the work item's questions for Owner: first Drillmaster reads what Owner already
    * said and decides what Owner accepted; the rest Agent asks Owner.
    */
-  private async withOwnerQuestions(projectDir: string, workItemId: string, markdown: string, answer: object): Promise<ToolResult> {
+  private async withOwnerQuestions(projectDir: string, workItemId: string, markdown: string, answer: Record<string, unknown>): Promise<ToolResult> {
     const ofWorkItem = (question: OwnerQuestion) => 'work_item_id' in question && question.work_item_id === workItemId
-    const decidedInChat = await this.decideFromOwnerWords(projectDir, ofWorkItem)
-    const questions = pendingOwnerQuestions(await this.state(projectDir)).filter(ofWorkItem)
+    const decidedInChat: string[] = []
+    // A decision can make another question due, such as an input set at the step it passed: read again for it.
+    for (let reading = 0; reading < MAX_OWNER_WORDS_READINGS; reading++) {
+      const decided = await this.decideFromOwnerWords(projectDir, ofWorkItem)
+      decidedInChat.push(...decided)
+      if (decided.length === 0) break
+    }
+    const state = await this.state(projectDir)
+    const questions = pendingOwnerQuestions(state).filter(ofWorkItem)
     const askOwner = questions.length ? askUserQuestionInput(questions) : undefined
-    const text = [markdown, ...(decidedInChat.length ? [render.renderDecidedInChat(decidedInChat)] : []), ...(askOwner ? [render.renderAskOwner(askOwner)] : [])].join('\n\n')
-    return workResult(text, { ...answer, ...(decidedInChat.length ? { decided_in_chat: decidedInChat } : {}), ...(askOwner ? { ask_owner: askOwner } : {}) })
+    const item = state.workItems[workItemId]!
+    // The gate or skip this call left waiting for Owner, which Owner had already accepted in chat.
+    const settledInChat = decidedInChat.length > 0 && ((answer.verdict === 'pending' && !item.pending_gate) || (answer.skip === 'pending' && !item.pending_skip))
+    const shownAnswer = settledInChat
+      ? { ...answer, ...(answer.verdict ? { verdict: 'accepted' } : { skip: 'accepted' }), by: 'owner', via: 'chat', note: undefined, next: { stage: item.stage, step: item.step }, done: item.status !== 'active' || item.stage === null }
+      : answer
+    const text = [...(settledInChat ? [] : [markdown]), ...(decidedInChat.length ? [render.renderDecidedInChat(decidedInChat)] : []), ...(askOwner ? [render.renderAskOwner(askOwner)] : [])].join('\n\n')
+    return workResult(text, { ...shownAnswer, ...(decidedInChat.length ? { decided_in_chat: decidedInChat } : {}), ...(askOwner ? { ask_owner: askOwner } : {}) })
   }
 
   /**
@@ -1355,6 +1368,9 @@ const jsonResult = (value: unknown): ToolResult => ({
   content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
   structuredContent: value as Record<string, unknown>,
 })
+
+/** How many times in one call Drillmaster reads Owner's words for questions that became due. */
+const MAX_OWNER_WORDS_READINGS = 3
 
 const workResult = (markdown: string, answer: unknown): ToolResult => ({ content: [{ type: 'text', text: markdown }], structuredContent: answer as Record<string, unknown> })
 

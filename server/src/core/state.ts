@@ -170,7 +170,8 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         state.ownerComments[event.question] = event.comment
         break
       case 'owner_words_judged':
-        for (const judged of event.judged) state.ownerWordsJudged[judged.question] = judged.last_words
+        // A reading that failed read nothing: the same words are read again.
+        if (!event.error) for (const judged of event.judged) state.ownerWordsJudged[judged.question] = judged.last_words
         break
       case 'owner_asked':
         state.ownerAsked[event.tool_use_id] = event.questions

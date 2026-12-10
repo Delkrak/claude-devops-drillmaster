@@ -128,8 +128,15 @@ describe("Owner's acceptance in Owner's own words", () => {
     accepting.push({ key: /^owner_gate \S+ 1\.2$/, phrase: 'Owner answered "A"' })
 
     const handedIn = await gate('1.2', 'spec A: CSV export')
-    expect(handedIn.value).toMatchObject({ verdict: 'pending', gate: 'owner', decided_in_chat: [expect.stringMatching(/^Owner approved the Owner gate of step 1\.2 in chat .*Next: step 2\.1/)] })
+    expect(handedIn.value).toMatchObject({
+      verdict: 'accepted',
+      by: 'owner',
+      via: 'chat',
+      next: { stage: 2, step: 1 },
+      decided_in_chat: [expect.stringMatching(/^Owner approved the Owner gate of step 1\.2 in chat .*Next: step 2\.1/)],
+    })
     expect(handedIn.value.ask_owner).toBeUndefined()
+    expect(handedIn.text).not.toContain('pending')
     const reading = ownerWordsReadings().at(-1)!.prompt
     expect(reading).toContain('spec A: CSV export')
     expect(reading).not.toContain('a customer is waiting')
@@ -169,6 +176,9 @@ describe("Owner's acceptance in Owner's own words", () => {
     fail = false
     expect(handedIn.value.ask_owner.questions).toEqual([expect.objectContaining({ header: 'Owner gate' })])
     expect((await events()).filter((event) => event.type === 'owner_words_judged').at(-1)).toMatchObject({ error: 'the judge is down' })
+    const readings = ownerWordsReadings().length
+    await tool('work_status', { token })
+    expect(ownerWordsReadings()).toHaveLength(readings + 1)
 
     const context = await ownerAnswers(app, PROJECT, () => ({ answer: 'Approve', notes: 'tag the release too' }), SESSION)
     expect(context).toMatch(/Owner approved the Owner gate of step 2\.2\. Owner's note, to carry on with: "tag the release too"\./)
@@ -182,6 +192,7 @@ describe("Owner's acceptance of a retrospective's plan", () => {
     const project = folderKey(PROJECT)
     await ports.store.append(project, { id: 'r1', at: await justAfterTheLatest(), type: 'retrospective_ran', retro_id: 'retro_1', work_items: [], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] } as any)
     await ownerSays('add the lint policy')
+    await hook('PreToolUse', { tool_name: 'mcp__x__workflow_retrospective', tool_input: { action: 'propose' } })
     await ports.store.append(project, {
       id: 'r2',
       at: await justAfterTheLatest(),
@@ -195,8 +206,11 @@ describe("Owner's acceptance of a retrospective's plan", () => {
     accepting.push({ key: /^retro_plan /, phrase: 'add the lint policy' })
     expect((await tool('workflow_retrospective', { action: 'apply' })).value).toMatch(/has not approved plan 1/)
 
-    await ownerSays('yes, apply that plan')
     accepting.unshift({ key: /^retro_plan /, phrase: 'apply that plan' })
+    await post(`/hooks/UserPromptSubmit`, { project: PROJECT, payload: { session_id: 'another-session', prompt: 'yes, apply that plan for wi_7' } })
+    expect((await tool('workflow_retrospective', { action: 'apply' })).value).toMatch(/has not approved plan 1/)
+
+    await ownerSays('yes, apply that plan')
     const applied = (await tool('workflow_retrospective', { action: 'apply' })).value
     expect(applied).toMatchObject({ decided_in_chat: [expect.stringMatching(/^Owner approved plan 1 in chat \("apply that plan"\)\.$/)], plan: 1, workflow_version: '1.1.0' })
     expect((await events()).find((event) => event.type === 'plan_decided')).toMatchObject({ approved: true, via: 'chat', prompt: 'apply that plan', owner_words: expect.any(String) })
