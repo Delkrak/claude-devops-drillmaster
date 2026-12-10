@@ -1,6 +1,6 @@
 # Plan: Drillmaster round 8 - Owner's acceptance counts without the AskUserQuestion tool
 
-🟥 not built, already in an earlier version of this plan | 🟥 not built, new or changed since then | 🟩 built
+🟥 not built, already in an earlier version of this plan | 🟧 not built, new or changed since then | 🟩 built
 
 ## Context
 
