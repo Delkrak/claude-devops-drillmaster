@@ -425,8 +425,9 @@ export function applyPlan(current: WorkflowDocument, plan: Pick<RetroPlan, 'chan
   return { workflow: WorkflowDocument.parse(next), level: levelOfOps(ops) }
 }
 
-/** What a plan is called where it is applied: its retrospective, and its changes in a line each. */
-export const planTitle = (retroId: string, plan: Pick<RetroPlan, 'n' | 'changes'>) => `plan ${plan.n} of ${retroId}: ${plan.changes.map((planned) => planned.change).join('; ')}`
+/** What a plan is called where it is applied: its retrospective, and its change, or how many it holds. */
+export const planTitle = (retroId: string, plan: Pick<RetroPlan, 'n' | 'changes'>) =>
+  `plan ${plan.n} of ${retroId}: ${plan.changes.length === 1 ? plan.changes[0]!.change : `${plan.changes.length} changes`}`
 
 const noDifference = (change: string, measure: string) => `"${change}" makes no difference to ${measure}.`
 
@@ -707,11 +708,6 @@ export function readPlanAnswer(workflow: WorkflowDocument, answer: unknown, deli
   for (const [index, rawChange] of planAnswer.changes.entries()) {
     const candidate = (typeof rawChange === 'object' && rawChange !== null ? rawChange : {}) as Partial<PlanChange>
     const change = typeof candidate.change === 'string' ? candidate.change : `change ${index + 1}`
-    // A change can build on the ones before it, by the numbers they leave: after one that can't apply, the rest can't be trusted.
-    if (dropped.length) {
-      dropped.push({ change, error: `It comes after "${dropped[0]!.change}", which could not apply.` })
-      continue
-    }
     try {
       const ops = z.array(WorkflowOp).min(1).parse(candidate.ops)
       workflowAfterEarlierChanges = { ...applyWorkflowOps(workflowAfterEarlierChanges, ops), version: workflowAfterEarlierChanges.version }

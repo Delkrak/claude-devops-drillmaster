@@ -1060,6 +1060,11 @@ export class Drillmaster {
   }
 
   private async runRetrospective(projectDir: string) {
+    const before = foldState(await this.events(projectDir))
+    const latestPlan = before.latestRetroId ? before.retros[before.latestRetroId]?.plan : undefined
+    if (latestPlan?.decided === 'approved' && !latestPlan.applied) {
+      throw new UserError(`Owner approved plan ${latestPlan.n} of ${before.latestRetroId}, and it is not applied yet. Apply it first (workflow_retrospective apply); a new retrospective would leave it behind.`, 409)
+    }
     // Drillmaster's own post mortems are written in the background; the retrospective needs them, and the measures they judge.
     await this.idle()
     const withoutPostMortem = Object.values(foldState(await this.events(projectDir)).workItems).filter((item) => item.status === 'delivered' && !item.post_mortems.includes('drillmaster'))
@@ -1145,7 +1150,7 @@ export class Drillmaster {
       const workflow = state.workflow!
       const title = planTitle(retro.retro_id, plan)
       const changed = applyPlan(workflow, plan, measureDeliveredItems(events), this.ports.clock.now().slice(0, 10), title)
-      await this.pushWorkflowFirst(project, workflow, changed.workflow, `workflow ${changed.workflow.version}: ${title}`)
+      await this.pushWorkflowFirst(project, workflow, changed.workflow, [`workflow ${changed.workflow.version}: ${title}`, ...(plan.changes.length > 1 ? ['', ...plan.changes.map((planned) => `- ${planned.change}`)] : [])].join('\n'))
       await this.appendEvent(project, { type: 'workflow_changed', workflow: changed.workflow, reason: title, level: changed.level, retro_id: retro.retro_id, plan: plan.n })
       const openedExperiment = changed.workflow.experiments.find((experiment) => !workflow.experiments.some((earlier) => earlier.id === experiment.id))
       const openItems = Object.values(state.workItems).filter((item) => item.status === 'active').map((item) => item.work_item_id)

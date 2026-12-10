@@ -145,7 +145,7 @@ describe("reading Drillmaster's answers", () => {
     expect(readRetroAnswer(w0, { findings, proposals: [{ change: 'ignored', ops: [] }] })).toEqual({ findings: expect.objectContaining({ should: 's' }) })
   })
 
-  it('keeps the changes of a plan in order, each applying on the ones before; from one that would not apply, it drops the rest', () => {
+  it('keeps the changes of a plan in order, each applying on the ones before, and drops only one that would not apply', () => {
     const read = readPlanAnswer(w0, {
       changes: [
         { change: 'policy', purpose: 'p', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }] },
@@ -159,11 +159,11 @@ describe("reading Drillmaster's answers", () => {
     expect(read.changes.map((change) => [change.id, change.change])).toEqual([
       [1, 'policy'],
       [2, 'stage'],
+      [3, 'after it'],
     ])
     expect(read.dropped).toEqual([
       { change: 'bad', error: 'There is no stage 3 in workflow 0.0.0.' },
-      { change: 'after it', error: 'It comes after "bad", which could not apply.' },
-      { change: 'change 5', error: 'It comes after "bad", which could not apply.' },
+      { change: 'change 5', error: expect.stringContaining('expected array') },
     ])
     expect(read.experiment).toEqual({ measure: 'minutes_per_item', purpose: 'faster', target: 5, judge_after: 2 })
   })

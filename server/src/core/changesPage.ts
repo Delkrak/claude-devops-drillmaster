@@ -59,6 +59,10 @@ export function workflowEdits(from: WorkflowDocument, to: WorkflowDocument): Wor
   return edits
 }
 
+/** The plan a change applied, as Drillmaster wrote it: the plan-th retrospective_planned of its retrospective. */
+const plannedOf = (events: readonly DrillmasterEvent[], change: WorkflowChanged) =>
+  events.filter((event): event is Extract<DrillmasterEvent, { type: 'retrospective_planned' }> => event.type === 'retrospective_planned' && event.retro_id === change.retro_id)[change.plan! - 1]
+
 export function changesView(events: readonly DrillmasterEvent[], at?: string): ChangeRow[] {
   const eventsUntilAt = at ? events.filter((event) => event.at <= at) : events
   const state = foldState(eventsUntilAt)
@@ -82,7 +86,7 @@ export function changesView(events: readonly DrillmasterEvent[], at?: string): C
         from_version: change.workflow_version ?? null,
         version: to.version,
         change: change.reason,
-        purpose: proposal?.purpose ?? (change.plan !== undefined ? (experiment?.purpose ?? null) : null),
+        purpose: proposal?.purpose ?? (change.plan !== undefined ? (experiment?.purpose ?? plannedOf(eventsUntilAt, change)?.experiment.purpose ?? null) : null),
         hypothesis: experiment?.hypothesis || proposal?.hypothesis || null,
         measure: experiment?.measure ?? null,
         before: verdict?.baseline ?? null,

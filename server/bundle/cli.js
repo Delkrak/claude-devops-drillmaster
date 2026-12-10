@@ -93,7 +93,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-IJK4LV3Q.js";
+} from "./chunk-YLLWS35W.js";
 import {
   VERSION,
   __commonJS,
@@ -7470,8 +7470,9 @@ function stepUnchanged(from, to, guid) {
   if (!before || !after) return false;
   return withoutNumber(before.step) === withoutNumber(after.step) && before.stage.guid === after.stage.guid && before.stage.name === after.stage.name && before.stage.purpose === after.stage.purpose && policiesOf(from, before.step).join() === policiesOf(to, after.step).join();
 }
-function updateOnReaching(state, item, from, next, doneNow = []) {
+function updateOnReaching(state, item, itemWorkflow, next, doneNow = []) {
   const latest = state.workflow;
+  const from = findVersion(state, itemWorkflow.version) ?? itemWorkflow;
   if (!latest || next.stage === null || next.step === null) return void 0;
   const reached = from.stages.find((stage) => stage.n === next.stage)?.steps.find((step) => step.n === next.step);
   const wanted = reached?.update ?? "none";
@@ -7521,8 +7522,18 @@ var Refused = class extends Error {
 function workflowOfWorkItem(state, item) {
   const workflow = findVersion(state, item.workflow_version);
   if (!workflow) throw new Error(`Work item ${item.work_item_id} runs on unknown workflow version ${item.workflow_version}`);
-  return workflow;
+  const forDrillmaster = new Set(item.owner_gates_for_drillmaster);
+  const judgedByOwner = (step) => step.gate === "owner" && !forDrillmaster.has(step.guid);
+  if (workflow.stages.every((stage) => stage.steps.every((step) => step.gate !== "owner" || judgedByOwner(step)))) return workflow;
+  return {
+    ...workflow,
+    stages: workflow.stages.map((stage) => ({
+      ...stage,
+      steps: stage.steps.map((step) => step.gate !== "owner" || judgedByOwner(step) ? step : { ...step, gate: "drillmaster", instruction: `${OWNER_APPROVED_ONCE} ${step.instruction}`.trim() })
+    }))
+  };
 }
+var OWNER_APPROVED_ONCE = "Owner approved this gate before a workflow update sent the work item back through it, so Drillmaster judges it for Owner this time: hand it in with one self check per rule, and Owner is not asked.";
 var describeUpdate = (update) => ({ from_version: update.from.version, to_version: update.to.version, kept: update.kept, changes: update.changes });
 function stepAt(workflow, stage, step) {
   return workflow.stages.find((candidate) => candidate.n === stage)?.steps.find((candidate) => candidate.n === step);
@@ -8412,6 +8423,7 @@ function buildGatePrompt(workflow, item, submission, events) {
     `The work step's instruction to Agent: ${step.instruction || "not stated"}`,
     `The work step requires reporting: ${step.report.length ? step.report.join("; ") : "nothing extra"}.`,
     "",
+    ...ownerApprovedOnceLines(item, step.guid, itemEvents),
     "Rules this gate references:",
     ...ruleLines.length ? ruleLines : ["- none"],
     "",
@@ -8430,6 +8442,19 @@ function buildGatePrompt(workflow, item, submission, events) {
     "Reject when any referenced rule is not met or the evidence is not backed by the work traces, and cite that rule.",
     "back_to is only for a rejection: the work step the work goes back to (this one or an earlier one)."
   ].join("\n");
+}
+function ownerApprovedOnceLines(item, stepGuid, itemEvents) {
+  if (!item.owner_gates_for_drillmaster.includes(stepGuid)) return [];
+  const approvedAt = itemEvents.findLastIndex((event) => event.type === "gate_verdict" && event.by === "owner" && event.accepted && event.step_guid === stepGuid);
+  const approvedReport = itemEvents.slice(0, Math.max(approvedAt, 0)).findLast((event) => event.type === "gate_submitted" && event.step_guid === stepGuid);
+  const updates = itemEvents.slice(approvedAt + 1).filter((event) => event.type === "work_item_updated");
+  return [
+    "This is an Owner gate that Owner approved before a workflow update sent the work item back through it, so you judge it for Owner.",
+    "Accept when what Owner approved still holds after the change and the rules are met; reject when the work now differs from what Owner approved in a way Owner would want to see.",
+    ...approvedReport ? [`What Owner approved: ${JSON.stringify(approvedReport.text)}`] : [],
+    ...updates.map((event) => `- ${JSON.stringify(event)}`),
+    ""
+  ];
 }
 function inputQuestionLines(inputs) {
   if (inputs.length === 0) return [];
@@ -8971,7 +8996,7 @@ function applyPlan(current, plan, deliveredItems, today, title) {
   }
   return { workflow: WorkflowDocument.parse(next), level: levelOfOps(ops) };
 }
-var planTitle = (retroId, plan) => `plan ${plan.n} of ${retroId}: ${plan.changes.map((planned) => planned.change).join("; ")}`;
+var planTitle = (retroId, plan) => `plan ${plan.n} of ${retroId}: ${plan.changes.length === 1 ? plan.changes[0].change : `${plan.changes.length} changes`}`;
 var noDifference = (change, measure) => `"${change}" makes no difference to ${measure}.`;
 var WORKFLOW_OP_REFERENCE = `Operations. They name what they change by reference: a stage by its number ("1"), a step by "<stage>.<step>" ("1.2"), a rule by "<policy> <rule id>" ("pr 1.1"), a work item input by its name. Stages and steps are renumbered after each operation; refer to them as they are after the previous operation. An input stays at its step when the step's number changes.
 {"op":"add_stage","name":"build","purpose":"<what the stage achieves>","after":"1","steps":[{"name":"write the tests first","instruction":"<the work to do in this step, as an order to Agent>","gate":"self","rules":["test 1.1"],"report":["test result"]}]}   (after: the stage it follows, "0" to put it first; omit to append)
@@ -9196,10 +9221,6 @@ function readPlanAnswer(workflow, answer, deliveredItems = []) {
   for (const [index, rawChange] of planAnswer.changes.entries()) {
     const candidate = typeof rawChange === "object" && rawChange !== null ? rawChange : {};
     const change = typeof candidate.change === "string" ? candidate.change : `change ${index + 1}`;
-    if (dropped.length) {
-      dropped.push({ change, error: `It comes after "${dropped[0].change}", which could not apply.` });
-      continue;
-    }
     try {
       const ops2 = external_exports.array(WorkflowOp).min(1).parse(candidate.ops);
       workflowAfterEarlierChanges = { ...applyWorkflowOps(workflowAfterEarlierChanges, ops2), version: workflowAfterEarlierChanges.version };
@@ -9698,6 +9719,7 @@ function workflowEdits(from, to) {
   for (const { ref, rule } of rulesBefore) if (!ruleGuidsAfter.has(rule.guid)) edits.push({ what: "removed", kind: "rule", ref: `rule ${ref}`, name: rule.rule, was: null });
   return edits;
 }
+var plannedOf = (events, change) => events.filter((event) => event.type === "retrospective_planned" && event.retro_id === change.retro_id)[change.plan - 1];
 function changesView(events, at) {
   const eventsUntilAt = at ? events.filter((event) => event.at <= at) : events;
   const state = foldState(eventsUntilAt);
@@ -9717,7 +9739,7 @@ function changesView(events, at) {
       from_version: change.workflow_version ?? null,
       version: to.version,
       change: change.reason,
-      purpose: proposal?.purpose ?? (change.plan !== void 0 ? experiment?.purpose ?? null : null),
+      purpose: proposal?.purpose ?? (change.plan !== void 0 ? experiment?.purpose ?? plannedOf(eventsUntilAt, change)?.experiment.purpose ?? null : null),
       hypothesis: experiment?.hypothesis || proposal?.hypothesis || null,
       measure: experiment?.measure ?? null,
       before: verdict?.baseline ?? null,
@@ -10983,6 +11005,11 @@ ${renderAskOwner(askOwner)}`, { ...answer, ask_owner: askOwner });
     await this.withProjectLock(projectDir, (_projectId, project) => this.appendEvent(project, { type: "late_measures_judged", work_item_id: workItemId, through: unjudged.at(-1).id, measured }));
   }
   async runRetrospective(projectDir) {
+    const before = foldState(await this.events(projectDir));
+    const latestPlan = before.latestRetroId ? before.retros[before.latestRetroId]?.plan : void 0;
+    if (latestPlan?.decided === "approved" && !latestPlan.applied) {
+      throw new UserError(`Owner approved plan ${latestPlan.n} of ${before.latestRetroId}, and it is not applied yet. Apply it first (workflow_retrospective apply); a new retrospective would leave it behind.`, 409);
+    }
     await this.idle();
     const withoutPostMortem = Object.values(foldState(await this.events(projectDir)).workItems).filter((item) => item.status === "delivered" && !item.post_mortems.includes("drillmaster"));
     await Promise.all(withoutPostMortem.map((item) => this.writeDrillmasterPostMortem(projectDir, item.work_item_id, "record it")));
@@ -11061,7 +11088,7 @@ ${renderAskOwner(askOwner)}`, { ...answer, ask_owner: askOwner });
       const workflow = state.workflow;
       const title = planTitle(retro.retro_id, plan);
       const changed = applyPlan(workflow, plan, measureDeliveredItems(events), this.ports.clock.now().slice(0, 10), title);
-      await this.pushWorkflowFirst(project, workflow, changed.workflow, `workflow ${changed.workflow.version}: ${title}`);
+      await this.pushWorkflowFirst(project, workflow, changed.workflow, [`workflow ${changed.workflow.version}: ${title}`, ...plan.changes.length > 1 ? ["", ...plan.changes.map((planned) => `- ${planned.change}`)] : []].join("\n"));
       await this.appendEvent(project, { type: "workflow_changed", workflow: changed.workflow, reason: title, level: changed.level, retro_id: retro.retro_id, plan: plan.n });
       const openedExperiment = changed.workflow.experiments.find((experiment) => !workflow.experiments.some((earlier) => earlier.id === experiment.id));
       const openItems = Object.values(state.workItems).filter((item) => item.status === "active").map((item) => item.work_item_id);

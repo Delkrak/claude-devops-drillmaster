@@ -20784,6 +20784,8 @@ function foldState(events) {
           stage_guids: event.stage_guids ?? null,
           resumed: 0,
           last_update: null,
+          owner_approved_step_guids: [],
+          owner_gates_for_drillmaster: [],
           post_mortems: []
         };
         break;
@@ -20814,6 +20816,7 @@ function foldState(events) {
           if (!event.accepted) item.rejections++;
           const guid3 = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step);
           if (event.accepted && guid3) item.passed_step_guids.push(guid3);
+          if (event.accepted && guid3 && event.by === "owner" && !item.owner_approved_step_guids.includes(guid3)) item.owner_approved_step_guids.push(guid3);
         }
         break;
       }
@@ -20841,8 +20844,10 @@ function foldState(events) {
         const item = state.workItems[event.work_item_id];
         if (item) {
           const kept = new Set(event.kept);
+          const sentBack = item.owner_approved_step_guids.filter((guid3) => !kept.has(guid3) && !item.owner_gates_for_drillmaster.includes(guid3));
           Object.assign(item, {
             workflow_version: event.to_version,
+            owner_gates_for_drillmaster: [...item.owner_gates_for_drillmaster, ...sentBack],
             stage: event.resumes_at.stage,
             step: event.resumes_at.step,
             pending_gate: null,
