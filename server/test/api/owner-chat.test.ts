@@ -1,0 +1,204 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { ScriptedReviewer } from '../../src/adapters/reviewers.js'
+import { Drillmaster } from '../../src/app.js'
+import { listen, type RunningServer } from '../../src/daemon/http.js'
+import { folderKey } from '../../src/adapters/projects.js'
+import { OWNER_WORDS_REVIEW_KIND } from '../../src/core/review.js'
+import type { WorkflowDocument } from '../../src/core/workflow.js'
+import type { ReviewRequest } from '../../src/ports.js'
+import { ownerAnswers, seedWorkflow, testPorts, WORKFLOW_3, workToolCall } from '../helpers.js'
+
+/** Refine (options, then Owner approves the spec), then build (docs Owner may skip, then Owner ships). */
+const WORKFLOW: WorkflowDocument = {
+  ...WORKFLOW_3,
+  version: '1.0.0',
+  stages: [
+    {
+      n: 1,
+      guid: 'g-refine',
+      name: 'refine',
+      purpose: 'Owner knows what is built',
+      steps: [
+        { n: 1, guid: 'g-11', name: 'lay out options', instruction: 'Show Owner the options.', gate: 'self', rules: [], report: [] },
+        { n: 2, guid: 'g-12', name: 'spec approved', instruction: 'Owner approves the spec.', gate: 'owner', rules: [], report: ['the spec'] },
+      ],
+    },
+    {
+      n: 2,
+      guid: 'g-build',
+      name: 'build',
+      purpose: 'the change works',
+      steps: [
+        { n: 1, guid: 'g-21', name: 'write docs', instruction: 'Document it.', gate: 'self', rules: [], report: [], skippable: 'owner' },
+        { n: 2, guid: 'g-22', name: 'ship', instruction: 'Owner ships it.', gate: 'owner', rules: [], report: ['the PR'] },
+      ],
+    },
+  ],
+  inputs: [
+    {
+      name: 'value',
+      guid: 'g-value',
+      set_at: '1.1',
+      by: 'owner',
+      instruction: 'How much is this worth to you?',
+      options: [
+        { value: 'low', description: 'nice to have' },
+        { value: 'high', description: 'Owner needs it' },
+      ],
+    },
+  ],
+} as WorkflowDocument
+
+/**
+ * Drillmaster's reading of Owner's words, as a judge would: a question whose key matches is accepted
+ * with the first of Owner's words that holds the phrase. `fail` makes the reading fail.
+ */
+const accepting: { key: RegExp; phrase: string; value?: string }[] = []
+let fail = false
+function judgeOwnerWords(prompt: string) {
+  if (fail) throw new Error('the judge is down')
+  const sections = prompt.split(/^## Question /m).slice(1)
+  const accepted = sections.flatMap((section) => {
+    const key = section.split('\n')[0]!
+    const rule = accepting.find((candidate) => candidate.key.test(key))
+    const words = [...section.matchAll(/^- (\S+) \S+: (.*)$/gm)].find((line) => rule && (JSON.parse(line[2]!) as string).includes(rule.phrase))
+    return rule && words ? [{ question: key, event: words[1], quote: rule.phrase, ...(rule.value ? { value: rule.value } : {}), why: 'Owner said so.' }] : []
+  })
+  return { accepted }
+}
+
+let app: Drillmaster
+let server: RunningServer
+let scripted: ScriptedReviewer
+const PROJECT = '/projects/owner-chat'
+const SESSION = 'chat-session'
+
+const post = async (route: string, body: unknown) => {
+  const res = await fetch(`${server.url}${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  return (await res.json()) as any
+}
+const tool = async (name: string, args: Record<string, unknown>) => {
+  const body = await post('/tools/call', { project: PROJECT, ...workToolCall(name, args) })
+  return { value: body.isError ? body.content[0].text : body.structuredContent, text: body.content[0].text as string }
+}
+const hook = (event: string, payload: Record<string, unknown>) => post(`/hooks/${event}`, { project: PROJECT, payload: { session_id: SESSION, ...payload } })
+const ownerSays = (prompt: string) => hook('UserPromptSubmit', { prompt })
+const ownerWordsReadings = () => scripted.requests.filter((request) => request.kind === OWNER_WORDS_REVIEW_KIND)
+const events = async () => (await ports.store.read(folderKey(PROJECT))) as any[]
+
+let ports: ReturnType<typeof testPorts>
+beforeAll(async () => {
+  ports = testPorts()
+  scripted = ports.reviewer
+  const review = scripted.review.bind(scripted)
+  scripted.review = async (request: ReviewRequest) => {
+    if (request.kind !== OWNER_WORDS_REVIEW_KIND) return review(request)
+    scripted.requests.push(request)
+    return { answer: judgeOwnerWords(request.prompt) }
+  }
+  await seedWorkflow(ports, PROJECT, WORKFLOW)
+  app = new Drillmaster(ports)
+  server = await listen(app)
+})
+afterAll(() => server.close())
+
+describe("Owner's acceptance in Owner's own words", () => {
+  let token: string
+  const gate = (step: string, text = 'done') => tool('work_gate', { token, step, text, ...(step === '1.1' || step === '2.1' ? { self_check: [] } : {}) })
+
+  it('sets an input from what Owner said at the step', async () => {
+    await hook('SessionStart', { source: 'startup' })
+    const started = await tool('work_report', { action: 'start', issue: '#9' })
+    token = started.value.agent_token
+    await hook('PostToolUse', { tool_name: 'mcp__x__work_start', tool_input: { issue: '#9' }, tool_response: { work_item_id: started.value.work_item_id } })
+    await ownerSays('worth a lot: a customer is waiting')
+    accepting.push({ key: /^owner_input /, phrase: 'a customer is waiting', value: 'high' })
+
+    const passed = await gate('1.1')
+    expect(passed.value).toMatchObject({ verdict: 'accepted', decided_in_chat: [expect.stringMatching(/Owner set input "value" in chat \("a customer is waiting"\): high\./)] })
+    expect(passed.value.ask_owner).toBeUndefined()
+    expect(passed.text).toContain('**Owner already decided in chat**')
+    expect((await events()).find((event) => event.type === 'input_set')).toMatchObject({ name: 'value', value: 'high', by: 'owner', owner_words: expect.any(String) })
+  })
+
+  it("passes the Owner gate when Owner chose the option at the gate's step, with no question to Owner", async () => {
+    const ownQuestion = { question: 'Which spec?', header: 'Spec', options: [{ label: 'A', description: 'CSV' }, { label: 'B', description: 'JSON' }], multiSelect: false }
+    await hook('PreToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'own_1', tool_input: { questions: [ownQuestion] } })
+    await hook('PostToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'own_1', tool_input: { questions: [ownQuestion] }, tool_response: { answers: { 'Which spec?': 'A' }, annotations: {} } })
+    accepting.push({ key: /^owner_gate \S+ 1\.2$/, phrase: 'Owner answered "A"' })
+
+    const handedIn = await gate('1.2', 'spec A: CSV export')
+    expect(handedIn.value).toMatchObject({ verdict: 'pending', gate: 'owner', decided_in_chat: [expect.stringMatching(/^Owner approved the Owner gate of step 1\.2 in chat .*Next: step 2\.1/)] })
+    expect(handedIn.value.ask_owner).toBeUndefined()
+    const reading = ownerWordsReadings().at(-1)!.prompt
+    expect(reading).toContain('spec A: CSV export')
+    expect(reading).not.toContain('a customer is waiting')
+    expect((await events()).find((event) => event.type === 'gate_verdict' && event.stage === 1 && event.step === 2)).toMatchObject({
+      accepted: true,
+      by: 'owner',
+      via: 'chat',
+      owner_words: expect.any(String),
+      why: expect.stringMatching(/^Owner accepted in chat: "Owner answered "A""$/),
+    })
+    expect((await tool('work_status', { token })).value).toMatchObject({ stage: 2, step: 1, pending_gate: null })
+  })
+
+  it('asks Owner when Owner said no in chat, and reads it again only once Owner said something new', async () => {
+    const asked = await tool('work_skip', { token, step: '2.1', why: 'nothing user-facing changed' })
+    expect(asked.value.ask_owner.questions).toEqual([expect.objectContaining({ header: 'Skip step' })])
+    const readings = ownerWordsReadings().length
+    expect(readings).toBeGreaterThan(0)
+
+    await ownerSays('no, write the docs')
+    expect((await tool('work_status', { token })).value).toMatchObject({ pending_skip: { stage: 2, step: 1 }, ask_owner: expect.anything() })
+    expect(ownerWordsReadings()).toHaveLength(readings + 1)
+    await tool('work_status', { token })
+    expect(ownerWordsReadings()).toHaveLength(readings + 1)
+
+    await ownerSays('ok, fine, skip the docs')
+    accepting.push({ key: /^step_skip /, phrase: 'skip the docs' })
+    const status = (await tool('work_status', { token })).value
+    expect(status.decided_in_chat).toEqual([expect.stringMatching(/^Owner approved skipping step 2\.1 in chat \("skip the docs"\)\./)])
+    expect(status).toMatchObject({ stage: 2, step: 2, pending_skip: null })
+  })
+
+  it('asks Owner when the reading fails, and Approve with a note approves', async () => {
+    await ownerSays('ship it')
+    fail = true
+    const handedIn = await gate('2.2', 'PR #41')
+    fail = false
+    expect(handedIn.value.ask_owner.questions).toEqual([expect.objectContaining({ header: 'Owner gate' })])
+    expect((await events()).filter((event) => event.type === 'owner_words_judged').at(-1)).toMatchObject({ error: 'the judge is down' })
+
+    const context = await ownerAnswers(app, PROJECT, () => ({ answer: 'Approve', notes: 'tag the release too' }), SESSION)
+    expect(context).toMatch(/Owner approved the Owner gate of step 2\.2\. Owner's note, to carry on with: "tag the release too"\./)
+  })
+})
+
+describe("Owner's acceptance of a retrospective's plan", () => {
+  it('applies the plan when Owner accepted it in chat after it was proposed', async () => {
+    // The store keeps events in time order: these come just after the latest one.
+    const justAfterTheLatest = async () => new Date(Date.parse((await events()).at(-1).at) + 500).toISOString()
+    const project = folderKey(PROJECT)
+    await ports.store.append(project, { id: 'r1', at: await justAfterTheLatest(), type: 'retrospective_ran', retro_id: 'retro_1', work_items: [], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] } as any)
+    await ownerSays('add the lint policy')
+    await ports.store.append(project, {
+      id: 'r2',
+      at: await justAfterTheLatest(),
+      type: 'retrospective_planned',
+      retro_id: 'retro_1',
+      agreed: 'add the lint policy',
+      changes: [{ id: 1, change: 'add a lint policy', purpose: 'Owner fixed lint', ops: [{ op: 'add_policy', name: 'lint', rules: [{ id: '1.1', rule: 'lint is clean', verified_by: 'the lint output' }] }] }],
+      experiment: { measure: 'gate_rejections_per_item', purpose: 'fewer fixes' },
+      dropped: [],
+    } as any)
+    accepting.push({ key: /^retro_plan /, phrase: 'add the lint policy' })
+    expect((await tool('workflow_retrospective', { action: 'apply' })).value).toMatch(/has not approved plan 1/)
+
+    await ownerSays('yes, apply that plan')
+    accepting.unshift({ key: /^retro_plan /, phrase: 'apply that plan' })
+    const applied = (await tool('workflow_retrospective', { action: 'apply' })).value
+    expect(applied).toMatchObject({ decided_in_chat: [expect.stringMatching(/^Owner approved plan 1 in chat \("apply that plan"\)\.$/)], plan: 1, workflow_version: '1.1.0' })
+    expect((await events()).find((event) => event.type === 'plan_decided')).toMatchObject({ approved: true, via: 'chat', prompt: 'apply that plan', owner_words: expect.any(String) })
+  })
+})

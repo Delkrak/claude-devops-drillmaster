@@ -639,7 +639,7 @@ export function buildPlanPrompt(state: ProjectState, events: readonly Drillmaste
   ].join('\n')
 }
 
-const ROLE_LABELS: Record<OwnerInput['role'], string> = { start: 'started it', resume: 'took it up again', retrospective: 'called a retrospective', input: 'input' }
+const ROLE_LABELS: Record<OwnerInput['role'], string> = { start: 'started it', resume: 'took it up again', retrospective: 'called a retrospective', decision: 'decided in chat', input: 'input' }
 
 /** An input with the verdict of the friction judge Drillmaster 0.3 had, when it judged it. */
 function ownerInputLine(input: OwnerInput, frictionJudgement: { friction: boolean; why: string } | undefined) {

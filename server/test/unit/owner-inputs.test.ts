@@ -52,6 +52,24 @@ describe("Owner's inputs, each where it belongs", () => {
     ])
   })
 
+  it("takes an input Drillmaster read as Owner accepting a question as a decision, not friction", () => {
+    clock = 0
+    const events = [
+      event({ type: 'project_initialized', dir: '/p', workflow: WORKFLOW_3 }),
+      prompt('do issue #1', null),
+      ...start('wi_1', '#1'),
+      prompt('A is good to go', 'wi_1'),
+      tool('mcp__plugin_devops-drillmaster_drillmaster__work_gate', 'wi_1'),
+    ]
+    const accepted = event({ type: 'gate_verdict', work_item_id: 'wi_1', stage: 2, step: 1, accepted: true, by: 'owner', via: 'chat', owner_words: events.at(-2)!.id, why: 'w', rule: null, next: { stage: null, step: null }, done: true })
+    const all = [...events, accepted, deliver('wi_1')]
+    expect(ownerInputsOf(all).map(({ prompt: text, role }) => [text, role])).toEqual([
+      ['do issue #1', 'start'],
+      ['A is good to go', 'decision'],
+    ])
+    expect(measureDeliveredItems(all)[0]!.values.owner_friction_per_item).toBe(0)
+  })
+
   it("counts owner friction on a work item Drillmaster 0.3 delivered as its friction judge decided, and until then by what an input led to", () => {
     const events = session()
     const unjudged = measureDeliveredItems(events)

@@ -29,13 +29,17 @@ import {
   toPlanView,
   toRetroView,
 } from './core/retro.js'
-import { askUserQuestionInput, pendingOwnerQuestions } from './core/questions.js'
+import { ownerWordsIn } from './core/ownerWords.js'
+import { askUserQuestionInput, decideOwnerQuestion, pendingOwnerQuestions, wordsKeyOf, wordsWindowOf, type OwnerQuestion } from './core/questions.js'
 import { InvalidReference, parseRef, refOfGuid, resolveRef, stepPosition } from './core/refs.js'
 import * as render from './core/render.js'
 import {
   buildGatePrompt,
   buildInputPrompt,
+  buildOwnerWordsPrompt,
   buildSkipPrompt,
+  OWNER_WORDS_REVIEW_KIND,
+  readOwnerWordsAnswer,
   readSkipAnswer,
   SKIP_REVIEW_KIND,
   GATE_REVIEW_KIND,
@@ -691,8 +695,13 @@ export class Drillmaster {
         case 'work_deliver':
         case 'work_post_mortem':
           return await this.handleWorkTool(projectDir, toolName, toolArgs)
-        case 'work_status':
-          return jsonResult(await this.buildWorkStatus(projectDir, parseToolArgs(WorkStatusArgs, toolArgs)))
+        case 'work_status': {
+          const statusArgs = parseToolArgs(WorkStatusArgs, toolArgs)
+          const statusItem = findWorkItemByTokenHash(await this.state(projectDir), hashToken(statusArgs.token))
+          const decidedInChat = statusItem ? await this.decideFromOwnerWords(projectDir, (question) => 'work_item_id' in question && question.work_item_id === statusItem.work_item_id) : []
+          const status = await this.buildWorkStatus(projectDir, statusArgs)
+          return jsonResult(decidedInChat.length ? { decided_in_chat: decidedInChat, ...status } : status)
+        }
         case 'workflow_retrospective': {
           const retroArgs = parseToolArgs(RetroArgs, toolArgs)
           if (retroArgs.action === 'setup') {
@@ -704,7 +713,9 @@ export class Drillmaster {
           }
           if (retroArgs.action === 'run') return jsonResult(await this.runRetrospective(projectDir))
           if (retroArgs.action === 'propose') return jsonResult(await this.planRetrospective(projectDir, retroArgs.agreed))
-          return jsonResult(await this.applyApprovedPlan(projectDir))
+          const decidedInChat = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'retro_plan')
+          const applied = await this.applyApprovedPlan(projectDir)
+          return jsonResult(decidedInChat.length ? { decided_in_chat: decidedInChat, ...applied } : applied)
         }
         default:
           throw new UserError(`Unknown tool: ${toolName}`, 404)
@@ -777,8 +788,7 @@ export class Drillmaster {
         workItemId,
       }
     })
-    const askOwner = await this.ownerQuestionsFor(projectDir, started.workItemId)
-    return askOwner ? workResult(`${started.markdown}\n\n${render.renderAskOwner(askOwner)}`, { ...started.answer, ask_owner: askOwner }) : workResult(started.markdown, started.answer)
+    return this.withOwnerQuestions(projectDir, started.workItemId, started.markdown, started.answer)
   }
 
   private async changeInput(projectDir: string, args: z.infer<typeof WorkInputArgs>): Promise<ToolResult> {
@@ -792,8 +802,7 @@ export class Drillmaster {
       return { answer: decision.answer, workflow: work.workflowOfWorkItem(after, after.workItems[item.work_item_id]!), workItemId: item.work_item_id }
     })
     const markdown = render.renderInputChanged(changed.workflow, changed.answer as unknown as render.InputChange)
-    const askOwner = await this.ownerQuestionsFor(projectDir, changed.workItemId)
-    return askOwner ? workResult(`${markdown}\n\n${render.renderAskOwner(askOwner)}`, { ...changed.answer, ask_owner: askOwner }) : workResult(markdown, changed.answer)
+    return this.withOwnerQuestions(projectDir, changed.workItemId, markdown, changed.answer)
   }
 
   private async resumeWorkItem(projectDir: string, args: z.infer<typeof WorkResumeArgs>): Promise<ToolResult> {
@@ -839,8 +848,7 @@ export class Drillmaster {
       })
       return { markdown, answer, workItemId: current.work_item_id }
     })
-    const askOwner = await this.ownerQuestionsFor(projectDir, resumed.workItemId)
-    return askOwner ? workResult(`${resumed.markdown}\n\n${render.renderAskOwner(askOwner)}`, { ...resumed.answer, ask_owner: askOwner }) : workResult(resumed.markdown, resumed.answer)
+    return this.withOwnerQuestions(projectDir, resumed.workItemId, resumed.markdown, resumed.answer)
   }
 
   private async skipStep(projectDir: string, args: z.infer<typeof WorkSkipArgs>): Promise<ToolResult> {
@@ -855,8 +863,7 @@ export class Drillmaster {
     const answer = requested.answer.skip === 'pending' && requested.answer.decided_by === 'drillmaster' ? await this.judgeSkip(projectDir, requested.workItemId) : requested.answer
     const state = await this.state(projectDir)
     const markdown = render.renderSkipOutcome(work.workflowOfWorkItem(state, state.workItems[requested.workItemId]!), answer)
-    const askOwner = await this.ownerQuestionsFor(projectDir, requested.workItemId)
-    return askOwner ? workResult(`${markdown}\n\n${render.renderAskOwner(askOwner)}`, { ...answer, ask_owner: askOwner }) : workResult(markdown, answer)
+    return this.withOwnerQuestions(projectDir, requested.workItemId, markdown, answer)
   }
 
   /** Judged outside the project lock, like a Drillmaster gate. */
@@ -939,20 +946,65 @@ export class Drillmaster {
 
     // A Drillmaster gate is judged outside the project lock, so hooks keep flowing meanwhile.
     const answer = outcome.gateSubmissionToJudge ? await this.judgeDrillmasterGate(projectDir, outcome.gateSubmissionToJudge) : outcome.answer
-    const askOwner = await this.ownerQuestionsFor(projectDir, outcome.workItemId)
     let rendered = this.renderWorkAnswer(toolName, outcome.workflow, outcome.workItemId, answer as Record<string, unknown>)
     if (toolName === 'work_deliver') {
       const events = await this.events(projectDir)
       const due = retrospectiveDue(foldState(events), events)
       if (due) rendered += `\n\nA workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaster:retrospective); Owner decides when.`
     }
-    if (!askOwner) return workResult(rendered, answer)
-    return workResult(`${rendered}\n\n${render.renderAskOwner(askOwner)}`, { ...(answer as Record<string, unknown>), ask_owner: askOwner })
+    return this.withOwnerQuestions(projectDir, outcome.workItemId, rendered, answer as Record<string, unknown>)
   }
 
-  private async ownerQuestionsFor(projectDir: string, workItemId: string) {
-    const questions = pendingOwnerQuestions(await this.state(projectDir)).filter((question) => 'work_item_id' in question && question.work_item_id === workItemId)
-    return questions.length ? askUserQuestionInput(questions) : undefined
+  /**
+   * The result, with the work item's questions for Owner: first Drillmaster reads what Owner already
+   * said and decides what Owner accepted; the rest Agent asks Owner.
+   */
+  private async withOwnerQuestions(projectDir: string, workItemId: string, markdown: string, answer: object): Promise<ToolResult> {
+    const ofWorkItem = (question: OwnerQuestion) => 'work_item_id' in question && question.work_item_id === workItemId
+    const decidedInChat = await this.decideFromOwnerWords(projectDir, ofWorkItem)
+    const questions = pendingOwnerQuestions(await this.state(projectDir)).filter(ofWorkItem)
+    const askOwner = questions.length ? askUserQuestionInput(questions) : undefined
+    const text = [markdown, ...(decidedInChat.length ? [render.renderDecidedInChat(decidedInChat)] : []), ...(askOwner ? [render.renderAskOwner(askOwner)] : [])].join('\n\n')
+    return workResult(text, { ...answer, ...(decidedInChat.length ? { decided_in_chat: decidedInChat } : {}), ...(askOwner ? { ask_owner: askOwner } : {}) })
+  }
+
+  /**
+   * Drillmaster's judge reads what Owner said since each pending question's window opened, when Owner
+   * said something it hasn't read yet, and decides each question Owner already accepted, as Owner's
+   * decision in chat. If the judge fails, nothing is decided: Owner is asked.
+   */
+  private async decideFromOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean): Promise<string[]> {
+    const events = await this.events(projectDir)
+    const state = foldState(events)
+    const toRead = pendingOwnerQuestions(state)
+      .filter(isOfInterest)
+      .flatMap((question) => {
+        const key = wordsKeyOf(question)
+        const words = ownerWordsIn(events, wordsWindowOf(state, question))
+        return words.length && state.ownerWordsJudged[key] !== words.at(-1)!.event_id ? [{ key, question, words }] : []
+      })
+    if (toRead.length === 0) return []
+    let accepted: ReturnType<typeof readOwnerWordsAnswer> = []
+    let error: string | undefined
+    try {
+      const { answer } = await this.ports.reviewer.review({ kind: OWNER_WORDS_REVIEW_KIND, prompt: buildOwnerWordsPrompt(toRead) })
+      accepted = readOwnerWordsAnswer(toRead, answer)
+    } catch (failure) {
+      error = failure instanceof Error ? failure.message : String(failure)
+    }
+    return this.withProjectLock(projectDir, async (projectId, project) => {
+      const lines: string[] = []
+      for (const acceptance of accepted) {
+        const current = foldState(await this.ports.store.read(projectId))
+        const question = pendingOwnerQuestions(current).find((candidate) => wordsKeyOf(candidate) === acceptance.key)
+        if (!question) continue
+        const decided = decideOwnerQuestion(current, question, { answer: '' }, acceptance)
+        for (const newEvent of decided.events) await this.appendEvent(project, newEvent)
+        lines.push(...decided.lines)
+      }
+      await this.appendEvent(project, { type: 'owner_words_judged', judged: toRead.map(({ key, words }) => ({ question: key, last_words: words.at(-1)!.event_id })), ...(error ? { error } : {}) })
+      return lines
+    })
   }
 
   private renderWorkAnswer(toolName: string, workflow: WorkflowDocument, workItemId: string, answer: Record<string, unknown>) {

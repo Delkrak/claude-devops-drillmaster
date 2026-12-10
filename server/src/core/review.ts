@@ -1,4 +1,6 @@
 import type { DrillmasterEvent, GateSubmitted, InputAnswer, Position, StepSkipRequested, WorkTrace } from './events.js'
+import type { OwnerWords } from './ownerWords.js'
+import type { ChatAcceptance, OwnerQuestion } from './questions.js'
 import { parseRef, stepName, stepPosition } from './refs.js'
 import type { WorkItemState } from './state.js'
 import { inputsSetAt, nextPosition, stepAt } from './work.js'
@@ -186,6 +188,60 @@ function backToThisOrEarlierStep(workflow: WorkflowDocument, submission: GateSub
   const targetExists = stepAt(workflow, target.stage, target.step) !== undefined
   const targetIsNotLater = target.stage < currentStep.stage || (target.stage === currentStep.stage && target.step <= currentStep.step)
   return targetExists && targetIsNotLater ? target : currentStep
+}
+
+export const OWNER_WORDS_REVIEW_KIND = 'owner_words'
+const MAX_QUOTE_LENGTH = 200
+
+/** A question waiting for Owner, and what Owner said since its window opened. */
+export interface QuestionWithWords {
+  key: string
+  question: OwnerQuestion
+  words: readonly OwnerWords[]
+}
+
+/** Drillmaster reads whether Owner already accepted, in Owner's own words, what a question asks. */
+export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
+  return [
+    'You are Drillmaster. These questions wait for Owner. Before Owner is asked them in AskUserQuestion, read what',
+    'Owner already said, in chat and in answers to Agent\'s own questions, and decide for each whether Owner already',
+    'accepted what it asks: approved the work at an Owner gate, agreed to skip the step, approved the plan, or chose',
+    "one of an input's options. Owner's words count however they are put (\"A is good to go\", \"yes, ship it\", choosing",
+    'option A in a question about the same thing): Owner should not have to approve the same thing twice.',
+    'Accept only what Owner clearly accepted, as it is beside the question. Leave out a question when Owner rejected it,',
+    'asked for a change, asked something, accepted something else, or when it is unclear: Owner is then asked.',
+    '',
+    ...questions.flatMap(({ key, question, words }) => [
+      `## Question ${key}`,
+      question.question,
+      ...(question.kind === 'owner_input' ? [`Options: ${question.options.map((option) => `${option.label} (${option.description})`).join('; ')}`] : []),
+      'What Owner decides on:',
+      question.options[0]?.preview ?? '(nothing more)',
+      '',
+      "Owner's words, oldest first:",
+      ...words.map((owner) => `- ${owner.event_id} ${owner.at}: ${JSON.stringify(owner.words)}`),
+      '',
+    ]),
+    'Answer with JSON only, listing only the questions Owner accepted:',
+    '{"accepted": [{"question": "<the question\'s key>", "event": "<the event id of the words that accept>", "quote": "<those words, short>", "value": "<for an input: the option Owner chose>", "why": "<one sentence>"}]}',
+  ].join('\n')
+}
+
+/** The acceptances that name a question asked, one of its words, and for an input one of its options. */
+export function readOwnerWordsAnswer(questions: readonly QuestionWithWords[], answer: unknown): (ChatAcceptance & { key: string })[] {
+  const parsed = (typeof answer === 'string' ? extractFirstJsonObject(answer) : answer) as { accepted?: unknown } | undefined
+  if (!parsed || !Array.isArray(parsed.accepted)) throw new InvalidAnswer(`Drillmaster's answer is not a list of acceptances: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR)}`)
+  const seen = new Set<string>()
+  return parsed.accepted.flatMap((candidate: { question?: unknown; event?: unknown; quote?: unknown; value?: unknown }) => {
+    const asked = questions.find((question) => question.key === candidate.question)
+    const words = asked?.words.find((owner) => owner.event_id === candidate.event)
+    if (!asked || !words || seen.has(asked.key)) return []
+    const isInput = asked.question.kind === 'owner_input'
+    if (isInput && !asked.question.options.some((option) => option.label === candidate.value)) return []
+    seen.add(asked.key)
+    const quote = typeof candidate.quote === 'string' && candidate.quote.trim() && words.words.includes(candidate.quote.trim()) ? candidate.quote.trim() : words.words
+    return [{ key: asked.key, owner_words: words.event_id, quote: quote.slice(0, MAX_QUOTE_LENGTH), ...(isInput ? { value: candidate.value as string } : {}) }]
+  })
 }
 
 export function extractFirstJsonObject(text: string): unknown {

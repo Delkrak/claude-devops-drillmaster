@@ -1,7 +1,10 @@
 import type { DrillmasterEvent, FrictionPlaced, WorkTrace } from './events.js'
 
-/** What an Owner input led to: starting or resuming a work item, a retrospective, or none of those. */
-export type OwnerInputRole = 'start' | 'resume' | 'retrospective' | 'input'
+/**
+ * What an Owner input led to: starting or resuming a work item, a retrospective, a decision Owner
+ * made in chat (Drillmaster read it as Owner accepting a question), or none of those.
+ */
+export type OwnerInputRole = 'start' | 'resume' | 'retrospective' | 'decision' | 'input'
 
 export interface OwnerInput {
   event_id: string
@@ -43,6 +46,7 @@ interface Open {
  * session is on.
  */
 export function ownerInputsOf(events: readonly DrillmasterEvent[]): OwnerInput[] {
+  const decisionWords = new Set(events.flatMap((event) => ('owner_words' in event && typeof event.owner_words === 'string' ? [event.owner_words] : [])))
   const inputs: OwnerInput[] = []
   const openBySession = new Map<string, Open>()
   const deliveredItems = new Set<string>()
@@ -66,7 +70,7 @@ export function ownerInputsOf(events: readonly DrillmasterEvent[]): OwnerInput[]
         at: event.at,
         session_id: event.session_id,
         prompt: event.prompt ?? '',
-        role: 'input',
+        role: decisionWords.has(event.id) ? 'decision' : 'input',
         work_item_id: event.work_item_id,
         stage: event.stage,
         step_guid: event.step_guid ?? null,
@@ -74,7 +78,9 @@ export function ownerInputsOf(events: readonly DrillmasterEvent[]): OwnerInput[]
         changed_work_after: false,
       }
       inputs.push(input)
-      openBySession.set(event.session_id, { input })
+      // A decision is what the input led to already; any other waits for what Agent does next.
+      if (input.role === 'decision') settle(event.session_id)
+      else openBySession.set(event.session_id, { input })
       latestBySession.set(event.session_id, input)
       continue
     }

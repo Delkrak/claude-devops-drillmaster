@@ -71,7 +71,7 @@ Each step ends in one commit with `npm run typecheck` and `npm test` green in `s
   since the start, or since the plan was proposed.
 - Tests in `test/unit/owner-words.test.ts`.
 
-### 3. 🟥 Drillmaster's judge reads Owner's words
+### 3. 🟩 Drillmaster's judge reads Owner's words
 - `core/review.ts`: `buildOwnerWordsPrompt` (the pending questions with what Owner decides on, as in
   the preview, and Owner's words with their event ids) and `readOwnerWordsAnswer` (keeps an
   acceptance only when it cites one of Owner's events; an input's value must be one of its options).

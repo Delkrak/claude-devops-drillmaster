@@ -22,6 +22,7 @@ describe('folding events', () => {
       workItems: {},
       ownerAsked: {},
       ownerComments: {},
+      ownerWordsJudged: {},
       traceCount: 0,
       eventCount: 0,
     })

@@ -101,12 +101,17 @@ export interface PlanDecided extends EventEnvelope {
   plan: number
   approved: boolean
   prompt: string
-  via: 'question'
+  via: 'question' | 'chat'
   comment?: string
+  /** For a decision in chat: the event of Owner's words it rests on. */
+  owner_words?: string
 }
 
-/** 'prompt' is from Drillmaster before 0.3, when Owner's chat words could decide. */
-export type DecidedVia = 'prompt' | 'question'
+/**
+ * 'prompt' is from Drillmaster before 0.3, when a word filter read Owner's chat words; 'chat' is
+ * since 0.6, when Drillmaster's judge reads that Owner accepted in Owner's own words.
+ */
+export type DecidedVia = 'prompt' | 'question' | 'chat'
 
 export interface OwnerDecided extends EventEnvelope {
   type: 'owner_decided'
@@ -186,6 +191,8 @@ export interface StepSkipDecided extends EventEnvelope {
   /** 'condition' when the step's or its stage's `if` isn't met, with no request. */
   by: 'agent' | 'drillmaster' | 'owner' | 'condition'
   via?: DecidedVia
+  /** For a decision in chat: the event of Owner's words it rests on. */
+  owner_words?: string
   why: string
   next: Position
   done: boolean
@@ -277,6 +284,8 @@ export interface InputSet extends EventEnvelope {
   value: string
   explanation?: string
   by: 'agent' | 'drillmaster' | 'owner'
+  /** For an input Owner set in chat: the event of Owner's words it rests on. */
+  owner_words?: string
   /**
    * When the change makes a step that was skipped by its condition apply: the step the work item
    * goes back to, and the GUIDs of the done steps before it, which it keeps.
@@ -298,6 +307,8 @@ export interface GateVerdict extends EventEnvelope {
   accepted: boolean
   by: 'agent' | 'drillmaster' | 'owner'
   via?: DecidedVia
+  /** For a decision in chat: the event of Owner's words it rests on. */
+  owner_words?: string
   why: string
   rule: string | null
   next: Position
@@ -392,6 +403,16 @@ export interface PostMortemWritten extends EventEnvelope {
   judged_through?: string
 }
 
+/**
+ * Drillmaster's judge read Owner's words for these questions: each with the latest of Owner's words
+ * it read, so the same words aren't read twice. What it found Owner accepted follows as decisions.
+ */
+export interface OwnerWordsJudged extends EventEnvelope {
+  type: 'owner_words_judged'
+  judged: { question: string; last_words: string }[]
+  error?: string
+}
+
 export type DrillmasterEvent =
   | ProjectInitialized
   | WorkflowChanged
@@ -420,6 +441,7 @@ export type DrillmasterEvent =
   | PlanDecided
   | OwnerAsked
   | OwnerCommented
+  | OwnerWordsJudged
 
 export type NewEvent = DrillmasterEvent extends infer E
   ? E extends DrillmasterEvent

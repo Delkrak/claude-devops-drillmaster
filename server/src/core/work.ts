@@ -97,7 +97,7 @@ export function agentInputEvents(workflow: WorkflowDocument, workItemId: string,
   })
 }
 
-export const inputSetEvent = (workflow: WorkflowDocument, workItemId: string, at: { stage: number; step: number } | null, answer: InputAnswer & { by: 'agent' | 'drillmaster' | 'owner' }): NewEvent => ({
+export const inputSetEvent = (workflow: WorkflowDocument, workItemId: string, at: { stage: number; step: number } | null, answer: InputAnswer & { by: 'agent' | 'drillmaster' | 'owner'; owner_words?: string }): NewEvent => ({
   type: 'input_set',
   work_item_id: workItemId,
   ...(at ? atStep(workflow, at.stage, at.step) : { stage: null, step: null }),
@@ -105,6 +105,7 @@ export const inputSetEvent = (workflow: WorkflowDocument, workItemId: string, at
   value: answer.value,
   ...(answer.explanation ? { explanation: answer.explanation } : {}),
   by: answer.by,
+  ...(answer.owner_words ? { owner_words: answer.owner_words } : {}),
 })
 
 export const inputValuesOf = (item: WorkItemState, alsoSet: readonly InputAnswer[] = []): InputValues => ({
@@ -242,7 +243,7 @@ function refuseUnlessStepApplies(workflow: WorkflowDocument, item: WorkItemState
  * Inputs set by Drillmaster or Owner, or changed by Agent, after the work item moved on. When the
  * item waits at a step whose `if` they decide, it moves on.
  */
-export function inputEventsWithMove(state: ProjectState, item: WorkItemState, at: { stage: number; step: number } | null, answers: readonly (InputAnswer & { by: 'agent' | 'drillmaster' | 'owner' })[]): NewEvent[] {
+export function inputEventsWithMove(state: ProjectState, item: WorkItemState, at: { stage: number; step: number } | null, answers: readonly (InputAnswer & { by: 'agent' | 'drillmaster' | 'owner'; owner_words?: string })[]): NewEvent[] {
   const workflow = workflowOfWorkItem(state, item)
   const events = answers.map((answer) => inputSetEvent(workflow, item.work_item_id, at, answer))
   if (item.status !== 'active' || item.pending_gate || item.pending_skip || item.stage === null) return events
@@ -440,7 +441,7 @@ export function requestSkip(state: ProjectState, item: WorkItemState, args: Skip
 }
 
 /** The decision on a skip: an accepted one moves the work item past the step. */
-export function decideSkip(state: ProjectState, item: WorkItemState, verdict: { accepted: boolean; by: 'agent' | 'drillmaster' | 'owner'; why: string; via?: 'question' }): Decision {
+export function decideSkip(state: ProjectState, item: WorkItemState, verdict: { accepted: boolean; by: 'agent' | 'drillmaster' | 'owner'; why: string; via?: 'question' | 'chat'; owner_words?: string }): Decision {
   const workflow = workflowOfWorkItem(state, item)
   const stage = item.stage!
   const stepNumber = item.step!

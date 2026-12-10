@@ -259,6 +259,11 @@ export function renderDelivered(workItemId: string, pr: string, artifacts: strin
 
 export const renderPostMortemRecorded = (workItemId: string) => `Recorded your workflow post mortem for ${workItemId}. The work item is done.`
 
+/** What Owner already decided in Owner's own words, read by Drillmaster: supersedes anything above that still waits for Owner. */
+export function renderDecidedInChat(lines: readonly string[]) {
+  return ['**Owner already decided in chat**, as Drillmaster read it. This holds over anything above that still waits for Owner:', ...lines.map((line) => `- ${line}`)].join('\n')
+}
+
 export function renderAskOwner(askInput: { questions: unknown[] }) {
   return [
     '**Ask Owner now** with AskUserQuestion, from the main conversation (not a subagent), passing exactly this input. Leave `answers` out: Owner gives them.',

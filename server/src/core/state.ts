@@ -92,6 +92,8 @@ export interface ProjectState {
   ownerAsked: Record<string, string[]>
   /** Owner's last words on a question Owner left undecided, by the question's key. */
   ownerComments: Record<string, string>
+  /** For each question Drillmaster's judge read Owner's words for: the latest of those words it read. */
+  ownerWordsJudged: Record<string, string>
   traceCount: number
   eventCount: number
 }
@@ -106,6 +108,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
     workItems: {},
     ownerAsked: {},
     ownerComments: {},
+    ownerWordsJudged: {},
     traceCount: 0,
     eventCount: 0,
   }
@@ -165,6 +168,9 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
       }
       case 'owner_commented':
         state.ownerComments[event.question] = event.comment
+        break
+      case 'owner_words_judged':
+        for (const judged of event.judged) state.ownerWordsJudged[judged.question] = judged.last_words
         break
       case 'owner_asked':
         state.ownerAsked[event.tool_use_id] = event.questions
