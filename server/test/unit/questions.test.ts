@@ -109,10 +109,12 @@ describe('Owner decides through AskUserQuestion', () => {
     expect(askedEvents.filter((event) => event.type === 'owner_asked')).toEqual([expect.objectContaining({ tool_use_id: 'tu_1', questions: [GATE_QUESTION, INPUT_QUESTION] })])
   })
 
-  it('refuses a call whose input already carries the answers', () => {
+  it('refuses a call whose input already carries the answers, for any question', () => {
     const outcome = ask(base, 'tu_2', { questions: pendingAsk.questions.slice(0, 1), answers: { [GATE_QUESTION]: 'Approve' } })
     expect(outcome.output).toMatchObject({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' } })
     expect(outcome.events.some((event) => event.type === 'owner_asked')).toBe(false)
+    const own = { question: 'Which spec?', header: 'Spec', options: [{ label: 'A', description: 'a' }, { label: 'B', description: 'b' }], multiSelect: false }
+    expect(ask(base, 'tu_6', { questions: [own], answers: { 'Which spec?': 'A' } }).output).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
   })
 
   it("blocks a call that changes Drillmaster's question, and lets Agent's own questions through", () => {
@@ -135,15 +137,21 @@ describe('Owner decides through AskUserQuestion', () => {
     expect((outcome.output as any).hookSpecificOutput.additionalContext).toMatch(/Owner approved the Owner gate of step 2.1\. Every work gate has passed/)
   })
 
-  it('leaves the question undecided after a note on Approve, and asks it again with the note beside it', () => {
+  it("approves with a note on Approve, and gives Agent Owner's note to carry on with", () => {
     const outcome = answered(askedEvents, 'tu_1', { [GATE_QUESTION]: 'Approve' }, { [GATE_QUESTION]: { notes: 'but rename the file' } })
+    expect(outcome.events).toContainEqual(expect.objectContaining({ type: 'gate_verdict', accepted: true, by: 'owner', via: 'question', why: 'Owner approved, noting: "but rename the file"' }))
+    expect(outcome.events.filter((event) => event.type === 'owner_commented')).toEqual([])
+    expect((outcome.output as any).hookSpecificOutput.additionalContext).toMatch(/Owner approved the Owner gate of step 2\.1\. Owner's note, to carry on with: "but rename the file"\./)
+  })
+
+  it('leaves the question undecided after an answer Owner typed, and asks it again with it beside it', () => {
+    const outcome = answered(askedEvents, 'tu_1', { [GATE_QUESTION]: 'why a header?' })
     expect(outcome.events.filter((event) => event.type === 'gate_verdict')).toEqual([])
-    expect(outcome.events).toContainEqual(expect.objectContaining({ type: 'owner_commented', comment: 'but rename the file' }))
     const context = (outcome.output as any).hookSpecificOutput.additionalContext as string
-    expect(context).toMatch(/did not decide the Owner gate of step 2\.1 and said: "but rename the file"/)
-    expect(context).toContain('Your note last time\\nbut rename the file')
+    expect(context).toMatch(/did not decide the Owner gate of step 2\.1 and said: "why a header\?"/)
+    expect(context).toContain('Your note last time\\nwhy a header?')
     const askedAgain = pendingOwnerQuestions(foldState([...askedEvents, ...asEvents(outcome.events)])).find((question) => question.kind === 'owner_gate')!
-    expect(askedAgain.options[0]!.preview).toMatch(/## Your note last time\nbut rename the file$/)
+    expect(askedAgain.options[0]!.preview).toMatch(/## Your note last time\nwhy a header\?$/)
   })
 
   it('rejects with Reject, a note being the reason', () => {

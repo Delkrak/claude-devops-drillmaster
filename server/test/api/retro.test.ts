@@ -120,10 +120,10 @@ describe('the improvement loop', () => {
     expect(reviewer.requests.find((r) => r.kind === 'retrospective_plan')!.prompt).toContain('Add a build stage that runs the tests, and measure time too.')
   })
 
-  it('refuses to apply until Owner approves the plan, and plans again after a note', async () => {
+  it('refuses to apply until Owner approves the plan, and plans again after an answer Owner typed', async () => {
     expect((await tool('workflow_retrospective', { action: 'apply' })).value).toMatch(/has not approved plan 1/)
     expect((await hook('UserPromptSubmit', { prompt: 'approve it' })).output).toBeUndefined()
-    expect(await ownerAnswers(app, PROJECT, () => ({ answer: 'Approve', notes: 'but not the time measure' }), SESSION)).toMatch(/did not decide plan 1 and said: "but not the time measure"/)
+    expect(await ownerAnswers(app, PROJECT, () => 'but not the time measure', SESSION)).toMatch(/did not decide plan 1 and said: "but not the time measure"/)
     const replanned = await tool('workflow_retrospective', { action: 'propose', agreed: 'Add a build stage that runs the tests. Leave the measures as they are.' })
     expect(replanned.value).toMatchObject({ plan: 2, changes: [{ change: 'add a build stage whose first step runs the tests' }] })
     expect(await ownerAnswers(app, PROJECT, () => 'Approve', SESSION)).toMatch(/approved plan 2\. Apply it/)

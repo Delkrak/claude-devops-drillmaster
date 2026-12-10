@@ -205,19 +205,25 @@ export interface AnswerOutcome {
   lines: string[]
 }
 
-type Approval = { decision: 'approved' } | { decision: 'rejected'; reason: string } | { decision: 'undecided'; comment: string }
+type Approval = { decision: 'approved'; note: string } | { decision: 'rejected'; reason: string } | { decision: 'undecided'; comment: string }
 
 /**
- * Approve with nothing added approves; Reject or Decline rejects, a note being the reason. Anything
- * else (a note on Approve, an answer Owner typed, a note alone) decides nothing: Owner has
- * something to say first.
+ * Approve approves, a note being Owner's instruction to carry on with; Reject or Decline rejects, a
+ * note being the reason. Anything else (an answer Owner typed, a note alone) decides nothing here:
+ * Owner has something to say first, and Drillmaster's judge reads it with Owner's other words.
  */
 function readApproval(ownerAnswer: OwnerAnswer): Approval {
   const notes = ownerAnswer.notes ?? ''
-  if (ownerAnswer.answer === APPROVE && !notes) return { decision: 'approved' }
+  if (ownerAnswer.answer === APPROVE) return { decision: 'approved', note: notes }
   if (ownerAnswer.answer === REJECT || ownerAnswer.answer === DECLINE) return { decision: 'rejected', reason: notes }
-  return { decision: 'undecided', comment: [ownerAnswer.answer === APPROVE ? '' : ownerAnswer.answer.trim(), notes].filter(Boolean).join(' - ') }
+  return { decision: 'undecided', comment: [ownerAnswer.answer.trim(), notes].filter(Boolean).join(' - ') }
 }
+
+/** Why Owner approved, with Owner's note when there is one. */
+const approvedWhy = (note: string) => (note ? `Owner approved, noting: "${quote(note)}"` : 'Owner approved.')
+
+/** Owner's note on Approve, for Agent to act on. */
+const noteLine = (note: string) => (note ? ` Owner's note, to carry on with: "${quote(note)}".` : '')
 
 const QUESTION_SUBJECTS: Record<Exclude<OwnerQuestion['kind'], 'owner_input'>, (question: OwnerQuestion) => string> = {
   owner_gate: (question) => `the Owner gate of step ${'stage' in question ? `${question.stage}.${question.step}` : ''}`,
@@ -242,6 +248,7 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
       if (approval.decision === 'undecided') return leftUndecided(question, approval.comment)
       const accepted = approval.decision === 'approved'
       const reason = approval.decision === 'rejected' ? approval.reason : ''
+      const note = approval.decision === 'approved' ? approval.note : ''
       const item = state.workItems[question.work_item_id]!
       const workflow = workflowOfWorkItem(state, item)
       const passed = accepted ? nextPosition(workflow, question.stage, question.step) : { next: { stage: question.stage, step: question.step }, done: false }
@@ -257,7 +264,7 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
             accepted,
             by: 'owner',
             via: 'question',
-            why: accepted ? 'Owner approved.' : `Owner rejected${reason ? `: "${quote(reason)}"` : '.'}`,
+            why: accepted ? approvedWhy(note) : `Owner rejected${reason ? `: "${quote(reason)}"` : '.'}`,
             rule: rules.length ? rules.join(', ') : null,
             ...passed,
           },
@@ -265,7 +272,7 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
         ],
         lines: [
           moved
-            ? `Owner approved the Owner gate of ${stepLabel}. ${moved.update ? `${updateLine(describeUpdate(moved.update))} ` : ''}${nextLine(describeMove(moved))}`
+            ? `Owner approved the Owner gate of ${stepLabel}.${noteLine(note)} ${moved.update ? `${updateLine(describeUpdate(moved.update))} ` : ''}${nextLine(describeMove(moved))}`
             : `Owner rejected the Owner gate of ${stepLabel}${reason ? `: "${quote(reason)}"` : ''}. Do what Owner asks, report the impediment, and hand the gate in again.`,
         ],
       }
@@ -274,12 +281,13 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
       const approval = readApproval(ownerAnswer)
       if (approval.decision === 'undecided') return leftUndecided(question, approval.comment)
       const approved = approval.decision === 'approved'
-      const reason = approval.decision === 'rejected' ? approval.reason : ''
+      const comment = approval.decision === 'rejected' ? approval.reason : approval.decision === 'approved' ? approval.note : ''
+      const reason = approved ? '' : comment
       return {
-        events: [{ type: 'plan_decided', retro_id: question.retro_id, plan: question.plan, approved, prompt: ownerAnswer.answer, via: 'question', ...(reason ? { comment: reason } : {}) }],
+        events: [{ type: 'plan_decided', retro_id: question.retro_id, plan: question.plan, approved, prompt: ownerAnswer.answer, via: 'question', ...(comment ? { comment } : {}) }],
         lines: [
           approved
-            ? `Owner approved plan ${question.plan}. Apply it with workflow_retrospective({action: "apply"}).`
+            ? `Owner approved plan ${question.plan}. Apply it with workflow_retrospective({action: "apply"}).${noteLine(comment)}`
             : `Owner declined plan ${question.plan}${reason ? ` ("${quote(reason)}")` : ''}. The workflow stays as it is; talk it through with Owner, and plan again with workflow_retrospective({action: "propose"}) if Owner wants another plan.`,
         ],
       }
@@ -289,14 +297,15 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
       if (approval.decision === 'undecided') return leftUndecided(question, approval.comment)
       const accepted = approval.decision === 'approved'
       const reason = approval.decision === 'rejected' ? approval.reason : ''
+      const note = approval.decision === 'approved' ? approval.note : ''
       const item = state.workItems[question.work_item_id]!
-      const decided = decideSkip(state, item, { accepted, by: 'owner', via: 'question', why: accepted ? 'Owner approved.' : `Owner rejected${reason ? `: "${quote(reason)}"` : '.'}` })
+      const decided = decideSkip(state, item, { accepted, by: 'owner', via: 'question', why: accepted ? approvedWhy(note) : `Owner rejected${reason ? `: "${quote(reason)}"` : '.'}` })
       const move = decided.answer as MoveAnswer
       return {
         events: decided.events,
         lines: [
           accepted
-            ? `Owner approved skipping step ${question.stage}.${question.step}. ${move.update ? `${updateLine(move.update)} ` : ''}${nextLine(move)}`
+            ? `Owner approved skipping step ${question.stage}.${question.step}.${noteLine(note)} ${move.update ? `${updateLine(move.update)} ` : ''}${nextLine(move)}`
             : `Owner rejected skipping step ${question.stage}.${question.step}${reason ? `: "${quote(reason)}"` : ''}. Do the step.`,
         ],
       }

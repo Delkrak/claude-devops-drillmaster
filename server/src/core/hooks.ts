@@ -254,9 +254,10 @@ function handleAskUserQuestion(state: ProjectState, hookEvent: string, sessionId
     const ofThisSession = pendingQuestions.filter((question) => !('work_item_id' in question) || !sessionItem || question.work_item_id === sessionItem)
     const changes = changesToPendingQuestions(input.questions ?? [], pendingQuestions, ofThisSession)
     if (changes.length) return denyAsk(`Owner must see Drillmaster's question as it is, so this call is blocked: ${changes.join('; ')}. Pass ask_owner from the result (work_status shows it) exactly as it is.`)
+    // Every answer an AskUserQuestion records is then Owner's, so Owner's words can be read from the traces.
+    if (Object.keys(input.answers ?? {}).length > 0) return denyAsk('Owner answers the questions, not you. Ask again without `answers`.')
     const askedTexts = (input.questions ?? []).map((question) => question.question).filter((text): text is string => typeof text === 'string' && pendingQuestionTexts.has(text))
     if (askedTexts.length === 0 || !toolUseId) return { events: [] }
-    if (Object.keys(input.answers ?? {}).some((text) => pendingQuestionTexts.has(text))) return denyAsk('Owner answers this question, not you. Ask it again without `answers`.')
     return { events: [{ type: 'owner_asked', session_id: sessionId, tool_use_id: toolUseId, questions: askedTexts }] }
   }
   if (hookEvent !== 'PostToolUse' || !toolUseId) return { events: [] }

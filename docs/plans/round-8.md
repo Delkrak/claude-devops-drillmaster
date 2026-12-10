@@ -58,7 +58,7 @@ Each step ends in one commit with `npm run typecheck` and `npm test` green in `s
 ### 0. 🟩 The plan in the repository
 `docs/plans/round-8.md` and its row in `docs/plans/README.md`.
 
-### 1. 🟥 Approve with a note approves
+### 1. 🟩 Approve with a note approves
 - `core/questions.ts` `readApproval`: Approve with a note approves, keeping the note; the outcome line
   gives Agent Owner's note as an instruction. A typed answer or a note alone still decides nothing
   and goes to the judge's reading like chat.
