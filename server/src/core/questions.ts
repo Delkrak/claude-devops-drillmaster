@@ -247,7 +247,7 @@ function leftUndecided(question: Exclude<OwnerQuestion, { kind: 'owner_input' }>
   return {
     events: [{ type: 'owner_commented', question: questionKeyOf(question), ...('work_item_id' in question ? { work_item_id: question.work_item_id } : {}), comment }],
     lines: [
-      `Owner did not decide ${QUESTION_SUBJECTS[question.kind](question)} and said: "${quote(comment)}". Talk it through with Owner; once Owner is ready, ask again with the question below, which shows Owner's note.`,
+      `Owner did not decide ${QUESTION_SUBJECTS[question.kind](question)} and said: "${quote(comment)}". If that accepts it, call ${question.kind === 'retro_plan' ? 'workflow_retrospective apply' : 'work_status'}: Drillmaster reads it. Otherwise talk it through with Owner; once Owner is ready, ask again with the question below, which shows Owner's note.`,
     ],
   }
 }

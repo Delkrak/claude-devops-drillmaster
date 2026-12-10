@@ -122,7 +122,7 @@ describe('the improvement loop', () => {
 
   it('refuses to apply until Owner approves the plan, and plans again after an answer Owner typed', async () => {
     expect((await tool('workflow_retrospective', { action: 'apply' })).value).toMatch(/has not approved plan 1/)
-    expect((await hook('UserPromptSubmit', { prompt: 'approve it' })).output).toBeUndefined()
+    expect((await hook('UserPromptSubmit', { prompt: 'approve it' })).output.hookSpecificOutput.additionalContext).toMatch(/call workflow_retrospective apply: Drillmaster reads what Owner said/)
     expect(await ownerAnswers(app, PROJECT, () => 'but not the time measure', SESSION)).toMatch(/did not decide plan 1 and said: "but not the time measure"/)
     const replanned = await tool('workflow_retrospective', { action: 'propose', agreed: 'Add a build stage that runs the tests. Leave the measures as they are.' })
     expect(replanned.value).toMatchObject({ plan: 2, changes: [{ change: 'add a build stage whose first step runs the tests' }] })

@@ -184,7 +184,28 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
     events.push(...asked.events)
     if (asked.output) return { events, output: asked.output }
   }
-  return { events, output: hookEvent === 'SessionStart' ? briefSession(state, item, context) : undefined }
+  if (hookEvent === 'SessionStart') return { events, output: briefSession(state, item, context) }
+  if (hookEvent === 'UserPromptSubmit') return { events, output: questionsWaiting(state, workItemId) }
+  return { events }
+}
+
+const OWNER_DECIDES =
+  "Owner decides Owner gates, skips, inputs and plans in AskUserQuestion, or in Owner's own words: Drillmaster reads what Owner said before it asks, and records what Owner accepted. When Owner's message accepts a question that waits, call work_status (for a plan, workflow_retrospective apply) instead of asking again."
+
+/** While questions wait for Owner, Owner's message may answer one: Agent lets Drillmaster read it. */
+function questionsWaiting(state: ProjectState, workItemId: string | null) {
+  const waiting = pendingOwnerQuestions(state).filter((question) => ('work_item_id' in question ? question.work_item_id === workItemId : true))
+  if (waiting.length === 0) return undefined
+  const plan = waiting.some((question) => question.kind === 'retro_plan')
+  const work = waiting.some((question) => question.kind !== 'retro_plan')
+  const call = work ? `work_status${plan ? ' (for the plan, workflow_retrospective apply)' : ''}` : 'workflow_retrospective apply'
+  const asks = waiting.map((question) => question.header.toLowerCase()).join(', ')
+  return {
+    hookSpecificOutput: {
+      hookEventName: 'UserPromptSubmit',
+      additionalContext: `Drillmaster: ${waiting.length} question${waiting.length > 1 ? 's wait' : ' waits'} for Owner (${asks}). If Owner's message answers one, call ${call}: Drillmaster reads what Owner said and records what Owner accepted. Don't ask Owner again what Owner already accepted.`,
+    },
+  }
 }
 
 const ASK_USER_QUESTION = 'AskUserQuestion'
@@ -290,7 +311,7 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
   if (ownerQuestions.length) {
     lines.push(`Owner has ${ownerQuestions.length} question${ownerQuestions.length > 1 ? 's' : ''} to answer. work_status shows the AskUserQuestion input to ask with.`)
   }
-  lines.push("Owner decides gates and proposals only in AskUserQuestion. Owner's chat messages are instructions, never decisions; if one sounds like a decision, ask Owner the question.")
+  lines.push(OWNER_DECIDES)
   if (context.repositoryProblem) {
     lines.push(`The Drillmaster repository could not be updated (${context.repositoryProblem}). Drillmaster keeps every event and tries again at the next stage end; tell Owner.`)
   }

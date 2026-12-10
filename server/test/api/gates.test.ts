@@ -71,7 +71,7 @@ describe('a work item through a Drillmaster gate and an Owner gate', () => {
     expect(owner).toMatchObject({ verdict: 'pending', gate: 'owner' })
 
     const chat = await hook('UserPromptSubmit', { prompt: 'looks good, ship it' })
-    expect(chat.output).toBeUndefined()
+    expect(chat.output.hookSpecificOutput.additionalContext).toMatch(/^Drillmaster: 1 question waits for Owner \(owner gate\)\. If Owner's message answers one, call work_status:/)
     expect(await tool('work_status', { token })).toMatchObject({ pending_gate: { gate: 'owner' } })
     expect(await ownerAnswers(app, PROJECT, () => 'the header row is missing', SESSION)).toMatch(/did not decide the Owner gate of step 2\.1 and said: "the header row is missing"/)
     expect(await tool('work_status', { token })).toMatchObject({ pending_gate: { gate: 'owner' } })

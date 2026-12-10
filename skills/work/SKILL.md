@@ -93,13 +93,21 @@ AskUserQuestion.
 - Each option's `preview` shows Owner, beside the question, what they decide on. A call that
   changes or leaves out any of it is blocked, so Owner always sees Drillmaster's question as it is.
   Your own questions to Owner, with other headers, are yours to word.
-- Approve with nothing added approves, and Reject rejects, a note being the reason. A note on
-  Approve, or words Owner typed, decide nothing: Drillmaster tells you what Owner said. Talk it
-  through with Owner, then ask again with the question it gives you, which shows Owner's note.
-  Drillmaster records each decision and tells you the outcome and what comes next.
+- Approve approves, and Reject rejects, a note being the reason. A note on Approve is Owner's
+  instruction to carry on with: do what it says. An answer Owner typed decides nothing at once:
+  Drillmaster tells you what Owner said. Talk it through, then ask again with the question it
+  gives you, which shows Owner's words. Drillmaster records each decision and tells you the
+  outcome and what comes next.
 - An input needs one of its options. If Owner types something else, it stays open: ask again.
-- Owner's chat messages are instructions, never decisions. If one sounds like a decision ("looks
-  good", "approve 1"), ask Owner the pending question in AskUserQuestion. When in doubt, ask.
+- **Owner's own words count too.** Before Drillmaster gives you a question for Owner, it reads what
+  Owner said since the work item reached that step: chat messages, and Owner's answers to your own
+  questions. What Owner already accepted there ("A is good to go", or option A in your question) is
+  Owner's decision, and the result lists it under `decided_in_chat`; only the rest is in
+  `ask_owner`. So at a step with an Owner gate, show Owner the work and ask in your own words if
+  you like, then hand in the gate.
+- When a question waits and Owner's message answers it, call `work_status`: Drillmaster reads what
+  Owner said and decides what Owner accepted. Don't ask Owner again what Owner already accepted. A
+  "no" or a change in chat decides nothing: do what Owner asks; the question stays for Owner.
 - `work_status` shows any question still waiting for Owner (`ask_owner`).
 
 ## 4. Deliver and look back

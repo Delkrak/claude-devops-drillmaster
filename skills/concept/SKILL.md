@@ -139,7 +139,8 @@ three kinds, one for each level of the chain of command:
   to confirm the gate for Agent to progress. Drillmaster uses the new work report in addition to
   past work reports and work traces for this evaluation.
 - *Owner gate*: Agent performs a self check and sends a work report to Drillmaster, who requires
-  Owner to approve the gate for Agent to progress.
+  Owner to approve the gate for Agent to progress. Owner approves in AskUserQuestion, or in Owner's
+  own words at that step: Drillmaster reads what Owner said before it asks Owner.
 
 Every verdict says accepted or rejected, by whom, and why, citing the rule. A rejection is an
 impediment, and the work gate decides which work step or work stage the work goes back to.

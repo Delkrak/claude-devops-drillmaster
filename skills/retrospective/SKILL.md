@@ -31,12 +31,15 @@ through. You don't edit Drillmaster's findings, and you don't decide for Owner.
    anything left out because it could not apply.
 6. **Ask Owner to decide the plan** with AskUserQuestion, passing the result's `ask_owner` exactly
    as it is, with no `answers` (Owner gives them). A call that changes the question or its preview
-   is blocked. Approve with nothing added approves the plan, and Decline declines it, a note being
-   the reason. A note on Approve, or words Owner typed, decide nothing: Drillmaster tells you what
-   Owner said. Talk it through, then plan again (step 4) and ask about the new plan. Owner's own
-   answer decides. Yours can't, and neither can Owner's chat words: if Owner writes "approve it",
-   ask the question in AskUserQuestion.
+   is blocked. Approve approves the plan, a note being Owner's instruction to carry on with, and
+   Decline declines it, a note being the reason. Words Owner typed decide nothing at once:
+   Drillmaster tells you what Owner said. Talk it through, then plan again (step 4) and ask about
+   the new plan. Owner decides, never you. If Owner accepts the plan in chat after seeing it
+   ("yes, apply it"), go to step 7: Drillmaster reads Owner's words there and records Owner's
+   approval.
 7. **Apply the approved plan:** `workflow_retrospective({action: "apply"})`.
+   - Before it applies, Drillmaster reads what Owner said since the plan was proposed; an
+     acceptance there approves it (`decided_in_chat`).
    - The server refuses a plan Owner hasn't approved. When it refuses, tell Owner. Don't try to get
      around it.
 8. **Report back:**

@@ -182,10 +182,13 @@ describe('Owner decides through AskUserQuestion', () => {
     expect((outcome.output as any).hookSpecificOutput.additionalContext).toMatch(/none of its options, so it stays open/)
   })
 
-  it('decides nothing from a chat prompt, however it sounds', () => {
+  it("decides nothing from a chat prompt in the hook, and tells Agent to let Drillmaster read it", () => {
     const outcome = hook(base, 'UserPromptSubmit', { prompt: 'looks good, approve' })
     expect(outcome.events.map((event) => event.type)).toEqual(['work_trace'])
-    expect(outcome.output).toBeUndefined()
+    expect((outcome.output as any).hookSpecificOutput).toEqual({
+      hookEventName: 'UserPromptSubmit',
+      additionalContext: expect.stringMatching(/^Drillmaster: 2 questions wait for Owner \(owner gate, value\)\. If Owner's message answers one, call work_status:/),
+    })
   })
 })
 

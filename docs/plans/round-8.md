@@ -85,7 +85,7 @@ Each step ends in one commit with `npm run typecheck` and `npm test` green in `s
   plan; a choice made earlier at the step; a rejection in chat still asks; words from before the step
   don't count; a failed judge asks).
 
-### 4. 🟥 Hooks, skill, docs
+### 4. 🟩 Hooks, skill, docs
 - `core/hooks.ts`: the SessionStart brief no longer says chat never decides; on UserPromptSubmit
   while one of the session's questions is pending, the hook tells Agent to call `work_status` (or
   `apply`) so Drillmaster reads what Owner said.
