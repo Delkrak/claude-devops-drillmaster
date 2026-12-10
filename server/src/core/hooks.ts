@@ -170,7 +170,14 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
       if (output) trace.output = output
     }
   }
-  if (hookEvent === 'UserPromptSubmit' && typeof payload.prompt === 'string') trace.prompt = payload.prompt
+  if (hookEvent === 'UserPromptSubmit' && typeof payload.prompt === 'string') trace.prompt = redactSecretText(payload.prompt)
+  if (hookEvent === 'Stop' && typeof payload.last_assistant_message === 'string' && payload.last_assistant_message.trim()) {
+    trace.agent_message = capped(redactSecretText(payload.last_assistant_message.trim()), MAX_AGENT_MESSAGE_LENGTH)
+  }
+  if (hookEvent === 'PreToolUse' && payload.tool_name === ASK_USER_QUESTION) {
+    const asked = questionsAskedOf(payload.tool_input)
+    if (asked.length) trace.asked = asked
+  }
   if (hookEvent === 'PostToolUse' && payload.tool_name === ASK_USER_QUESTION) {
     const answers = ownerAnswersOf(payload.tool_response)
     if (answers.length) trace.answers = answers
@@ -210,6 +217,21 @@ function questionsWaiting(state: ProjectState, workItemId: string | null) {
 
 const ASK_USER_QUESTION = 'AskUserQuestion'
 const MAX_ANSWER_LENGTH = 2000
+const MAX_AGENT_MESSAGE_LENGTH = 4000
+
+const capped = (text: string, maxLength: number) => (text.length > maxLength ? `${text.slice(0, maxLength)}...` : text)
+
+/** The questions Agent asks in an AskUserQuestion call, each with its options, as Owner sees them. */
+function questionsAskedOf(input: unknown) {
+  const { questions } = (input ?? {}) as AskUserQuestionInput
+  return (Array.isArray(questions) ? questions : []).flatMap((question) => {
+    if (typeof question?.question !== 'string') return []
+    const options = (Array.isArray(question.options) ? question.options : []).flatMap((option) =>
+      typeof option?.label === 'string' ? [capped(redactSecretText(`${option.label}${typeof option.description === 'string' && option.description ? `: ${option.description}` : ''}`), MAX_ANSWER_LENGTH)] : [],
+    )
+    return [{ question: capped(redactSecretText(question.question), MAX_ANSWER_LENGTH), options }]
+  })
+}
 
 /** Owner's answers and notes in an AskUserQuestion result, kept whole, unlike a tool's output. */
 function ownerAnswersOf(response: unknown) {

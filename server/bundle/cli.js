@@ -8252,8 +8252,8 @@ function outputTailForTrace(toolResponse) {
   const text = toolResponseText(toolResponse);
   if (!text?.trim()) return void 0;
   const tail = text.trimEnd().split(/\r?\n/).slice(-MAX_TRACED_OUTPUT_LINES).join("\n");
-  const capped = tail.length > MAX_TRACED_OUTPUT_LENGTH ? `...${tail.slice(-MAX_TRACED_OUTPUT_LENGTH)}` : tail;
-  return redactSecretText(capped);
+  const capped2 = tail.length > MAX_TRACED_OUTPUT_LENGTH ? `...${tail.slice(-MAX_TRACED_OUTPUT_LENGTH)}` : tail;
+  return redactSecretText(capped2);
 }
 function exitCodeOf(toolResponse) {
   if (!toolResponse || typeof toolResponse !== "object") return void 0;
@@ -8316,7 +8316,14 @@ function handleHook(state, hookEvent, payload, recordRaw, context = {}) {
       if (output) trace.output = output;
     }
   }
-  if (hookEvent === "UserPromptSubmit" && typeof payload.prompt === "string") trace.prompt = payload.prompt;
+  if (hookEvent === "UserPromptSubmit" && typeof payload.prompt === "string") trace.prompt = redactSecretText(payload.prompt);
+  if (hookEvent === "Stop" && typeof payload.last_assistant_message === "string" && payload.last_assistant_message.trim()) {
+    trace.agent_message = capped(redactSecretText(payload.last_assistant_message.trim()), MAX_AGENT_MESSAGE_LENGTH);
+  }
+  if (hookEvent === "PreToolUse" && payload.tool_name === ASK_USER_QUESTION) {
+    const asked = questionsAskedOf(payload.tool_input);
+    if (asked.length) trace.asked = asked;
+  }
   if (hookEvent === "PostToolUse" && payload.tool_name === ASK_USER_QUESTION) {
     const answers = ownerAnswersOf(payload.tool_response);
     if (answers.length) trace.answers = answers;
@@ -8350,6 +8357,18 @@ function questionsWaiting(state, workItemId) {
 }
 var ASK_USER_QUESTION = "AskUserQuestion";
 var MAX_ANSWER_LENGTH = 2e3;
+var MAX_AGENT_MESSAGE_LENGTH = 4e3;
+var capped = (text, maxLength) => text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
+function questionsAskedOf(input) {
+  const { questions } = input ?? {};
+  return (Array.isArray(questions) ? questions : []).flatMap((question) => {
+    if (typeof question?.question !== "string") return [];
+    const options = (Array.isArray(question.options) ? question.options : []).flatMap(
+      (option) => typeof option?.label === "string" ? [capped(redactSecretText(`${option.label}${typeof option.description === "string" && option.description ? `: ${option.description}` : ""}`), MAX_ANSWER_LENGTH)] : []
+    );
+    return [{ question: capped(redactSecretText(question.question), MAX_ANSWER_LENGTH), options }];
+  });
+}
 function ownerAnswersOf(response) {
   const { answers = {}, annotations = {} } = response ?? {};
   return [.../* @__PURE__ */ new Set([...Object.keys(answers), ...Object.keys(annotations)])].flatMap((question) => {
@@ -8600,8 +8619,9 @@ function buildOwnerWordsPrompt(questions) {
     "You are Drillmaster. These questions wait for Owner. Before Owner is asked them in AskUserQuestion, read what",
     "Owner already said, in chat and in answers to Agent's own questions, and decide for each whether Owner already",
     "accepted what it asks: approved the work at an Owner gate, agreed to skip the step, approved the plan, or chose",
-    `one of an input's options. Owner's words count however they are put ("A is good to go", "yes, ship it", choosing`,
-    "option A in a question about the same thing): Owner should not have to approve the same thing twice.",
+    `one of an input's options. Owner's words count however they are put ("A is good to go", "yes" to Agent asking whether`,
+    "Owner approves, choosing option A in a question about the same thing): Owner should not have to approve the same thing twice.",
+    "Agent's lines show what Owner was answering; only Owner's lines decide, and you cite one of them.",
     "Accept only what Owner clearly accepted, as it is beside the question. Leave out a question when Owner rejected it,",
     "asked for a change, asked something, accepted something else, or when it is unclear: Owner is then asked.",
     "",
@@ -8612,8 +8632,8 @@ function buildOwnerWordsPrompt(questions) {
       "What Owner decides on:",
       question.options[0]?.preview ?? "(nothing more)",
       "",
-      "Owner's words, oldest first:",
-      ...words.map((owner) => `- ${owner.event_id} ${owner.at}: ${JSON.stringify(owner.words)}`),
+      "The conversation, oldest first:",
+      ...words.map((line) => line.by === "owner" ? `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}` : `- (${line.at}) Agent: ${JSON.stringify(line.words)}`),
       ""
     ]),
     "Answer with JSON only, listing only the questions Owner accepted:",
@@ -8626,7 +8646,7 @@ function readOwnerWordsAnswer(questions, answer) {
   const seen = /* @__PURE__ */ new Set();
   return parsed.accepted.flatMap((candidate) => {
     const asked = questions.find((question) => question.key === candidate.question);
-    const words = asked?.words.find((owner) => owner.event_id === candidate.event);
+    const words = asked?.words.find((line) => line.by === "owner" && line.event_id === candidate.event);
     if (!asked || !words || seen.has(asked.key)) return [];
     const isInput = asked.question.kind === "owner_input";
     if (isInput && !asked.question.options.some((option) => option.label === candidate.value)) return [];
@@ -9399,6 +9419,13 @@ function wordsOfTrace(trace) {
   }
   return void 0;
 }
+function agentWordsOfTrace(trace) {
+  if (trace.hook === "Stop") return trace.agent_message || void 0;
+  if (trace.hook === "PreToolUse" && trace.asked?.length) {
+    return trace.asked.map((asked) => `Agent asked in AskUserQuestion "${asked.question}"${asked.options.length ? `, with the options: ${asked.options.join("; ")}` : ""}`).join("\n");
+  }
+  return void 0;
+}
 var isAtStep = (event, window) => event.step_guid && window.step_guid ? event.step_guid === window.step_guid : event.stage === window.stage && event.step === window.step;
 function windowStart(events, window) {
   if (window.since === "start") return 0;
@@ -9432,8 +9459,10 @@ function ownerWordsIn(events, window) {
   const ofWorkItem = (trace) => window.since === "plan" ? trace.session_id === session : trace.work_item_id === window.work_item_id;
   return events.slice(windowStart(events, window)).flatMap((event) => {
     if (event.type !== "work_trace" || !ofWorkItem(event)) return [];
-    const words = wordsOfTrace(event);
-    return words ? [{ event_id: event.id, at: event.at, words }] : [];
+    const owner = wordsOfTrace(event);
+    if (owner) return [{ event_id: event.id, at: event.at, by: "owner", words: owner }];
+    const agent = agentWordsOfTrace(event);
+    return agent ? [{ event_id: event.id, at: event.at, by: "agent", words: agent }] : [];
   }).slice(-MAX_OWNER_WORDS);
 }
 
@@ -11059,7 +11088,8 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaste
     const toRead = pendingOwnerQuestions(state).filter(isOfInterest).flatMap((question) => {
       const key = wordsKeyOf(question);
       const words = ownerWordsIn(events, wordsWindowOf(state, question));
-      return words.length && state.ownerWordsJudged[key] !== words.at(-1).event_id ? [{ key, question, words }] : [];
+      const lastOwnerWords = words.findLast((line) => line.by === "owner");
+      return lastOwnerWords && state.ownerWordsJudged[key] !== lastOwnerWords.event_id ? [{ key, question, words, lastOwnerWords: lastOwnerWords.event_id }] : [];
     });
     if (toRead.length === 0) return [];
     let accepted = [];
@@ -11080,7 +11110,7 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaste
         for (const newEvent of decided.events) await this.appendEvent(project, newEvent);
         lines.push(...decided.lines);
       }
-      await this.appendEvent(project, { type: "owner_words_judged", judged: toRead.map(({ key, words }) => ({ question: key, last_words: words.at(-1).event_id })), ...error ? { error } : {} });
+      await this.appendEvent(project, { type: "owner_words_judged", judged: toRead.map(({ key, lastOwnerWords }) => ({ question: key, last_words: lastOwnerWords })), ...error ? { error } : {} });
       return lines;
     });
   }

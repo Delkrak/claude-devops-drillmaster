@@ -17,7 +17,7 @@ const said = (stage: number | null, step: number | null, prompt: string, workIte
 const tool = (stage: number, step: number) => trace(stage, step, { hook: 'PostToolUse', tool: 'Bash' })
 
 const gateWindow = { since: 'step' as const, work_item_id: 'wi_1', stage: 2, step: 6, step_guid: 'g26', afterOwnerDecision: true }
-const words = (events: object[], window: Parameters<typeof ownerWordsIn>[1] = gateWindow) => ownerWordsIn(asEvents(events), window).map((owner) => owner.words)
+const words = (events: object[], window: Parameters<typeof ownerWordsIn>[1] = gateWindow) => ownerWordsIn(asEvents(events), window).filter((line) => line.by === 'owner').map((owner) => owner.words)
 
 describe("Owner's words in a question's window", () => {
   it("reads Owner's prompts and AskUserQuestion answers since the work item reached the step", () => {
@@ -36,6 +36,21 @@ describe("Owner's words in a question's window", () => {
     const rejected = { type: 'gate_verdict', work_item_id: 'wi_1', stage: 2, step: 6, step_guid: 'g26', accepted: false, by: 'owner', why: 'no', rule: null, next: { stage: 2, step: 6 }, done: false }
     expect(words([said(2, 6, 'go'), rejected, said(2, 6, 'now go')])).toEqual(['now go'])
     expect(words([said(2, 6, 'go'), rejected, said(2, 6, 'now go')], { ...gateWindow, afterOwnerDecision: false })).toEqual(['go', 'now go'])
+  })
+
+  it("puts Agent's message at the end of a turn and Agent's own questions in order with Owner's words", () => {
+    const events = [
+      trace(2, 6, { hook: 'PreToolUse', tool: 'AskUserQuestion', asked: [{ question: 'Which spec?', options: ['A: CSV', 'B: JSON'] }] }),
+      trace(2, 6, { hook: 'PostToolUse', tool: 'AskUserQuestion', answers: [{ question: 'Which spec?', answer: 'A' }] }),
+      trace(2, 6, { hook: 'Stop', agent_message: 'Do you approve spec A?' }),
+      said(2, 6, 'yes'),
+    ]
+    expect(ownerWordsIn(asEvents(events), gateWindow).map((line) => [line.by, line.words])).toEqual([
+      ['agent', 'Agent asked in AskUserQuestion "Which spec?", with the options: A: CSV; B: JSON'],
+      ['owner', 'In AskUserQuestion "Which spec?", Owner answered "A"'],
+      ['agent', 'Do you approve spec A?'],
+      ['owner', 'yes'],
+    ])
   })
 
   it('has no words for a step the work item never reached', () => {

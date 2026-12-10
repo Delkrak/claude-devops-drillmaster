@@ -152,8 +152,8 @@ impediment, and the work gate decides which work step or work stage the work goe
 
 #### Work trace
 
-The work traces are the ledger of the work: every action Agent takes, every input Owner gives, and
-every work gate's verdict. They are recorded automatically, independent
+The work traces are the ledger of the work: every action Agent takes, what Agent says to Owner,
+every input Owner gives, and every work gate's verdict. They are recorded automatically, independent
 of Agent, and Agent can't change them. Drillmaster uses them for evaluation, and the objective's
 measures are counted or judged from them.
 

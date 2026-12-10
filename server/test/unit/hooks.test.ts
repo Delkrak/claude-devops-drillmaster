@@ -94,6 +94,18 @@ describe('handling hooks', () => {
     expect(trace.output).not.toContain('ghp_')
     expect(trace.output).not.toContain('line 1\n')
   })
+
+  it("keeps Owner's prompt and Agent's message at the end of its turn, secrets redacted, and the questions Agent asks", () => {
+    const traceOf = (hookEvent: string, payload: Record<string, unknown>) => handleHook(foldState([INIT]), hookEvent, { session_id: 's1', ...payload }, false).events.find((event) => event.type === 'work_trace') as any
+    expect(traceOf('UserPromptSubmit', { prompt: 'use ghp_abcdefghijklmnopqrstuvwxyz0123 to push' }).prompt).toBe('use [redacted] to push')
+    expect(traceOf('Stop', { last_assistant_message: '  Do you approve the spec? password=hunter2 ' }).agent_message).toBe('Do you approve the spec? password=[redacted]')
+    expect(traceOf('Stop', {}).agent_message).toBeUndefined()
+    const asked = traceOf('PreToolUse', {
+      tool_name: 'AskUserQuestion',
+      tool_input: { questions: [{ question: 'Which spec?', header: 'Spec', options: [{ label: 'A', description: 'CSV' }, { label: 'B' }], multiSelect: false }] },
+    })
+    expect(asked.asked).toEqual([{ question: 'Which spec?', options: ['A: CSV', 'B'] }])
+  })
 })
 
 describe('recorded payloads from a real Claude Code session', () => {

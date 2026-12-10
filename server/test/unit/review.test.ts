@@ -85,8 +85,9 @@ describe("Drillmaster reading Owner's words", () => {
   )
   const [gate, input] = pendingOwnerQuestions(state)
   const words = [
-    { event_id: 'w1', at: 't', words: 'A is good to go' },
-    { event_id: 'w2', at: 't', words: 'high, a customer waits' },
+    { event_id: 'a1', at: 't', by: 'agent' as const, words: 'Do you approve spec A?' },
+    { event_id: 'w1', at: 't', by: 'owner' as const, words: 'A is good to go' },
+    { event_id: 'w2', at: 't', by: 'owner' as const, words: 'high, a customer waits' },
   ]
   const questions = [
     { key: 'gate', question: gate!, words },
@@ -98,13 +99,14 @@ describe("Drillmaster reading Owner's words", () => {
     expect(prompt).toContain('## Question gate')
     expect(prompt).toContain('spec A')
     expect(prompt).toContain('Options: low (l); high (h)')
-    expect(prompt).toContain('- w1 t: "A is good to go"')
+    expect(prompt).toContain('- (t) Agent: "Do you approve spec A?"\n- w1 t Owner: "A is good to go"')
   })
 
   it("keeps an acceptance only when it cites Owner's words, and for an input one of its options", () => {
     expect(
       readOwnerWordsAnswer(questions, {
         accepted: [
+          { question: 'gate', event: 'a1' },
           { question: 'gate', event: 'w1', quote: 'good to go' },
           { question: 'gate', event: 'w2' },
           { question: 'input', event: 'w2', value: 'quite high' },

@@ -225,6 +225,10 @@ export interface WorkTrace extends EventEnvelope {
   capture_found_nothing?: string[]
   output_may_be_shortened?: boolean
   prompt?: string
+  /** Agent's message at the end of its turn (Stop), as Owner read it. */
+  agent_message?: string
+  /** The questions Agent asked Owner in AskUserQuestion (PreToolUse), with their options. */
+  asked?: { question: string; options: string[] }[]
   /** What Owner answered in AskUserQuestion, each question in full, with Owner's note. */
   answers?: { question: string; answer: string; notes?: string }[]
   raw?: unknown

@@ -994,7 +994,8 @@ export class Drillmaster {
       .flatMap((question) => {
         const key = wordsKeyOf(question)
         const words = ownerWordsIn(events, wordsWindowOf(state, question))
-        return words.length && state.ownerWordsJudged[key] !== words.at(-1)!.event_id ? [{ key, question, words }] : []
+        const lastOwnerWords = words.findLast((line) => line.by === 'owner')
+        return lastOwnerWords && state.ownerWordsJudged[key] !== lastOwnerWords.event_id ? [{ key, question, words, lastOwnerWords: lastOwnerWords.event_id }] : []
       })
     if (toRead.length === 0) return []
     let accepted: ReturnType<typeof readOwnerWordsAnswer> = []
@@ -1015,7 +1016,7 @@ export class Drillmaster {
         for (const newEvent of decided.events) await this.appendEvent(project, newEvent)
         lines.push(...decided.lines)
       }
-      await this.appendEvent(project, { type: 'owner_words_judged', judged: toRead.map(({ key, words }) => ({ question: key, last_words: words.at(-1)!.event_id })), ...(error ? { error } : {}) })
+      await this.appendEvent(project, { type: 'owner_words_judged', judged: toRead.map(({ key, lastOwnerWords }) => ({ question: key, last_words: lastOwnerWords })), ...(error ? { error } : {}) })
       return lines
     })
   }

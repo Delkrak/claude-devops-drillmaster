@@ -300,7 +300,9 @@ Each work gate is judged by the level of the chain of command it belongs to:
   approves shown beside the question. Agent can't answer for Owner: an AskUserQuestion that already carries answers is refused,
   and answers only count for a question the PreToolUse hook saw asked.
 
-The hooks (`hooks/hooks.json`) record every action and every Owner prompt as a work trace. They
+The hooks (`hooks/hooks.json`) record every action, every Owner prompt, and what Agent says to
+Owner (its message at the end of each turn, and the questions it asks in AskUserQuestion) as a work
+trace, with secrets redacted. They
 cover SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure (a tool call
 that failed, such as a red test run), Stop and SubagentStop. A project
 without a workflow is never traced.

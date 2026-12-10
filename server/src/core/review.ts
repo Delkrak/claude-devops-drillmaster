@@ -193,7 +193,7 @@ function backToThisOrEarlierStep(workflow: WorkflowDocument, submission: GateSub
 export const OWNER_WORDS_REVIEW_KIND = 'owner_words'
 const MAX_QUOTE_LENGTH = 200
 
-/** A question waiting for Owner, and what Owner said since its window opened. */
+/** A question waiting for Owner, and the conversation since its window opened. */
 export interface QuestionWithWords {
   key: string
   question: OwnerQuestion
@@ -206,8 +206,9 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
     'You are Drillmaster. These questions wait for Owner. Before Owner is asked them in AskUserQuestion, read what',
     'Owner already said, in chat and in answers to Agent\'s own questions, and decide for each whether Owner already',
     'accepted what it asks: approved the work at an Owner gate, agreed to skip the step, approved the plan, or chose',
-    "one of an input's options. Owner's words count however they are put (\"A is good to go\", \"yes, ship it\", choosing",
-    'option A in a question about the same thing): Owner should not have to approve the same thing twice.',
+    "one of an input's options. Owner's words count however they are put (\"A is good to go\", \"yes\" to Agent asking whether",
+    'Owner approves, choosing option A in a question about the same thing): Owner should not have to approve the same thing twice.',
+    "Agent's lines show what Owner was answering; only Owner's lines decide, and you cite one of them.",
     'Accept only what Owner clearly accepted, as it is beside the question. Leave out a question when Owner rejected it,',
     'asked for a change, asked something, accepted something else, or when it is unclear: Owner is then asked.',
     '',
@@ -218,8 +219,8 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
       'What Owner decides on:',
       question.options[0]?.preview ?? '(nothing more)',
       '',
-      "Owner's words, oldest first:",
-      ...words.map((owner) => `- ${owner.event_id} ${owner.at}: ${JSON.stringify(owner.words)}`),
+      'The conversation, oldest first:',
+      ...words.map((line) => (line.by === 'owner' ? `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}` : `- (${line.at}) Agent: ${JSON.stringify(line.words)}`)),
       '',
     ]),
     'Answer with JSON only, listing only the questions Owner accepted:',
@@ -234,7 +235,7 @@ export function readOwnerWordsAnswer(questions: readonly QuestionWithWords[], an
   const seen = new Set<string>()
   return parsed.accepted.flatMap((candidate: { question?: unknown; event?: unknown; quote?: unknown; value?: unknown }) => {
     const asked = questions.find((question) => question.key === candidate.question)
-    const words = asked?.words.find((owner) => owner.event_id === candidate.event)
+    const words = asked?.words.find((line) => line.by === 'owner' && line.event_id === candidate.event)
     if (!asked || !words || seen.has(asked.key)) return []
     const isInput = asked.question.kind === 'owner_input'
     if (isInput && !asked.question.options.some((option) => option.label === candidate.value)) return []

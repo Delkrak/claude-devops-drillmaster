@@ -99,6 +99,19 @@ Each step ends in one commit with `npm run typecheck` and `npm test` green in `s
 - `/code-review` on the diff, real findings fixed.
 - Version 0.6.0, `npm run bundle`, the plan marked built.
 
+### 6. 🟩 Agent's side of the conversation (found testing with Owner)
+Testing in a sandbox, Owner answered Agent's chat question "Do you approve the spec?" with "yes",
+and the reading did not accept it: Drillmaster never recorded Agent's chat messages, so the
+reviewer saw "yes" with no question. Owner: "drillmaster should get all agents chat messages", and
+"tool input requests made by the agent should also count".
+- 🟩 `core/hooks.ts`: a Stop trace keeps Agent's message of the turn (`last_assistant_message`); a
+  PreToolUse trace of AskUserQuestion keeps the questions Agent asked, with their options. Both
+  are redacted and capped like tool output.
+- 🟩 Owner's prompts are redacted like everything else (they were stored as typed).
+- 🟩 `core/ownerWords.ts` and the reviewer's prompt: Agent's lines in the window come in order with
+  Owner's, so the reviewer reads each answer with what it answers. Only Owner's lines can decide.
+- 🟩 Tests: a "yes" after Agent's question; a prompt with a token is stored redacted.
+
 ## Verification
 
 - 🟩 Unit and API tests for each step above (352 green, typecheck clean).
@@ -110,6 +123,8 @@ Each step ends in one commit with `npm run typecheck` and `npm test` green in `s
 - 🟩 An input set from Owner's words, a plan accepted in chat at `apply` (words from another session
   don't count), a failed reading that asks Owner, and Approve with a note.
 - 🟩 `/code-review`: four findings, all fixed.
+- 🟧 Tested with Owner in a sandbox: an input set from Owner's answer to Agent's own question
+  (passed); "yes" in chat after Agent's question (failed, fixed by step 6, to test again).
 
 ## Estimate
 

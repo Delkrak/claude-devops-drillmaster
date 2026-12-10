@@ -61,7 +61,7 @@ function judgeOwnerWords(prompt: string) {
   const accepted = sections.flatMap((section) => {
     const key = section.split('\n')[0]!
     const rule = accepting.find((candidate) => candidate.key.test(key))
-    const words = [...section.matchAll(/^- (\S+) \S+: (.*)$/gm)].find((line) => rule && (JSON.parse(line[2]!) as string).includes(rule.phrase))
+    const words = [...section.matchAll(/^- (\S+) \S+ Owner: (.*)$/gm)].find((line) => rule && (JSON.parse(line[2]!) as string).includes(rule.phrase))
     return rule && words ? [{ question: key, event: words[1], quote: rule.phrase, ...(rule.value ? { value: rule.value } : {}), why: 'Owner said so.' }] : []
   })
   return { accepted }
@@ -169,11 +169,13 @@ describe("Owner's acceptance in Owner's own words", () => {
     expect(status).toMatchObject({ stage: 2, step: 2, pending_skip: null })
   })
 
-  it('asks Owner when the reading fails, and Approve with a note approves', async () => {
+  it("reads Owner's words with what Agent said; asks Owner when the reading fails, and Approve with a note approves", async () => {
+    await hook('Stop', { last_assistant_message: 'The export is done. Shall I ship it?' })
     await ownerSays('ship it')
     fail = true
     const handedIn = await gate('2.2', 'PR #41')
     fail = false
+    expect(ownerWordsReadings().at(-1)!.prompt).toMatch(/Agent: "The export is done\. Shall I ship it\?"\n- \S+ \S+ Owner: "ship it"/)
     expect(handedIn.value.ask_owner.questions).toEqual([expect.objectContaining({ header: 'Owner gate' })])
     expect((await events()).filter((event) => event.type === 'owner_words_judged').at(-1)).toMatchObject({ error: 'the judge is down' })
     const readings = ownerWordsReadings().length
