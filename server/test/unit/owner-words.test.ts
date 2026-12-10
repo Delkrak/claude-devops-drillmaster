@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest'
+import type { DrillmasterEvent } from '../../src/core/events.js'
+import { MAX_OWNER_WORDS, ownerWordsIn } from '../../src/core/ownerWords.js'
+
+const at = '2026-12-10T10:00:00Z'
+const asEvents = (events: object[]) => events.map((event, i) => ({ id: `e${i}`, at, ...event })) as DrillmasterEvent[]
+const trace = (stage: number | null, step: number | null, extra: object, workItemId: string | null = 'wi_1') => ({
+  type: 'work_trace',
+  session_id: 's1',
+  work_item_id: workItemId,
+  stage,
+  step,
+  ...(stage === 2 && step === 6 ? { step_guid: 'g26' } : {}),
+  ...extra,
+})
+const said = (stage: number | null, step: number | null, prompt: string, workItemId?: string | null) => trace(stage, step, { hook: 'UserPromptSubmit', prompt }, workItemId)
+const tool = (stage: number, step: number) => trace(stage, step, { hook: 'PostToolUse', tool: 'Bash' })
+
+const gateWindow = { since: 'step' as const, work_item_id: 'wi_1', stage: 2, step: 6, step_guid: 'g26', afterOwnerDecision: true }
+const words = (events: object[], window: Parameters<typeof ownerWordsIn>[1] = gateWindow) => ownerWordsIn(asEvents(events), window).map((owner) => owner.words)
+
+describe("Owner's words in a question's window", () => {
+  it("reads Owner's prompts and AskUserQuestion answers since the work item reached the step", () => {
+    const events = [
+      said(2, 5, 'A is the one'),
+      tool(2, 6),
+      said(2, 6, 'A is good to go'),
+      trace(2, 6, { hook: 'PostToolUse', tool: 'AskUserQuestion', answers: [{ question: 'Which spec?', answer: 'A', notes: 'ship it' }] }),
+      said(2, 6, 'other work item', 'wi_2'),
+    ]
+    expect(words(events)).toEqual(['A is good to go', 'In AskUserQuestion "Which spec?", Owner answered "A" with the note "ship it"'])
+  })
+
+  it('opens again when the work item comes back to the step, and after Owner decided there', () => {
+    expect(words([said(2, 6, 'first time'), tool(2, 5), said(2, 6, 'second time')])).toEqual(['second time'])
+    const rejected = { type: 'gate_verdict', work_item_id: 'wi_1', stage: 2, step: 6, step_guid: 'g26', accepted: false, by: 'owner', why: 'no', rule: null, next: { stage: 2, step: 6 }, done: false }
+    expect(words([said(2, 6, 'go'), rejected, said(2, 6, 'now go')])).toEqual(['now go'])
+    expect(words([said(2, 6, 'go'), rejected, said(2, 6, 'now go')], { ...gateWindow, afterOwnerDecision: false })).toEqual(['go', 'now go'])
+  })
+
+  it('has no words for a step the work item never reached', () => {
+    expect(words([said(2, 5, 'A')])).toEqual([])
+  })
+
+  it('reads every word on the work item since the start, and every word since a plan was proposed', () => {
+    expect(words([said(null, null, 'start #9, high value'), said(1, 1, 'go on')], { since: 'start', work_item_id: 'wi_1' })).toEqual(['start #9, high value', 'go on'])
+    const planned = { type: 'retrospective_planned', retro_id: 'retro_1', agreed: '', changes: [], experiment: {}, dropped: [] }
+    expect(words([said(null, null, 'add lint', null), planned, said(null, null, 'yes, apply it', null)], { since: 'plan', retro_id: 'retro_1' })).toEqual(['yes, apply it'])
+  })
+
+  it(`keeps the latest ${MAX_OWNER_WORDS} words`, () => {
+    const many = Array.from({ length: MAX_OWNER_WORDS + 5 }, (_, i) => said(2, 6, `w${i}`))
+    const read = words(many)
+    expect(read).toHaveLength(MAX_OWNER_WORDS)
+    expect(read.at(-1)).toBe(`w${MAX_OWNER_WORDS + 4}`)
+  })
+})

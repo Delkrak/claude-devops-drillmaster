@@ -65,7 +65,7 @@ Each step ends in one commit with `npm run typecheck` and `npm test` green in `s
 - `core/hooks.ts`: an AskUserQuestion call with `answers` is refused for any question.
 - Tests: `test/unit/questions.test.ts`, `test/api/gates.test.ts`, the hook tests.
 
-### 2. 🟥 Owner's words since a question's window began
+### 2. 🟩 Owner's words since a question's window began
 - `core/ownerWords.ts` (new): Owner's chat prompts and AskUserQuestion answers and notes on a work
   item, from the work traces, since the step began (the event that brought the item to the step),
   since the start, or since the plan was proposed.
