@@ -14,42 +14,44 @@ decisions back without one: Drillmaster's judge reads what Owner said. Round 7 i
 yet; this round stacks on it.
 
 Owner's decisions:
-- 🟥 **Drillmaster's judge reads Owner's words.** When Agent asks to pass (hands in an Owner gate,
+- 🟩 **Drillmaster's judge reads Owner's words.** When Agent asks to pass (hands in an Owner gate,
   asks to skip a step Owner decides, asks for an Owner input, applies a plan), Drillmaster's judge
   reads everything Owner said since the step began and decides whether Owner already accepted. If
   Owner did, that is Owner's decision, recorded with Owner's words; if not, Owner is asked in
   AskUserQuestion as today. No word filter, and Agent can't claim an acceptance: only the judge reads
   it, from what the hooks recorded.
-- 🟥 **All four kinds of question:** Owner gates, step skips Owner decides, the retrospective plan,
+- 🟩 **All four kinds of question:** Owner gates, step skips Owner decides, the retrospective plan,
   and Owner inputs (an input still needs one of its options, chosen in Owner's words).
-- 🟥 **Since the gate's step began.** Owner's flow: (1) the work item enters step x, (2) Agent works,
+- 🟩 **Since the gate's step began.** Owner's flow: (1) the work item enters step x, (2) Agent works,
   (3) Agent asks Owner if it is okay, (4) Owner says something, (5) Agent asks to pass step x, and
   Drillmaster reads all Owner's words since (1). So a choice Owner makes in Agent's own AskUserQuestion
   at step 2.6, or "A is good to go" in chat, counts at 2.6's gate. A choice made at 2.5 does not: it
   is before 2.6 began.
-- 🟥 **Approve with a note approves,** for every kind, and the note reaches Agent as an instruction to
+- 🟩 **Approve with a note approves,** for every kind, and the note reaches Agent as an instruction to
   carry on with. For the plan, the note doesn't change the plan: the discussion before `propose`
   settles what changes.
 
 Defaults I chose (say if not):
-- 🟥 **Acceptance only.** The judge decides only that Owner accepted. Words that reject or ask for a
+- 🟩 **Acceptance only.** The judge decides only that Owner accepted. Words that reject or ask for a
   change leave the question to Owner in AskUserQuestion, and Agent acts on them as instructions, as
   today. Reject and Decline in AskUserQuestion work as today.
-- 🟥 **Owner's words** are Owner's chat prompts (the UserPromptSubmit hook) and Owner's answers and
+- 🟩 **Owner's words** are Owner's chat prompts (the UserPromptSubmit hook) and Owner's answers and
   notes in any AskUserQuestion, of the sessions on the work item. An AskUserQuestion call with
   `answers` filled in is refused for every question, not only Drillmaster's, so every recorded answer
   is Owner's.
-- 🟥 **The plan's window starts when the plan is proposed:** Owner accepts a plan after seeing it.
+- 🟩 **The plan's window starts when the plan is proposed,** in the session that proposed it (code
+  review: words on other work items don't count for a plan). Owner accepts a plan after seeing it.
   An input set at the start reads Owner's words since the work item started; one set at step x reads
   them since step x began.
-- 🟥 **Judged when Drillmaster would ask Owner,** and again only when Owner said something new since:
+- 🟩 **Judged when Drillmaster would ask Owner,** and again only when Owner said something new since:
   the work tools that return `ask_owner` (`work_gate`, `work_skip`, `work_status`, `work_resume`) and
   `workflow_retrospective apply`. When Owner answers a pending question in chat, the
   UserPromptSubmit hook tells Agent to call `work_status` (or `apply` for the plan), so Drillmaster
-  reads it. If the judge fails, Owner is asked in AskUserQuestion.
-- 🟥 **Recorded as Owner's decision** with `via: 'chat'`, the event of Owner's words and a short
+  reads it. If the judge fails, Owner is asked in AskUserQuestion, and the next call reads the same
+  words again.
+- 🟩 **Recorded as Owner's decision** with `via: 'chat'`, the event of Owner's words and a short
   quote, in the trace and the work item page. An acceptance in chat is not counted as friction.
-- 🟥 Version 0.6.0: how Owner decides changes.
+- 🟩 Version 0.6.0: how Owner decides changes.
 
 ## Build order
 
@@ -93,16 +95,21 @@ Each step ends in one commit with `npm run typecheck` and `npm test` green in `s
   where it says how Owner decides, and the README.
 - `render.ts` and the work item page show a decision made in chat with Owner's quote.
 
-### 5. 🟥 Finish
+### 5. 🟩 Finish
 - `/code-review` on the diff, real findings fixed.
 - Version 0.6.0, `npm run bundle`, the plan marked built.
 
 ## Verification
 
-- 🟥 Unit and API tests for each step above.
-- 🟥 Keeper's case as an API test: at step 2.6 Owner says "A is good to go" in chat; Agent hands in
-  the 2.6 Owner gate; it passes as Owner's decision with no question to Owner.
-- 🟥 Owner answers a pending gate in chat ("yes, go"); Agent calls `work_status`; the gate passes.
+- 🟩 Unit and API tests for each step above (352 green, typecheck clean).
+- 🟩 Keeper's case as an API test (`test/api/owner-chat.test.ts`): at step 1.2 Owner chooses option A
+  in Agent's own AskUserQuestion; Agent hands in the 1.2 Owner gate; it passes as Owner's decision
+  via chat, with no question to Owner. Owner's words from step 1.1 are not read for it.
+- 🟩 Owner answers a waiting question in chat: a skip Owner first refuses ("no, write the docs") stays
+  with Owner; "ok, fine, skip the docs", then `work_status`, decides it. No new words, no new reading.
+- 🟩 An input set from Owner's words, a plan accepted in chat at `apply` (words from another session
+  don't count), a failed reading that asks Owner, and Approve with a note.
+- 🟩 `/code-review`: four findings, all fixed.
 
 ## Estimate
 

@@ -9,7 +9,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-EBUMZ4NA.js";
+} from "./chunk-S2HX3TN4.js";
 
 // src/projectServer.ts
 import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
@@ -20183,6 +20183,7 @@ var RETROSPECTIVE_TOOL = /(?:^|__)workflow_retrospective$/;
 var ACTING_DRILLMASTER_TOOL = /(?:^|__)(?!workflow_get$|work_status$)(work_\w+|workflow_\w+)$/;
 var WORK_CHANGING_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell)$/;
 function ownerInputsOf(events) {
+  const decisionWords = new Set(events.flatMap((event) => "owner_words" in event && typeof event.owner_words === "string" ? [event.owner_words] : []));
   const inputs = [];
   const openBySession = /* @__PURE__ */ new Map();
   const deliveredItems = /* @__PURE__ */ new Set();
@@ -20206,7 +20207,7 @@ function ownerInputsOf(events) {
         at: event.at,
         session_id: event.session_id,
         prompt: event.prompt ?? "",
-        role: "input",
+        role: decisionWords.has(event.id) ? "decision" : "input",
         work_item_id: event.work_item_id,
         stage: event.stage,
         step_guid: event.step_guid ?? null,
@@ -20214,7 +20215,8 @@ function ownerInputsOf(events) {
         changed_work_after: false
       };
       inputs.push(input2);
-      openBySession.set(event.session_id, { input: input2 });
+      if (input2.role === "decision") settle2(event.session_id);
+      else openBySession.set(event.session_id, { input: input2 });
       latestBySession.set(event.session_id, input2);
       continue;
     }
@@ -20689,6 +20691,7 @@ function foldState(events) {
     workItems: {},
     ownerAsked: {},
     ownerComments: {},
+    ownerWordsJudged: {},
     traceCount: 0,
     eventCount: 0
   };
@@ -20748,6 +20751,9 @@ function foldState(events) {
       }
       case "owner_commented":
         state.ownerComments[event.question] = event.comment;
+        break;
+      case "owner_words_judged":
+        if (!event.error) for (const judged of event.judged) state.ownerWordsJudged[judged.question] = judged.last_words;
         break;
       case "owner_asked":
         state.ownerAsked[event.tool_use_id] = event.questions;
