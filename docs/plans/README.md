@@ -12,3 +12,4 @@ phase's commit when the phase is done, and the status below follows.
 | 5 | [round-5.md](round-5.md): a viewer built from stories, checked by blind agents | built, local | |
 | 6 | [round-6.md](round-6.md): custom measures, judged in Drillmaster's post mortem | built, merged (PR #6) | 3d390c6..ba2086a |
 | 7 | [round-7.md](round-7.md): a retrospective discussed first, applied as one plan | built | 2b737e8.. |
+| 8 | [round-8.md](round-8.md): Owner's acceptance counts without the AskUserQuestion tool (issue #9) | planned | |
