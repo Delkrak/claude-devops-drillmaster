@@ -105,15 +105,17 @@ it stays as it was, and the process and the after view have a page of their own.
 - 🟩 **A menu at the top** names every page (workflow, process, work items, changes, complaints)
   and marks the one shown.
 - 🟩 **The workflow page is the overview we had**, untouched: no steps in full, no staged change.
-- 🟩 **Every step's process and rules, on the process page.** On the left, a sticky index of the
-  stages and steps that scrolls to one; on the right, each stage's purpose and when it applies, and
-  every step in full: its process (instruction, gate, what to report, skippable and by whom, update
-  level, when it applies, the inputs set there with their options and who sets them) and its rules
-  (policy, id, rule, how it is verified). The workflow's tool captures follow the last stage.
+- 🟩 **What each stage and step does, and its policies, on the process page.** On the left, a
+  sticky index of the stages and steps that scrolls to one. On the right, the route: one line down
+  through each stage, every step a stop on it with the overview's symbol for its gate. A stage says
+  what it does; a step says what it does and lists its policies, its rules grouped by policy. The
+  rest is glyphs whose words show on hover, as the overview's symbols do: the gate on the stop, how
+  a rule is checked on the rule, and what the step reports, the inputs it sets, who may skip it and
+  when it updates on small icons. The workflow's tool captures follow the last stage.
 - 🟩 **The after, marked, on the process page.** When something is staged, the page shows the
   workflow after the staged change: new and changed steps marked, moved steps marked with where they
-  were, a changed field's old text struck through beside the new, removed steps and stages struck
-  through, in the index too. A band at the top names the changes (purpose, redo or go through), the
+  were, a changed instruction struck through above the new, removed rules, steps and stages struck
+  through where they were (in the index too), and a changed icon lit, with what it was in its tip. A band at the top names the changes (purpose, redo or go through), the
   level, the retrospectives it spans, the hand-in and Drillmaster's review and experiment once handed
   in, and where Owner's approval stands. A switch in the band shows the workflow now.
 - 🟥 **Pushed live** (server-sent events) the moment an event is stored, falling back to the
@@ -225,8 +227,9 @@ it stays as it was, and the process and the after view have a page of their own.
   (only the live stream stays).
 - 🟩 `router.ts`, `App.tsx`: the `process` page; `views/ProjectNav.tsx`, `ui/Shell.tsx`: the menu,
   every page named and the shown one marked.
-- 🟩 `views/ProcessPage.tsx`: the index and the steps in full, the band and the now/after switch;
-  `views/workflow/StepProcess.tsx` shows steps open, not folded.
+- 🟩 `views/ProcessPage.tsx`: the index, the route of stages and steps, the band (the review folded)
+  and the now/after switch; `views/workflow/StepProcess.tsx`: a step's stop, what it does, its
+  policies and its icons.
 - 🟩 The tools, the hooks, the skills and the README point Owner to the process page.
 - 🟩 Tests: `test/viewer/viewer.spec.ts` (the menu; the process page and its index; a staged change
   on it, live, and the switch; the overview shows no staged change), `screens.spec.ts` and

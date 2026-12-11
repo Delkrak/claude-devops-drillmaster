@@ -5,16 +5,17 @@ import { href } from '../router'
 import { colors, font, shape, space } from '../styles/tokens.stylex'
 import { Loading } from '../ui/Loading'
 import { Shell } from '../ui/Shell'
+import { Tip } from '../ui/workflow/Tip'
 import { ProjectNav } from './ProjectNav'
 import { StagedBand } from './workflow/StagedBand'
-import { markWords, RemovedStages, stageAnchorId, StageSteps, stepAnchorId, ToolCaptures, type ShownStep } from './workflow/StepProcess'
+import { GateStop, RemovedStages, stageAnchorId, StageSteps, stepAnchorId, stopKindOf, ToolCaptures, type ShownStep } from './workflow/StepProcess'
 
 const styles = stylex.create({
   layout: {
     display: 'grid',
-    gridTemplateColumns: 'minmax(200px, 260px) minmax(0, 1fr)',
-    columnGap: space.xxl,
-    maxWidth: '1180px',
+    gridTemplateColumns: '220px minmax(0, 1fr)',
+    columnGap: '48px',
+    maxWidth: '1040px',
     marginInline: 'auto',
     paddingInline: space.xxl,
     paddingBottom: '50vh',
@@ -32,8 +33,10 @@ const styles = stylex.create({
   indexHeading: { color: colors.dim, fontSize: font.sizeSm, fontWeight: font.weightBold, letterSpacing: '2px', textTransform: 'uppercase', margin: 0, paddingBottom: space.md },
   indexList: { listStyle: 'none', margin: 0, padding: 0 },
   indexStage: { paddingTop: space.md },
+  indexStop: { display: 'inline-flex', width: '16px', justifyContent: 'center', flexShrink: 0, alignSelf: 'center' },
   indexEntry: {
     display: 'flex',
+    whiteSpace: 'nowrap',
     gap: space.sm,
     alignItems: 'baseline',
     width: '100%',
@@ -49,12 +52,12 @@ const styles = stylex.create({
     cursor: 'pointer',
   },
   indexStageEntry: { fontWeight: font.weightHeavy },
-  indexStep: { paddingLeft: space.lg },
-  indexNumber: { color: colors.dim, fontVariantNumeric: 'tabular-nums', minWidth: '2.2em' },
-  indexMark: { color: colors.sand, fontSize: '11px', fontWeight: font.weightHeavy, textTransform: 'uppercase', letterSpacing: '1px' },
-  indexRemoved: { color: colors.dim, textDecoration: 'line-through', paddingBlock: '3px', paddingLeft: space.lg },
-  body: { paddingBlock: space.xl, minWidth: 0 },
-  version: { color: colors.dim, fontFamily: font.sans, fontSize: font.sizeSm, margin: 0, paddingBottom: space.md },
+  indexStep: { paddingLeft: '2px' },
+  indexNumber: { color: colors.dim, fontVariantNumeric: 'tabular-nums', minWidth: '2em' },
+  indexMark: { color: colors.dim, fontSize: '11px', fontWeight: font.weightBold, marginLeft: 'auto' },
+  indexRemoved: { color: colors.dim, textDecoration: 'line-through', paddingBlock: '3px', paddingLeft: '26px' },
+  body: { paddingBlock: space.xl, minWidth: 0, display: 'grid', rowGap: space.lg, alignContent: 'start' },
+  version: { color: colors.dim, fontFamily: font.sans, fontSize: font.sizeSm, margin: 0 },
 })
 
 const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -87,7 +90,6 @@ export function ProcessPage({ projectId, at }: { projectId: string; at: string |
           const removedStages = after?.removed_stages ?? []
           return (
             <>
-              {page.staged && <StagedBand band={page.staged} showing={showing} show={setChosenView} />}
               <div {...stylex.props(styles.layout)}>
                 <nav {...stylex.props(styles.index)} aria-label="the process" data-testid="process-index">
                   <h2 {...stylex.props(styles.indexHeading)}>Process</h2>
@@ -101,10 +103,13 @@ export function ProcessPage({ projectId, at }: { projectId: string; at: string |
                         </button>
                         <ul {...stylex.props(styles.indexList)}>
                           {stage.steps.map((step) => {
-                            const mark = markWords(step)
+                            const mark = step.mark ?? null
                             return (
                               <li key={step.guid} {...stylex.props(styles.indexStep)}>
                                 <button type="button" onClick={() => scrollTo(stepAnchorId(step.guid))} {...stylex.props(styles.indexEntry)}>
+                                  <span {...stylex.props(styles.indexStop)}>
+                                    <GateStop kind={stopKindOf(step.gate, step.process.when)} size={14} />
+                                  </span>
                                   <span {...stylex.props(styles.indexNumber)}>
                                     {stage.n}.{step.n}
                                   </span>
@@ -137,6 +142,7 @@ export function ProcessPage({ projectId, at }: { projectId: string; at: string |
                   </ul>
                 </nav>
                 <div {...stylex.props(styles.body)} data-testid="process-body">
+                  {page.staged && <StagedBand band={page.staged} showing={showing} show={setChosenView} />}
                   <p {...stylex.props(styles.version)}>
                     {after ? `Workflow ${after.workflow_version}, after the staged change` : `Workflow ${page.workflow_version}`}
                   </p>
@@ -152,6 +158,7 @@ export function ProcessPage({ projectId, at }: { projectId: string; at: string |
           )
         }}
       </Loading>
+      <Tip />
     </Shell>
   )
 }

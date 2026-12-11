@@ -361,8 +361,9 @@ project's server when it isn't running, open your browser and give the address;
   workflow shows happened, as a pill in its colour with its short name and count (`PF 2`). The
   overview comes first; scrolling brings in each stage's steps.
 - **Process**: the workflow to read. An index of the stages and steps on the left; on the right,
-  every step in full: the work, its gate, what to report, when it updates, the inputs it sets and
-  its rules with how each is verified, then the tool captures. With a change staged, a band names
+  the route through them: what each stage does, and for each step what it does and its policies.
+  Its gate is the overview's symbol; what it reports, the inputs it sets, who may skip it and when
+  it updates are small icons, explained on hover, as is how each rule is checked. With a change staged, a band names
   its changes, the hand-in, Drillmaster's review and where Owner's approval stands, and the page
   shows the workflow after the change: new, changed, moved and removed steps marked, old text struck
   through. A switch shows the workflow now.

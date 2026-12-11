@@ -4,28 +4,28 @@ import type { StagedBand as Band } from '../../types'
 
 const styles = stylex.create({
   band: {
-    marginTop: space.xl,
-    marginInline: space.xl,
-    padding: space.lg,
+    paddingBlock: space.md,
+    paddingInline: space.lg,
     borderWidth: shape.borderWidth,
     borderStyle: 'solid',
-    borderColor: colors.sand,
+    borderColor: colors.panelRule,
     borderRadius: shape.radiusLg,
     fontFamily: font.sans,
     color: colors.line,
     display: 'grid',
-    gap: space.md,
+    gap: space.sm,
   },
-  top: { display: 'flex', alignItems: 'baseline', gap: space.md, flexWrap: 'wrap' },
-  title: { margin: 0, fontSize: font.sizeLg, fontWeight: font.weightHeavy, color: colors.sand },
+  waiting: { borderColor: colors.sand },
+  top: { display: 'flex', alignItems: 'center', gap: space.md },
+  title: { margin: 0, fontSize: font.sizeMd, fontWeight: font.weightHeavy, color: colors.line },
   dim: { color: colors.dim, fontSize: font.sizeSm },
-  switch: { marginLeft: 'auto', display: 'flex', gap: space.xs },
+  switch: { marginLeft: 'auto', display: 'flex', gap: space.xs, flexShrink: 0 },
   switchButton: {
     fontFamily: font.sans,
     fontSize: font.sizeSm,
     fontWeight: font.weightBold,
     color: colors.dim,
-    background: 'transparent',
+    backgroundColor: 'transparent',
     borderWidth: shape.borderWidth,
     borderStyle: 'solid',
     borderColor: colors.panelRule,
@@ -34,11 +34,16 @@ const styles = stylex.create({
     paddingInline: space.md,
     cursor: 'pointer',
   },
-  switchOn: { color: colors.ground, backgroundColor: colors.sand, borderColor: colors.sand },
-  changes: { margin: 0, paddingLeft: space.xl, display: 'grid', gap: space.xs, fontSize: font.sizeMd },
+  switchOn: { color: colors.ground, backgroundColor: colors.line, borderColor: colors.line },
+  changes: { margin: 0, paddingLeft: space.lg, display: 'grid', gap: '2px', fontSize: font.sizeSm, lineHeight: 1.45 },
+  approval: { margin: 0, fontSize: font.sizeSm, fontWeight: font.weightBold },
+  approvalWaiting: { color: colors.sand },
+  review: { fontSize: font.sizeSm, color: colors.line },
+  reviewSummary: { cursor: 'pointer', color: colors.dim, fontWeight: font.weightBold },
+  reviewText: { margin: 0, paddingTop: space.sm, whiteSpace: 'pre-wrap', lineHeight: 1.5, maxWidth: '72ch' },
   openItems: { color: colors.dim, fontSize: font.sizeSm },
   warning: { color: colors.sand, fontSize: font.sizeMd, margin: 0 },
-  section: { margin: 0, fontSize: font.sizeMd, whiteSpace: 'pre-wrap' },
+  section: { margin: 0, fontSize: font.sizeSm, whiteSpace: 'pre-wrap', lineHeight: 1.5 },
 })
 
 const OPEN_ITEMS_WORDS = { redo: 'open work items redo it', go_through: 'open work items go through' }
@@ -54,14 +59,14 @@ function approvalWords(band: Band) {
 /** The staged change at the top of the process page: what it changes, and where Owner's approval stands. */
 export function StagedBand({ band, showing, show }: { band: Band; showing: 'now' | 'after'; show: (view: 'now' | 'after') => void }) {
   const experiment = band.hand_in?.experiment
+  const waitsForOwner = band.hand_in !== null && band.hand_in.decided === null
   return (
-    <section {...stylex.props(styles.band)} data-testid="staged-band" aria-label="the staged change">
+    <section {...stylex.props(styles.band, waitsForOwner && styles.waiting)} data-testid="staged-band" aria-label="the staged change">
       <div {...stylex.props(styles.top)}>
         <h2 {...stylex.props(styles.title)}>
           Staged: {band.changes.length} change{band.changes.length === 1 ? '' : 's'} to workflow {band.base_version}
           {band.after_version ? `, making ${band.after_version} (${band.level})` : ''}
         </h2>
-        <span {...stylex.props(styles.dim)}>{band.retro_ids.length ? `from ${band.retro_ids.join(', ')}` : 'staged outside a retrospective'}</span>
         <div {...stylex.props(styles.switch)} role="group" aria-label="which workflow the page shows">
           {(['after', 'now'] as const).map((view) => (
             <button key={view} type="button" aria-pressed={showing === view} onClick={() => show(view)} {...stylex.props(styles.switchButton, showing === view && styles.switchOn)}>
@@ -70,6 +75,7 @@ export function StagedBand({ band, showing, show }: { band: Band; showing: 'now'
           ))}
         </div>
       </div>
+      <span {...stylex.props(styles.dim)}>{band.retro_ids.length ? `From ${band.retro_ids.join(', ')}.` : 'Staged outside a retrospective.'}</span>
       <ol {...stylex.props(styles.changes)}>
         {band.changes.map((change) => (
           <li key={change.n} data-testid="staged-change">
@@ -83,23 +89,21 @@ export function StagedBand({ band, showing, show }: { band: Band; showing: 'now'
           The workflow moved from {band.workflow_moved.from} to {band.workflow_moved.to} under it: Agent rebases it before it is handed in.
         </p>
       )}
+      <p {...stylex.props(styles.approval, waitsForOwner && styles.approvalWaiting)} data-testid="staged-approval">
+        {approvalWords(band)}
+      </p>
       {band.hand_in && (
-        <>
-          <p {...stylex.props(styles.section)}>
-            <span {...stylex.props(styles.dim)}>Drillmaster's review of hand-in {band.hand_in.n}: </span>
-            {band.hand_in.review}
-          </p>
+        <details {...stylex.props(styles.review)}>
+          <summary {...stylex.props(styles.reviewSummary)}>Drillmaster's review of hand-in {band.hand_in.n}{experiment ? ', and how it is measured' : ''}</summary>
+          <p {...stylex.props(styles.reviewText)}>{band.hand_in.review}</p>
           {experiment && (
-            <p {...stylex.props(styles.section)}>
+            <p {...stylex.props(styles.reviewText)}>
               <span {...stylex.props(styles.dim)}>Measured: </span>
               {band.hand_in.experiment_problem ?? `on ${experiment.measure}${experiment.target !== undefined && experiment.target !== null ? `, aiming for ${experiment.target}` : ''}${experiment.judge_after ? `, after ${experiment.judge_after} delivered work items` : ''}: ${experiment.purpose}`}
             </p>
           )}
-        </>
+        </details>
       )}
-      <p {...stylex.props(styles.section)} data-testid="staged-approval">
-        {approvalWords(band)}
-      </p>
     </section>
   )
 }
