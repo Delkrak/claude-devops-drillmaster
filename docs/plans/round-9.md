@@ -69,26 +69,26 @@ plan Owner has not accepted: that is a gate, not a message.
 - 🟩 Tests: `test/unit/review.test.ts`, `test/api/owner-chat.test.ts` ("no, also print the file
   path" sends 1.2 back; a revised hand-in then passes on "yes"; a question back leaves it waiting).
 
-### 2. 🟥 Questions become information
-- 🟥 `questions.ts`: `OwnerQuestion` keeps kind, key, header, question text and a `decides_on` text
+### 2. 🟩 Questions become information
+- 🟩 `questions.ts`: `OwnerQuestion` keeps kind, key, header, question text and a `decides_on` text
   (from `ownerGatePreview`, `planPreview`, the skip reason, the input's options); remove
   `withPreview`, `withOwnerComment`, `askUserQuestionInput`, `MAX_QUESTIONS_PER_ASK`,
   `readApproval`, `APPROVE`/`REJECT`/`DECLINE`, `leftUndecided`, `decideOwnerAnswers`.
-- 🟥 `review.ts`: "What Owner decides on" reads `decides_on`, not `options[0].preview`.
-- 🟥 `app.ts`: `withOwnerQuestions`, `planRetrospective` and `buildWorkStatus` return
+- 🟩 `review.ts`: "What Owner decides on" reads `decides_on`, not `options[0].preview`.
+- 🟩 `app.ts`: `withOwnerQuestions`, `planRetrospective` and `buildWorkStatus` return
   `waiting_for_owner: [{header, question, decides_on}]` as information; no `ask_owner`.
   `apply` still refuses an unapproved plan, saying Owner decides it in Owner's own words.
-- 🟥 `render.ts`: remove `renderAskOwner`; `gateWho.owner` and the work_status line reworded.
+- 🟩 `render.ts`: remove `renderAskOwner`; `gateWho.owner` and the work_status line reworded.
   `work.ts:383,436` notes reworded. Tool descriptions in `app.ts` (work_skip, propose) reworded.
 
-### 3. 🟥 Hooks only record and remind
-- 🟥 `server/src/core/hooks.ts`: remove `changesToPendingQuestions`, `denyAsk`, `owner_asked`
+### 3. 🟩 Hooks only record and remind (one commit with step 2: they share the code)
+- 🟩 `server/src/core/hooks.ts`: remove `changesToPendingQuestions`, `denyAsk`, `owner_asked`
   production and the PostToolUse decision path of `handleAskUserQuestion`. A call whose
   `tool_input.answers` is filled in records them as Agent's lines.
-- 🟥 `briefSession`, `OWNER_DECIDES` and `questionsWaiting` reworded as information: what waits
+- 🟩 `briefSession`, `OWNER_DECIDES` and `questionsWaiting` reworded as information: what waits
   for Owner, and that Drillmaster reads Owner's words when work_status (or apply) is called.
-- 🟥 `server/src/core/ownerWords.ts`: Agent's prefilled answers shown as Agent's lines.
-- 🟥 Tests: `test/unit/hooks.test.ts`, `test/unit/questions.test.ts` (the "decides through
+- 🟩 `server/src/core/ownerWords.ts`: Agent's prefilled answers shown as Agent's lines.
+- 🟩 Tests: `test/unit/hooks.test.ts`, `test/unit/questions.test.ts` (the "decides through
   AskUserQuestion" describe goes; a no-deny test and a prefilled-answers test come in),
   `test/unit/review-findings.test.ts:48`, `test/unit/state.test.ts` (old events still fold).
 

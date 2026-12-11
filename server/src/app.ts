@@ -30,7 +30,7 @@ import {
   toRetroView,
 } from './core/retro.js'
 import { ownerWordsIn } from './core/ownerWords.js'
-import { askUserQuestionInput, decideOwnerQuestion, pendingOwnerQuestions, wordsKeyOf, wordsWindowOf, type OwnerQuestion } from './core/questions.js'
+import { decideOwnerQuestion, pendingOwnerQuestions, wordsKeyOf, wordsWindowOf, type OwnerQuestion } from './core/questions.js'
 import { InvalidReference, parseRef, refOfGuid, resolveRef, stepPosition } from './core/refs.js'
 import * as render from './core/render.js'
 import {
@@ -252,7 +252,7 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'work_skip',
     description:
-      "Skips the work step you are at, when the workflow marks it as skippable and this work item doesn't need it. The step says who decides: you (skipped at once), Drillmaster (judged from your reason and the work traces), or Owner (asked in AskUserQuestion). Returns the decision and the step to do next.",
+      "Skips the work step you are at, when the workflow marks it as skippable and this work item doesn't need it. The step says who decides: you (skipped at once), Drillmaster (judged from your reason and the work traces), or Owner (in Owner's own words, read by Drillmaster). Returns the decision and the step to do next.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -356,7 +356,7 @@ export const TOOLS: ToolDefinition[] = [
       'The only place the workflow changes. Owner calls for it, and Drillmaster carries it out.',
       `- setup {objective, measures, define_measures, drillmaster_repository, folder}: once per project, when Owner sets the objective. Creates workflow 0.0.0, which holds only the objective and its measures, in the Drillmaster repository, and writes .drillmaster in the work folder. A measure is one Drillmaster counts (${Object.keys(COUNTED_MEASURES).join(', ')}) or one in define_measures, which Drillmaster judges for each delivered work item from its definition.`,
       "- run: Drillmaster's findings (should, did, why, and keep and improve as lists that name what each is about), from the post mortems, work reports, Owner's inputs, the measures and the experiments' verdicts. No changes yet: show them to Owner as they are, and discuss them with Owner until Owner agrees what to change.",
-      '- propose {agreed}: Drillmaster plans the changes Owner agreed, given in Owner\'s words: every change, in order, applied together as one workflow version and measured as one workflow experiment. Owner approves or declines the plan as a whole in AskUserQuestion. Calling it again replaces a plan Owner has not approved.',
+      '- propose {agreed}: Drillmaster plans the changes Owner agreed, given in Owner\'s words: every change, in order, applied together as one workflow version and measured as one workflow experiment. Owner approves or declines the plan as a whole in Owner\'s own words. Calling it again replaces a plan Owner has not approved.',
       "- apply: applies the plan Owner approved as one workflow version, and opens its workflow experiment with the measure's baseline.",
     ].join('\n'),
     inputSchema: {
@@ -405,6 +405,9 @@ export const TOOLS: ToolDefinition[] = [
 ]
 
 const TOOL_NAMES = TOOLS.map((tool) => tool.name)
+
+/** What waits for Owner's decision, as information for Agent: what Owner decides, and on what. */
+const waitingForOwner = (questions: readonly OwnerQuestion[]) => questions.map(({ header, question, decides_on }) => ({ header, question, decides_on }))
 
 export class Drillmaster {
   private readonly lockByProject = new Map<string, Promise<unknown>>()
@@ -956,8 +959,8 @@ export class Drillmaster {
   }
 
   /**
-   * The result, with the work item's questions for Owner: first Drillmaster reads what Owner already
-   * said and decides what Owner accepted; the rest Agent asks Owner.
+   * The result, with what waits for Owner on the work item: first Drillmaster reads what Owner already
+   * said and decides what Owner accepted or rejected; what still waits is shown as information.
    */
   private async withOwnerQuestions(projectDir: string, workItemId: string, markdown: string, answer: Record<string, unknown>): Promise<ToolResult> {
     const ofWorkItem = (question: OwnerQuestion) => 'work_item_id' in question && question.work_item_id === workItemId
@@ -970,7 +973,7 @@ export class Drillmaster {
     }
     const state = await this.state(projectDir)
     const questions = pendingOwnerQuestions(state).filter(ofWorkItem)
-    const askOwner = questions.length ? askUserQuestionInput(questions) : undefined
+    const waiting = questions.length ? waitingForOwner(questions) : undefined
     const item = state.workItems[workItemId]!
     // The gate or skip this call left waiting for Owner, which Owner had already decided in chat.
     const settledInChat = decidedInChat.length > 0 && ((answer.verdict === 'pending' && !item.pending_gate) || (answer.skip === 'pending' && !item.pending_skip))
@@ -979,8 +982,8 @@ export class Drillmaster {
     const shownAnswer = settledInChat
       ? { ...answer, ...(answer.verdict ? { verdict: outcome } : { skip: outcome }), by: 'owner', via: 'chat', note: undefined, next: { stage: item.stage, step: item.step }, done: item.status !== 'active' || item.stage === null }
       : answer
-    const text = [...(settledInChat ? [] : [markdown]), ...(decidedInChat.length ? [render.renderDecidedInChat(decidedInChat)] : []), ...(askOwner ? [render.renderAskOwner(askOwner)] : [])].join('\n\n')
-    return workResult(text, { ...shownAnswer, ...(decidedInChat.length ? { decided_in_chat: decidedInChat } : {}), ...(askOwner ? { ask_owner: askOwner } : {}) })
+    const text = [...(settledInChat ? [] : [markdown]), ...(decidedInChat.length ? [render.renderDecidedInChat(decidedInChat)] : []), ...(waiting ? [render.renderWaitingForOwner(waiting)] : [])].join('\n\n')
+    return workResult(text, { ...shownAnswer, ...(decidedInChat.length ? { decided_in_chat: decidedInChat } : {}), ...(waiting ? { waiting_for_owner: waiting } : {}) })
   }
 
   /**
@@ -1014,7 +1017,7 @@ export class Drillmaster {
         const current = foldState(await this.ports.store.read(projectId))
         const question = pendingOwnerQuestions(current).find((candidate) => wordsKeyOf(candidate) === decision.key)
         if (!question) continue
-        const decided = decideOwnerQuestion(current, question, { answer: '' }, decision)
+        const decided = decideOwnerQuestion(current, question, decision)
         for (const newEvent of decided.events) await this.appendEvent(project, newEvent)
         lines.push(...decided.lines)
       }
@@ -1190,8 +1193,8 @@ export class Drillmaster {
       const question = pendingOwnerQuestions(planned).filter((candidate) => candidate.kind === 'retro_plan')
       return {
         ...toPlanView(retro.retro_id, planned.retros[retro.retro_id]!.plan!),
-        ask_owner: askUserQuestionInput(question),
-        note: 'Show Owner the plan as it is: every change with its level, and how the plan is measured. Then ask Owner to decide it with AskUserQuestion, passing ask_owner exactly as it is (leave answers out). Once Owner approves, apply it (workflow_retrospective apply).',
+        waiting_for_owner: waitingForOwner(question),
+        note: "Owner decides the plan in Owner's own words: show Owner the plan as it is, every change with its level, and how the plan is measured. workflow_retrospective apply reads Owner's answer, and applies the plan once Owner approved it.",
       }
     })
   }
@@ -1213,7 +1216,7 @@ export class Drillmaster {
       }
       if (plan.applied) throw new UserError(`Plan ${plan.n} of ${retro.retro_id} is already applied.`, 409)
       if (plan.decided !== 'approved') {
-        throw new UserError(plan.decided === 'declined' ? `Owner declined plan ${plan.n}.` : `Owner has not approved plan ${plan.n}. Owner approves it in AskUserQuestion: ask Owner.`, 403)
+        throw new UserError(plan.decided === 'declined' ? `Owner declined plan ${plan.n}.` : `Owner has not approved plan ${plan.n}. Owner decides it in Owner's own words; apply reads Owner's answer.`, 403)
       }
       const workflow = state.workflow!
       const title = planTitle(retro.retro_id, plan)
@@ -1325,7 +1328,7 @@ export class Drillmaster {
     const verdicts = events.filter((event) => event.type === 'gate_verdict' && event.work_item_id === item.work_item_id)
     status.last_verdict = verdicts.at(-1) ?? null
     const ownerQuestions = pendingOwnerQuestions(state).filter((question) => !('work_item_id' in question) || question.work_item_id === item.work_item_id)
-    if (ownerQuestions.length) status.ask_owner = askUserQuestionInput(ownerQuestions)
+    if (ownerQuestions.length) status.waiting_for_owner = waitingForOwner(ownerQuestions)
     if (args.last !== undefined) status.last_reports = workReportsOf(events, item.work_item_id).slice(-args.last)
     if (args.stage !== undefined || args.step !== undefined) {
       const atStep = args.step !== undefined ? stepPosition(parseRef(args.step, 'step').name) ?? {} : { stage: Number(parseRef(args.stage!, 'stage').name) }

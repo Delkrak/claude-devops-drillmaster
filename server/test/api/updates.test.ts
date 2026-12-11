@@ -186,7 +186,7 @@ describe('skipping a skippable step', () => {
     const { app, token, gate, item } = await project('/projects/skip-owner', skippable('owner'))
     await gate('1.1', ['test 1.1'])
     const pending = await app.callTool('/projects/skip-owner', 'work_skip', { token, step: '1.2', why: 'Owner writes the PR text' })
-    expect(pending.structuredContent).toMatchObject({ skip: 'pending', decided_by: 'owner', ask_owner: { questions: [expect.objectContaining({ header: 'Skip step' })] } })
+    expect(pending.structuredContent).toMatchObject({ skip: 'pending', decided_by: 'owner', waiting_for_owner: [expect.objectContaining({ header: 'Skip step' })] })
     expect(textOf(await gate('1.2', ['pr 1.1']))).toMatch(/waits for Owner's decision/)
     expect(await ownerDecides(app, '/projects/skip-owner', () => 'Approve')).toMatch(/Owner approved skipping step 1\.2 in chat \(".*"\)\. Next: step 2\.1/)
     expect(await item()).toMatchObject({ stage: 2, step: 1, pending_skip: null })

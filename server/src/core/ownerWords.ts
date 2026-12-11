@@ -39,8 +39,11 @@ export function wordsOfTrace(trace: WorkTrace): string | undefined {
 /** What Agent said to Owner in a trace; undefined for any other trace. */
 export function agentWordsOfTrace(trace: WorkTrace): string | undefined {
   if (trace.hook === 'Stop') return trace.agent_message || undefined
-  if (trace.hook === 'PostToolUse' && trace.asked?.length) {
-    return trace.asked.map((asked) => `Agent asked in AskUserQuestion "${asked.question}"${asked.options.length ? `, with the options: ${asked.options.join('; ')}` : ''}`).join('\n')
+  if (trace.hook === 'PostToolUse' && (trace.asked?.length || trace.agent_answers?.length)) {
+    return [
+      ...(trace.asked ?? []).map((asked) => `Agent asked in AskUserQuestion "${asked.question}"${asked.options.length ? `, with the options: ${asked.options.join('; ')}` : ''}`),
+      ...(trace.agent_answers ?? []).map((answer) => `Agent filled in the answer to "${answer.question}" itself: "${answer.answer}"`),
+    ].join('\n')
   }
   return undefined
 }

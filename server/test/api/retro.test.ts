@@ -116,13 +116,13 @@ describe('the improvement loop', () => {
     expect(planned.value).toMatchObject({ plan: 1, level: 'major', experiment: { measure: 'tool_calls_per_item', target: 0 } })
     expect(planned.value.changes.map((change: any) => change.change)).toEqual(['add a build stage whose first step runs the tests', 'measure time too'])
     expect(planned.value.dropped).toEqual([{ change: 'broken', error: 'There is no stage 9 in workflow 0.0.0.' }])
-    expect(planned.value.ask_owner.questions).toEqual([expect.objectContaining({ question: expect.stringMatching(/^Plan 1 of \w+: 2 changes to the workflow, applied together\. Approve it\?$/), header: 'Plan' })])
+    expect(planned.value.waiting_for_owner).toEqual([expect.objectContaining({ question: expect.stringMatching(/^Plan 1 of \w+: 2 changes to the workflow, applied together\. Does Owner approve it\?$/), header: 'Plan' })])
     expect(reviewer.requests.find((r) => r.kind === 'retrospective_plan')!.prompt).toContain('Add a build stage that runs the tests, and measure time too.')
   })
 
   it('refuses to apply until Owner approves the plan, and plans again after an answer Owner typed', async () => {
     expect((await tool('workflow_retrospective', { action: 'apply' })).value).toMatch(/has not approved plan 1/)
-    expect((await hook('UserPromptSubmit', { prompt: 'approve it' })).output.hookSpecificOutput.additionalContext).toMatch(/call workflow_retrospective apply: Drillmaster reads what Owner said/)
+    expect((await hook('UserPromptSubmit', { prompt: 'approve it' })).output.hookSpecificOutput.additionalContext).toMatch(/when workflow_retrospective apply is called\.$/)
     expect(await ownerDecides(app, PROJECT, () => 'but not the time measure', SESSION)).toBe('')
     const replanned = await tool('workflow_retrospective', { action: 'propose', agreed: 'Add a build stage that runs the tests. Leave the measures as they are.' })
     expect(replanned.value).toMatchObject({ plan: 2, changes: [{ change: 'add a build stage whose first step runs the tests' }] })

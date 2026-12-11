@@ -219,7 +219,7 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
       question.question,
       ...(question.kind === 'owner_input' ? [`Options: ${question.options.map((option) => `${option.label} (${option.description})`).join('; ')}`] : []),
       'What Owner decides on:',
-      question.options[0]?.preview ?? '(nothing more)',
+      question.decides_on,
       '',
       'The conversation, oldest first:',
       ...words.map((line) => (line.by === 'owner' ? `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}` : `- (${line.at}) Agent: ${JSON.stringify(line.words)}`)),
@@ -252,7 +252,7 @@ export function readOwnerWordsAnswer(questions: readonly QuestionWithWords[], an
     const decision = candidate.decision === 'accepted' || candidate.decision === 'rejected' ? candidate.decision : undefined
     if (!asked || !words || !decision || seen.has(asked.key)) return []
     const isInput = asked.question.kind === 'owner_input'
-    if (isInput && (decision === 'rejected' || !asked.question.options.some((option) => option.label === candidate.value))) return []
+    if (asked.question.kind === 'owner_input' && (decision === 'rejected' || !asked.question.options.some((option) => option.label === candidate.value))) return []
     seen.add(asked.key)
     const quote = typeof candidate.quote === 'string' && candidate.quote.trim() && words.words.includes(candidate.quote.trim()) ? candidate.quote.trim() : words.words
     return [{ key: asked.key, decision, owner_words: words.event_id, quote: quote.slice(0, MAX_QUOTE_LENGTH), ...(isInput ? { value: candidate.value as string } : {}) }]

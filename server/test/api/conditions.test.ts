@@ -104,7 +104,7 @@ describe('steps and stages that apply by the work item inputs', () => {
     })
     const { app, start, gate } = await project('/projects/if-owner', withRisk)
     const { started, token, item } = await start()
-    expect(started.structuredContent).toMatchObject({ ask_owner: { questions: [expect.objectContaining({ question: 'Input "risk" for wi_1 (#1): How risky is it?' })] } })
+    expect(started.structuredContent).toMatchObject({ waiting_for_owner: [expect.objectContaining({ question: 'Input "risk" for wi_1 (#1): How risky is it?' })] })
     const captured = await gate(token, '1.1')
     expect(captured.structuredContent).toMatchObject({ next: { stage: 1, step: 2 }, waiting_for_inputs: ['risk'] })
     expect(textOf(captured)).toContain('**Step 1.2 waits for input risk**')

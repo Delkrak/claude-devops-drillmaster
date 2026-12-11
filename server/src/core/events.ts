@@ -231,6 +231,8 @@ export interface WorkTrace extends EventEnvelope {
   asked?: { question: string; options: string[] }[]
   /** What Owner answered in AskUserQuestion, each question in full, with Owner's note. */
   answers?: { question: string; answer: string; notes?: string }[]
+  /** Answers Agent filled in itself in an AskUserQuestion call: Agent's words, never Owner's. */
+  agent_answers?: { question: string; answer: string; notes?: string }[]
   raw?: unknown
 }
 

@@ -380,7 +380,7 @@ export function handInGate(state: ProjectState, item: WorkItemState, args: GateA
         gate: step.gate,
         stage: args.stage,
         step: args.step,
-        note: step.gate === 'owner' ? 'Owner must approve this gate. Ask Owner, then check work_status.' : 'Drillmaster is judging this gate. Check work_status.',
+        note: step.gate === 'owner' ? "Owner decides this gate in Owner's own words. Drillmaster reads Owner's answer when work_status is called." : 'Drillmaster is judging this gate. Check work_status.',
       },
     }
   }
@@ -433,7 +433,7 @@ export function requestSkip(state: ProjectState, item: WorkItemState, args: Skip
   if (step.skippable !== 'self') {
     return {
       events: [requested],
-      answer: { skip: 'pending', decided_by: step.skippable, stage: args.stage, step: args.step, note: step.skippable === 'owner' ? 'Owner decides this skip. Ask Owner, then check work_status.' : 'Drillmaster is judging this skip.' },
+      answer: { skip: 'pending', decided_by: step.skippable, stage: args.stage, step: args.step, note: step.skippable === 'owner' ? "Owner decides this skip in Owner's own words. Drillmaster reads Owner's answer when work_status is called." : 'Drillmaster is judging this skip.' },
     }
   }
   const decided = decideSkip(state, item, { accepted: true, by: 'agent', why: args.why })

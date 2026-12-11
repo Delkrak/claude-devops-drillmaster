@@ -89,8 +89,9 @@ export interface ProjectState {
   versions: WorkflowDocument[]
   sessions: Record<string, SessionState>
   workItems: Record<string, WorkItemState>
+  /** Drillmaster's own AskUserQuestion calls, by tool use id: from events before 0.7, which no longer asks. */
   ownerAsked: Record<string, string[]>
-  /** Owner's last words on a question Owner left undecided, by the question's key. */
+  /** Owner's last words on a question Owner left undecided, by the question's key: from events before 0.7. */
   ownerComments: Record<string, string>
   /** For each question Drillmaster's judge read Owner's words for: the latest of those words it read. */
   ownerWordsJudged: Record<string, string>

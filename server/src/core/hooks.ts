@@ -1,5 +1,5 @@
 import type { NewEvent } from './events.js'
-import { decideOwnerAnswers, pendingOwnerQuestions, type OwnerQuestion } from './questions.js'
+import { pendingOwnerQuestions } from './questions.js'
 import type { ProjectState, WorkItemState } from './state.js'
 import { captureToolOutput } from './toolCapture.js'
 import { atStep, workflowOfWorkItem } from './work.js'
@@ -179,26 +179,23 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
     const asked = questionsAskedOf(payload.tool_input)
     if (asked.length) trace.asked = asked
     const answers = ownerAnswersOf(payload.tool_response)
-    if (answers.length) trace.answers = answers
+    // Answers Agent filled in itself are Agent's words, never Owner's.
+    const filledInByAgent = Object.keys(((payload.tool_input ?? {}) as AskUserQuestionInput).answers ?? {}).length > 0
+    if (answers.length) trace[filledInByAgent ? 'agent_answers' : 'answers'] = answers
   }
   if (recordRaw) trace.raw = redactTokens(payload)
   if (typeof payload.tool_use_id === 'string') trace.tool_use_id = payload.tool_use_id
   events.push(trace)
 
-  if (payload.tool_name === ASK_USER_QUESTION) {
-    const asked = handleAskUserQuestion(state, hookEvent, sessionId, payload)
-    events.push(...asked.events)
-    if (asked.output) return { events, output: asked.output }
-  }
   if (hookEvent === 'SessionStart') return { events, output: briefSession(state, item, context) }
   if (hookEvent === 'UserPromptSubmit') return { events, output: questionsWaiting(state, workItemId) }
   return { events }
 }
 
 const OWNER_DECIDES =
-  "Owner decides Owner gates, skips, inputs and plans in AskUserQuestion, or in Owner's own words: Drillmaster reads what Owner said before it asks, and records what Owner accepted. When Owner's message accepts a question that waits, call work_status (for a plan, workflow_retrospective apply) instead of asking again."
+  "Owner decides Owner gates, skips, inputs and plans in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_status is called (for a plan, workflow_retrospective apply)."
 
-/** While questions wait for Owner, Owner's message may answer one: Agent lets Drillmaster read it. */
+/** A reminder, while decisions wait for Owner: Owner's message may decide one, and Drillmaster reads it when asked to. */
 function questionsWaiting(state: ProjectState, workItemId: string | null) {
   const waiting = pendingOwnerQuestions(state).filter((question) => ('work_item_id' in question ? question.work_item_id === workItemId : true))
   if (waiting.length === 0) return undefined
@@ -209,7 +206,7 @@ function questionsWaiting(state: ProjectState, workItemId: string | null) {
   return {
     hookSpecificOutput: {
       hookEventName: 'UserPromptSubmit',
-      additionalContext: `Drillmaster: ${waiting.length} question${waiting.length > 1 ? 's wait' : ' waits'} for Owner (${asks}). If Owner's message answers one, call ${call}: Drillmaster reads what Owner said and records what Owner accepted. Don't ask Owner again what Owner already accepted.`,
+      additionalContext: `Drillmaster: ${waiting.length} decision${waiting.length > 1 ? 's wait' : ' waits'} for Owner (${asks}). Drillmaster reads Owner's words, and records what Owner accepted or rejected, when ${call} is called.`,
     },
   }
 }
@@ -244,74 +241,8 @@ function ownerAnswersOf(response: unknown) {
 }
 
 interface AskUserQuestionInput {
-  questions?: { question?: unknown; header?: unknown; options?: { label?: unknown; description?: unknown; preview?: unknown }[] }[]
+  questions?: { question?: unknown; header?: unknown; options?: { label?: unknown; description?: unknown }[] }[]
   answers?: Record<string, unknown>
-}
-
-const denyAsk = (reason: string) => ({
-  events: [],
-  output: { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `Drillmaster: ${reason}` } },
-})
-
-/**
- * What differs between a question Agent asks and Drillmaster's pending question it stands for: one
- * with the text or the header of a pending question. Owner must see Drillmaster's question as it is.
- */
-/**
- * `ofThisSession` are the pending questions of the session's own work item, and those of no work
- * item, such as proposals: a header stands for one of those only, so Agent's own questions with the
- * header of another work item's question pass.
- */
-function changesToPendingQuestions(asked: NonNullable<AskUserQuestionInput['questions']>, pending: readonly OwnerQuestion[], ofThisSession: readonly OwnerQuestion[]): string[] {
-  return asked.flatMap((question) => {
-    const sameText = pending.find((candidate) => candidate.question === question.question)
-    const sameHeader = ofThisSession.filter((candidate) => candidate.header === question.header)
-    if (!sameText && sameHeader.length === 0) return []
-    if (!sameText) return [`the question with header "${String(question.header)}" is not one Drillmaster asks; ask ${sameHeader.map((candidate) => `"${candidate.question}"`).join(' or ')} word for word`]
-    const options = question.options ?? []
-    const optionChanges = sameText.options.flatMap((expected, index) => {
-      const given = options[index]
-      if (!given || given.label !== expected.label) return [`option ${index + 1} must be "${expected.label}"`]
-      return [
-        ...(given.description !== expected.description ? [`option "${expected.label}" has another description`] : []),
-        ...((given.preview ?? undefined) !== expected.preview ? [`option "${expected.label}" ${given.preview === undefined ? 'is missing its preview' : 'has another preview'}`] : []),
-      ]
-    })
-    const extra = options.length > sameText.options.length ? [`it has ${options.length - sameText.options.length} option(s) too many`] : []
-    return [...optionChanges, ...extra].map((change) => `in "${sameText.question.slice(0, 80)}", ${change}`)
-  })
-}
-
-/**
- * Owner's answers count only for a call PreToolUse saw without answers, so Agent can't answer for
- * Owner by filling them in. A missed PreToolUse leaves the decision pending.
- */
-function handleAskUserQuestion(state: ProjectState, hookEvent: string, sessionId: string, payload: HookPayload): { events: NewEvent[]; output?: Record<string, unknown> } {
-  const pendingQuestions = pendingOwnerQuestions(state)
-  const pendingQuestionTexts = new Set(pendingQuestions.map((question) => question.question))
-  const toolUseId = typeof payload.tool_use_id === 'string' ? payload.tool_use_id : undefined
-  const input = (payload.tool_input ?? {}) as AskUserQuestionInput
-  if (hookEvent === 'PreToolUse') {
-    const sessionItem = state.sessions[sessionId]?.work_item_id
-    const ofThisSession = pendingQuestions.filter((question) => !('work_item_id' in question) || !sessionItem || question.work_item_id === sessionItem)
-    const changes = changesToPendingQuestions(input.questions ?? [], pendingQuestions, ofThisSession)
-    if (changes.length) return denyAsk(`Owner must see Drillmaster's question as it is, so this call is blocked: ${changes.join('; ')}. Pass ask_owner from the result (work_status shows it) exactly as it is.`)
-    // Every answer an AskUserQuestion records is then Owner's, so Owner's words can be read from the traces.
-    if (Object.keys(input.answers ?? {}).length > 0) return denyAsk('Owner answers the questions, not you. Ask again without `answers`.')
-    const askedTexts = (input.questions ?? []).map((question) => question.question).filter((text): text is string => typeof text === 'string' && pendingQuestionTexts.has(text))
-    if (askedTexts.length === 0 || !toolUseId) return { events: [] }
-    return { events: [{ type: 'owner_asked', session_id: sessionId, tool_use_id: toolUseId, questions: askedTexts }] }
-  }
-  if (hookEvent !== 'PostToolUse' || !toolUseId) return { events: [] }
-  const askedTexts = state.ownerAsked[toolUseId]
-  if (!askedTexts) return { events: [] }
-  const response = (payload.tool_response ?? {}) as { answers?: Record<string, unknown>; annotations?: Record<string, unknown> }
-  const answersToAsked = Object.fromEntries(Object.entries(response.answers ?? {}).filter(([text]) => askedTexts.includes(text)))
-  const annotationsToAsked = Object.fromEntries(Object.entries(response.annotations ?? {}).filter(([text]) => askedTexts.includes(text)))
-  const decided = decideOwnerAnswers(state, answersToAsked, annotationsToAsked)
-  if (decided.lines.length === 0) return { events: [] }
-  const askAgain = decided.askAgain ? ` The question to ask again, as it is: ${JSON.stringify(decided.askAgain)}` : ''
-  return { events: decided.events, output: { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: `Drillmaster: ${decided.lines.join(' ')}${askAgain}` } } }
 }
 
 function briefSession(state: ProjectState, item: WorkItemState | undefined, context: HookContext) {
@@ -330,7 +261,7 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
   }
   const ownerQuestions = pendingOwnerQuestions(state)
   if (ownerQuestions.length) {
-    lines.push(`Owner has ${ownerQuestions.length} question${ownerQuestions.length > 1 ? 's' : ''} to answer. work_status shows the AskUserQuestion input to ask with.`)
+    lines.push(`${ownerQuestions.length} decision${ownerQuestions.length > 1 ? 's wait' : ' waits'} for Owner (${ownerQuestions.map((question) => question.header.toLowerCase()).join(', ')}); work_status shows what Owner decides on.`)
   }
   lines.push(OWNER_DECIDES)
   if (context.repositoryProblem) {

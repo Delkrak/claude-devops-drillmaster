@@ -7,7 +7,7 @@ import { toSemver } from './versions.js'
 
 export { bumpVersion, compareVersions, isMajorChange, toSemver } from './versions.js'
 
-/** Owner chooses through AskUserQuestion, which shows at most four options. */
+/** An input has at most four options: Agent may ask Owner in AskUserQuestion, which shows at most four. */
 const MAX_OWNER_CHOICES = 4
 
 export const GateKind = z.enum(['self', 'drillmaster', 'owner'])

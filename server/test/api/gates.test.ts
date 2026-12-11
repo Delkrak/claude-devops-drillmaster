@@ -66,12 +66,12 @@ describe('a work item through a Drillmaster gate and an Owner gate', () => {
     expect(await gate12()).toMatchObject({ verdict: 'accepted', by: 'drillmaster', next: { stage: 2, step: 1 } })
   })
 
-  it('waits at the Owner gate until Owner decides it in AskUserQuestion', async () => {
+  it("waits at the Owner gate until Owner decides it in Owner's own words", async () => {
     const owner = await r({ action: 'gate', step: '2.1', text: 'PR #40' })
     expect(owner).toMatchObject({ verdict: 'pending', gate: 'owner' })
 
     const chat = await hook('UserPromptSubmit', { prompt: 'looks good, ship it' })
-    expect(chat.output.hookSpecificOutput.additionalContext).toMatch(/^Drillmaster: 1 question waits for Owner \(owner gate\)\. If Owner's message answers one, call work_status:/)
+    expect(chat.output.hookSpecificOutput.additionalContext).toBe("Drillmaster: 1 decision waits for Owner (owner gate). Drillmaster reads Owner's words, and records what Owner accepted or rejected, when work_status is called.")
     expect(await tool('work_status', { token })).toMatchObject({ pending_gate: { gate: 'owner' } })
     expect(await ownerDecides(app, PROJECT, () => 'what about the header row?', SESSION)).toBe('')
     expect(await tool('work_status', { token })).toMatchObject({ pending_gate: { gate: 'owner' } })

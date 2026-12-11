@@ -120,7 +120,7 @@ describe("Owner's acceptance in Owner's own words", () => {
 
     const passed = await gate('1.1')
     expect(passed.value).toMatchObject({ verdict: 'accepted', decided_in_chat: [expect.stringMatching(/Owner set input "value" in chat \("a customer is waiting"\): high\./)] })
-    expect(passed.value.ask_owner).toBeUndefined()
+    expect(passed.value.waiting_for_owner).toBeUndefined()
     expect(passed.text).toContain('**Owner already decided in chat**')
     expect((await events()).find((event) => event.type === 'input_set')).toMatchObject({ name: 'value', value: 'high', by: 'owner', owner_words: expect.any(String) })
   })
@@ -139,7 +139,7 @@ describe("Owner's acceptance in Owner's own words", () => {
       next: { stage: 2, step: 1 },
       decided_in_chat: [expect.stringMatching(/^Owner approved the Owner gate of step 1\.2 in chat .*Next: step 2\.1/)],
     })
-    expect(handedIn.value.ask_owner).toBeUndefined()
+    expect(handedIn.value.waiting_for_owner).toBeUndefined()
     expect(handedIn.text).not.toContain('pending')
     const reading = ownerWordsReadings().at(-1)!.prompt
     expect(reading).toContain('spec A: CSV export')
@@ -154,14 +154,15 @@ describe("Owner's acceptance in Owner's own words", () => {
     expect((await tool('work_status', { token })).value).toMatchObject({ stage: 2, step: 1, pending_gate: null })
   })
 
-  it('asks Owner when Owner said no in chat, and reads it again only once Owner said something new', async () => {
+  it("keeps the skip waiting while Owner's words decide nothing, and reads them again only once Owner said something new", async () => {
     const asked = await tool('work_skip', { token, step: '2.1', why: 'nothing user-facing changed' })
-    expect(asked.value.ask_owner.questions).toEqual([expect.objectContaining({ header: 'Skip step' })])
+    expect(asked.value.waiting_for_owner).toEqual([expect.objectContaining({ header: 'Skip step', decides_on: expect.stringContaining('nothing user-facing changed') })])
+    expect(asked.text).toContain("**Waiting for Owner's decision.**")
     const readings = ownerWordsReadings().length
     expect(readings).toBeGreaterThan(0)
 
     await ownerSays('no, write the docs')
-    expect((await tool('work_status', { token })).value).toMatchObject({ pending_skip: { stage: 2, step: 1 }, ask_owner: expect.anything() })
+    expect((await tool('work_status', { token })).value).toMatchObject({ pending_skip: { stage: 2, step: 1 }, waiting_for_owner: expect.anything() })
     expect(ownerWordsReadings()).toHaveLength(readings + 1)
     await tool('work_status', { token })
     expect(ownerWordsReadings()).toHaveLength(readings + 1)
@@ -180,7 +181,7 @@ describe("Owner's acceptance in Owner's own words", () => {
     const handedIn = await gate('2.2', 'PR #41')
     fail = false
     expect(ownerWordsReadings().at(-1)!.prompt).toMatch(/Agent: "The export is done\. Shall I ship it\?"\n- \S+ \S+ Owner: "ship it"/)
-    expect(handedIn.value.ask_owner.questions).toEqual([expect.objectContaining({ header: 'Owner gate' })])
+    expect(handedIn.value.waiting_for_owner).toEqual([expect.objectContaining({ header: 'Owner gate' })])
     expect((await events()).filter((event) => event.type === 'owner_words_judged').at(-1)).toMatchObject({ error: 'the judge is down' })
     const readings = ownerWordsReadings().length
     await tool('work_status', { token })

@@ -31,7 +31,7 @@ export function renderStep(workflow: WorkflowDocument, stageNumber: number, step
   const gateWho = {
     self: 'you judge it yourself',
     drillmaster: 'Drillmaster judges it from your report and the work traces',
-    owner: 'Owner judges it, in AskUserQuestion, with your report and the assumptions you reported beside the question; no self check',
+    owner: "Owner judges it, in Owner's own words, on your report and the assumptions you reported; no self check",
   }[step.gate]
   const skipWho = { self: 'you decide', drillmaster: 'Drillmaster decides', owner: 'Owner decides' }
   return [
@@ -91,7 +91,7 @@ function renderNextInSession(workflow: WorkflowDocument, { next, done, session_d
   }
   if (waitingFor?.length && next.stage !== null) {
     return [
-      `**Step ${next.stage}.${next.step} waits for input ${waitingFor.join(', ')}**, which decides whether it applies. Work can't go on until it is set: work_status shows who sets it, and Owner's questions to ask.`,
+      `**Step ${next.stage}.${next.step} waits for input ${waitingFor.join(', ')}**, which decides whether it applies. Work can't go on until it is set: work_status shows who sets it, and what waits for Owner.`,
       '',
       renderNext(workflow, next, done),
     ].join('\n')
@@ -264,13 +264,11 @@ export function renderDecidedInChat(lines: readonly string[]) {
   return ['**Owner already decided in chat**, as Drillmaster read it. This holds over anything above that still waits for Owner:', ...lines.map((line) => `- ${line}`)].join('\n')
 }
 
-export function renderAskOwner(askInput: { questions: unknown[] }) {
+/** What waits for Owner's decision, as information: Agent asks Owner in its own words. */
+export function renderWaitingForOwner(waiting: readonly { header: string; question: string }[]) {
   return [
-    '**Ask Owner now** with AskUserQuestion, from the main conversation (not a subagent), passing exactly this input. Leave `answers` out: Owner gives them.',
-    '```json',
-    JSON.stringify(askInput, null, 2),
-    '```',
-    'Owner can pick an option, add a note, or type an answer of their own. Drillmaster records it.',
+    `**Waiting for Owner's decision.** Owner decides in Owner's own words, in chat or in your own question; Drillmaster reads Owner's answer when work_status is called (for a plan, workflow_retrospective apply).`,
+    ...waiting.map((question) => `- ${question.header}: ${question.question}`),
   ].join('\n')
 }
 
