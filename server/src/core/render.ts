@@ -278,13 +278,15 @@ export interface UpdateSummary {
   from_version: string
   to_version: string
   kept: string[]
+  went_through?: string[]
   changes: string[]
 }
 
 export function renderUpdate(update: UpdateSummary) {
   return [
     `**The work item updated from workflow ${update.from_version} to ${update.to_version}** before this step, as the step allows.`,
-    `Kept as done, unchanged: ${update.kept.length ? `step ${update.kept.join(', ')}` : 'no step'}. It resumes at the first step that changed or is still to do.`,
+    `Kept as done: ${update.kept.length ? `step ${update.kept.join(', ')}` : 'no step'}. It resumes at the first step that changed or is still to do.`,
+    ...(update.went_through?.length ? [`Gone through, as Owner agreed for these changes: step ${update.went_through.join(', ')} (kept as done though changed, or added behind the work item).`] : []),
     '',
     'What changed:',
     ...update.changes,

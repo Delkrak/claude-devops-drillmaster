@@ -145,6 +145,8 @@ export interface ProjectState {
   openRetroId: string | null
   /** For each workflow version, the steps its changes let open work items go through. */
   goThrough: Record<string, string[]>
+  /** The workflow versions whose every change lets open work items go through: they update at their next step. */
+  goThroughVersions: string[]
 }
 
 export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
@@ -168,6 +170,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
     handIns: 0,
     openRetroId: null,
     goThrough: {},
+    goThroughVersions: [],
   }
   for (const event of events) {
     state.eventCount++
@@ -191,6 +194,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         state.workflow = workflow
         state.versions.push(workflow)
         if (event.go_through?.length) state.goThrough[workflow.version] = event.go_through
+        if (event.staged?.changes.length && event.staged.changes.every((change) => change.open_items === 'go_through')) state.goThroughVersions.push(workflow.version)
         if (event.staged) {
           state.staged = null
           state.latestStagingEvent = event.id

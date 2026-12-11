@@ -33,6 +33,7 @@ describe('folding events', () => {
       handIns: 0,
       openRetroId: null,
       goThrough: {},
+      goThroughVersions: [],
     })
   })
 

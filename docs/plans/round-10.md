@@ -187,13 +187,13 @@ Owner's answers, against the code.
   through.
 - 🟩 Tests: `test/unit/{owner-inputs,hooks,changes-page}.test.ts`.
 
-### 3. 🟥 Go through
-- 🟥 `server/src/core/updates.ts`: `updateOnReaching` reads the go-through steps of every version since
+### 3. 🟩 Go through
+- 🟩 `server/src/core/updates.ts`: `updateOnReaching` reads the go-through steps of every version since
   the item's own, with the rules above (strictest per step and on timing, `update: none`, a step added
   behind, changed or removed where the item stands). What a change touches is found by applying the
   changes in order and comparing before and after each (`stepUnchanged`, so a changed rule touches
   every step that cites its policy). Until this step, go-through versions behave as redo.
-- 🟥 Tests: `test/unit/updates.test.ts`, `test/api/updates.test.ts`, one per rule.
+- 🟩 Tests: `test/unit/updates.test.ts`, `test/api/updates.test.ts`, one per rule.
 
 ### 4. 🟥 The workflow page's data
 - 🟥 `server/src/core/workflowPage.ts`: each stage's purpose; each step's process and rules in full;
