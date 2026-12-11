@@ -102,14 +102,14 @@ plan Owner has not accepted: that is a gate, not a message.
   the preview and `owner_asked` checks become "Owner decided in Owner's own words".
 - 🟩 The viewer fixture `test/viewer/fixtures/reviewed-run.json` stays as old data and must fold.
 
-### 5. 🟥 Docs, version, bundle
-- 🟥 `skills/work/SKILL.md` ("Asking Owner" rewritten: ask in your own words, show what Owner
+### 5. 🟩 Docs, version, bundle
+- 🟩 `skills/work/SKILL.md` ("Asking Owner" rewritten: ask in your own words, show what Owner
   decides on, call work_status after Owner answers; skip and verdict-table lines),
   `skills/retrospective/SKILL.md` (description, steps 6-7), `skills/concept/SKILL.md` (Owner gate),
   `README.md` (Owner gate, step 14, mermaid diagrams, tables, hooks section), `PRODUCT.md:36`.
-- 🟥 0.7.0 in `.claude-plugin/{marketplace,plugin}.json`, `server/package.json`,
+- 🟩 0.7.0 in `.claude-plugin/{marketplace,plugin}.json`, `server/package.json`,
   `server/package-lock.json`, `server/src/version.ts`; the project-server pin test moves to 0.8.0.
-- 🟥 `npm run bundle`.
+- 🟩 `npm run bundle`.
 
 ## Verification
 

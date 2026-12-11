@@ -7,7 +7,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-S2HX3TN4.js";
+} from "./chunk-L2ERDLEH.js";
 export {
   VERSION,
   drillmasterHome,

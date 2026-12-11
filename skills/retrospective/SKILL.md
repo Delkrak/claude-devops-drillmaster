@@ -1,6 +1,6 @@
 ---
 name: retrospective
-description: Runs a Drillmaster workflow retrospective that Owner called for - Drillmaster's findings from the post mortems, work reports, Owner's inputs and the measures (including the ones the workflow defines, and where each occurred); Owner and Agent discuss them, Drillmaster plans the changes Owner agreed, and Owner approves the plan once in AskUserQuestion; it is applied as one workflow version, measured as one workflow experiment. Use when Owner asks for a retrospective, a retro, or to improve the workflow.
+description: Runs a Drillmaster workflow retrospective that Owner called for - Drillmaster's findings from the post mortems, work reports, Owner's inputs and the measures (including the ones the workflow defines, and where each occurred); Owner and Agent discuss them, Drillmaster plans the changes Owner agreed, and Owner approves the plan once in Owner's own words; it is applied as one workflow version, measured as one workflow experiment. Use when Owner asks for a retrospective, a retro, or to improve the workflow.
 ---
 
 # Workflow retrospective
@@ -29,17 +29,12 @@ through. You don't edit Drillmaster's findings, and you don't decide for Owner.
 5. **Show Owner the plan as it is:** every change with its purpose and level (major, minor or
    patch), how the plan is measured (measure, target, after how many work items, its baseline), and
    anything left out because it could not apply.
-6. **Ask Owner to decide the plan** with AskUserQuestion, passing the result's `ask_owner` exactly
-   as it is, with no `answers` (Owner gives them). A call that changes the question or its preview
-   is blocked. Approve approves the plan, a note being Owner's instruction to carry on with, and
-   Decline declines it, a note being the reason. Words Owner typed decide nothing at once:
-   Drillmaster tells you what Owner said. Talk it through, then plan again (step 4) and ask about
-   the new plan. Owner decides, never you. If Owner accepts the plan in chat after seeing it
-   ("yes, apply it"), go to step 7: Drillmaster reads Owner's words there and records Owner's
-   approval.
-7. **Apply the approved plan:** `workflow_retrospective({action: "apply"})`.
-   - Before it applies, Drillmaster reads what Owner said since the plan was proposed; an
-     acceptance there approves it (`decided_in_chat`).
+6. **Ask Owner to decide the plan** in your own words, in chat or in your own AskUserQuestion.
+   Owner decides, never you: don't fill in `answers`. If Owner wants changes, talk them through,
+   then plan again (step 4) and ask about the new plan.
+7. **Apply it:** once Owner has answered, `workflow_retrospective({action: "apply"})`.
+   - Before it applies, Drillmaster reads what Owner said since the plan was proposed: an
+     acceptance approves it, a no declines it (`decided_in_chat`).
    - The server refuses a plan Owner hasn't approved. When it refuses, tell Owner. Don't try to get
      around it.
 8. **Report back:**
