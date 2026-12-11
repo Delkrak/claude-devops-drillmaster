@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import type { ToolDefinition } from './app.js'
-import { projectToServe, runningProjectServer } from './projectLocator.js'
+import { projectToServe, runningProjectServerOf } from './projectLocator.js'
 import { findOrStartProjectServer } from './projectServer.js'
 
 /**
@@ -27,17 +27,24 @@ export interface OpenedViewer {
 export async function openViewer(projectDir: string, env: NodeJS.ProcessEnv = process.env): Promise<OpenedViewer> {
   const project = projectToServe(projectDir)
   if (!project) return { text: NOT_A_PROJECT_TO_VIEW }
-  const wasRunning = await runningProjectServer(project.key, env)
+  const before = await runningProjectServerOf(project.key, env)
   const serverUrl = await findOrStartProjectServer(project, env)
   const url = `${serverUrl}/`
   const opens = env.DRILLMASTER_BROWSER !== 'none'
   if (opens) openInBrowser(url)
   const lines = [
     `Drillmaster viewer of this project: ${url}`,
-    ...(wasRunning === serverUrl ? [] : ["The project's server wasn't running, so Drillmaster started it."]),
+    ...serverChange(before, serverUrl),
     opens ? 'Asked the default browser to open it.' : 'Not opened in a browser (DRILLMASTER_BROWSER=none): open the address.',
   ]
   return { url, text: lines.join('\n') }
+}
+
+/** What happened to the project's server: nothing, started, or restarted at the version the project pins. */
+function serverChange(before: { url: string; version?: string } | undefined, serverUrl: string) {
+  if (!before) return ["The project's server wasn't running, so Drillmaster started it."]
+  if (before.url !== serverUrl) return [`The project's server ran Drillmaster ${before.version ?? 'of another version'}, so Drillmaster restarted it at the version this project pins.`]
+  return []
 }
 
 export function openInBrowser(url: string) {

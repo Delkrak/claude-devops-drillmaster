@@ -104,7 +104,8 @@ import {
   projectToServe,
   readProjectServerInfo,
   requestJson,
-  runningProjectServer
+  runningProjectServer,
+  runningProjectServerOf
 } from "./chunk-PGDHIOWT.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
@@ -14985,17 +14986,22 @@ var NOT_A_PROJECT_TO_VIEW = "This folder is not a Drillmaster project: it has no
 async function openViewer(projectDir, env = process.env) {
   const project = projectToServe(projectDir);
   if (!project) return { text: NOT_A_PROJECT_TO_VIEW };
-  const wasRunning = await runningProjectServer(project.key, env);
+  const before = await runningProjectServerOf(project.key, env);
   const serverUrl = await findOrStartProjectServer(project, env);
   const url = `${serverUrl}/`;
   const opens = env.DRILLMASTER_BROWSER !== "none";
   if (opens) openInBrowser(url);
   const lines = [
     `Drillmaster viewer of this project: ${url}`,
-    ...wasRunning === serverUrl ? [] : ["The project's server wasn't running, so Drillmaster started it."],
+    ...serverChange(before, serverUrl),
     opens ? "Asked the default browser to open it." : "Not opened in a browser (DRILLMASTER_BROWSER=none): open the address."
   ];
   return { url, text: lines.join("\n") };
+}
+function serverChange(before, serverUrl) {
+  if (!before) return ["The project's server wasn't running, so Drillmaster started it."];
+  if (before.url !== serverUrl) return [`The project's server ran Drillmaster ${before.version ?? "of another version"}, so Drillmaster restarted it at the version this project pins.`];
+  return [];
 }
 function openInBrowser(url) {
   const [opener, openerArgs] = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
@@ -15138,9 +15144,8 @@ ${JSON.stringify(inspection.state, null, 2)}`);
     case "open": {
       const { values } = parseArgs({ args: commandArgs, options: { project: { type: "string" } } });
       const projectDir = values.project ?? process.cwd();
-      const { url, text } = await openViewer(projectDir);
-      if (!url) throw new Error(`${projectDir}: ${text}`);
-      console.log(text);
+      requireProject(projectDir);
+      console.log((await openViewer(projectDir)).text);
       return;
     }
     case "upgrade": {

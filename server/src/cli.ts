@@ -84,9 +84,8 @@ async function runCommand(argv: string[]) {
     case 'open': {
       const { values } = parseArgs({ args: commandArgs, options: { project: { type: 'string' } } })
       const projectDir = values.project ?? process.cwd()
-      const { url, text } = await openViewer(projectDir)
-      if (!url) throw new Error(`${projectDir}: ${text}`)
-      console.log(text)
+      requireProject(projectDir)
+      console.log((await openViewer(projectDir)).text)
       return
     }
     case 'upgrade': {
