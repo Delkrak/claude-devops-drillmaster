@@ -1,6 +1,6 @@
 # Round 12: the Drillmaster repository broken up much more (issue #22)
 
-Legend: 🟥 not built, already in a version of the plan Owner has seen; 🟥 not built, new or
+Legend: 🟥 not built, already in a version of the plan Owner has seen; 🟧 not built, new or
 changed since the version Owner last saw; 🟩 built.
 
 ## Context
