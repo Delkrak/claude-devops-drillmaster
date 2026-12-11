@@ -150,8 +150,8 @@ Owner's answers, against the code.
 - 🟩 Tests: `test/unit/stage.test.ts`, `test/unit/state.test.ts`. Nothing reads the new state yet,
   so existing tests stay as they are.
 
-### 2a. 🟥 The `workflow_stage` tool, approval and drop; `propose` goes
-- 🟥 `server/src/app.ts`: the tool and its actions, its description with the operation reference
+### 2a. 🟩 The `workflow_stage` tool, approval and drop; `propose` goes
+- 🟩 `server/src/app.ts`: the tool and its actions, its description with the operation reference
   (moved from `WORKFLOW_OP_REFERENCE` in `retro.ts`); `hand_in` runs Drillmaster's review
   (`buildStageReviewPrompt`, `readStageReviewAnswer`, with the checks `readPlanAnswer` made: an
   experiment whose measure could never show an improvement is dropped, saying why; a change that only
@@ -159,11 +159,11 @@ Owner's answers, against the code.
   `pushWorkflowFirst`, titled by the retrospectives it spans or "outside a retrospective";
   `workflow_retrospective` loses `propose` and `apply` (its action enum says so), and `run` loses the
   refusal for an approved plan. Old plan events are ignored here, with `propose`'s removal.
-- 🟥 `server/src/core/questions.ts`, `review.ts`, `ownerWords.ts`: the `staged_change` question,
+- 🟩 `server/src/core/questions.ts`, `review.ts`, `ownerWords.ts`: the `staged_change` question,
   keyed by hand-in number, decided as an Owner gate with a yes that names the number; a `hand_in`
   words window from the hand-in, in any session; drop reads words since the last edit. The test
   reviewer answers the new review kinds.
-- 🟥 Tests: `test/api/stage.test.ts` (run, stage over several edits, amend, hand in, "yes to
+- 🟩 Tests: `test/api/stage.test.ts` (run, stage over several edits, amend, hand in, "yes to
   hand-in 1" approves and a bare "yes" doesn't, apply as one version and one experiment; a no sends
   it back; an edit after hand-in withdraws it; an imported `workflow_changed` makes apply refuse until
   rebase; a stale imported edit is ignored; staging outside a retrospective; drop needs Owner's words;

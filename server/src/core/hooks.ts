@@ -198,15 +198,15 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
 }
 
 const OWNER_DECIDES =
-  "Owner decides Owner gates, skips, inputs and plans in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_status is called (for a plan, workflow_retrospective apply)."
+  "Owner decides Owner gates, skips, inputs and hand-ins of the staged change in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_status is called (for a hand-in, workflow_stage show or apply)."
 
 /** A reminder, while decisions wait for Owner: Owner's message may decide one, and Drillmaster reads it when asked to. */
 function questionsWaiting(state: ProjectState, workItemId: string | null) {
   const waiting = pendingOwnerQuestions(state).filter((question) => ('work_item_id' in question ? question.work_item_id === workItemId : true))
   if (waiting.length === 0) return undefined
-  const plan = waiting.some((question) => question.kind === 'retro_plan')
-  const work = waiting.some((question) => question.kind !== 'retro_plan')
-  const call = work ? `work_status${plan ? ' (for the plan, workflow_retrospective apply)' : ''}` : 'workflow_retrospective apply'
+  const plan = waiting.some((question) => question.kind === 'staged_change')
+  const work = waiting.some((question) => question.kind !== 'staged_change')
+  const call = work ? `work_status${plan ? ' (for a hand-in, workflow_stage show)' : ''}` : 'workflow_stage show'
   const asks = waiting.map((question) => question.header.toLowerCase()).join(', ')
   return {
     hookSpecificOutput: {

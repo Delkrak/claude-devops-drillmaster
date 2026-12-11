@@ -267,7 +267,7 @@ export function renderDecidedInChat(lines: readonly string[]) {
 /** What waits for Owner's decision, as information: Agent asks Owner in its own words. */
 export function renderWaitingForOwner(waiting: readonly { header: string; question: string; still_waiting_because?: string }[]) {
   return [
-    `**Waiting for Owner's decision.** Owner decides in Owner's own words, in chat or in your own question; Drillmaster reads Owner's answer when work_status is called (for a plan, workflow_retrospective apply).`,
+    `**Waiting for Owner's decision.** Owner decides in Owner's own words, in chat or in your own question; Drillmaster reads Owner's answer when work_status is called (for a hand-in of the staged change, workflow_stage show).`,
     ...waiting.map(
       (question) => `- ${question.header}: ${question.question}${question.still_waiting_because ? `\n  Drillmaster read Owner's latest words and did not decide it: ${question.still_waiting_because}` : ''}`,
     ),

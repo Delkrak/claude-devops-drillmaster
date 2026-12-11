@@ -9,12 +9,12 @@ import { averageMeasure, BASELINE_WINDOW, currentMeasureName, eventsOfWorkItem, 
 import { frictionJudgementsOf, ownerInputsOf, type OwnerInput } from './ownerInputs.js'
 import { extractFirstJsonObject, InvalidAnswer } from './review.js'
 import { InvalidReference, newGuid, parseRef, refOfGuid, resolveRef, stepGuidAt, stepPosition, type RefKind } from './refs.js'
-import type { ProjectState, RetroPlan, WorkItemState } from './state.js'
+import type { ProjectState, StagedState, WorkItemState } from './state.js'
 import type { PostMortemArgs } from './work.js'
 import { AT_START, bumpVersion, GateKind, InputOption, InputSetter, isMeasureOf, JudgedMeasure, PolicyRule, ToolCapture, SkipDecider, UpdateLevel, WorkflowDocument, workflowForReading, WorkItemInput, type VersionLevel } from './workflow.js'
 
 export const RETRO_REVIEW_KIND = 'retrospective'
-export const PLAN_REVIEW_KIND = 'retrospective_plan'
+export const STAGE_REVIEW_KIND = 'stage_review'
 export const POST_MORTEM_REVIEW_KIND = 'post_mortem'
 const DEFAULT_JUDGE_AFTER = 3
 const MAX_EVENTS_IN_POST_MORTEM_PROMPT = 200
@@ -399,41 +399,44 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
   return parsed.data
 }
 
-/** A retrospective's plan, applied as one workflow version, with one workflow experiment for all its changes. */
-export function applyPlan(current: WorkflowDocument, plan: Pick<RetroPlan, 'changes' | 'experiment' | 'experiment_problem'>, deliveredItems: readonly ItemMeasures[], today: string, title: string) {
-  const ops = plan.changes.flatMap((planned) => z.array(WorkflowOp).parse(planned.ops))
-  const next = applyWorkflowOps(current, ops)
-  if (opensWorkflowExperiment(ops) && !plan.experiment_problem) {
-    const named = currentMeasureName(plan.experiment.measure)
-    const measure = isMeasureOf(next, named) ? named : current.objective.measures[0]!
-    const experimentId = Math.max(0, ...current.experiments.map((experiment) => experiment.id), ...next.experiments.map((experiment) => experiment.id)) + 1
-    next.experiments.push({
+/**
+ * A staged change, applied as one workflow version (`next`, the workflow after its changes), with one
+ * workflow experiment for all its changes, unless it only ends experiments or changes measures, or
+ * its measure could never show an improvement.
+ */
+export function withExperiment(current: WorkflowDocument, next: WorkflowDocument, ops: readonly WorkflowOp[], handIn: { experiment: PlanExperiment; experiment_problem?: string }, deliveredItems: readonly ItemMeasures[], today: string, title: string) {
+  const result = structuredClone(next)
+  if (opensWorkflowExperiment(ops) && !handIn.experiment_problem) {
+    const named = currentMeasureName(handIn.experiment.measure)
+    const measure = isMeasureOf(result, named) ? named : current.objective.measures[0]!
+    const experimentId = Math.max(0, ...current.experiments.map((experiment) => experiment.id), ...result.experiments.map((experiment) => experiment.id)) + 1
+    result.experiments.push({
       id: experimentId,
       change: title,
-      purpose: plan.experiment.purpose,
-      hypothesis: plan.experiment.hypothesis ?? plan.experiment.purpose,
-      null_hypothesis: plan.experiment.null_hypothesis ?? noDifference(title, measure),
+      purpose: handIn.experiment.purpose,
+      hypothesis: handIn.experiment.hypothesis ?? handIn.experiment.purpose,
+      null_hypothesis: handIn.experiment.null_hypothesis ?? noDifference(title, measure),
       measure,
       baseline: measureBaseline(deliveredItems, measure),
       baseline_sd: measureBaselineSd(deliveredItems, measure),
       ...baselineItemsOf(deliveredItems, measure),
-      target: plan.experiment.target ?? null,
-      judge_after: plan.experiment.judge_after ?? DEFAULT_JUDGE_AFTER,
-      affects: next.stages.flatMap((stage) => stage.steps).filter((step) => !stepUnchanged(current, next, step.guid)).map((step) => step.guid),
-      version: next.version,
+      target: handIn.experiment.target ?? null,
+      judge_after: handIn.experiment.judge_after ?? DEFAULT_JUDGE_AFTER,
+      affects: result.stages.flatMap((stage) => stage.steps).filter((step) => !stepUnchanged(current, result, step.guid)).map((step) => step.guid),
+      version: result.version,
       started: today,
     })
   }
-  return { workflow: WorkflowDocument.parse(next), level: levelOfOps(ops) }
+  return WorkflowDocument.parse(result)
 }
 
-/** What a plan is called where it is applied: its retrospective, and its change, or how many it holds. */
-export const planTitle = (retroId: string, plan: Pick<RetroPlan, 'n' | 'changes'>) =>
-  `plan ${plan.n} of ${retroId}: ${plan.changes.length === 1 ? plan.changes[0]!.change : `${plan.changes.length} changes`}`
+/** What a staged version is called: the retrospectives it spans, or outside one, and its change or how many it holds. */
+export const stagedTitle = (retroIds: readonly string[], changes: readonly { change: string }[]) =>
+  `${retroIds.length ? `staged in ${retroIds.join(', ')}` : 'staged outside a retrospective'}: ${changes.length === 1 ? changes[0]!.change : `${changes.length} changes`}`
 
 const noDifference = (change: string, measure: string) => `"${change}" makes no difference to ${measure}.`
 
-const WORKFLOW_OP_REFERENCE = `Operations. They name what they change by reference: a stage by its number ("1"), a step by "<stage>.<step>" ("1.2"), a rule by "<policy> <rule id>" ("pr 1.1"), a work item input by its name. Stages and steps are renumbered after each operation; refer to them as they are after the previous operation. An input stays at its step when the step's number changes.
+export const WORKFLOW_OP_REFERENCE = `Operations. They name what they change by reference: a stage by its number ("1"), a step by "<stage>.<step>" ("1.2"), a rule by "<policy> <rule id>" ("pr 1.1"), a work item input by its name. Stages and steps are renumbered after each operation; refer to them as they are after the previous operation. An input stays at its step when the step's number changes.
 {"op":"add_stage","name":"build","purpose":"<what the stage achieves>","after":"1","steps":[{"name":"write the tests first","instruction":"<the work to do in this step, as an order to Agent>","gate":"self","rules":["test 1.1"],"report":["test result"]}]}   (after: the stage it follows, "0" to put it first; omit to append)
 {"op":"change_stage","stage":"1","purpose":"..."}   (any of name, purpose, if ("" removes it))
 {"op":"remove_stage","stage":"2"}
@@ -613,10 +616,11 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
 }
 
 /**
- * Drillmaster's plan of the changes Owner agreed, after Owner and Agent discussed the findings: every
- * change, in order, and one workflow experiment for them all.
+ * Drillmaster's review of a hand-in: Agent staged these changes with Owner; Drillmaster says what it
+ * sees wrong or missing, names the open work items a change will make wait for an input, and plans
+ * the one experiment.
  */
-export function buildPlanPrompt(state: ProjectState, events: readonly DrillmasterEvent[], findings: RetroFindings, agreed: string, tools: readonly ToolContract[]) {
+export function buildStageReviewPrompt(state: ProjectState, events: readonly DrillmasterEvent[], staged: StagedState, after: WorkflowDocument, tools: readonly ToolContract[]) {
   const workflow = state.workflow!
   const allDelivered = measureDeliveredItems(events)
   const measureLines = [...workflow.objective.measures, ...workflow.measures.map((measure) => measure.name).filter((name) => !workflow.objective.measures.includes(name))].map(
@@ -625,16 +629,17 @@ export function buildPlanPrompt(state: ProjectState, events: readonly Drillmaste
   const experimentLines = judgeExperiments(workflow, allDelivered).map(
     (verdict) => `- experiment ${verdict.id} on ${verdict.measure}: ${verdict.status === 'running' ? 'still running' : verdict.status}${verdict.overlapping.length ? `, alongside experiment ${verdict.overlapping.join(', ')} on the same measure` : ''}`,
   )
+  const findings = events.filter((event): event is RetrospectiveRan => event.type === 'retrospective_ran' && staged.retro_ids.includes(event.retro_id))
+  const openItems = Object.values(state.workItems).filter((item) => item.status === 'active')
   return [
-    'You are Drillmaster. Owner and Agent discussed your retrospective findings below, and Owner agreed what to change. Plan exactly those changes, in Owner\'s words where you can: every one of them, and nothing Owner did not agree to.',
-    'Each change has a purpose and the workflow operations that make it, in order: each change\'s operations see the workflow as the changes before it leave it. A rule must say how it is verified; a work gate references specific rules; every stage has a purpose and every step an instruction written as an order to Agent.',
-    "The plan is applied as one workflow version and measured as one workflow experiment: give it one measure (one of the objective's), a purpose, a hypothesis, a null hypothesis, a target below the measure's baseline (lower is better), and how many delivered work items to judge it after. End a running experiment with an end_experiment operation where the findings say so.",
+    "You are Drillmaster. Owner and Agent staged the changes below to the workflow, in a dialogue, and Agent hands them in for Owner's approval. They apply together as one workflow version, measured as one workflow experiment.",
+    "Review them before Owner decides. Say plainly what you see wrong or missing: a change that doesn't do what its purpose says, a rule that doesn't say how it is verified, a work gate without the rules it should check, a step without an instruction written as an order to Agent, a change that works against another. Each change also says what it means for open work items: redo (they go back through the steps it touched) or go through (they keep the steps they passed). Say where that looks wrong. Name the open work items a change will make wait for an input they don't have. You only inform: Owner decides, and Agent changes the staged change if Owner wants.",
+    "Then plan the one workflow experiment: one measure (one of the objective's), a purpose, a hypothesis, a null hypothesis, a target below the measure's baseline (lower is better), and how many delivered work items to judge it after.",
     '',
-    "What Owner agreed:",
-    agreed,
+    'The staged changes, in order:',
+    ...staged.changes.map((change, index) => `${index + 1}. ${change.change} (${change.open_items === 'go_through' ? 'go through' : 'redo'}): ${change.purpose || 'no purpose given'}\n   ${JSON.stringify(change.ops)}`),
     '',
-    'Your findings:',
-    JSON.stringify(findings),
+    ...(findings.length ? ['The retrospective findings they were staged from:', ...findings.map((event) => `${event.retro_id}: ${JSON.stringify(event.findings)}`)] : ['They were staged outside a retrospective.']),
     '',
     "Drillmaster's tools, and what each accepts (the workflow works within these; it can't change them):",
     ...tools.map((tool) => `- ${tool.name}: ${tool.description.replace(/\n/g, ' ')}`),
@@ -642,15 +647,19 @@ export function buildPlanPrompt(state: ProjectState, events: readonly Drillmaste
     `Current workflow (version ${workflow.version}):`,
     workflowForReading(workflow),
     '',
+    `The workflow after the staged changes (version ${after.version}):`,
+    workflowForReading(after),
+    '',
+    'Open work items:',
+    ...(openItems.length ? openItems.map((item) => `- ${item.work_item_id} (${item.issue}) on workflow ${item.workflow_version}, at ${item.stage === null ? 'the end' : `step ${item.stage}.${item.step}`}, inputs: ${Object.entries(item.inputs).map(([name, input]) => `${name}=${input.value}`).join(', ') || 'none'}`) : ['- none']),
+    '',
     `Measures (Owner's objective: "${workflow.objective.text}"):`,
     ...measureLines,
     'Running workflow experiments:',
     ...(experimentLines.length ? experimentLines : ['- none']),
     '',
-    WORKFLOW_OP_REFERENCE,
-    '',
     'Answer with JSON only:',
-    '{"changes":[{"change":"<one line>","purpose":"<the impediment it removes or the better way it delivers>","ops":[...]}],"experiment":{"measure":"<one of the objective measures>","purpose":"<what the plan as a whole is for>","hypothesis":"<what will improve, and why>","null_hypothesis":"<the plan makes no difference to the measure>","target":<the measure value that counts as success>,"judge_after":<delivered items to judge it after, e.g. 3>}}',
+    '{"review":"<what you see wrong or missing, and the open work items that will wait for an input; \"Nothing to add.\" if nothing>","experiment":{"measure":"<one of the objective measures>","purpose":"<what the staged change as a whole is for>","hypothesis":"<what will improve, and why>","null_hypothesis":"<it makes no difference to the measure>","target":<the measure value that counts as success>,"judge_after":<delivered items to judge it after, e.g. 3>}}',
   ].join('\n')
 }
 
@@ -710,43 +719,27 @@ const PlanExperimentAnswer = z.preprocess((value) => (typeof value === 'object' 
 }))
 
 /**
- * Drillmaster's plan, checked change by change in order against the workflow as the changes before
- * leave it: a change that doesn't apply is dropped, saying why. The plan's experiment is dropped
- * when its measure could never show an improvement; the changes then apply without one.
+ * Drillmaster's review of a hand-in, and the experiment it planned. The experiment is dropped when
+ * the changes open none, or its measure could never show an improvement.
  */
-export function readPlanAnswer(workflow: WorkflowDocument, answer: unknown, deliveredItems: readonly ItemMeasures[] = []) {
-  const planAnswer = (typeof answer === 'string' ? extractFirstJsonObject(answer) : answer) as { changes?: unknown; experiment?: unknown } | undefined
-  if (!planAnswer || !Array.isArray(planAnswer.changes)) throw new InvalidAnswer(`Drillmaster's plan has no changes: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR)}`)
-  const changes: PlanChange[] = []
-  const dropped: { change: string; error: string }[] = []
-  let workflowAfterEarlierChanges = workflow
-  for (const [index, rawChange] of planAnswer.changes.entries()) {
-    const candidate = (typeof rawChange === 'object' && rawChange !== null ? rawChange : {}) as Partial<PlanChange>
-    const change = typeof candidate.change === 'string' ? candidate.change : `change ${index + 1}`
-    try {
-      const ops = z.array(WorkflowOp).min(1).parse(candidate.ops)
-      workflowAfterEarlierChanges = { ...applyWorkflowOps(workflowAfterEarlierChanges, ops), version: workflowAfterEarlierChanges.version }
-      changes.push({ id: changes.length + 1, change, purpose: typeof candidate.purpose === 'string' ? candidate.purpose : '', ops })
-    } catch (error) {
-      dropped.push({ change, error: error instanceof z.ZodError ? z.prettifyError(error) : String((error as Error).message) })
-    }
-  }
-  const experimentAnswer = PlanExperimentAnswer.parse(planAnswer.experiment ?? {})
+export function readStageReviewAnswer(workflow: WorkflowDocument, after: WorkflowDocument, ops: readonly WorkflowOp[], answer: unknown, deliveredItems: readonly ItemMeasures[] = []) {
+  const reviewAnswer = (typeof answer === 'string' ? extractFirstJsonObject(answer) : answer) as { review?: unknown; experiment?: unknown } | undefined
+  if (!reviewAnswer || typeof reviewAnswer.review !== 'string') throw new InvalidAnswer(`Drillmaster's review has no review: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR)}`)
+  const experimentAnswer = PlanExperimentAnswer.parse(reviewAnswer.experiment ?? {})
   const named = currentMeasureName(experimentAnswer.measure)
-  const measure = isMeasureOf(workflowAfterEarlierChanges, named) ? named : workflow.objective.measures[0]!
+  const measure = isMeasureOf(after, named) ? named : workflow.objective.measures[0]!
   const experiment: PlanExperiment = {
     measure,
-    purpose: experimentAnswer.purpose || changes.map((planned) => planned.purpose).filter(Boolean).join(' ') || 'the changes Owner agreed',
+    purpose: experimentAnswer.purpose || 'the staged changes',
     ...(experimentAnswer.hypothesis ? { hypothesis: experimentAnswer.hypothesis } : {}),
     ...(experimentAnswer.null_hypothesis ? { null_hypothesis: experimentAnswer.null_hypothesis } : {}),
     ...(experimentAnswer.target !== undefined ? { target: experimentAnswer.target } : {}),
     ...(experimentAnswer.judge_after ? { judge_after: experimentAnswer.judge_after } : {}),
   }
-  const ops = changes.flatMap((planned) => z.array(WorkflowOp).parse(planned.ops))
   const experimentProblem = opensWorkflowExperiment(ops)
     ? cannotShowImprovement(measure, experiment.target, deliveredItems)
     : 'These changes only end experiments or change what is measured, so there is nothing to measure.'
-  return { changes, experiment, dropped, ...(experimentProblem ? { experiment_problem: experimentProblem } : {}) }
+  return { review: reviewAnswer.review.trim() || 'Nothing to add.', experiment, ...(experimentProblem ? { experiment_problem: experimentProblem } : {}) }
 }
 
 export function buildPostMortemPrompt(item: WorkItemState, workflow: WorkflowDocument, events: readonly DrillmasterEvent[]) {
@@ -805,15 +798,4 @@ export const toRetroView = (event: RetrospectiveRan) => ({
   retro_id: event.retro_id,
   work_items: event.work_items,
   findings: event.findings,
-})
-
-/** A retrospective's plan as Agent shows it to Owner: each change with its level, and the one experiment. */
-export const toPlanView = (retroId: string, plan: RetroPlan) => ({
-  retro_id: retroId,
-  plan: plan.n,
-  changes: plan.changes.map((planned) => ({ ...planned, level: levelOfOps(z.array(WorkflowOp).parse(planned.ops)) })),
-  level: levelOfOps(plan.changes.flatMap((planned) => z.array(WorkflowOp).parse(planned.ops))),
-  experiment: plan.experiment,
-  ...(plan.experiment_problem ? { experiment_problem: plan.experiment_problem } : {}),
-  dropped: plan.dropped,
 })

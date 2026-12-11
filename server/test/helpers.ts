@@ -123,11 +123,33 @@ export const WORKFLOW_DM: WorkflowDocument = {
 /** A retrospective's findings, as Drillmaster answers `run`. */
 export const FINDINGS = { findings: { should: 's', did: 'd', why: 'w', keep: [], improve: [] } }
 
-/** Drillmaster's plan of the changes Owner agreed, as it answers `propose`. */
-export const planOf = (changes: { change: string; purpose?: string; ops: unknown[] }[], measure = 'gate_rejections_per_item') => ({
-  changes: changes.map((change) => ({ purpose: 'p', ...change })),
-  experiment: { measure, purpose: 'p' },
-})
+/** Drillmaster's review of a hand-in, as it answers `hand_in`. */
+export const reviewOf = (measure = 'gate_rejections_per_item', review = 'Nothing to add.') => ({ review, experiment: { measure, purpose: 'p' } })
+
+type ToolCaller = { callTool(dir: string, name: string, args: Record<string, unknown>): Promise<{ isError?: boolean; content: { text?: string }[]; structuredContent?: unknown }> }
+
+/**
+ * Stages the changes, hands them in, has Owner approve the hand-in in chat, and applies it: the
+ * dialogue of a workflow change, in one call. Returns apply's result.
+ */
+export async function stageAndApply(
+  app: ToolCaller & Parameters<typeof ownerDecides>[0],
+  reviewer: Pick<ScriptedReviewer, 'enqueue'>,
+  dir: string,
+  changes: { change: string; purpose?: string; ops: unknown[]; open_items?: 'redo' | 'go_through' }[],
+  options: { measure?: string; sessionId?: string } = {},
+) {
+  const call = async (args: Record<string, unknown>) => {
+    const result = await app.callTool(dir, 'workflow_stage', args)
+    if (result.isError) throw new Error(`workflow_stage ${String(args.action)}: ${result.content[0]?.text}`)
+    return result
+  }
+  for (const change of changes) await call({ action: 'add', change: change.change, purpose: change.purpose ?? 'p', ops: change.ops, open_items: change.open_items ?? 'redo' })
+  reviewer.enqueue('stage_review', reviewOf(options.measure))
+  await call({ action: 'hand_in' })
+  await ownerDecides(app, dir, (question) => (question.startsWith('Hand-in ') ? 'Approve' : undefined), options.sessionId)
+  return app.callTool(dir, 'workflow_stage', { action: 'apply' })
+}
 
 /** Seeds a project's events directly, as if earlier workflow retrospectives had happened. */
 export async function seedWorkflow(ports: Ports, dir: string, workflow: WorkflowDocument) {

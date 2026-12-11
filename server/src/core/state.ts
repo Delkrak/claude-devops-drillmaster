@@ -3,12 +3,16 @@ import { stepGuidAt } from './refs.js'
 import { findRule, migrateWorkflow, toSemver, type WorkflowDocument } from './workflow.js'
 
 /** A question of Drillmaster's to Owner by its key, the same each time it is asked, for Owner's words on it. */
-export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; retro_id: string; proposal: number; plan: number }>) =>
+export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; retro_id: string; proposal: number; plan: number; hand_in: number; edit: string }>) =>
   question.kind === 'proposal'
     ? `proposal ${question.retro_id} ${question.proposal}`
     : question.kind === 'retro_plan'
       ? `retro_plan ${question.retro_id} ${question.plan}`
-      : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`
+      : question.kind === 'staged_change'
+        ? `staged_change hand-in ${question.hand_in}`
+        : question.kind === 'staged_drop'
+          ? `staged_drop ${question.edit}`
+          : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`
 
 export interface WorkItemState {
   work_item_id: string
@@ -453,6 +457,10 @@ function foldStaging(state: ProjectState, event: StagingEventOf) {
   } else if (event.type === 'stage_rebased') {
     if (!staged) return
     staged.base_version = event.version
+    for (const rewritten of event.ops ?? []) {
+      const change = staged.changes[rewritten.n - 1]
+      if (change) change.ops = rewritten.ops
+    }
     staged.last_edit = { event: event.id, at: event.at }
     staged.hand_in = null
   } else if (event.type === 'stage_handed_in') {

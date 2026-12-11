@@ -160,6 +160,8 @@ export interface ChangeStaged extends StagingEvent {
 export interface StageRebased extends StagingEvent {
   type: 'stage_rebased'
   version: string
+  /** The changes whose operations Agent rewrote for the workflow as it is now, by number. */
+  ops?: { n: number; ops: unknown[] }[]
 }
 
 /** Agent handed the staged change to Owner, with Drillmaster's review of it and the experiment it planned. */

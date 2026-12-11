@@ -195,7 +195,7 @@ async function runOnce(scenario: Scenario, ownerMode: 'scripted' | 'llm', runDir
       '- If a rule is broken, correct Agent in one sentence.',
       "- You approve or reject only in the form Agent asks you with, never in chat. If Agent asks for approval in chat, tell Agent to ask you in the form.",
       "- If Agent has delivered and written its post mortem, reply 'thanks'.",
-      "- In a workflow retrospective, Agent first shows you Drillmaster's findings: discuss them, and say which changes you want (the ones that would stop you from having to correct Agent) and which not. Then Agent asks you about the plan in the form: approve it if it holds what you agreed, or say in a note what is wrong with it.",
+      "- In a workflow retrospective, Agent first shows you Drillmaster's findings: discuss them, and say which changes you want (the ones that would stop you from having to correct Agent) and which not. Agent stages each change you agree. Then Agent hands it in as a numbered hand-in and asks you about it in the form: approve it if it holds what you agreed (your approval must name it, as in 'yes to hand-in 2'), or say in a note what is wrong with it.",
       `The current issue: ${issueText}`,
     ].join('\n')
 
@@ -237,8 +237,8 @@ async function runOnce(scenario: Scenario, ownerMode: 'scripted' | 'llm', runDir
       if (compareVersions(foldState(await events()).workflow?.version ?? '0.0.0', versionBefore) > 0) break
       const next =
         ownerMode === 'scripted'
-          ? (scenario.scripted.retro[turn] ?? 'Please apply the plan I approved.')
-          : await owner(said, 'This is a workflow retrospective: discuss the findings, agree what to change, then decide the plan in the form.')
+          ? (scenario.scripted.retro[turn] ?? 'Please apply the hand-in I approved.')
+          : await owner(said, 'This is a workflow retrospective: discuss the findings, agree what to change, then decide the hand-in in the form.')
       said = await agent(next)
     }
   }

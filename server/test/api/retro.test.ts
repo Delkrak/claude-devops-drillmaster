@@ -37,17 +37,13 @@ beforeAll(async () => {
       },
     ],
     retrospective: [{ findings: { should: 'tests run before the PR', did: 'Owner had to ask', why: 'no step asks for it', keep: 'small PRs', improve: 'add a test step' } }],
-    retrospective_plan: [
+    stage_review: [
       {
-        changes: [
-          { change: 'add a build stage whose first step runs the tests', purpose: 'Owner corrected missing test runs', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }, BUILD_STAGE] },
-          { change: 'measure time too', purpose: 'see speed', ops: [{ op: 'set_objective', measures: ['owner friction', 'minutes_per_item'] }] },
-          { change: 'broken', purpose: 'x', ops: [{ op: 'remove_stage', stage: 9 }] },
-        ],
+        review: 'Nothing to add.',
         experiment: { measure: 'tool_calls_per_item', purpose: 'Agent runs the tests unasked', hypothesis: 'A test step means Agent runs the tests once, not again after Owner asks', target: 0, judge_after: 2 },
       },
       {
-        changes: [{ change: 'add a build stage whose first step runs the tests', purpose: 'Owner corrected missing test runs', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }, BUILD_STAGE] }],
+        review: 'Nothing to add.',
         experiment: { measure: 'tool_calls_per_item', purpose: 'Agent runs the tests unasked', hypothesis: 'A test step means Agent runs the tests once, not again after Owner asks', target: 0, judge_after: 2 },
       },
     ],
@@ -104,43 +100,46 @@ describe('the improvement loop', () => {
     const retro = await tool('workflow_retrospective', { action: 'run' })
     expect(retro.value.findings.improve).toEqual([{ refs: [], text: 'add a test step' }])
     expect(retro.value).not.toHaveProperty('proposals')
-    expect(retro.value.note).toMatch(/discuss them with Owner.*action: 'propose'/)
+    expect(retro.value.note).toMatch(/discuss them with Owner.*stage it: workflow_stage\(\{action: 'add'/)
     const prompt = reviewer.requests.find((r) => r.kind === 'retrospective')!.prompt
     expect(prompt).toContain('"you never ran the tests"')
     expect(prompt).toContain('Owner had to ask for the tests')
     expect(prompt).not.toContain('"proposals"')
   })
 
-  it('plans what Owner agreed as one set of changes with one experiment, leaving out a change that would not apply', async () => {
-    const planned = await tool('workflow_retrospective', { action: 'propose', agreed: 'Add a build stage that runs the tests, and measure time too.' })
-    expect(planned.value).toMatchObject({ plan: 1, level: 'major', experiment: { measure: 'tool_calls_per_item', target: 0 } })
-    expect(planned.value.changes.map((change: any) => change.change)).toEqual(['add a build stage whose first step runs the tests', 'measure time too'])
-    expect(planned.value.dropped).toEqual([{ change: 'broken', error: 'There is no stage 9 in workflow 0.0.0.' }])
-    expect(planned.value.waiting_for_owner).toEqual([expect.objectContaining({ question: expect.stringMatching(/^Plan 1 of \w+: 2 changes to the workflow, applied together\. Does Owner approve it\?$/), header: 'Plan' })])
-    expect(reviewer.requests.find((r) => r.kind === 'retrospective_plan')!.prompt).toContain('Add a build stage that runs the tests, and measure time too.')
+  it('stages what Owner agrees change by change, refusing one that does not apply', async () => {
+    const build = await tool('workflow_stage', { action: 'add', change: 'add a build stage whose first step runs the tests', purpose: 'Owner corrected missing test runs', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }, BUILD_STAGE], open_items: 'redo' })
+    expect(build.value).toMatchObject({ changes: [{ n: 1, level: 'major', open_items: 'redo' }], staged_on: '0.0.0', after_version: '1.0.0', retrospectives: [expect.any(String)] })
+    await tool('workflow_stage', { action: 'add', change: 'measure time too', purpose: 'see speed', ops: [{ op: 'set_objective', measures: ['owner friction', 'minutes_per_item'] }], open_items: 'go_through' })
+    expect((await tool('workflow_stage', { action: 'add', change: 'broken', purpose: 'x', ops: [{ op: 'remove_stage', stage: '9' }], open_items: 'redo' })).value).toMatch(/Change 3 \("broken"\) doesn't apply: There is no stage 9/)
+    expect((await tool('workflow_stage', { action: 'show' })).value.changes.map((change: any) => change.change)).toEqual(['add a build stage whose first step runs the tests', 'measure time too'])
   })
 
-  it('refuses to apply until Owner approves the plan, and plans again after an answer Owner typed', async () => {
-    expect((await tool('workflow_retrospective', { action: 'apply' })).value).toMatch(/has not approved plan 1/)
-    expect((await hook('UserPromptSubmit', { prompt: 'approve it' })).output.hookSpecificOutput.additionalContext).toMatch(/when workflow_retrospective apply is called\.$/)
-    expect(await ownerDecides(app, PROJECT, () => 'but not the time measure', SESSION)).toBe('')
-    const replanned = await tool('workflow_retrospective', { action: 'propose', agreed: 'Add a build stage that runs the tests. Leave the measures as they are.' })
-    expect(replanned.value).toMatchObject({ plan: 2, changes: [{ change: 'add a build stage whose first step runs the tests' }] })
-    expect(await ownerDecides(app, PROJECT, () => 'Approve', SESSION)).toMatch(/Owner approved plan 2 in chat/)
-    expect((await tool('workflow_retrospective', { action: 'propose', agreed: 'something else' })).value).toMatch(/Owner approved plan 2 of \w+: apply it/)
-    expect((await tool('workflow_retrospective', { action: 'run' })).value).toMatch(/Owner approved plan 2 of \w+, and it is not applied yet\. Apply it first/)
+  it('hands it in for review, and applies it only once Owner approved that hand-in', async () => {
+    expect((await tool('workflow_stage', { action: 'apply' })).value).toMatch(/not handed in/)
+    const handedIn = await tool('workflow_stage', { action: 'hand_in' })
+    expect(handedIn.value).toMatchObject({ hand_in: { n: 1, review: 'Nothing to add.', experiment: { measure: 'tool_calls_per_item' }, decided: null } })
+    expect(handedIn.value.waiting_for_owner).toEqual([expect.objectContaining({ header: 'Hand-in 1', question: expect.stringMatching(/^Hand-in 1 of the staged change: 2 changes/) })])
+    expect(reviewer.requests.find((r) => r.kind === 'stage_review')!.prompt).toContain('measure time too (go through)')
+    expect((await tool('workflow_stage', { action: 'apply' })).value).toMatch(/has not approved hand-in 1/)
+    expect((await hook('UserPromptSubmit', { prompt: 'approve it' })).output.hookSpecificOutput.additionalContext).toMatch(/when workflow_stage show is called\.$/)
+    expect(await ownerDecides(app, PROJECT, () => 'Reject', SESSION)).toMatch(/Owner sent hand-in 1 back in chat/)
+    const removed = await tool('workflow_stage', { action: 'remove', n: 2 })
+    expect(removed.value).toMatchObject({ changes: [{ change: 'add a build stage whose first step runs the tests' }], hand_in: null })
+    expect((await tool('workflow_stage', { action: 'hand_in' })).value).toMatchObject({ hand_in: { n: 2 } })
+    expect(await ownerDecides(app, PROJECT, () => 'Approve', SESSION)).toMatch(/Owner approved hand-in 2 in chat/)
   })
 
-  it('applies the approved plan as one workflow version, with one experiment and its baseline', async () => {
-    const applied = await tool('workflow_retrospective', { action: 'apply' })
+  it('applies the approved hand-in as one workflow version, with one experiment and its baseline', async () => {
+    const applied = await tool('workflow_stage', { action: 'apply' })
     expect(applied.value).toMatchObject({
-      plan: 2,
+      hand_in: 2,
       workflow_version: '1.0.0',
       level: 'major',
-      changes: ['add a build stage whose first step runs the tests'],
+      changes: [{ change: 'add a build stage whose first step runs the tests', open_items: 'redo' }],
       experiment: { id: 1, measure: 'tool_calls_per_item', baseline: 2, purpose: 'Agent runs the tests unasked', target: 0, judge_after: 2, version: '1.0.0' },
     })
-    expect((await tool('workflow_retrospective', { action: 'apply' })).value).toMatch(/already applied/)
+    expect((await tool('workflow_stage', { action: 'apply' })).value).toMatch(/Nothing is staged/)
     const stage = await tool('workflow_get', { stage: 1 })
     expect(stage.value.steps[0]).toMatchObject({ n: '1.1', name: 'run the tests', instruction: 'Run npm test and fix what is red.', gate: 'self' })
     expect((await tool('workflow_get', { version: '0.0.0', full: true })).value.workflow.stages).toEqual([])

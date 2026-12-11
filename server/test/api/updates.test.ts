@@ -4,7 +4,7 @@ import { pendingOwnerQuestions } from '../../src/core/questions.js'
 import type { UpdateLevel } from '../../src/core/updates.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
 import { VERSION } from '../../src/version.js'
-import { FINDINGS, ownerDecides, planOf, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
+import { FINDINGS, ownerDecides, seedWorkflow, stageAndApply, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
 const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
@@ -28,11 +28,8 @@ async function project(dir: string, workflow: WorkflowDocument, script: Record<s
   const gate = (step: string, rules: string[]) => app.callTool(dir, 'work_gate', { token, step, self_check: rules.flatMap(check), text: 'done' })
   const changeWorkflow = async (ops: unknown[]) => {
     ports.reviewer.enqueue('retrospective', FINDINGS)
-    ports.reviewer.enqueue('retrospective_plan', planOf([{ change: 'the change', ops }]))
     await app.callTool(dir, 'workflow_retrospective', { action: 'run' })
-    await app.callTool(dir, 'workflow_retrospective', { action: 'propose', agreed: 'the change' })
-    await ownerDecides(app, dir, (question) => (question.startsWith('Plan ') ? 'Approve' : undefined))
-    return (await app.callTool(dir, 'workflow_retrospective', { action: 'apply' })).structuredContent as { workflow_version: string; note?: string }
+    return (await stageAndApply(app, ports.reviewer, dir, [{ change: 'the change', ops }])).structuredContent as { workflow_version: string; note?: string }
   }
   const status = async () => (await app.callTool(dir, 'work_status', { token })).structuredContent as Record<string, unknown>
   return { app, ports, token, item, gate, changeWorkflow, status }

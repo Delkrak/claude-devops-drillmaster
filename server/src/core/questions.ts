@@ -23,7 +23,8 @@ export type OwnerQuestion = {
   decides_on: string
 } & (
   | { kind: 'owner_gate'; work_item_id: string; stage: number; step: number }
-  | { kind: 'retro_plan'; retro_id: string; plan: number }
+  | { kind: 'staged_change'; hand_in: number }
+  | { kind: 'staged_drop'; edit: string }
   | { kind: 'owner_input'; work_item_id: string; stage: number | null; step: number | null; input: string; options: QuestionOption[] }
   | { kind: 'step_skip'; work_item_id: string; stage: number; step: number }
 )
@@ -96,34 +97,49 @@ function stepSkipQuestion(state: ProjectState, item: WorkItemState): OwnerQuesti
   }
 }
 
-/** The latest retrospective's plan, while Owner has not decided it: one question for all its changes. */
-function planQuestion(state: ProjectState): OwnerQuestion | undefined {
-  const retro = state.latestRetroId ? state.retros[state.latestRetroId] : undefined
-  const plan = retro?.plan
-  if (!retro || !plan || plan.decided || plan.applied) return undefined
+/** The staged change's latest hand-in, while Owner has not decided it: Owner approves it by its number. */
+function stagedChangeQuestion(state: ProjectState): OwnerQuestion | undefined {
+  const handIn = state.staged?.hand_in
+  if (!state.staged || !handIn || handIn.decided) return undefined
   return {
-    kind: 'retro_plan',
-    retro_id: retro.retro_id,
-    plan: plan.n,
-    question: `Plan ${plan.n} of ${retro.retro_id}: ${plan.changes.length} change${plan.changes.length === 1 ? '' : 's'} to the workflow, applied together. Does Owner approve it?`,
-    header: 'Plan',
-    decides_on: planPreview(plan),
+    kind: 'staged_change',
+    hand_in: handIn.n,
+    question: `Hand-in ${handIn.n} of the staged change: ${state.staged.changes.length} change${state.staged.changes.length === 1 ? '' : 's'} to the workflow, applied together as one version. Does Owner approve hand-in ${handIn.n}? Owner's yes counts only when it names hand-in ${handIn.n}; a no or a change request sends it back.`,
+    header: `Hand-in ${handIn.n}`,
+    decides_on: stagedPreview(state.staged, handIn),
   }
 }
 
-/** What Owner approves in a plan: each change and why, then how the plan as a whole is measured. */
-function planPreview(plan: NonNullable<ProjectState['retros'][string]['plan']>) {
-  const { experiment } = plan
+/** Whether Owner said to drop the staged change: read only when Agent calls drop. */
+export function stagedDropQuestion(state: ProjectState): OwnerQuestion | undefined {
+  if (!state.staged) return undefined
+  return {
+    kind: 'staged_drop',
+    edit: state.staged.last_edit.event,
+    question: `Did Owner say to drop the staged change, all ${state.staged.changes.length} of its changes, throwing it away? Accepted only when Owner said to drop or discard the staged change itself; a no, or a change to one of its changes, is rejected.`,
+    header: 'Drop',
+    decides_on: stagedPreview(state.staged, null),
+  }
+}
+
+/** What Owner approves in a hand-in: each change, what it means for open work items, Drillmaster's review, and the experiment. */
+export function stagedPreview(staged: NonNullable<ProjectState['staged']>, handIn: NonNullable<NonNullable<ProjectState['staged']>['hand_in']> | null) {
   return [
-    `## The changes (${plan.changes.length})`,
-    ...plan.changes.map((planned) => `${planned.id}. ${planned.change}: ${planned.purpose || 'no purpose given'}`),
-    '',
-    '## How the plan is judged',
-    plan.experiment_problem
-      ? `Not measured: ${plan.experiment_problem}`
-      : `On ${experiment.measure}${experiment.target !== undefined && experiment.target !== null ? `, aiming for ${experiment.target}` : ''}, after ${experiment.judge_after ?? 3} delivered work items.`,
-    ...(experiment.hypothesis ? ['', '## What should happen', experiment.hypothesis] : []),
-    ...(plan.dropped.length ? ['', '## Left out, as they could not apply', ...plan.dropped.map((left) => `- ${left.change}: ${left.error}`)] : []),
+    `## The changes (${staged.changes.length})`,
+    ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || 'no purpose given'} (open work items: ${change.open_items === 'go_through' ? 'go through' : 'redo'})`),
+    ...(handIn
+      ? [
+          '',
+          "## Drillmaster's review",
+          handIn.review || 'Nothing to add.',
+          '',
+          '## How it is judged',
+          handIn.experiment_problem
+            ? `Not measured: ${handIn.experiment_problem}`
+            : `On ${handIn.experiment.measure}${handIn.experiment.target !== undefined && handIn.experiment.target !== null ? `, aiming for ${handIn.experiment.target}` : ''}, after ${handIn.experiment.judge_after ?? 3} delivered work items.`,
+          ...(handIn.experiment.hypothesis ? ['', '## What should happen', handIn.experiment.hypothesis] : []),
+        ]
+      : []),
   ].join('\n')
 }
 
@@ -151,7 +167,7 @@ export function pendingOwnerQuestions(state: ProjectState): OwnerQuestion[] {
     ...items.flatMap((item) => ownerGateQuestion(state, item) ?? []),
     ...items.flatMap((item) => stepSkipQuestion(state, item) ?? []),
     ...items.flatMap((item) => (item.status === 'active' ? ownerInputQuestions(state, item) : [])),
-    ...[planQuestion(state)].filter((question) => question !== undefined),
+    ...[stagedChangeQuestion(state)].filter((question) => question !== undefined),
   ]
 }
 
@@ -214,15 +230,19 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
         ],
       }
     }
-    case 'retro_plan':
+    case 'staged_change':
       return {
-        events: [{ type: 'plan_decided', retro_id: question.retro_id, plan: question.plan, approved: accepted, prompt: chat.quote, ...decidedVia(chat) }],
+        events: [{ type: 'stage_decided', base: state.latestStagingEvent, hand_in: question.hand_in, approved: accepted, by: 'owner', via: 'chat', quote: chat.quote, owner_words: chat.owner_words }],
         lines: [
           accepted
-            ? `Owner approved plan ${question.plan}${inChat(chat)}.`
-            : `Owner declined plan ${question.plan} in chat ("${quote(chat.quote)}"). The workflow stays as it is; talk it through with Owner, and plan again with workflow_retrospective({action: "propose"}) if Owner wants another plan.`,
+            ? `Owner approved hand-in ${question.hand_in}${inChat(chat)}. Apply it: workflow_stage({action: "apply"}).`
+            : `Owner sent hand-in ${question.hand_in} back in chat: "${quote(chat.quote)}". Talk it through with Owner, change what Owner asks, and hand it in again.`,
         ],
       }
+    case 'staged_drop':
+      return accepted
+        ? { events: [{ type: 'stage_dropped', base: state.latestStagingEvent, quote: chat.quote, owner_words: chat.owner_words }], lines: [`Owner had the staged change dropped${inChat(chat)}. Nothing is staged now.`] }
+        : { events: [], lines: [] }
     case 'step_skip': {
       const item = state.workItems[question.work_item_id]!
       const decided = decideSkip(state, item, { accepted, by: 'owner', ...decidedVia(chat), why: chatWhy(chat) })
@@ -266,10 +286,11 @@ export const wordsKeyOf = (question: OwnerQuestion) => (question.kind === 'owner
 /**
  * Where Owner's words for a question start counting: since its step began, and for an Owner gate or
  * a skip since Owner last decided there; for an input set at the start, since the work item started;
- * for a plan, since it was proposed.
+ * for a hand-in, since it was handed in; for a drop, since the staged change's last edit.
  */
 export function wordsWindowOf(state: ProjectState, question: OwnerQuestion): WordsWindow {
-  if (question.kind === 'retro_plan') return { since: 'plan', retro_id: question.retro_id }
+  if (question.kind === 'staged_change') return { since: 'event', event: state.staged!.hand_in!.event }
+  if (question.kind === 'staged_drop') return { since: 'event', event: question.edit }
   if (question.stage === null || question.step === null) return { since: 'start', work_item_id: question.work_item_id }
   const workflow = workflowOfWorkItem(state, state.workItems[question.work_item_id]!)
   const guid = stepGuidAt(workflow, question.stage, question.step)
