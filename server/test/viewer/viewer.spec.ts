@@ -256,6 +256,16 @@ test('the process page shows every step in full with its rules, and its index sc
   await expect(describePr).toBeInViewport()
 })
 
+test('the process page answers what a stage does and how, which policies its work must meet, and what the other stages do', async ({ page }) => {
+  await openProcess(page)
+  const build = page.getByRole('region', { name: 'stage 1, build' })
+  await expect(build.getByTestId('stage-purpose')).toHaveText('the change works and says what it does')
+  await expect(build.getByTestId('stage-how')).toHaveText('run the tests→describe the PR')
+  await expect(build.getByTestId('stage-policies')).toHaveText('testpr')
+  await expect(build.getByTestId('stage-policies').getByText('test')).toHaveAttribute('data-tip', '1.1: the tests run green before a PR')
+  await expect(page.getByTestId('process-index')).toContainText('reviewOwner accepts the change')
+})
+
 test('the process page shows a change staged while it is open, marked, with its band; the switch shows the workflow now', async ({ page, request }) => {
   await openProcess(page)
   await expect(page.getByTestId('staged-band')).toHaveCount(0)

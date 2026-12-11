@@ -361,7 +361,8 @@ project's server when it isn't running, open your browser and give the address;
   workflow shows happened, as a pill in its colour with its short name and count (`PF 2`). The
   overview comes first; scrolling brings in each stage's steps.
 - **Process**: the workflow to read. An index of the stages and steps on the left; on the right,
-  the route through them: what each stage does, and for each step what it does and its policies.
+  the route through them: each stage as a panel with what it does, how (its steps) and the
+  policies its work must meet, and for each step what it does and its rules.
   Its gate is the overview's symbol; what it reports, the inputs it sets, who may skip it and when
   it updates are small icons, explained on hover, as is how each rule is checked. With a change staged, a band names
   its changes, the hand-in, Drillmaster's review and where Owner's approval stands, and the page

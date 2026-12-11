@@ -10,11 +10,30 @@ const RAIL = '28px'
 const anchored = `calc(${shape.headerHeight} + 16px)`
 
 const styles = stylex.create({
-  stage: { fontFamily: font.sans, color: colors.line, scrollMarginTop: anchored, paddingBottom: space.xl },
-  stageHead: { display: 'flex', alignItems: 'baseline', gap: space.md, margin: 0, paddingBottom: space.xs },
+  // A stage is a panel; its steps run inside it. A step is never boxed: the two never look alike.
+  stage: {
+    fontFamily: font.sans,
+    color: colors.line,
+    scrollMarginTop: anchored,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.panelRule,
+    borderRadius: shape.radiusLg,
+    overflow: 'hidden',
+  },
+  stageTop: { display: 'grid', rowGap: space.sm, paddingBlock: space.lg, paddingInline: space.xl, backgroundColor: colors.keyGround, borderBottomWidth: shape.borderWidth, borderBottomStyle: 'solid', borderBottomColor: colors.panelRule },
+  stageHead: { display: 'flex', alignItems: 'baseline', gap: space.md, margin: 0 },
   stageLabel: { color: colors.dim, fontSize: '11.5px', fontWeight: font.weightHeavy, letterSpacing: '0.08em', textTransform: 'uppercase' },
-  stageName: { fontSize: '20px', fontWeight: font.weightHeavy },
-  stagePurpose: { margin: 0, color: colors.dim, fontSize: font.sizeMd, paddingBottom: space.lg },
+  stageName: { fontSize: '24px', fontWeight: font.weightHeavy, lineHeight: 1.15 },
+  stagePurpose: { margin: 0, color: colors.line, fontSize: font.sizeMd, lineHeight: 1.45, maxWidth: '62ch' },
+  stageFacts: { margin: 0, display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', columnGap: space.md, rowGap: space.xs, fontSize: font.sizeSm, paddingTop: space.xs },
+  stageFactName: { color: colors.dim, fontWeight: font.weightBold, fontSize: '11.5px', letterSpacing: '0.08em', textTransform: 'uppercase', paddingTop: '2px' },
+  stageFactValue: { margin: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: space.sm, rowGap: space.xs },
+  how: { display: 'inline-flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap' },
+  arrow: { color: colors.dim },
+  policyTag: { borderWidth: shape.borderWidth, borderStyle: 'solid', borderColor: colors.panelRule, borderRadius: '999px', paddingInline: space.sm, paddingBlock: '1px', cursor: 'help', fontWeight: font.weightBold },
+  none: { color: colors.dim },
+  stageSteps: { paddingInline: space.xl, paddingTop: space.xl, paddingBottom: space.xs },
   route: { position: 'relative', margin: 0, padding: 0, listStyle: 'none' },
   // The line through the steps, from the first stop to the last.
   rail: { position: 'absolute', left: `calc(${RAIL} / 2 - 1.5px)`, top: '14px', bottom: '14px', width: shape.lineWidth, backgroundColor: colors.line, borderRadius: '2px' },
@@ -212,42 +231,77 @@ function inPlace(steps: ShownStep[], removed: { ref: string; name: string }[]) {
 
 /** A stage of the process: its purpose, then its steps as stops on the route, each with its rules. */
 export function StageSteps({ stage, steps, removed = [] }: { stage: { n: number; name: string; purpose: string; when: string | null; mark?: 'new' | 'changed' | null }; steps: ShownStep[]; removed?: { ref: string; name: string }[] }) {
+  const rules = steps.flatMap((step) => step.process.rules)
+  const policies = [...new Set(rules.map((rule) => rule.policy))].map((policy) => {
+    const ofPolicy = [...new Map(rules.filter((rule) => rule.policy === policy).map((rule) => [rule.ref, rule] as const)).values()]
+    return { policy, tip: ofPolicy.map((rule) => `${rule.id}: ${rule.rule}`).join(' · ') }
+  })
   return (
     <section id={stageAnchorId(stage.n)} {...stylex.props(styles.stage)} data-testid="stage-steps" aria-label={`stage ${stage.n}, ${stage.name}`}>
-      <h2 {...stylex.props(styles.stageHead)}>
-        <span {...stylex.props(styles.stageLabel)}>Stage {stage.n}</span>
-        <span {...stylex.props(styles.stageName)}>{stage.name}</span>
-        {stage.mark && (
-          <span {...stylex.props(styles.mark)} data-testid="stage-mark">
-            {stage.mark}
-          </span>
+      <div {...stylex.props(styles.stageTop)}>
+        <h2 {...stylex.props(styles.stageHead)}>
+          <span {...stylex.props(styles.stageLabel)}>Stage {stage.n}</span>
+          <span {...stylex.props(styles.stageName)}>{stage.name}</span>
+          {stage.mark && (
+            <span {...stylex.props(styles.mark)} data-testid="stage-mark">
+              {stage.mark}
+            </span>
+          )}
+        </h2>
+        {(stage.purpose || stage.when) && (
+          <p {...stylex.props(styles.stagePurpose)} data-testid="stage-purpose">
+            {stage.purpose}
+            {stage.when ? ` Only when ${stage.when}.` : ''}
+          </p>
         )}
-      </h2>
-      {(stage.purpose || stage.when) && (
-        <p {...stylex.props(styles.stagePurpose)}>
-          {stage.purpose}
-          {stage.when ? ` Only when ${stage.when}.` : ''}
-        </p>
-      )}
-      <ol {...stylex.props(styles.route)}>
-        <li aria-hidden {...stylex.props(styles.rail)} />
-        {inPlace(steps, removed).map((row) =>
-          row.kind === 'removed' ? (
-            <li key={`removed-${row.ref}`} {...stylex.props(styles.step, styles.faded)} data-testid="step-removed">
-              <span {...stylex.props(styles.stopCell)}>
-                <GateStop kind="removed" />
-              </span>
-              <h3 {...stylex.props(styles.head)}>
-                <span {...stylex.props(styles.number)}>{row.ref}</span>
-                <span {...stylex.props(styles.struck)}>{row.name}</span>
-                <span {...stylex.props(styles.mark)}>removed</span>
-              </h3>
-            </li>
-          ) : (
-            <StepRow key={row.step.guid} stageN={stage.n} step={row.step} />
-          ),
+        {steps.length > 0 && (
+          <dl {...stylex.props(styles.stageFacts)}>
+            <dt {...stylex.props(styles.stageFactName)}>How</dt>
+            <dd {...stylex.props(styles.stageFactValue)} data-testid="stage-how">
+              {steps.map((step, index) => (
+                <span key={step.guid} {...stylex.props(styles.how)}>
+                  {index > 0 && <span {...stylex.props(styles.arrow)} aria-hidden>→</span>}
+                  <GateStop kind={stopKindOf(step.gate, step.process.when)} size={14} />
+                  {step.name}
+                </span>
+              ))}
+            </dd>
+            <dt {...stylex.props(styles.stageFactName)}>Policies</dt>
+            <dd {...stylex.props(styles.stageFactValue)} data-testid="stage-policies">
+              {policies.length === 0 ? (
+                <span {...stylex.props(styles.none)}>none: the steps check their own work</span>
+              ) : (
+                policies.map(({ policy, tip }) => (
+                  <span key={policy} data-tip={tip} tabIndex={0} {...stylex.props(styles.policyTag)}>
+                    {policy}
+                  </span>
+                ))
+              )}
+            </dd>
+          </dl>
         )}
-      </ol>
+      </div>
+      <div {...stylex.props(styles.stageSteps)}>
+        <ol {...stylex.props(styles.route)}>
+          <li aria-hidden {...stylex.props(styles.rail)} />
+          {inPlace(steps, removed).map((row) =>
+            row.kind === 'removed' ? (
+              <li key={`removed-${row.ref}`} {...stylex.props(styles.step, styles.faded)} data-testid="step-removed">
+                <span {...stylex.props(styles.stopCell)}>
+                  <GateStop kind="removed" />
+                </span>
+                <h3 {...stylex.props(styles.head)}>
+                  <span {...stylex.props(styles.number)}>{row.ref}</span>
+                  <span {...stylex.props(styles.struck)}>{row.name}</span>
+                  <span {...stylex.props(styles.mark)}>removed</span>
+                </h3>
+              </li>
+            ) : (
+              <StepRow key={row.step.guid} stageN={stage.n} step={row.step} />
+            ),
+          )}
+        </ol>
+      </div>
     </section>
   )
 }

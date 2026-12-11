@@ -107,8 +107,10 @@ it stays as it was, and the process and the after view have a page of their own.
 - 🟩 **The workflow page is the overview we had**, untouched: no steps in full, no staged change.
 - 🟩 **What each stage and step does, and its policies, on the process page.** On the left, a
   sticky index of the stages and steps that scrolls to one. On the right, the route: one line down
-  through each stage, every step a stop on it with the overview's symbol for its gate. A stage says
-  what it does; a step says what it does and lists its policies, its rules grouped by policy. The
+  through each stage, every step a stop on it with the overview's symbol for its gate. A stage is a
+  panel, so it never looks like a step: it says what it does, how (its steps in order) and the
+  policies its work must meet; the index gives every stage's purpose, so the stages around it read
+  at a glance. A step says what it does and lists its rules, grouped by policy. The
   rest is glyphs whose words show on hover, as the overview's symbols do: the gate on the stop, how
   a rule is checked on the rule, and what the step reports, the inputs it sets, who may skip it and
   when it updates on small icons. The workflow's tool captures follow the last stage.

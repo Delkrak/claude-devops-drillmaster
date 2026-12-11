@@ -51,12 +51,14 @@ const styles = stylex.create({
     fontSize: font.sizeSm,
     cursor: 'pointer',
   },
-  indexStageEntry: { fontWeight: font.weightHeavy },
+  indexStageEntry: { fontWeight: font.weightHeavy, whiteSpace: 'normal' },
+  indexStageText: { display: 'grid', rowGap: '2px' },
+  indexPurpose: { color: colors.dim, fontWeight: font.weightMedium, fontSize: font.sizeXs, lineHeight: 1.35 },
   indexStep: { paddingLeft: '2px' },
   indexNumber: { color: colors.dim, fontVariantNumeric: 'tabular-nums', minWidth: '2em' },
   indexMark: { color: colors.dim, fontSize: '11px', fontWeight: font.weightBold, marginLeft: 'auto' },
   indexRemoved: { color: colors.dim, textDecoration: 'line-through', paddingBlock: '3px', paddingLeft: '26px' },
-  body: { paddingBlock: space.xl, minWidth: 0, display: 'grid', rowGap: space.lg, alignContent: 'start' },
+  body: { paddingBlock: space.xl, minWidth: 0, display: 'grid', rowGap: space.xl, alignContent: 'start' },
   version: { color: colors.dim, fontFamily: font.sans, fontSize: font.sizeSm, margin: 0 },
 })
 
@@ -98,8 +100,13 @@ export function ProcessPage({ projectId, at }: { projectId: string; at: string |
                       <li key={stage.guid} {...stylex.props(styles.indexStage)}>
                         <button type="button" onClick={() => scrollTo(stageAnchorId(stage.n))} {...stylex.props(styles.indexEntry, styles.indexStageEntry)}>
                           <span {...stylex.props(styles.indexNumber)}>{stage.n}</span>
-                          <span>{stage.name}</span>
-                          {stage.mark && <span {...stylex.props(styles.indexMark)}>{stage.mark}</span>}
+                          <span {...stylex.props(styles.indexStageText)}>
+                            <span>
+                              {stage.name}
+                              {stage.mark && <span {...stylex.props(styles.indexMark)}> {stage.mark}</span>}
+                            </span>
+                            {stage.purpose && <span {...stylex.props(styles.indexPurpose)}>{stage.purpose}</span>}
+                          </span>
                         </button>
                         <ul {...stylex.props(styles.indexList)}>
                           {stage.steps.map((step) => {
