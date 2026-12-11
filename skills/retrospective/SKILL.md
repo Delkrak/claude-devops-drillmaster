@@ -1,45 +1,68 @@
 ---
 name: retrospective
-description: Runs a Drillmaster workflow retrospective that Owner called for - Drillmaster's findings from the post mortems, work reports, Owner's inputs and the measures (including the ones the workflow defines, and where each occurred); Owner and Agent discuss them, Drillmaster plans the changes Owner agreed, and Owner approves the plan once in Owner's own words; it is applied as one workflow version, measured as one workflow experiment. Use when Owner asks for a retrospective, a retro, or to improve the workflow.
+description: Runs a Drillmaster workflow retrospective that Owner called for, and the dialogue that stages the workflow change. Drillmaster's findings come from the post mortems, work reports, Owner's inputs and the measures (including the ones the workflow defines, and where each occurred). Owner and Agent then talk them through, and Agent stages each change Owner agrees with workflow_stage, while Owner watches the workflow after it on the viewer's workflow page. Agent hands it in, and Owner approves the hand-in by its number in Owner's own words. It is applied as one workflow version and measured as one workflow experiment. Use when Owner asks for a retrospective, a retro, to improve the workflow, or to change the workflow.
 ---
 
 # Workflow retrospective
 
-The workflow retrospective is the only place the workflow changes. Owner calls for it, and
-Drillmaster carries it out. Your job is to run it, relay it faithfully, and help Owner think it
-through. You don't edit Drillmaster's findings, and you don't decide for Owner.
+A retrospective opens the dialogue in which Owner and you agree how the workflow changes. Owner
+calls for it, and Drillmaster finds. You stage what Owner agrees, change by change, and Owner
+approves the whole of it at the end. You don't edit Drillmaster's findings, and you don't decide
+for Owner. Take your time: a large change is staged over many turns, not rushed into one decision.
 
 ## Steps
 
-1. **Run it:** `workflow_retrospective({action: "run"})`. It can take a few minutes. It gives
-   Drillmaster's findings only: no changes yet.
+1. **Run it:** `workflow_retrospective({action: "run"})`. It can take a few minutes, and it gives
+   Drillmaster's findings only. A retrospective can run at any time; one that runs while something
+   is staged joins the dialogue, and the staged change stays.
 2. **Show Owner the findings as they are:**
    - the opening: how the last retrospective's actions did;
-   - what should have happened, what happened, why, what to keep, and what to improve, each with
-     what it names (`step 1.2`, `rule pr 1.1`, ...); an entry naming a `tool` is feedback on
+   - what should have happened, what happened, why, what to keep and what to improve, each with
+     what it names (`step 1.2`, `rule pr 1.1`, ...). An entry that names a `tool` is feedback on
      Drillmaster itself;
    - the experiments the server judged, and its verdict on each.
-3. **Discuss them with Owner**, as long as Owner wants: what to change, what to leave, what Owner
-   sees differently. Ask what you need to know; say what you think, and why. Change nothing
-   yourself.
-4. **Plan what Owner agreed:** `workflow_retrospective({action: "propose", agreed: "<what Owner
-   agreed, in Owner's words: every change, and anything to leave out>"})`. Drillmaster turns it into
-   one plan: every change in order, applied together as one workflow version, measured as one
-   workflow experiment.
-5. **Show Owner the plan as it is:** every change with its purpose and level (major, minor or
-   patch), how the plan is measured (measure, target, after how many work items, its baseline), and
-   anything left out because it could not apply.
-6. **Ask Owner to decide the plan** in your own words, in chat or in your own AskUserQuestion.
-   Owner decides, never you: don't fill in `answers`. If Owner wants changes, talk them through,
-   then plan again (step 4) and ask about the new plan.
-7. **Apply it:** once Owner has answered, `workflow_retrospective({action: "apply"})`.
-   - Before it applies, Drillmaster reads what Owner said since the plan was proposed: an
-     acceptance approves it, a no declines it (`decided_in_chat`).
-   - The server refuses a plan Owner hasn't approved. When it refuses, tell Owner. Don't try to get
-     around it.
-8. **Report back:**
+3. **Talk them through with Owner**, as long as Owner wants: what to change, what to leave, what
+   Owner sees differently. Ask what you need to know, and say what you think and why.
+4. **Stage each change as Owner agrees it:**
+   `workflow_stage({action: "add", change, purpose, ops, open_items})`.
+   - `change`: one line, in Owner's words where you can.
+   - `purpose`: the impediment it removes, or the better way it delivers.
+   - `ops`: its workflow operations. The tool's description lists them. Each change's operations
+     see the workflow as the changes before it leave it.
+   - `open_items`: what it means for open work items. With `"redo"`, they go back through the
+     steps it touched, at a step that allows the update. With `"go_through"`, they take it at their
+     next step and keep the steps they passed. Ask Owner when it isn't clear.
+
+   Owner sees the workflow after the staged changes on the viewer's workflow page, live: new,
+   changed, moved and removed steps are marked, with each step's process and rules.
+5. **Keep shaping it:** `amend {n, ...}` changes one change, `remove {n}` takes one out, and
+   `show` shows all of them with each one's level.
+   - An edit that makes a later change point at another stage, step or rule is refused, naming the
+     change to fix.
+   - Staging works outside a retrospective too; it is recorded so.
+6. **Hand it in** when Owner is happy with it: `workflow_stage({action: "hand_in"})`. Drillmaster
+   reviews it (what it sees wrong or missing, and the open work items it makes wait) and plans the
+   experiment. Show Owner every change, the review and how it is measured, and say which hand-in it
+   is.
+7. **Owner decides in Owner's own words**, in chat or in your own AskUserQuestion. A yes counts only
+   when it names the hand-in ("yes to hand-in 3"). A no or a change request sends it back: change
+   what Owner asks, and hand it in again. Never decide for Owner, and don't fill in `answers`. Any
+   edit after a hand-in withdraws it.
+8. **Apply it:** `workflow_stage({action: "apply"})`. It reads Owner's words first. The server
+   refuses a hand-in Owner hasn't approved, and a staged change the workflow moved under: tell Owner,
+   and don't try to get around it.
+   - If another machine applied a version first, `show` says what moved. Check every change's
+     references, give `rebase` the operations of each change whose references moved, and hand it
+     in again.
+9. **Report back:**
    - the new workflow version and its level;
-   - the workflow experiment it opened, with its hypothesis, measure, baseline and target;
-   - or, if Owner declined, that the workflow stays as it is.
+   - which changes open work items redo and which they go through;
+   - the workflow experiment it opened, with its hypothesis, measure, baseline and target.
 
    Then summarize the workflow with `workflow_get({})`.
+
+## Dropping it
+
+`workflow_stage({action: "drop"})` throws the staged change away, but only once Owner has said so
+in Owner's own words since its last edit. There is one staged change per project, shared by every
+machine.

@@ -217,14 +217,14 @@ Owner's answers, against the code.
   `test/viewer/blind-read.md` (a staged screen and its truth). `docs/design/workflow.html` is the
   mock Owner accepted and stays as it is: Owner sees the after view in the sandbox first.
 
-### 7. 🟥 Docs, version, bundle
-- 🟥 `skills/retrospective/SKILL.md` rewritten (run, talk, stage, hand in, "yes to hand-in N",
+### 7. 🟩 Docs, version, bundle
+- 🟩 `skills/retrospective/SKILL.md` rewritten (run, talk, stage, hand in, "yes to hand-in N",
   apply; staging outside a retrospective; the workflow page; the operation reference);
   `skills/concept/SKILL.md`, `skills/work/SKILL.md`.
-- 🟥 `README.md`: the dialogue, `workflow_stage`, redo / go through, the workflow page, the stream.
-- 🟥 0.8.0 in `.claude-plugin/{marketplace,plugin}.json`, `server/package.json`,
+- 🟩 `README.md`: the dialogue, `workflow_stage`, redo / go through, the workflow page, the stream.
+- 🟩 0.8.0 in `.claude-plugin/{marketplace,plugin}.json`, `server/package.json`,
   `server/package-lock.json`, `server/src/version.ts`.
-- 🟥 `npm run bundle`, and `test/mcp/marketplace-install.test.ts` lists `workflow_stage` (it runs
+- 🟩 `npm run bundle`, and `test/mcp/marketplace-install.test.ts` lists `workflow_stage` (it runs
   the committed bundle, so it changes with it).
 
 ## Verification
