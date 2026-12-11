@@ -53,6 +53,7 @@ for the address in `daemon.json`.
 
 - 🟩 `npm run typecheck` and `npm test` in `server/` green; name any flaky test (none seen).
 - 🟩 `/code-review` on the PR's diff; real findings fixed: a server restarted at the pinned version is said so, and `drillmaster open` keeps its `drillmaster init` hint.
-- 🟥 PR against `main` with `Closes #18`; Owner's test guide: install from the branch, type
-  `/devops-drillmaster:open` in a project, in a worktree, after stopping the server, and in a
-  folder that is no project.
+- 🟩 PR against `main` with `Closes #18`: Delkrak/claude-devops-drillmaster#19, CI green; Owner's
+  test guide: install from the branch, type `/devops-drillmaster:open` in a project, in a
+  worktree, after stopping the server, and in a folder that is no project.
+- 🟩 Tested by Owner in a sandbox on this build: "works".
