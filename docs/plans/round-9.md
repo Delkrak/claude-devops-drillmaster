@@ -92,15 +92,15 @@ plan Owner has not accepted: that is a gate, not a message.
   AskUserQuestion" describe goes; a no-deny test and a prefilled-answers test come in),
   `test/unit/review-findings.test.ts:48`, `test/unit/state.test.ts` (old events still fold).
 
-### 4. 🟥 Tests and sim decide in chat
-- 🟥 `server/test/helpers.ts`: replace `ownerAnswers()` (button answers) with `ownerSays()`: a
+### 4. 🟩 Tests and sim decide in chat
+- 🟩 `server/test/helpers.ts`: replace `ownerAnswers()` (button answers) with `ownerSays()`: a
   UserPromptSubmit trace plus `work_status`, judged by a shared scripted Owner-words judge (the one
   in `test/api/owner-chat.test.ts`, moved to helpers).
-- 🟥 Its callers move over: `test/api/{gates,conditions,deliver-inputs,drillmaster-repository,phases,retro,updates,owner-chat}.test.ts`, `test/viewer/global-setup.ts`.
-- 🟥 `test/plugin/plugin.test.ts:98` rewritten for chat; `test/unit/sim-checks.test.ts` and
+- 🟩 Its callers move over: `test/api/{gates,conditions,deliver-inputs,drillmaster-repository,phases,retro,updates,owner-chat}.test.ts`, `test/viewer/global-setup.ts`.
+- 🟩 `test/plugin/plugin.test.ts:98` rewritten for chat; `test/unit/sim-checks.test.ts` and
   `test/sim/{assertions,run,ownerAnswers}.ts`, `test/sim/ownerMcp.mjs`, `test/sim/README.md`:
   the preview and `owner_asked` checks become "Owner decided in Owner's own words".
-- 🟥 The viewer fixture `test/viewer/fixtures/reviewed-run.json` stays as old data and must fold.
+- 🟩 The viewer fixture `test/viewer/fixtures/reviewed-run.json` stays as old data and must fold.
 
 ### 5. 🟥 Docs, version, bundle
 - 🟥 `skills/work/SKILL.md` ("Asking Owner" rewritten: ask in your own words, show what Owner

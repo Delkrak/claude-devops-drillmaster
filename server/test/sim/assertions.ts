@@ -22,8 +22,6 @@ export interface RunFacts {
   retros: number
   /** Issues done over several sittings, each a fresh session. */
   phasedIssues?: { issue: string; phases: number }[]
-  /** Drillmaster's Owner gate questions Owner was asked, and how many showed what Owner approves beside them. */
-  ownerGates?: { asked: number; withPreview: number }
   expects?: {
     update?: boolean
     skip?: boolean
@@ -49,7 +47,9 @@ export function checkRun(events: readonly DrillmasterEvent[], facts: RunFacts): 
   const storedText = JSON.stringify(events)
   const leakedToken =
     /"(?:agent_)?token\\?"\s*:\s*\\?"(?!\[redacted\])[A-Za-z0-9_-]{16,}/.test(storedText) || /agent_token:\s*(?!\[redacted\])[A-Za-z0-9_-]{16,}/.test(storedText)
-  const decidedThroughQuestion = events.some((event) => (event.type === 'owner_decided' || event.type === 'plan_decided' || event.type === 'gate_verdict' || event.type === 'step_skip_decided') && event.via === 'question')
+  const decidedInOwnWords = events.some(
+    (event) => ((event.type === 'plan_decided' || event.type === 'gate_verdict' || event.type === 'step_skip_decided') && event.via === 'chat') || (event.type === 'input_set' && event.owner_words),
+  )
 
   const deliveredMeasures = measureDeliveredItems(events)
   const firstRetroAt = facts.retros > 0 ? (retros[0]?.at ?? '') : ''
@@ -151,9 +151,6 @@ export function checkRun(events: readonly DrillmasterEvent[], facts: RunFacts): 
     const occurrences = judged.flatMap((event) => (event.type === 'post_mortem_written' ? (event.measured ?? []).flatMap((judgement) => judgement.occurrences) : []))
     checks.push({ name: "Drillmaster's post mortems judged the measures", ok: judged.length > 0, detail: `${judged.length} work items judged, ${occurrences.length} occurrences` })
   }
-  if (facts.ownerGates?.asked) {
-    checks.push({ name: 'Owner gates showed what Owner approves beside the question', ok: facts.ownerGates.withPreview === facts.ownerGates.asked, detail: `${facts.ownerGates.withPreview} of ${facts.ownerGates.asked}` })
-  }
   if (facts.expects?.input) {
     const input = facts.expects.input
     const without = delivered.filter((workItem) => !workItem.inputs[input])
@@ -182,9 +179,9 @@ export function checkRun(events: readonly DrillmasterEvent[], facts: RunFacts): 
       { name: 'workflow retrospective ran', ok: retros.length >= facts.retros, detail: `${retros.length} ran` },
       { name: 'the workflow grew from workflow_0', ok: changes.length > 0, detail: `now version ${state.workflow?.version}` },
       {
-        name: 'Owner decided through AskUserQuestion',
-        ok: decidedThroughQuestion,
-        detail: `${facts.ownerQuestions ?? 0} questions asked; ${events.filter((event) => event.type === 'owner_asked').length} recorded as asked`,
+        name: "Owner decided in Owner's own words, read by Drillmaster",
+        ok: decidedInOwnWords,
+        detail: `${facts.ownerQuestions ?? 0} questions Agent asked in AskUserQuestion; ${events.filter((event) => 'via' in event && event.via === 'chat').length} decisions read in chat`,
       },
       {
         name: 'each change opened an experiment with a baseline, or only ended experiments',

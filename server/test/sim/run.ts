@@ -137,8 +137,6 @@ async function runOnce(scenario: Scenario, ownerMode: 'scripted' | 'llm', runDir
   let ownerSession: string | undefined
   let ownerMessages = 0
   let ownerQuestions = 0
-  /** Drillmaster's Owner gate questions as Owner saw them: with what Owner approves beside them, or not. */
-  const ownerGates = { asked: 0, withPreview: 0 }
   let retros = 0
   let currentIssue = ''
 
@@ -149,18 +147,14 @@ async function runOnce(scenario: Scenario, ownerMode: 'scripted' | 'llm', runDir
 
   const answerOwnerQuestions = async (questions: AskedQuestion[]): Promise<OwnerAnswers> => {
     ownerQuestions += questions.length
-    for (const question of questions.filter((candidate) => candidate.header === 'Owner gate')) {
-      ownerGates.asked++
-      if (question.options.some((option) => option.preview)) ownerGates.withPreview++
-    }
     let answered = defaultAnswers(questions)
     if (ownerMode === 'llm') {
       const reply = await owner(
         [
           'Agent asks you these questions in a form (AskUserQuestion):',
-          JSON.stringify(questions.map(({ question, options }) => ({ question, options: options.map((option) => option.label), ...(options[0]?.preview ? { shown_beside_the_options: options[0].preview } : {}) })), null, 2),
+          JSON.stringify(questions.map(({ question, options }) => ({ question, options: options.map((option) => `${option.label}${option.description ? `: ${option.description}` : ''}`) })), null, 2),
           'Decide each one as Owner. When it is about the work, check the project files against your rules first.',
-          'Approve alone approves. Reject (or Decline) with a note saying why rejects. A note on Approve, or words of your own, decide nothing: Agent will talk it through with you and ask again.',
+          'Pick an option, or answer in your own words; a note says more. Drillmaster reads your answer as your decision: say clearly whether you approve.',
           'Reply with JSON only: {"answers": {"<question>": "<an option label, or your own words>"}, "notes": {"<question>": "<an optional note>"}}',
         ].join('\n'),
         currentIssue,
@@ -296,7 +290,6 @@ async function runOnce(scenario: Scenario, ownerMode: 'scripted' | 'llm', runDir
     retros,
     repositoryCommits: mainCommitSubjects(drillmasterRepository),
     phasedIssues: scenario.issues.filter((issue) => issue.phases).map((issue) => ({ issue: issue.id, phases: issue.phases!.length })),
-    ownerGates,
     expects: scenario.expects ?? {},
   })
   const runFailingChecks = checks.filter((check) => !check.doesNotFailRun)
