@@ -406,6 +406,18 @@ export const TOOLS: ToolDefinition[] = [
 
 const TOOL_NAMES = TOOLS.map((tool) => tool.name)
 
+/**
+ * Whether Owner's words came before the gate was handed in, or the skip asked for: a no then was
+ * about an earlier version, so it doesn't send back what Agent handed in since. A yes then still
+ * counts, so Owner says it once.
+ */
+function saidBeforeHandIn(events: readonly DrillmasterEvent[], question: OwnerQuestion, ownerWords: string) {
+  if (question.kind !== 'owner_gate' && question.kind !== 'step_skip') return false
+  const type = question.kind === 'owner_gate' ? 'gate_submitted' : 'step_skip_requested'
+  const handedIn = events.findLastIndex((event) => event.type === type && event.work_item_id === question.work_item_id && event.stage === question.stage && event.step === question.step)
+  return events.findIndex((event) => event.id === ownerWords) < handedIn
+}
+
 /** What waits for Owner's decision, as information for Agent: what Owner decides, and on what. */
 const waitingForOwner = (questions: readonly OwnerQuestion[]) => questions.map(({ header, question, decides_on }) => ({ header, question, decides_on }))
 
@@ -1016,7 +1028,7 @@ export class Drillmaster {
       for (const decision of decisions) {
         const current = foldState(await this.ports.store.read(projectId))
         const question = pendingOwnerQuestions(current).find((candidate) => wordsKeyOf(candidate) === decision.key)
-        if (!question) continue
+        if (!question || (decision.decision === 'rejected' && saidBeforeHandIn(events, question, decision.owner_words))) continue
         const decided = decideOwnerQuestion(current, question, decision)
         for (const newEvent of decided.events) await this.appendEvent(project, newEvent)
         lines.push(...decided.lines)

@@ -107,14 +107,18 @@ describe("Owner decides in Owner's own words; the hooks only record and remind",
       expect(outcome.output).toBeUndefined()
       expect(outcome.events.map((event) => event.type)).toEqual(['work_trace'])
     }
-    const outcome = answered(base, 'tu_1', { questions: [gateQuestion] }, { [GATE_QUESTION]: 'Approve' })
+    // Claude Code puts Owner's answers from the dialog into tool_input too, by the time of PostToolUse.
+    const outcome = answered(base, 'tu_1', { questions: [gateQuestion], answers: { [GATE_QUESTION]: 'Approve' } }, { [GATE_QUESTION]: 'Approve' })
     expect(outcome.output).toBeUndefined()
     expect(outcome.events.map((event) => event.type)).toEqual(['work_trace'])
     expect(outcome.events[0]).toMatchObject({ answers: [{ question: GATE_QUESTION, answer: 'Approve' }] })
   })
 
   it('records answers Agent filled in itself as Agent\'s, never as Owner\'s', () => {
-    const outcome = answered(base, 'tu_2', { questions: [gateQuestion], answers: { [GATE_QUESTION]: 'Approve' } }, { [GATE_QUESTION]: 'Approve' })
+    const filledIn = { questions: [gateQuestion], answers: { [GATE_QUESTION]: 'Approve' } }
+    const pre = ask(base, 'tu_2', filledIn)
+    expect(pre.events[0]).toMatchObject({ hook: 'PreToolUse', agent_answers: [{ question: GATE_QUESTION, answer: 'Approve' }] })
+    const outcome = answered([...base, ...asEvents(pre.events)], 'tu_2', filledIn, { [GATE_QUESTION]: 'Approve' })
     expect(outcome.events[0]).toMatchObject({ agent_answers: [{ question: GATE_QUESTION, answer: 'Approve' }] })
     expect(outcome.events[0]).not.toHaveProperty('answers')
   })

@@ -21,6 +21,7 @@ describe('folding events', () => {
       sessions: {},
       workItems: {},
       ownerAsked: {},
+      agentFilledIn: {},
       ownerComments: {},
       ownerWordsJudged: {},
       traceCount: 0,

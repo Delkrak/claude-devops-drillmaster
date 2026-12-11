@@ -93,7 +93,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-RSZSW5RK.js";
+} from "./chunk-3TVZSFFL.js";
 import {
   VERSION,
   __commonJS,
@@ -8224,11 +8224,15 @@ function handleHook(state, hookEvent, payload, recordRaw, context = {}) {
   if (hookEvent === "Stop" && typeof payload.last_assistant_message === "string" && payload.last_assistant_message.trim()) {
     trace.agent_message = capped(redactSecretText(payload.last_assistant_message.trim()), MAX_AGENT_MESSAGE_LENGTH);
   }
+  if (hookEvent === "PreToolUse" && payload.tool_name === ASK_USER_QUESTION) {
+    const filledIn = ownerAnswersOf({ answers: (payload.tool_input ?? {}).answers });
+    if (filledIn.length) trace.agent_answers = filledIn;
+  }
   if (hookEvent === "PostToolUse" && payload.tool_name === ASK_USER_QUESTION) {
     const asked = questionsAskedOf(payload.tool_input);
     if (asked.length) trace.asked = asked;
     const answers = ownerAnswersOf(payload.tool_response);
-    const filledInByAgent = Object.keys((payload.tool_input ?? {}).answers ?? {}).length > 0;
+    const filledInByAgent = typeof payload.tool_use_id === "string" && state.agentFilledIn[payload.tool_use_id];
     if (answers.length) trace[filledInByAgent ? "agent_answers" : "answers"] = answers;
   }
   if (recordRaw) trace.raw = redactTokens(payload);
@@ -10417,6 +10421,12 @@ var TOOLS = [
   }
 ];
 var TOOL_NAMES = TOOLS.map((tool) => tool.name);
+function saidBeforeHandIn(events, question, ownerWords) {
+  if (question.kind !== "owner_gate" && question.kind !== "step_skip") return false;
+  const type = question.kind === "owner_gate" ? "gate_submitted" : "step_skip_requested";
+  const handedIn = events.findLastIndex((event) => event.type === type && event.work_item_id === question.work_item_id && event.stage === question.stage && event.step === question.step);
+  return events.findIndex((event) => event.id === ownerWords) < handedIn;
+}
 var waitingForOwner = (questions) => questions.map(({ header: header2, question, decides_on }) => ({ header: header2, question, decides_on }));
 var Drillmaster = class {
   constructor(ports, options = {}) {
@@ -10967,7 +10977,7 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaste
       for (const decision of decisions) {
         const current = foldState(await this.ports.store.read(projectId));
         const question = pendingOwnerQuestions(current).find((candidate) => wordsKeyOf(candidate) === decision.key);
-        if (!question) continue;
+        if (!question || decision.decision === "rejected" && saidBeforeHandIn(events, question, decision.owner_words)) continue;
         const decided = decideOwnerQuestion(current, question, decision);
         for (const newEvent of decided.events) await this.appendEvent(project, newEvent);
         lines.push(...decided.lines);

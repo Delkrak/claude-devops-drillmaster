@@ -218,6 +218,23 @@ describe("Owner's rejection in Owner's own words", () => {
     accepting.unshift({ key: /^owner_gate .* 1\.2$/, phrase: 'yes, approved' })
     expect((await tool('work_status', { token })).value).toMatchObject({ stage: 2, step: 1, pending_gate: null })
   })
+
+  it('takes a no Owner said before the hand-in as about an earlier version, so the revised hand-in waits for Owner', async () => {
+    const started = await tool('work_report', { action: 'start', issue: '#11' })
+    const token = started.value.agent_token
+    await hook('PostToolUse', { tool_name: 'mcp__x__work_start', tool_input: { issue: '#11' }, tool_response: { work_item_id: started.value.work_item_id } })
+    await ownerSays('low value, nice to have')
+    accepting.unshift({ key: /^owner_input /, phrase: 'nice to have', value: 'low' })
+    expect((await tool('work_gate', { token, step: '1.1', text: 'options laid out', self_check: [] })).value).toMatchObject({ verdict: 'accepted' })
+
+    await hook('Stop', { last_assistant_message: 'Draft spec: the path, then the count. Good?' })
+    await ownerSays('no, put them on one line')
+    accepting.unshift({ key: /^owner_gate .* 1\.2$/, phrase: 'put them on one line', decision: 'rejected' })
+    const handedIn = (await tool('work_gate', { token, step: '1.2', text: 'spec: one line, the path and the count' })).value
+    expect(handedIn).toMatchObject({ verdict: 'pending' })
+    expect(handedIn.waiting_for_owner).toEqual([expect.objectContaining({ header: 'Owner gate' })])
+    expect((await events()).filter((event) => event.type === 'gate_verdict' && event.by === 'owner' && event.work_item_id === started.value.work_item_id)).toEqual([])
+  })
 })
 
 describe("Owner's acceptance of a retrospective's plan", () => {

@@ -91,6 +91,8 @@ export interface ProjectState {
   workItems: Record<string, WorkItemState>
   /** Drillmaster's own AskUserQuestion calls, by tool use id: from events before 0.7, which no longer asks. */
   ownerAsked: Record<string, string[]>
+  /** The AskUserQuestion calls, by tool use id, whose input Agent filled in with answers itself. */
+  agentFilledIn: Record<string, true>
   /** Owner's last words on a question Owner left undecided, by the question's key: from events before 0.7. */
   ownerComments: Record<string, string>
   /** For each question Drillmaster's judge read Owner's words for: the latest of those words it read. */
@@ -108,6 +110,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
     sessions: {},
     workItems: {},
     ownerAsked: {},
+    agentFilledIn: {},
     ownerComments: {},
     ownerWordsJudged: {},
     traceCount: 0,
@@ -337,6 +340,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
       }
       case 'work_trace':
         state.traceCount++
+        if (event.hook === 'PreToolUse' && event.agent_answers?.length && event.tool_use_id) state.agentFilledIn[event.tool_use_id] = true
         if (event.work_item_id) {
           const item = state.workItems[event.work_item_id]
           if (item) item.traces++

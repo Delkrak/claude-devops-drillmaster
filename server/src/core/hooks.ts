@@ -174,13 +174,18 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
   if (hookEvent === 'Stop' && typeof payload.last_assistant_message === 'string' && payload.last_assistant_message.trim()) {
     trace.agent_message = capped(redactSecretText(payload.last_assistant_message.trim()), MAX_AGENT_MESSAGE_LENGTH)
   }
+  // Owner's answers reach PostToolUse in tool_input too, so only PreToolUse shows what Agent
+  // filled in itself: those answers are Agent's words, never Owner's.
+  if (hookEvent === 'PreToolUse' && payload.tool_name === ASK_USER_QUESTION) {
+    const filledIn = ownerAnswersOf({ answers: ((payload.tool_input ?? {}) as AskUserQuestionInput).answers })
+    if (filledIn.length) trace.agent_answers = filledIn
+  }
   if (hookEvent === 'PostToolUse' && payload.tool_name === ASK_USER_QUESTION) {
     // Recorded once the question was shown: a call refused or denied never reached Owner.
     const asked = questionsAskedOf(payload.tool_input)
     if (asked.length) trace.asked = asked
     const answers = ownerAnswersOf(payload.tool_response)
-    // Answers Agent filled in itself are Agent's words, never Owner's.
-    const filledInByAgent = Object.keys(((payload.tool_input ?? {}) as AskUserQuestionInput).answers ?? {}).length > 0
+    const filledInByAgent = typeof payload.tool_use_id === 'string' && state.agentFilledIn[payload.tool_use_id]
     if (answers.length) trace[filledInByAgent ? 'agent_answers' : 'answers'] = answers
   }
   if (recordRaw) trace.raw = redactTokens(payload)
@@ -229,7 +234,7 @@ function questionsAskedOf(input: unknown) {
   })
 }
 
-/** Owner's answers and notes in an AskUserQuestion result, kept whole, unlike a tool's output. */
+/** The answers and notes in an AskUserQuestion result (or input), kept whole, unlike a tool's output. */
 function ownerAnswersOf(response: unknown) {
   const { answers = {}, annotations = {} } = (response ?? {}) as { answers?: Record<string, unknown>; annotations?: Record<string, { notes?: unknown } | undefined> }
   return [...new Set([...Object.keys(answers), ...Object.keys(annotations)])].flatMap((question) => {

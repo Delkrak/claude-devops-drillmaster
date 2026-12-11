@@ -20690,6 +20690,7 @@ function foldState(events) {
     sessions: {},
     workItems: {},
     ownerAsked: {},
+    agentFilledIn: {},
     ownerComments: {},
     ownerWordsJudged: {},
     traceCount: 0,
@@ -20918,6 +20919,7 @@ function foldState(events) {
       }
       case "work_trace":
         state.traceCount++;
+        if (event.hook === "PreToolUse" && event.agent_answers?.length && event.tool_use_id) state.agentFilledIn[event.tool_use_id] = true;
         if (event.work_item_id) {
           const item = state.workItems[event.work_item_id];
           if (item) item.traces++;
