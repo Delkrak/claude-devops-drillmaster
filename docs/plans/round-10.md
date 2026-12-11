@@ -117,7 +117,7 @@ Owner's answers, against the code.
   4-second refresh; with `?at=` the page shows the moment, unrefreshed.
 - 🟥 **The rest of Drillmaster knows staged versions**: the changes page, the history views, and the
   next retrospective's "last retrospective's actions".
-- 🟥 **Version 0.8.0.**
+- 🟥 **Version 0.9.0.**
 
 ## Build steps
 
@@ -222,7 +222,7 @@ Owner's answers, against the code.
   apply; staging outside a retrospective; the workflow page; the operation reference);
   `skills/concept/SKILL.md`, `skills/work/SKILL.md`.
 - 🟩 `README.md`: the dialogue, `workflow_stage`, redo / go through, the workflow page, the stream.
-- 🟩 0.8.0 in `.claude-plugin/{marketplace,plugin}.json`, `server/package.json`,
+- 🟩 0.9.0 in `.claude-plugin/{marketplace,plugin}.json`, `server/package.json`,
   `server/package-lock.json`, `server/src/version.ts`.
 - 🟩 `npm run bundle`, and `test/mcp/marketplace-install.test.ts` lists `workflow_stage` (it runs
   the committed bundle, so it changes with it).

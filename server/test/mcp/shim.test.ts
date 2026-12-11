@@ -29,7 +29,7 @@ beforeAll(async () => {
       command: process.execPath,
       args: ['--import', 'tsx', path.join(SERVER_DIR, 'src', 'cli.ts'), 'mcp'],
       cwd: SERVER_DIR,
-      env: { ...(process.env as Record<string, string>), DRILLMASTER_HOME: home.dir, CLAUDE_PROJECT_DIR: project.dir, DRILLMASTER_REVIEWER: 'none' },
+      env: { ...(process.env as Record<string, string>), DRILLMASTER_HOME: home.dir, CLAUDE_PROJECT_DIR: project.dir, DRILLMASTER_REVIEWER: 'none', DRILLMASTER_BROWSER: 'none' },
       stderr: 'pipe',
     }),
   )
@@ -50,10 +50,16 @@ afterAll(async () => {
 describe('stdio MCP shim', () => {
   it('lists the tools in a folder that is no project yet, where only setup works', async () => {
     const { tools } = await client.listTools()
-    expect(tools.map((t) => t.name)).toEqual(['workflow_get', 'work_start', 'work_resume', 'work_skip', 'work_input', 'work_report', 'work_gate', 'work_deliver', 'work_post_mortem', 'workflow_retrospective', 'workflow_stage', 'work_status'])
+    expect(tools.map((t) => t.name)).toEqual(['workflow_get', 'work_start', 'work_resume', 'work_skip', 'work_input', 'work_report', 'work_gate', 'work_deliver', 'work_post_mortem', 'workflow_retrospective', 'workflow_stage', 'work_status', 'viewer_open'])
     const before = await client.callTool({ name: 'workflow_get', arguments: {} })
     expect(before.isError).toBe(true)
     expect(text(before)).toMatch(/not a Drillmaster project/)
+  })
+
+  it('says a folder that is no project has no viewer, and points at setup', async () => {
+    const result = await client.callTool({ name: 'viewer_open', arguments: {} })
+    expect(result.isError).toBeFalsy()
+    expect(text(result)).toMatch(/not a Drillmaster project.*\/devops-drillmaster:setup/s)
   })
 
   it("sets the project up through the project's own server, at this version", async () => {
@@ -82,4 +88,35 @@ describe('stdio MCP shim', () => {
     expect(text(started)).toContain('# Work item ')
     expect(text(started)).toContain('work_item_id: wi_')
   })
+
+  it("gives the address of the project's running viewer, from the plugin's own shim", async () => {
+    const { tools } = await client.listTools()
+    expect(tools.map((t) => t.name)).toContain('viewer_open')
+    const { url } = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string }
+    const result = await client.callTool({ name: 'viewer_open', arguments: {} })
+    expect(result.isError).toBeFalsy()
+    expect(text(result)).toBe(`Drillmaster viewer of this project: ${url}/\nNot opened in a browser (DRILLMASTER_BROWSER=none): open the address.`)
+    expect((await fetch(`${url}/`)).ok).toBe(true)
+  })
+
+  it("starts the project's server when it isn't running, and says so", async () => {
+    const before = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string; pid: number }
+    process.kill(before.pid)
+    await waitUntil(async () => !(await fetch(`${before.url}/health`).then(() => true, () => false)))
+    const result = await client.callTool({ name: 'viewer_open', arguments: {} })
+    expect(result.isError).toBeFalsy()
+    const after = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string; pid: number }
+    expect(after.pid).not.toBe(before.pid)
+    expect(text(result)).toContain(`Drillmaster viewer of this project: ${after.url}/\nThe project's server wasn't running, so Drillmaster started it.`)
+    const workflow = await client.callTool({ name: 'workflow_get', arguments: {} })
+    expect(JSON.parse(text(workflow))).toMatchObject({ kind: 'overview', version: '0.0.0' })
+  })
 })
+
+async function waitUntil(condition: () => Promise<boolean>, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs
+  while (!(await condition())) {
+    if (Date.now() > deadline) throw new Error('timed out')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}

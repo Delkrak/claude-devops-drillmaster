@@ -13,7 +13,7 @@ import { OBJECTIVE, tempDir } from '../helpers.js'
 // Everything it runs (the MCP command, the hooks, the project server, the viewer) must come from them.
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dirname, '../../..')
-const PLUGIN_TOOLS = ['workflow_get', 'work_start', 'work_resume', 'work_skip', 'work_input', 'work_report', 'work_gate', 'work_deliver', 'work_post_mortem', 'workflow_retrospective', 'workflow_stage', 'work_status']
+const PLUGIN_TOOLS = ['workflow_get', 'work_start', 'work_resume', 'work_skip', 'work_input', 'work_report', 'work_gate', 'work_deliver', 'work_post_mortem', 'workflow_retrospective', 'workflow_stage', 'work_status', 'viewer_open']
 
 let installed: Awaited<ReturnType<typeof tempDir>>
 let home: Awaited<ReturnType<typeof tempDir>>
