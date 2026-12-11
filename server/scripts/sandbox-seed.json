@@ -1,0 +1,32 @@
+{
+  "about": "The workflow create --seed gives a sandbox: staged, handed in, approved and applied as workflow 1.0.0 through the plugin's own tools, so a test can change steps that exist.",
+  "change": {
+    "change": "Sandbox seed: a starting workflow of plan, build and deliver",
+    "purpose": "a workflow to test staging changes against",
+    "open_items": "redo",
+    "ops": [
+      { "op": "add_policy", "name": "tests", "rules": [
+        { "id": "1", "rule": "npm test runs green", "verified_by": "the captured npm test output" },
+        { "id": "2", "rule": "a bug fix comes with a test that failed before it", "verified_by": "the test and its first failing run" }
+      ] },
+      { "op": "add_policy", "name": "review", "rules": [
+        { "id": "1", "rule": "the PR description says what changed and why", "verified_by": "the PR description" }
+      ] },
+      { "op": "add_stage", "name": "plan", "purpose": "Owner and Agent agree what to build", "steps": [
+        { "name": "restate the issue", "instruction": "Restate the issue in your own words, with what done looks like.", "gate": "self", "rules": [], "report": ["restated issue"] },
+        { "name": "agree the plan", "instruction": "Show Owner the plan and get a yes.", "gate": "owner", "rules": [], "report": ["plan"], "update": "minor" }
+      ] },
+      { "op": "add_stage", "name": "build", "purpose": "the change works", "steps": [
+        { "name": "write the code", "instruction": "Make the change in small commits.", "gate": "self", "rules": [], "report": ["commits"], "update": "minor" },
+        { "name": "run the tests", "instruction": "Run npm test and fix what fails.", "gate": "drillmaster", "rules": ["tests 1", "tests 2"], "report": ["test result"], "update": "patch" },
+        { "name": "try it by hand", "instruction": "Run the app and try the change the way a user would.", "gate": "self", "rules": [], "report": ["what you saw"], "skippable": "owner" }
+      ] },
+      { "op": "add_stage", "name": "deliver", "purpose": "Owner has the change", "steps": [
+        { "name": "open the PR", "instruction": "Open a PR with a description of what changed and why.", "gate": "drillmaster", "rules": ["review 1"], "report": ["PR link"] },
+        { "name": "Owner reviews the PR", "instruction": "Ask Owner to review the PR.", "gate": "owner", "rules": [], "report": ["review outcome"], "update": "none" }
+      ] },
+      { "op": "add_input", "input": { "name": "kind", "options": [{ "value": "bug", "description": "something is broken" }, { "value": "feature", "description": "something new" }], "set_at": "1.1", "by": "agent", "instruction": "Is this a bug or a feature?" } },
+      { "op": "add_tool_capture", "capture": { "name": "test_failures", "command": "npm test", "keep": "|= \"FAIL\"" } }
+    ]
+  }
+}

@@ -2,14 +2,17 @@
 // A sandbox to test this checkout's plugin build in real Claude Code: a throwaway project with its
 // own Drillmaster home and repository, so nothing touches Owner's own projects.
 //
-//   node server/scripts/sandbox.mjs create <dir> [--worktree] [--plain] [--objective <text>]
+//   node server/scripts/sandbox.mjs create <dir> [--worktree] [--plain] [--objective <text>] [--seed] [--reviewer <value>]
 //   node server/scripts/sandbox.mjs start  <dir> [--where project|worktree|plain] [--continue] [--reviewer <value>]
 //   node server/scripts/sandbox.mjs stop   <dir>
 //   node server/scripts/sandbox.mjs remove <dir>
 //
 // create: <dir>/project, a git repository set up as a Drillmaster project (its .drillmaster
 //   committed); --worktree adds <dir>/project-worktree, a git worktree of it; --plain adds
-//   <dir>/not-a-project, a plain folder.
+//   <dir>/not-a-project, a plain folder. --seed gives the project workflow 1.0.0 from
+//   sandbox-seed.json (plan, build and deliver), staged, handed in, approved by its number and
+//   applied through the plugin's own tools and hooks; it asks the real reviewer (claude) unless
+//   --reviewer says otherwise, and takes a minute or two.
 // start: Claude in one of those folders, with this checkout as the plugin (--plugin-dir) and the
 //   sandbox's home as DRILLMASTER_HOME. The reviewer is off unless --reviewer says otherwise.
 // stop: stops the sandbox project's Drillmaster server, only when it answers as that server.
@@ -22,6 +25,8 @@ import { parseArgs } from 'node:util'
 const REPO = path.resolve(import.meta.dirname, '../..')
 const CLI = path.join(REPO, 'server', 'bundle', 'cli.js')
 const SCRIPT = path.join(REPO, 'server', 'scripts', 'sandbox.mjs')
+const SEED = path.join(REPO, 'server', 'scripts', 'sandbox-seed.json')
+const HOOK = path.join(REPO, 'scripts', 'hook.mjs')
 const MARKER = 'sandbox.json'
 const FOLDERS = { project: 'project', worktree: 'project-worktree', plain: 'not-a-project' }
 
@@ -34,7 +39,7 @@ function readSandbox(dir) {
   return JSON.parse(readFileSync(marker, 'utf8'))
 }
 
-function create(dir, { worktree, plain, objective }) {
+async function create(dir, { worktree, plain, objective, seed, reviewer }) {
   if (existsSync(dir) && readdirSync(dir).length) throw new Error(`${dir} exists and isn't empty: pick another folder, or remove that sandbox first.`)
   const project = path.join(dir, FOLDERS.project)
   const repository = path.join(dir, 'drillmaster.git')
@@ -55,10 +60,48 @@ function create(dir, { worktree, plain, objective }) {
   git(project, 'commit', '--quiet', '-m', 'Drillmaster set up')
   if (worktree) git(project, 'worktree', 'add', '--quiet', path.join(dir, FOLDERS.worktree), '-b', 'sandbox-worktree')
   if (plain) mkdirSync(path.join(dir, FOLDERS.plain))
+  if (seed) await seedWorkflow(dir, reviewer ?? 'claude')
   const server = serverInfo(dir)
   console.log(`Sandbox made in ${dir}, on the plugin build in ${REPO}${server?.version ? ` (Drillmaster ${server.version})` : ''}.`)
   console.log(`Folders: project${worktree ? ', project-worktree' : ''}${plain ? ', not-a-project' : ''}.`)
   console.log(`Start Claude in it: node ${SCRIPT} start ${dir}`)
+}
+
+/**
+ * Gives the sandbox project the seed workflow the way Owner and Agent would: the change staged with
+ * workflow_stage, handed in for the reviewer's review, approved in Owner's words naming the hand-in
+ * (through the UserPromptSubmit hook, marked as the seed's), and applied. Then the server stops, so
+ * the first session starts it with its own settings.
+ */
+async function seedWorkflow(dir, reviewer) {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
+  const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js')
+  const project = path.join(dir, FOLDERS.project)
+  const env = { ...process.env, DRILLMASTER_HOME: homeOf(dir), CLAUDE_PROJECT_DIR: project, DRILLMASTER_REVIEWER: reviewer, DRILLMASTER_BROWSER: 'none' }
+  const ownerSays = (prompt) => execFileSync(process.execPath, [HOOK, 'UserPromptSubmit'], { input: JSON.stringify({ session_id: 'sandbox-seed', cwd: project, prompt }), env, stdio: ['pipe', 'pipe', 'pipe'] })
+  // init left the server running with the reviewer off: the seed's session starts its own.
+  await stop(dir, { quiet: true })
+  const client = new Client({ name: 'sandbox-seed', version: '0' })
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, 'mcp'], cwd: project, env, stderr: 'ignore' }))
+  try {
+    const stage = async (args) => {
+      const result = await client.callTool({ name: 'workflow_stage', arguments: args }, undefined, { timeout: 600_000 })
+      const text = result.content?.[0]?.text ?? ''
+      if (result.isError) throw new Error(`Seeding the workflow failed at ${args.action}: ${text}`)
+      return JSON.parse(text)
+    }
+    const { change } = JSON.parse(readFileSync(SEED, 'utf8'))
+    console.log('Seeding workflow 1.0.0: staging it, and asking the reviewer to review the hand-in...')
+    ownerSays('Sandbox seed: set up a starting workflow of plan, build and deliver.')
+    await stage({ action: 'add', ...change })
+    const { hand_in } = await stage({ action: 'hand_in' })
+    ownerSays(`Sandbox seed: yes to hand-in ${hand_in.n}.`)
+    const applied = await stage({ action: 'apply' })
+    console.log(`Seeded workflow ${applied.workflow_version} (hand-in ${applied.hand_in}).`)
+  } finally {
+    await client.close()
+  }
+  await stop(dir, { quiet: true })
 }
 
 /** The sandbox project's daemon.json, once its server has run. */
@@ -74,19 +117,19 @@ function serverInfo(dir) {
 
 const answers = (url) => fetch(`${url}/health`, { signal: AbortSignal.timeout(2000) }).then((response) => response.json(), () => undefined)
 
-async function stop(dir) {
+async function stop(dir, { quiet = false } = {}) {
   readSandbox(dir)
   const info = serverInfo(dir)
   const health = info && (await answers(info.url))
   // Only the process that answers as this sandbox's server: its port may have gone to another.
   if (!health || health.name !== 'drillmaster' || health.project !== info.key || health.pid !== info.pid) {
-    console.log("The sandbox's Drillmaster server isn't running.")
+    if (!quiet) console.log("The sandbox's Drillmaster server isn't running.")
     return
   }
   process.kill(info.pid)
   const deadline = Date.now() + 10_000
   while (Date.now() < deadline && (await answers(info.url))) await new Promise((resolve) => setTimeout(resolve, 100))
-  console.log(`Stopped the sandbox's Drillmaster server (pid ${info.pid}).`)
+  if (!quiet) console.log(`Stopped the sandbox's Drillmaster server (pid ${info.pid}).`)
 }
 
 async function remove(dir) {
@@ -126,6 +169,7 @@ async function main(argv) {
       where: { type: 'string' },
       continue: { type: 'boolean' },
       reviewer: { type: 'string' },
+      seed: { type: 'boolean' },
     },
   })
   if (!positionals[0]) throw new Error(`Usage: node ${SCRIPT} create|start|stop|remove <dir> [options]`)

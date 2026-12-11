@@ -3,6 +3,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { applyStagedChanges } from '../../src/core/stage.js'
+import { migrateWorkflow } from '../../src/core/workflow.js'
 import { tempDir } from '../helpers.js'
 
 // The sandbox script Owner tests a PR with: made from this checkout's bundle, stopped and removed.
@@ -34,6 +36,16 @@ beforeAll(async () => {
 afterAll(async () => {
   if (existsSync(sandbox)) run('remove', sandbox)
   await root.remove()
+})
+
+describe("the sandbox's seed workflow", () => {
+  it('applies to a new project as workflow 1.0.0: plan, build and deliver', () => {
+    const { change } = JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../../scripts/sandbox-seed.json'), 'utf8'))
+    const empty = migrateWorkflow({ version: '0.0.0', objective: { text: 'o', measures: ['gate_rejections_per_item'] }, stages: [], policies: [], inputs: [], tool_captures: [], experiments: [] } as never)
+    const { workflow } = applyStagedChanges(empty, [{ ...change, added_by: 'seed' }])
+    expect(workflow.version).toBe('1.0.0')
+    expect(workflow.stages.map((stage) => [stage.name, stage.steps.length])).toEqual([['plan', 2], ['build', 3], ['deliver', 2]])
+  })
 })
 
 describe('server/scripts/sandbox.mjs', () => {

@@ -451,7 +451,7 @@ To try a branch in real Claude Code without touching your own projects, make a s
 throwaway project with its own Drillmaster home and repository, on this checkout's plugin build.
 
 ```
-node server/scripts/sandbox.mjs create <dir> [--worktree] [--plain]   # project, a worktree of it, a plain folder
+node server/scripts/sandbox.mjs create <dir> [--worktree] [--plain] [--seed]   # project, a worktree of it, a plain folder, a seed workflow
 node server/scripts/sandbox.mjs start <dir> [--where project|worktree|plain] [--continue] [--reviewer <value>]
 node server/scripts/sandbox.mjs stop <dir>     # stops the sandbox project's server
 node server/scripts/sandbox.mjs remove <dir>   # stops it and deletes the sandbox
@@ -460,6 +460,12 @@ node server/scripts/sandbox.mjs remove <dir>   # stops it and deletes the sandbo
 `start` runs `claude --plugin-dir <this checkout>` in the sandbox, with the reviewer off unless
 `--reviewer` says otherwise. Run `npm run bundle` first when the server changed. `remove` deletes
 only a folder `create` made.
+
+`--seed` gives the sandbox project a workflow to change: workflow 1.0.0 from
+`server/scripts/sandbox-seed.json` (plan, build and deliver, with rules, an input and a tool
+capture). It goes through the plugin's own tools and hooks, as a dialogue would: staged, handed in,
+approved by "Sandbox seed: yes to hand-in 1" and applied. The hand-in is reviewed by the real
+reviewer (`claude`, or `--reviewer <value>`), so seeding takes about half a minute.
 
 The plugin's own MCP server is declared in `.claude-plugin/plugin.json`. The root `.mcp.json` is
 for development only: it adds the Playwright MCP, so a Claude Code session in this repo can check
