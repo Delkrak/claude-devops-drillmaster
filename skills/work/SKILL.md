@@ -93,6 +93,8 @@ waits for Owner, each with `decides_on`, what Owner decides on.
   conversation. Show Owner what they decide on: your report, the assumptions, the skip's reason, or
   the input's options. Never fill in `answers` yourself: answers you fill in are recorded as yours,
   never as Owner's.
+- **Name a step by its number and its name** whenever you mention one to Owner: `step 2.2
+  "README"`, not "step 2.2". Owner knows steps by name. The same goes for a stage.
 - **When Owner has answered, call `work_status`** (for a plan, `workflow_retrospective` apply).
   Drillmaster reads what Owner said since the step began, chat and answers to your questions, next
   to what you said, and records Owner's decision; the result lists it under `decided_in_chat`.

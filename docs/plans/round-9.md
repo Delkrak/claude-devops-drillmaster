@@ -131,3 +131,7 @@ plan Owner has not accepted: that is a gate, not a message.
   gate now drops the assumptions reported at that step; Agent reports again what still holds.
 - 🟧 Proposed, not approved: the judge says why a question is still waiting, shown to Agent as
   information.
+- 🟩 Asked by Owner in the sandbox test: the work skill tells Agent to name a step by its
+  number and its name when it mentions one to Owner.
+- 🟩 Sandbox, the rest of issue #3: the token is stored redacted, and Owner's skip of step 2.2
+  was decided in chat.
