@@ -43,15 +43,18 @@ function retrospectiveViewsNewestFirst(state: ProjectState, events: readonly Dri
       const proposalStatus = (proposalId: number): ProposalStatus =>
         retro.applied.includes(proposalId) ? 'applied' : retro.approved.includes(proposalId) ? 'approved' : retro.declined.includes(proposalId) ? 'declined' : 'open'
       const decisions = events
-        .filter((event): event is Extract<DrillmasterEvent, { type: 'owner_decided' | 'plan_decided' }> => (event.type === 'owner_decided' || event.type === 'plan_decided') && event.retro_id === retroEvent.retro_id)
-        .map((decision) => ({ at: decision.at, prompt: decision.prompt, ...(decision.type === 'plan_decided' ? { plan: decision.plan, approved: decision.approved } : {}), ...(decision.comment ? { comment: decision.comment } : {}) }))
+        .filter((event): event is Extract<DrillmasterEvent, { type: 'owner_decided' }> => event.type === 'owner_decided' && event.retro_id === retroEvent.retro_id)
+        .map((decision) => ({ at: decision.at, prompt: decision.prompt, ...(decision.comment ? { comment: decision.comment } : {}) }))
+      const applied = events
+        .filter((event): event is Extract<DrillmasterEvent, { type: 'workflow_changed' }> => event.type === 'workflow_changed' && (event.staged?.retro_ids.includes(retroEvent.retro_id) ?? false))
+        .map((version) => ({ version: version.workflow.version, at: version.at, hand_in: version.staged!.hand_in, changes: version.staged!.changes }))
       return {
         retro_id: retroEvent.retro_id,
         at: retroEvent.at,
         work_items: retroEvent.work_items,
         findings: retroEvent.findings,
         proposals: retroEvent.proposals.map((proposal) => ({ ...proposal, status: proposalStatus(proposal.id) })),
-        plan: retro.plan ? { ...retro.plan, status: retro.plan.applied ? 'applied' : (retro.plan.decided ?? 'open') } : null,
+        applied,
         decisions,
       }
     })

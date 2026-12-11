@@ -88,7 +88,7 @@ describe('folding the staged change', () => {
   })
 
   it('keeps a version\'s go-through steps, and clears the staged change it applied', () => {
-    const state = foldState([...base, { id: 'ev_2', at: at(3), type: 'workflow_changed', workflow: { ...WORKFLOW_3, version: '3.1.0' }, reason: 'r', staged: { hand_in: 1, retro_ids: ['retro_1'] }, go_through: ['g1'] }])
+    const state = foldState([...base, { id: 'ev_2', at: at(3), type: 'workflow_changed', workflow: { ...WORKFLOW_3, version: '3.1.0' }, reason: 'r', staged: { hand_in: 1, retro_ids: ['retro_1'], changes: [] }, go_through: ['g1'] }])
     expect(state.staged).toBeNull()
     expect(state.goThrough['3.1.0']).toEqual(['g1'])
     expect(state.latestStagingEvent).toBe('ev_2')

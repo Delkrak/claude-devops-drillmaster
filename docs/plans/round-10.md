@@ -172,20 +172,20 @@ Owner's answers, against the code.
   `test/unit/{questions,owner-words}.test.ts`; the sim harness (`test/sim/run.ts`,
   `scenarios/phases-update.json`).
 
-### 2b. 🟥 The rest of Drillmaster knows the staged change
-- 🟥 `ownerInputs.ts`, `ownerWords.ts`: `workflow_stage` belongs to the dialogue (not friction).
-- 🟥 `hooks.ts`, `render.ts`: the brief and the reminder say the retrospective and staging state and
+### 2b. 🟩 The rest of Drillmaster knows the staged change
+- 🟩 `ownerInputs.ts`, `ownerWords.ts`: `workflow_stage` belongs to the dialogue (not friction).
+- 🟩 `hooks.ts`, `render.ts`: the brief and the reminder say the retrospective and staging state and
   the hand-in waiting; the old "plan waits for Owner" lines go.
-- 🟥 `retro.ts`: the retrospective prompt's "last retrospective's actions" reads applied staged
+- 🟩 `retro.ts`: the retrospective prompt's "last retrospective's actions" reads applied staged
   changes by the retrospectives they span, and no longer says Drillmaster plans afterwards.
-- 🟥 `repositoryLayout.ts`: `stagedFile(folder, writer)` = `<folder>/staged/<writer>.jsonl`;
+- 🟩 `repositoryLayout.ts`: `stagedFile(folder, writer)` = `<folder>/staged/<writer>.jsonl`;
   `filesOfWriter` puts staging events there, apart from the project's events, and the import reads
   them back; staging events are publish moments. Tests: `test/unit/stores.test.ts` or
   `test/api/drillmaster-repository.test.ts` (staging events land in `staged/`, applying changes only
   `workflow.json` and `project/`, and two writers' staged files import together).
-- 🟥 `changesPage.ts`, `views.ts`: staged versions with their changes, purposes and redo / go
+- 🟩 `changesPage.ts`, `views.ts`: staged versions with their changes, purposes and redo / go
   through.
-- 🟥 Tests: `test/unit/{owner-inputs,hooks,changes-page}.test.ts`.
+- 🟩 Tests: `test/unit/{owner-inputs,hooks,changes-page}.test.ts`.
 
 ### 3. 🟥 Go through
 - 🟥 `server/src/core/updates.ts`: `updateOnReaching` reads the go-through steps of every version since

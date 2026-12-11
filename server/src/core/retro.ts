@@ -477,29 +477,18 @@ export function retrospectiveDue(state: ProjectState, events: readonly Drillmast
 }
 
 function lastRetrospectiveLines(state: ProjectState, events: readonly DrillmasterEvent[]) {
-  const retro = state.latestRetroId ? state.retros[state.latestRetroId] : undefined
-  if (!retro) return ['- none: this is the first retrospective']
-  const changes = events.filter((event): event is Extract<DrillmasterEvent, { type: 'workflow_changed' }> => event.type === 'workflow_changed' && event.retro_id === retro.retro_id)
-  if (retro.plan) {
-    const { plan } = retro
-    const outcome = plan.applied
-      ? `applied as workflow ${changes.find((change) => change.plan === plan.n)?.workflow.version ?? '?'}`
-      : plan.decided === 'declined'
-        ? 'declined by Owner'
-        : plan.decided === 'approved'
-          ? 'approved by Owner, not applied'
-          : 'not decided'
-    return [`- the plan (purpose: ${plan.experiment.purpose}), ${outcome}:`, ...plan.changes.map((planned) => `  - "${planned.change}" (purpose: ${planned.purpose})`)]
+  const retroId = state.latestRetroId
+  if (!retroId) return ['- none: this is the first retrospective']
+  const applied = events.filter((event): event is Extract<DrillmasterEvent, { type: 'workflow_changed' }> => event.type === 'workflow_changed' && (event.staged?.retro_ids.includes(retroId) ?? false))
+  const lines = applied.flatMap((version) => [
+    `- applied as workflow ${version.workflow.version}${version.staged!.experiment_purpose ? ` (its experiment's purpose: ${version.staged!.experiment_purpose})` : ''}:`,
+    ...version.staged!.changes.map((change) => `  - "${change.change}" (purpose: ${change.purpose}; open work items: ${change.open_items === 'redo' ? 'redo' : 'go through'})`),
+  ])
+  const staged = state.staged?.retro_ids.includes(retroId) ? state.staged : null
+  if (staged) {
+    lines.push(`- staged, not applied yet (${staged.hand_in ? `hand-in ${staged.hand_in.n}, ${staged.hand_in.decided ?? 'undecided'}` : 'not handed in'}):`, ...staged.changes.map((change) => `  - "${change.change}" (purpose: ${change.purpose})`))
   }
-  if (retro.proposals.length === 0) return ['- no plan: Owner agreed no change']
-  return retro.proposals.map((proposal) => {
-    const outcome = retro.applied.includes(proposal.id)
-      ? `applied as workflow ${changes.find((change) => change.proposal === proposal.id)?.workflow.version ?? '?'}`
-      : retro.declined.includes(proposal.id)
-        ? 'declined by Owner'
-        : 'not decided'
-    return `- proposal ${proposal.id} "${proposal.change}" (purpose: ${proposal.purpose}${proposal.hypothesis ? `; hypothesis: ${proposal.hypothesis}` : ''}): ${outcome}`
-  })
+  return lines.length ? lines : [`- no change: Owner agreed none after ${retroId}`]
 }
 
 /** A Drillmaster tool as the retrospective is told about it: the contract the workflow works within. */
@@ -566,10 +555,10 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
   })
 
   return [
-    'You are Drillmaster, carrying out a workflow retrospective that Owner called for. The workflow retrospective is the only place the workflow changes.',
+    'You are Drillmaster, carrying out a workflow retrospective that Owner called for. It opens the dialogue in which Owner and Agent agree how the workflow changes.',
     "Open by judging the last retrospective's actions (findings.opening): for each change it applied, did it do what it was meant to, judged by its experiment's verdict and what happened since? Say plainly which ones did not.",
     "Then answer: what should have happened, what happened, why, what to keep and what to improve. Base it on the workflow post mortems, the work reports, the verdicts and Owner's inputs, above all the occurrences of the measures Drillmaster judged: what the workflow counts as going wrong, at the step that should have caught it.",
-    'Every impediment is rust: say in improve what would remove it or deliver a better way, as a workflow change Owner can agree to. Make no changes yourself: Owner and Agent discuss your findings first, and you plan the changes Owner agrees afterwards.',
+    'Every impediment is rust: say in improve what would remove it or deliver a better way, as a workflow change Owner can agree to. Make no changes yourself: Owner and Agent discuss your findings, and Agent stages each change Owner agrees; you review the staged change when it is handed in.',
     'Work stages hold the work: the work Agent must do (a step with an instruction), not only checks on it. Say where a stage or step lacks a purpose or an instruction.',
     "Say for every running workflow experiment what the server's verdict below means: end it 'kept' when the verdict is keep, and 'rethought' when it is rethink; leave running ones alone.",
     `Write keep and improve as lists. In each entry, ${FEEDBACK_REFS_HELP} An entry about a tool is feedback on Drillmaster itself, which the workflow can't change; say so.`,
@@ -595,7 +584,7 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
     `Delivered work items since the last retrospective: ${recentDelivered.map((item) => `${item.work_item_id} (${item.issue})`).join(', ') || 'none'}`,
     `Open work items, partly done (their reports and Owner's words below count too): ${openItems.map((item) => `${item.work_item_id} (${item.issue}) at ${item.stage === null ? 'delivery' : `step ${item.stage}.${item.step}`}`).join(', ') || 'none'}`,
     '',
-    "Owner's inputs (chat prompts) since the last retrospective, each where it belongs; a prompt Drillmaster read as Owner's decision on a gate, skip, input or plan is marked so:",
+    "Owner's inputs (chat prompts) since the last retrospective, each where it belongs; a prompt Drillmaster read as Owner's decision on a gate, skip, input or hand-in is marked so:",
     ...(ownerInputLines.length ? ownerInputLines : ['- none']),
     '',
     "Owner's answers to Agent's own questions in AskUserQuestion since the last retrospective:",

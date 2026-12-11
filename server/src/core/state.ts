@@ -427,6 +427,11 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
   return state
 }
 /** A staging event counts only when it was made on the latest one; otherwise it was made on an older staged change. */
+const STAGING_TYPES: ReadonlySet<string> = new Set(['change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped'])
+
+/** An event of the staged change, which the repository keeps apart from the project's events. */
+export const isStagingEvent = (event: DrillmasterEvent): event is Extract<DrillmasterEvent, StagingEventOf> => STAGING_TYPES.has(event.type)
+
 function foldStaging(state: ProjectState, event: StagingEventOf) {
   if (event.base !== state.latestStagingEvent) {
     state.ignoredStaging.push({ event: event.id, at: event.at, type: event.type, why: `made on ${event.base ?? 'nothing staged'}, but the staged change had moved on to ${state.latestStagingEvent ?? 'nothing staged'}` })

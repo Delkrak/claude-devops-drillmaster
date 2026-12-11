@@ -142,6 +142,7 @@ export interface ChangeRow {
   judge_after: number | null
   outcome: 'significant' | 'below target' | 'not significant' | 'insufficient data' | null
   edits: WorkflowEdit[]
+  staged: { hand_in: number; retro_ids: string[]; changes: { change: string; purpose: string; open_items: 'redo' | 'go_through' }[] } | null
 }
 
 export interface Complaint {

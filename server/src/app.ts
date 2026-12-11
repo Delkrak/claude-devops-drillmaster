@@ -1389,16 +1389,21 @@ export class Drillmaster {
       const title = stagedTitle(staged.retro_ids, staged.changes)
       const next = withExperiment(workflow, after.workflow, ops, handIn, measureDeliveredItems(events), this.ports.clock.now().slice(0, 10), title)
       const goThrough = goThroughSteps(staged.changes, after.effects)
+      const openedExperiment = next.experiments.find((experiment) => !workflow.experiments.some((earlier) => earlier.id === experiment.id))
       await this.pushWorkflowFirst(project, workflow, next, [`workflow ${next.version}: ${title}`, ...(staged.changes.length > 1 ? ['', ...staged.changes.map((change) => `- ${change.change}`)] : [])].join('\n'))
       await this.appendEvent(project, {
         type: 'workflow_changed',
         workflow: next,
         reason: title,
         level: after.level,
-        staged: { hand_in: handIn.n, retro_ids: staged.retro_ids },
+        staged: {
+          hand_in: handIn.n,
+          retro_ids: staged.retro_ids,
+          changes: staged.changes.map((change) => ({ change: change.change, purpose: change.purpose, open_items: change.open_items })),
+          ...(openedExperiment ? { experiment_purpose: openedExperiment.purpose } : {}),
+        },
         ...(goThrough.length ? { go_through: goThrough } : {}),
       })
-      const openedExperiment = next.experiments.find((experiment) => !workflow.experiments.some((earlier) => earlier.id === experiment.id))
       const openItems = Object.values(state.workItems).filter((item) => item.status === 'active').map((item) => item.work_item_id)
       return {
         hand_in: handIn.n,

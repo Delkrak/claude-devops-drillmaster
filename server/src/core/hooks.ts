@@ -250,6 +250,28 @@ interface AskUserQuestionInput {
   answers?: Record<string, unknown>
 }
 
+/** Where the retrospective's dialogue stands: the findings open, the staged change, its hand-in. */
+function stagingLine(state: ProjectState) {
+  const staged = state.staged
+  if (!staged) {
+    return state.openRetroId
+      ? `The findings of ${state.openRetroId} are open: stage each change Owner agrees with workflow_stage add, and hand it in when Owner is happy with it.`
+      : undefined
+  }
+  const count = `${staged.changes.length} change${staged.changes.length === 1 ? '' : 's'}`
+  const where = staged.retro_ids.length ? `staged in ${staged.retro_ids.join(', ')}` : 'staged outside a retrospective'
+  const handIn = staged.hand_in
+  const stands = !handIn
+    ? 'not handed in yet'
+    : handIn.decided === 'approved'
+      ? `Owner approved hand-in ${handIn.n}: apply it (workflow_stage apply)`
+      : handIn.decided === 'declined'
+        ? `Owner sent hand-in ${handIn.n} back`
+        : `hand-in ${handIn.n} waits for Owner`
+  const moved = staged.base_version !== state.workflow?.version ? ` The workflow changed under it (${staged.base_version} to ${state.workflow?.version}): rebase it.` : ''
+  return `A staged change of ${count} to workflow ${staged.base_version} is open (${where}), ${stands}. workflow_stage show shows it; Owner sees the workflow after it on the viewer's workflow page.${moved}`
+}
+
 function briefSession(state: ProjectState, item: WorkItemState | undefined, context: HookContext) {
   const workflow = state.workflow!
   const lines = [
@@ -266,9 +288,11 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
   }
   const ownerQuestions = pendingOwnerQuestions(state)
   if (ownerQuestions.length) {
-    lines.push(`${ownerQuestions.length} decision${ownerQuestions.length > 1 ? 's wait' : ' waits'} for Owner (${ownerQuestions.map((question) => question.header.toLowerCase()).join(', ')}); work_status shows what Owner decides on.`)
+    lines.push(`${ownerQuestions.length} decision${ownerQuestions.length > 1 ? 's wait' : ' waits'} for Owner (${ownerQuestions.map((question) => question.header.toLowerCase()).join(', ')}); work_status shows what Owner decides on (a hand-in, workflow_stage show).`)
   }
   lines.push(OWNER_DECIDES)
+  const staging = stagingLine(state)
+  if (staging) lines.push(staging)
   if (context.repositoryProblem) {
     lines.push(`The Drillmaster repository could not be updated (${context.repositoryProblem}). Drillmaster keeps every event and tries again at the next stage end; tell Owner.`)
   }

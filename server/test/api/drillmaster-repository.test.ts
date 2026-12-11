@@ -8,6 +8,7 @@ import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { Drillmaster } from '../../src/app.js'
 import { VERSION } from '../../src/version.js'
 import { workflowZero } from '../../src/core/workflow.js'
+import { steppingClock } from '../../src/adapters/clocks.js'
 import { FINDINGS, OBJECTIVE, reviewOf, stageAndApply, tempDir, testPorts } from '../helpers.js'
 
 let root: Awaited<ReturnType<typeof tempDir>>
@@ -47,6 +48,9 @@ async function startItem(issue: string) {
 
 const machine = (writer: string, script: Record<string, unknown[]> = {}) => {
   const ports = { ...testPorts(script), projects: new DotDrillmasterResolver() }
+  // Each machine's clock runs on from the one before, as real machines' do: an event made after
+  // importing another machine's comes after it.
+  if (writer !== 'w_a') ports.clock = steppingClock('2026-11-20T10:00:00Z')
   // Sequential ids would repeat another machine's; real servers use random ones.
   const ids = ports.ids
   ports.ids = { next: (prefix) => `${writer}_${ids.next(prefix)}`, secret: () => ids.secret() }
@@ -175,5 +179,26 @@ describe('a project kept in its Drillmaster repository', () => {
     const state = await machineB.state(second)
     expect(state.workflow).toMatchObject({ version: '1.0.0' })
     expect(Object.values(state.workItems).map((item) => item.issue).sort()).toEqual(['#1', '#2'])
+  })
+
+  it("keeps one staged change between machines, in each writer's staged file, apart from the workflow and the project", async () => {
+    const second = path.join(root.dir, 'second')
+    const machineB = machine('w_b')
+    await machineB.hook(second, 'SessionStart', { session_id: 'b3', source: 'startup' })
+    await machineB.idle()
+    // The change main didn't take is still staged on machine A, and machine B sees it.
+    expect((await machineB.state(second)).staged?.changes.map((change) => change.change)).toEqual(['time it'])
+    const added = await machineB.callTool(second, 'workflow_stage', { action: 'add', change: 'tag the release by hand', purpose: 'p', ops: [{ op: 'set_objective', text: 'ship it' }], open_items: 'go_through' })
+    expect(added.isError).toBeUndefined()
+    await machineB.idle()
+    const onMain = git(drillmasterRepository, 'ls-tree', '-r', '--name-only', 'main', 'shop/staged')
+    expect(onMain.split('\n').sort()).toEqual(['shop/staged/w_a.jsonl', 'shop/staged/w_b.jsonl'])
+    expect(git(drillmasterRepository, 'show', 'main:shop/staged/w_b.jsonl')).toContain('"tag the release by hand"')
+    expect(git(drillmasterRepository, 'show', 'main:shop/project/w_b.jsonl')).not.toContain('change_staged')
+    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/workflow.json'))).toMatchObject({ version: '1.1.0' })
+
+    await app.hook(work, 'SessionStart', { session_id: 'a9', source: 'startup' })
+    await app.idle()
+    expect((await app.state(work)).staged?.changes.map((change) => change.change)).toEqual(['time it', 'tag the release by hand'])
   })
 })

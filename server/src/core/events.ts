@@ -28,7 +28,7 @@ export interface WorkflowChanged extends EventEnvelope {
   /** The plan of the retrospective it applied. */
   plan?: number
   /** The staged change it applied: its hand-in, and the retrospectives it spans. */
-  staged?: { hand_in: number; retro_ids: string[] }
+  staged?: { hand_in: number; retro_ids: string[]; changes: { change: string; purpose: string; open_items: OpenItems }[]; experiment_purpose?: string }
   /**
    * The steps, by GUID, that this version's changes let open work items go through: touched only by
    * go-through changes, never by a redo change. Absent: every changed step is redone, as before.
