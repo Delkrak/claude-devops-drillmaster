@@ -245,10 +245,9 @@ test('the process page shows every step in full with its rules, and its index sc
   await expect(describePr.getByTestId('step-process')).toContainText('Write the PR description: what changed and why.')
   // What the step does and its policies, in words; the rest as glyphs, in words in their tips.
   const rule = describePr.getByTestId('rule')
-  await expect(rule).toHaveText(['1.1the PR says what it changes'])
+  await expect(rule).toHaveText(['the PR says what it changespr 1.1'])
   await expect(rule).toHaveAttribute('data-tip', 'Checked by reading the PR description')
-  await expect(describePr.getByRole('definition').first()).toBeVisible()
-  await expect(describePr.getByRole('term')).toHaveText(['pr'])
+  await expect(describePr.getByTestId('rule-policy')).toHaveText('pr 1.1')
   await expect(describePr.getByRole('img', { name: 'Drillmaster reviews it' })).toBeVisible()
   await expect(describePr.getByTestId('step-fact')).toHaveAttribute('data-tip', 'Reports PR text')
   await expect(page.getByTestId('step-line').filter({ hasText: 'run the tests' }).locator('[data-fact=input]')).toHaveAttribute('data-tip', 'Sets size (small or large), by Agent: How big is the change?')
@@ -256,13 +255,12 @@ test('the process page shows every step in full with its rules, and its index sc
   await expect(describePr).toBeInViewport()
 })
 
-test('the process page answers what a stage does and how, which policies its work must meet, and what the other stages do', async ({ page }) => {
+test('the process page answers what a stage does and how, what the other stages do, and what each step must meet', async ({ page }) => {
   await openProcess(page)
   const build = page.getByRole('region', { name: 'stage 1, build' })
   await expect(build.getByTestId('stage-purpose')).toHaveText('the change works and says what it does')
-  await expect(build.getByTestId('stage-how')).toHaveText('run the tests→describe the PR')
-  await expect(build.getByTestId('stage-policies')).toHaveText('testpr')
-  await expect(build.getByTestId('stage-policies').getByText('test')).toHaveAttribute('data-tip', '1.1: the tests run green before a PR')
+  await expect(build.getByTestId('step-line')).toHaveCount(2)
+  await expect(build.getByTestId('step-line').first().getByTestId('step-policies')).toContainText('Must meet')
   await expect(page.getByTestId('process-index')).toContainText('reviewOwner accepts the change')
 })
 
