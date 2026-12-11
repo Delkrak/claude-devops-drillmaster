@@ -143,6 +143,19 @@ describe("Owner decides in Owner's own words; the hooks only record and remind",
     expect(pendingOwnerQuestions(state).map((question) => question.kind)).toEqual(['owner_input'])
   })
 
+  it("drops the assumptions of a step when Owner sends its gate back, and keeps those of other steps", () => {
+    const assumed = asEvents([
+      { type: 'work_reported', work_item_id: 'wi_1', stage: 1, step: 1, kind: 'assumption', text: 'CSV uses ; as separator' },
+      { type: 'work_reported', work_item_id: 'wi_1', stage: 2, step: 1, kind: 'assumption', text: 'the path stays on its own line' },
+      { type: 'gate_verdict', work_item_id: 'wi_1', stage: 2, step: 1, accepted: false, by: 'owner', via: 'chat', why: 'Owner rejected in chat: "one line"', rule: null, next: { stage: 2, step: 1 }, done: false },
+      { type: 'work_reported', work_item_id: 'wi_1', stage: 2, step: 1, kind: 'assumption', text: 'one line, path last' },
+      { type: 'gate_submitted', work_item_id: 'wi_1', stage: 2, step: 1, gate: 'owner', self_check: [], text: 'PR #40, revised' },
+    ])
+    const gate = pendingOwnerQuestions(foldState([...base, ...assumed])).find((question) => question.kind === 'owner_gate')!
+    expect(gate.decides_on).toContain('## Assumptions Agent made\n- CSV uses ; as separator\n- one line, path last\n')
+    expect(gate.decides_on).not.toContain('the path stays on its own line')
+  })
+
   it('passes the Owner gate on an acceptance, and sends it back on a rejection, with Owner\'s words as why', () => {
     const state = foldState(base)
     const [gate, input] = pendingOwnerQuestions(state)

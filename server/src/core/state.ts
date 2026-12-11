@@ -31,7 +31,8 @@ export interface WorkItemState {
   traces: number
   reports: number
   /** What Agent reported taking as true without being told. */
-  assumptions: string[]
+  /** The assumptions Agent reported, each with the step it was reported at. */
+  assumptions: { text: string; stage: number | null; step: number | null }[]
   rejections: number
   /** GUIDs of the steps whose gate passed, and of the steps skipped. */
   passed_step_guids: string[]
@@ -221,7 +222,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         const item = state.workItems[event.work_item_id]
         if (item) {
           item.reports++
-          if (event.kind === 'assumption') item.assumptions.push(event.text)
+          if (event.kind === 'assumption') item.assumptions.push({ text: event.text, stage: event.stage, step: event.step })
         }
         break
       }
@@ -242,6 +243,8 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
           item.step = event.next.step
           item.gates_done = event.done
           if (!event.accepted) item.rejections++
+          // What Agent assumed at the step belongs to the version Owner sent back: Agent reports again what still holds.
+          if (!event.accepted && event.by === 'owner') item.assumptions = item.assumptions.filter((assumption) => assumption.stage !== event.stage || assumption.step !== event.step)
           const guid = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step)
           if (event.accepted && guid) item.passed_step_guids.push(guid)
           if (event.accepted && guid && event.by === 'owner' && !item.owner_approved_step_guids.includes(guid)) item.owner_approved_step_guids.push(guid)

@@ -47,7 +47,7 @@ function ownerGatePreview(workflow: WorkflowDocument, item: WorkItemState, stage
     report.trim() || 'Nothing.',
     '',
     '## Assumptions Agent made',
-    ...bulletsOr(item.assumptions, 'none'),
+    ...bulletsOr(item.assumptions.map((assumption) => assumption.text), 'none'),
     '',
     '## The rules it must meet',
     ...bulletsOr(rules, 'none: judge it by what you want'),

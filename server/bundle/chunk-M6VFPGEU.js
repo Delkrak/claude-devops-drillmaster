@@ -20800,7 +20800,7 @@ function foldState(events) {
         const item = state.workItems[event.work_item_id];
         if (item) {
           item.reports++;
-          if (event.kind === "assumption") item.assumptions.push(event.text);
+          if (event.kind === "assumption") item.assumptions.push({ text: event.text, stage: event.stage, step: event.step });
         }
         break;
       }
@@ -20821,6 +20821,7 @@ function foldState(events) {
           item.step = event.next.step;
           item.gates_done = event.done;
           if (!event.accepted) item.rejections++;
+          if (!event.accepted && event.by === "owner") item.assumptions = item.assumptions.filter((assumption) => assumption.stage !== event.stage || assumption.step !== event.step);
           const guid3 = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step);
           if (event.accepted && guid3) item.passed_step_guids.push(guid3);
           if (event.accepted && guid3 && event.by === "owner" && !item.owner_approved_step_guids.includes(guid3)) item.owner_approved_step_guids.push(guid3);

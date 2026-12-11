@@ -93,7 +93,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-3TVZSFFL.js";
+} from "./chunk-M6VFPGEU.js";
 import {
   VERSION,
   __commonJS,
@@ -7899,7 +7899,7 @@ function ownerGatePreview(workflow, item, stage, stepNumber, report) {
     report.trim() || "Nothing.",
     "",
     "## Assumptions Agent made",
-    ...bulletsOr(item.assumptions, "none"),
+    ...bulletsOr(item.assumptions.map((assumption) => assumption.text), "none"),
     "",
     "## The rules it must meet",
     ...bulletsOr(rules, "none: judge it by what you want")

@@ -99,8 +99,9 @@ waits for Owner, each with `decides_on`, what Owner decides on.
   - An acceptance ("yes", "A is good to go", option A in your question) passes the gate, skips the
     step, approves the plan, or sets the input to the option Owner chose.
   - A rejection or a change request ("no, also print the file path") sends the gate back: do what
-    Owner asks and hand it in again. A rejected skip means: do the step. A declined plan stays as
-    it is.
+    Owner asks and hand it in again. The assumptions you reported at that step are dropped with
+    the version Owner sent back: report again the ones that still hold. A rejected skip means: do
+    the step. A declined plan stays as it is.
   - A question back, or words that decide something else, leave it waiting: talk it through.
 - What Owner already said at the step counts when you hand in: say it once, not twice.
 - An input needs one of its options, in whatever words Owner uses.

@@ -126,3 +126,8 @@ plan Owner has not accepted: that is a gate, not a message.
   too, so Agent's prefilled answers are taken from PreToolUse; a no said before the hand-in is
   about an earlier version and doesn't send back the revised hand-in.
 - 🟩 PR: Delkrak/claude-devops-drillmaster#17, stacked 10, 13, 17.
+- 🟩 Found in the sandbox test: Owner's "yes" on the revised spec decided nothing, because the
+  gate still showed an assumption from the version Owner had sent back. Owner's rejection of a
+  gate now drops the assumptions reported at that step; Agent reports again what still holds.
+- 🟧 Proposed, not approved: the judge says why a question is still waiting, shown to Agent as
+  information.
