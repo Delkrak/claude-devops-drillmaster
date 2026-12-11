@@ -119,11 +119,56 @@ it stays as it was, and the process and the after view have a page of their own.
   through where they were (in the index too), and a changed icon lit, with what it was in its tip. A band at the top names the changes (purpose, redo or go through), the
   level, the retrospectives it spans, the hand-in and Drillmaster's review and experiment once handed
   in, and where Owner's approval stands. A switch in the band shows the workflow now.
+- 🟧 **The process page follows what others have settled** (see "The process page, from research"
+  below): no tool captures, the left is a short list of the stages only, and a stage's band stays
+  in view while its steps scroll. The sheet per stage stays.
 - 🟥 **Pushed live** (server-sent events) the moment an event is stored, falling back to the
   4-second refresh; with `?at=` the page shows the moment, unrefreshed.
 - 🟥 **The rest of Drillmaster knows staged versions**: the changes page, the history views, and the
   next retrospective's "last retrospective's actions".
 - 🟥 **Version 0.9.0.**
+
+### The process page, from research
+Owner, after five rounds of the page: "A smart AI would look at what other have done in situations
+where one wants to present information from two levels", and "The left makes no sense, especially
+tool capture, because i've never asked for that". The sheet per stage Owner liked better.
+
+What the page must make easy to answer (Owner's words):
+1. What does this stage do, and how?
+2. What do the related stages do?
+3. What does the step do?
+4. What policies must the work live up to?
+5. Is a stage easy to tell from a step?
+
+What others have settled, and what it means here:
+- 🟩 **Two levels of rows are a grouped table.** Carbon: a flat two-column list suits simple
+  read-only content; nested content belongs in a table with group rows. Here: the stage is the
+  group header (the band), a step is a row, "what it does" and "policies its work must meet" are
+  the two columns. Built (2db1817); it stays.
+- 🟧 **A group header stays in view while its rows scroll** (Kendo and Wijmo grids pin it, "so the
+  reader knows which group the rows belong to"). Here: a stage's band is pinned under the page
+  header until its last step has scrolled past. Answers 1 and 5 anywhere on the page.
+- 🟧 **A side list of contents lists the page's sections, says what it is, and marks the one in
+  view** (Nielsen Norman Group: many readers miss a sticky contents list unless it does; the US Web
+  Design System: it helps from three sections and three screens up). Here: the left is headed
+  "Stages" and lists only the stages, each with its number, name and what it does; the stage in
+  view is marked; a click scrolls to it. No steps in it: they are in the sheets. Answers 2.
+- 🟧 **A page shows what was asked for.** Tool captures leave the process page (the band, the list
+  and the section). The data stays in the API; nothing else shows it for now.
+- 🟧 **Group by distance first, boxes second** (Nielsen Norman Group and Thoughtbot on Gestalt
+  grouping: proximity outweighs other cues, enclosures stay subtle, the same gap everywhere
+  flattens the levels). Here: one box per stage and none per step; rows are set apart by a
+  hairline; the gap between two stages is at least three times the gap between two rows.
+- 🟩 **A process reads top to bottom, numbered** (GOV.UK's step by step pattern, eight rounds of
+  testing). Here: stages 1, 2, 3 down the page, steps 1.1, 1.2 inside them. Built.
+- 🟧 **With a change staged**, the "Stages" list marks a new or changed stage and strikes a removed
+  one; the steps' marks stay in the sheets only.
+
+Sources: carbondesignsystem.com/components/structured-list/usage; nngroup.com/articles/table-of-contents;
+nngroup.com/articles/in-page-links-content-navigation; designsystem.digital.gov/components/in-page-navigation;
+telerik.com (Kendo grid, sticky group headers); developer.mescius.com (Wijmo, sticky group headers);
+nngroup.com/articles/gestalt-proximity; thoughtbot.com/blog/form-and-space;
+design-system.service.gov.uk/patterns/step-by-step-navigation.
 
 ## Build steps
 
@@ -236,6 +281,21 @@ it stays as it was, and the process and the after view have a page of their own.
   on it, live, and the switch; the overview shows no staged change), `screens.spec.ts` and
   `blind-read.md` (three process screens).
 
+### 6c. 🟧 The process page, from research
+- 🟧 `views/ProcessPage.tsx`: the left becomes the "Stages" list (stages only, the one in view
+  marked with `aria-current`, found from the scroll position); tool captures leave the list and
+  the body.
+- 🟧 `views/workflow/StepProcess.tsx`: the stage's band pinned under the page header (an opaque
+  ground, the sheet no longer clips it); `ToolCaptures` and its styles removed; a step's anchor
+  clears the pinned band.
+- 🟧 `README.md` (the Process bullet), `test/viewer/blind-read.md` and this plan's "The process
+  page" say the page as built.
+- 🟧 Tests: `test/viewer/viewer.spec.ts`: the "Stages" list holds the stages with what each does
+  and no steps; the stage in view is marked after scrolling; a stage's band is in the viewport
+  while its last step is; the page shows no tool captures; a staged change marks a changed stage
+  in the list. `screens.spec.ts` scrolls to a step itself, not through the list.
+- 🟧 `npm run bundle`.
+
 ### 7. 🟩 Docs, version, bundle
 - 🟩 `skills/retrospective/SKILL.md` rewritten (run, talk, stage, hand in, "yes to hand-in N",
   apply; staging outside a retrospective; the process page; the operation reference);
@@ -255,4 +315,6 @@ it stays as it was, and the process and the after view have a page of their own.
   apply, with the workflow page open and updating live; what it finds is fixed on the PR. Run through
   the plugin's MCP server and hooks with the real reviewer; staged outside a retrospective, as the
   sandbox has no work items for one to read. It found nothing more to fix.
+- 🟧 The process page against Owner's five questions, on Owner's sandbox at the pane's width and at
+  1440: each answered without scrolling back; screenshots looked at before Owner is told.
 - 🟥 Then Owner's sandbox test, from the test guide at the end.
