@@ -15,7 +15,7 @@ import { Overview } from './workflow/Overview'
 import { PipelineEnd } from './workflow/PipelineEnd'
 import { StagedBand } from './workflow/StagedBand'
 import { StageWalk } from './workflow/StageWalk'
-import { markWords, StageSteps, stepAnchorId, ToolCaptures, type ShownStep } from './workflow/StepProcess'
+import { markWords, RemovedStages, StageSteps, stepAnchorId, ToolCaptures, type ShownStep } from './workflow/StepProcess'
 import { colors, font, shape, space } from '../styles/tokens.stylex'
 import type { AfterStage, WorkflowPage as Page } from '../types'
 
@@ -120,6 +120,7 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
                   />
                 </div>
               ))}
+              {showing === 'after' && <RemovedStages stages={nowPage.after!.removed_stages} />}
               <ToolCaptures captures={page.tool_captures} />
               <PipelineEnd page={page} openItems={openItems} openDelivered={openDelivered} />
             </PipelineColumn>

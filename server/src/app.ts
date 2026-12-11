@@ -1288,7 +1288,7 @@ export class Drillmaster {
     }
     const waiting = pendingOwnerQuestions(state).filter((question) => question.kind === 'staged_change')
     return {
-      changes: staged.changes.map((change, index) => ({ n: index + 1, change: change.change, purpose: change.purpose, open_items: change.open_items, level: levelOfOps(z.array(WorkflowOp).parse(change.ops)), ops: change.ops })),
+      changes: staged.changes.map((change, index) => ({ n: index + 1, change: change.change, purpose: change.purpose, open_items: change.open_items, level: levelOf(change.ops), ops: change.ops })),
       staged_on: staged.base_version,
       ...('error' in after ? { does_not_apply: after.error } : { after_version: after.version, level: after.level }),
       retrospectives: staged.retro_ids.length ? staged.retro_ids : 'staged outside a retrospective',
@@ -1572,10 +1572,16 @@ function parseToolArgs<T>(schema: z.ZodType<T>, toolArgs: unknown): T {
   return parsed.data
 }
 
+/** A staged change's version level, or '?' for operations this version can't read. */
+function levelOf(ops: unknown[]) {
+  const parsed = z.array(WorkflowOp).safeParse(ops)
+  return parsed.success ? levelOfOps(parsed.data) : '?'
+}
+
 /** Whether Owner's words that approved a hand-in name its number. */
 function namesHandIn(read: readonly { key: string; words: readonly { event_id: string; by: string; words: string }[] }[], decision: { key: string; owner_words: string }, handIn: number) {
   const words = read.find((question) => question.key === decision.key)?.words.find((line) => line.by === 'owner' && line.event_id === decision.owner_words)?.words ?? ''
-  return new RegExp(`hand[\\s-]?in\\s*(?:#|no\\.?\\s*|number\\s*)?${handIn}(?![\\d.])`, 'i').test(words)
+  return new RegExp(`hand[\\s-]?in\\s*(?:#|no\\.?\\s*|number\\s*)?${handIn}(?!\\d|\\.\\d)`, 'i').test(words)
 }
 
 const jsonResult = (value: unknown): ToolResult => ({

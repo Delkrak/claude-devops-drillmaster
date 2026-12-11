@@ -72,6 +72,13 @@ export interface AfterStage {
   removed: { ref: string; name: string }[]
 }
 
+/** A stage the staged change takes out, as it is now, with its steps. */
+export interface RemovedStage {
+  n: number
+  name: string
+  steps: { ref: string; name: string }[]
+}
+
 /** The staged change, as the band at the top of the page names it. */
 export interface StagedBand {
   base_version: string
@@ -110,7 +117,7 @@ export interface WorkflowPage {
   /** The staged change, when something is staged. */
   staged: StagedBand | null
   /** The workflow after the staged change, marked; null when nothing is staged or it doesn't apply. */
-  after: { workflow_version: string; stages: AfterStage[]; tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[] } | null
+  after: { workflow_version: string; stages: AfterStage[]; removed_stages: RemovedStage[]; tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[] } | null
 }
 
 function processOf(workflow: WorkflowDocument, stage: WorkStage, step: WorkStep): StepProcess {
@@ -143,6 +150,9 @@ function afterView(base: WorkflowDocument, after: WorkflowDocument): NonNullable
   return {
     workflow_version: after.version,
     tool_captures: capturesOf(after),
+    removed_stages: base.stages
+      .filter((stage) => !after.stages.some((candidate) => candidate.guid === stage.guid))
+      .map((stage) => ({ n: stage.n, name: stage.name, steps: stage.steps.map((step) => ({ ref: `${stage.n}.${step.n}`, name: step.name })) })),
     stages: after.stages.map((stage) => {
       const earlierStage = base.stages.find((candidate) => candidate.guid === stage.guid)
       return {

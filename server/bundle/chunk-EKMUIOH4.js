@@ -20639,6 +20639,30 @@ function migrateWorkflow(raw, previous) {
 
 // src/core/state.ts
 var questionKeyOf = (question) => question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : question.kind === "staged_change" ? `staged_change hand-in ${question.hand_in}` : question.kind === "staged_drop" ? `staged_drop ${question.edit}` : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`;
+function inStagingOrder(events) {
+  const ids = new Set(events.map((event) => event.id));
+  const waitingFor = /* @__PURE__ */ new Map();
+  const emitted = /* @__PURE__ */ new Set();
+  const ordered = [];
+  const emit = (event) => {
+    ordered.push(event);
+    emitted.add(event.id);
+    const waiting = waitingFor.get(event.id);
+    if (!waiting) return;
+    waitingFor.delete(event.id);
+    for (const next of waiting) emit(next);
+  };
+  for (const event of events) {
+    const base = isStagingEvent(event) ? event.base : null;
+    if (base && ids.has(base) && !emitted.has(base) && base !== event.id) {
+      waitingFor.set(base, [...waitingFor.get(base) ?? [], event]);
+      continue;
+    }
+    emit(event);
+  }
+  for (const waiting of waitingFor.values()) for (const event of waiting) if (!emitted.has(event.id)) emit(event);
+  return ordered;
+}
 function foldState(events) {
   const state = {
     initialized: false,
@@ -20662,7 +20686,7 @@ function foldState(events) {
     goThrough: {},
     goThroughVersions: []
   };
-  for (const event of events) {
+  for (const event of inStagingOrder(events)) {
     state.eventCount++;
     switch (event.type) {
       case "change_staged":

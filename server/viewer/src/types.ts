@@ -30,6 +30,13 @@ export interface StepProcess {
   rules: { ref: string; policy: string; id: string; rule: string; verified_by: string }[]
 }
 
+/** A stage the staged change takes out, as it is now, with its steps. */
+export interface RemovedStage {
+  n: number
+  name: string
+  steps: { ref: string; name: string }[]
+}
+
 /** A step of the workflow after the staged change, marked by how the staged change made it. */
 export interface AfterStep extends Omit<WorkflowPageStep, 'here_now' | 'reviews'> {
   mark: 'new' | 'changed' | 'moved' | null
@@ -112,7 +119,7 @@ export interface WorkflowPage {
   no_step: MarkCount[]
   tool_captures: ToolCaptureLine[]
   staged: StagedBand | null
-  after: { workflow_version: string; stages: AfterStage[]; tool_captures: ToolCaptureLine[] } | null
+  after: { workflow_version: string; stages: AfterStage[]; removed_stages: RemovedStage[]; tool_captures: ToolCaptureLine[] } | null
 }
 
 /** One occurrence of a shown measure on a work item. */

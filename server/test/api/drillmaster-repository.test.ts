@@ -8,7 +8,6 @@ import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { Drillmaster } from '../../src/app.js'
 import { VERSION } from '../../src/version.js'
 import { workflowZero } from '../../src/core/workflow.js'
-import { steppingClock } from '../../src/adapters/clocks.js'
 import { FINDINGS, OBJECTIVE, reviewOf, stageAndApply, tempDir, testPorts } from '../helpers.js'
 
 let root: Awaited<ReturnType<typeof tempDir>>
@@ -48,9 +47,6 @@ async function startItem(issue: string) {
 
 const machine = (writer: string, script: Record<string, unknown[]> = {}) => {
   const ports = { ...testPorts(script), projects: new DotDrillmasterResolver() }
-  // Each machine's clock runs on from the one before, as real machines' do: an event made after
-  // importing another machine's comes after it.
-  if (writer !== 'w_a') ports.clock = steppingClock('2026-11-20T10:00:00Z')
   // Sequential ids would repeat another machine's; real servers use random ones.
   const ids = ports.ids
   ports.ids = { next: (prefix) => `${writer}_${ids.next(prefix)}`, secret: () => ids.secret() }

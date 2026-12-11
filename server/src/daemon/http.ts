@@ -64,10 +64,14 @@ function openStream(app: Drillmaster, projectId: string, request: http.IncomingM
   response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
   response.write(': stream open\n\n')
   streams.add(response)
+  // Stopping the server ends the stream before it closes: nothing is written once it has ended.
+  const write = (text: string) => {
+    if (!response.writableEnded && !response.destroyed) response.write(text)
+  }
   const stopListening = app.onStored((storedProject) => {
-    if (storedProject === projectId) response.write('event: stored\ndata: {}\n\n')
+    if (storedProject === projectId) write('event: stored\ndata: {}\n\n')
   })
-  const heartbeat = setInterval(() => response.write(': still here\n\n'), STREAM_HEARTBEAT_MS)
+  const heartbeat = setInterval(() => write(': still here\n\n'), STREAM_HEARTBEAT_MS)
   heartbeat.unref()
   const close = () => {
     clearInterval(heartbeat)
@@ -76,6 +80,8 @@ function openStream(app: Drillmaster, projectId: string, request: http.IncomingM
   }
   request.on('close', close)
   response.on('close', close)
+  response.on('finish', close)
+  response.on('error', close)
 }
 
 export function createRequestHandler(app: Drillmaster, servedProject?: string, streams = new Set<http.ServerResponse>()) {

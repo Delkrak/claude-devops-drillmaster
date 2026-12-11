@@ -94,7 +94,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-U5ISZL7P.js";
+} from "./chunk-EKMUIOH4.js";
 import {
   VERSION,
   __commonJS,
@@ -10081,6 +10081,7 @@ function afterView(base, after) {
   return {
     workflow_version: after.version,
     tool_captures: capturesOf(after),
+    removed_stages: base.stages.filter((stage) => !after.stages.some((candidate) => candidate.guid === stage.guid)).map((stage) => ({ n: stage.n, name: stage.name, steps: stage.steps.map((step) => ({ ref: `${stage.n}.${step.n}`, name: step.name })) })),
     stages: after.stages.map((stage) => {
       const earlierStage = base.stages.find((candidate) => candidate.guid === stage.guid);
       return {
@@ -11453,7 +11454,7 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaste
     }
     const waiting = pendingOwnerQuestions(state).filter((question) => question.kind === "staged_change");
     return {
-      changes: staged.changes.map((change, index) => ({ n: index + 1, change: change.change, purpose: change.purpose, open_items: change.open_items, level: levelOfOps(external_exports.array(WorkflowOp).parse(change.ops)), ops: change.ops })),
+      changes: staged.changes.map((change, index) => ({ n: index + 1, change: change.change, purpose: change.purpose, open_items: change.open_items, level: levelOf(change.ops), ops: change.ops })),
       staged_on: staged.base_version,
       ..."error" in after ? { does_not_apply: after.error } : { after_version: after.version, level: after.level },
       retrospectives: staged.retro_ids.length ? staged.retro_ids : "staged outside a retrospective",
@@ -11705,9 +11706,13 @@ function parseToolArgs(schema, toolArgs) {
   if (!parsed.success) throw new UserError(external_exports.prettifyError(parsed.error));
   return parsed.data;
 }
+function levelOf(ops) {
+  const parsed = external_exports.array(WorkflowOp).safeParse(ops);
+  return parsed.success ? levelOfOps(parsed.data) : "?";
+}
 function namesHandIn(read, decision, handIn) {
   const words = read.find((question) => question.key === decision.key)?.words.find((line) => line.by === "owner" && line.event_id === decision.owner_words)?.words ?? "";
-  return new RegExp(`hand[\\s-]?in\\s*(?:#|no\\.?\\s*|number\\s*)?${handIn}(?![\\d.])`, "i").test(words);
+  return new RegExp(`hand[\\s-]?in\\s*(?:#|no\\.?\\s*|number\\s*)?${handIn}(?!\\d|\\.\\d)`, "i").test(words);
 }
 var jsonResult = (value) => ({
   content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
@@ -11809,10 +11814,13 @@ function openStream(app, projectId, request, response, streams) {
   response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
   response.write(": stream open\n\n");
   streams.add(response);
+  const write = (text) => {
+    if (!response.writableEnded && !response.destroyed) response.write(text);
+  };
   const stopListening = app.onStored((storedProject) => {
-    if (storedProject === projectId) response.write("event: stored\ndata: {}\n\n");
+    if (storedProject === projectId) write("event: stored\ndata: {}\n\n");
   });
-  const heartbeat = setInterval(() => response.write(": still here\n\n"), STREAM_HEARTBEAT_MS);
+  const heartbeat = setInterval(() => write(": still here\n\n"), STREAM_HEARTBEAT_MS);
   heartbeat.unref();
   const close = () => {
     clearInterval(heartbeat);
@@ -11821,6 +11829,8 @@ function openStream(app, projectId, request, response, streams) {
   };
   request.on("close", close);
   response.on("close", close);
+  response.on("finish", close);
+  response.on("error", close);
 }
 function createRequestHandler(app, servedProject, streams = /* @__PURE__ */ new Set()) {
   const refuseOtherProject = (projectId) => {

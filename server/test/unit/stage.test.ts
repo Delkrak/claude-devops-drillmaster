@@ -79,6 +79,16 @@ describe('folding the staged change', () => {
     expect(state.ignoredStaging).toEqual([expect.objectContaining({ event: 'ev_4', type: 'change_staged' })])
   })
 
+  it("folds another machine's edit after the event it was made on, though that machine's clock is behind", () => {
+    const state = foldState([
+      ...base,
+      // Made on ev_1 by a machine whose clock is a minute behind: it carries an earlier time.
+      { id: 'ev_b', at: at(1), type: 'change_staged', base: 'ev_1', edit: 'amend', n: 1, purpose: 'catch more', on_version: '3.0.0' },
+    ].sort((a, b) => a.at.localeCompare(b.at)) as DrillmasterEvent[])
+    expect(state.ignoredStaging).toEqual([])
+    expect(state.staged).toMatchObject({ changes: [{ purpose: 'catch more' }] })
+  })
+
   it('records every retrospective it spans, and is gone once dropped', () => {
     const spanned = foldState([...base, { id: 'ev_r2', at: at(3), type: 'retrospective_ran', retro_id: 'retro_2', work_items: [], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] }])
     expect(spanned.staged?.retro_ids).toEqual(['retro_1', 'retro_2'])

@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex'
 import type { ReactNode } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
-import type { AfterStep, StepProcess, ToolCaptureLine } from '../../types'
+import type { AfterStep, RemovedStage, StepProcess, ToolCaptureLine } from '../../types'
 
 const styles = stylex.create({
   stage: { paddingInline: space.xl, paddingBottom: space.xl, fontFamily: font.sans, color: colors.line },
@@ -151,6 +151,22 @@ export function StageSteps({
       ))}
     </section>
   )
+}
+
+/** The stages the staged change takes out, struck through with their steps, after the stages it keeps. */
+export function RemovedStages({ stages }: { stages: RemovedStage[] }) {
+  return stages.map((stage) => (
+    <section key={stage.n} {...stylex.props(styles.stage)} data-testid="stage-removed" aria-label={`stage ${stage.n}, removed`}>
+      <div {...stylex.props(styles.removed)}>
+        Stage {stage.n} {stage.name}: removed
+      </div>
+      {stage.steps.map((step) => (
+        <div key={step.ref} {...stylex.props(styles.removed)} data-testid="step-removed">
+          {step.ref} {step.name}: removed
+        </div>
+      ))}
+    </section>
+  ))
 }
 
 /** The workflow's tool captures: what the traces keep of a command's output. */

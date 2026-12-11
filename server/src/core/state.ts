@@ -149,6 +149,37 @@ export interface ProjectState {
   goThroughVersions: string[]
 }
 
+/**
+ * The events in time order, except that a staging event comes after the event it was made on. Two
+ * machines' clocks never agree exactly: an edit made on another machine's latest staging event can
+ * carry an earlier time than that event, and in time order it would look stale.
+ */
+function inStagingOrder(events: readonly DrillmasterEvent[]): readonly DrillmasterEvent[] {
+  const ids = new Set(events.map((event) => event.id))
+  const waitingFor = new Map<string, DrillmasterEvent[]>()
+  const emitted = new Set<string>()
+  const ordered: DrillmasterEvent[] = []
+  const emit = (event: DrillmasterEvent) => {
+    ordered.push(event)
+    emitted.add(event.id)
+    const waiting = waitingFor.get(event.id)
+    if (!waiting) return
+    waitingFor.delete(event.id)
+    for (const next of waiting) emit(next)
+  }
+  for (const event of events) {
+    const base = isStagingEvent(event) ? event.base : null
+    if (base && ids.has(base) && !emitted.has(base) && base !== event.id) {
+      waitingFor.set(base, [...(waitingFor.get(base) ?? []), event])
+      continue
+    }
+    emit(event)
+  }
+  // A base that never came (a cycle can't, as a base is made first): keep the rest in time order.
+  for (const waiting of waitingFor.values()) for (const event of waiting) if (!emitted.has(event.id)) emit(event)
+  return ordered
+}
+
 export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
   const state: ProjectState = {
     initialized: false,
@@ -172,7 +203,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
     goThrough: {},
     goThroughVersions: [],
   }
-  for (const event of events) {
+  for (const event of inStagingOrder(events)) {
     state.eventCount++
     switch (event.type) {
       case 'change_staged':

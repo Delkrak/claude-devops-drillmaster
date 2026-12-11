@@ -279,11 +279,11 @@ describe("Owner's approval of a hand-in of the staged change", () => {
     const unnamed = await tool('workflow_stage', { action: 'apply' })
     expect(unnamed.value).toMatch(/has not approved hand-in 1.*did not name hand-in 1/)
 
-    accepting.unshift({ key: /^staged_change /, phrase: 'yes to hand-in 1' })
-    await post('/hooks/UserPromptSubmit', { project: PROJECT, payload: { session_id: 'another-session', prompt: 'yes to hand-in 1' } })
+    accepting.unshift({ key: /^staged_change /, phrase: 'yes to hand-in 1.' })
+    await post('/hooks/UserPromptSubmit', { project: PROJECT, payload: { session_id: 'another-session', prompt: 'yes to hand-in 1.' } })
     const applied = (await tool('workflow_stage', { action: 'apply' })).value
-    expect(applied).toMatchObject({ decided_in_chat: [expect.stringMatching(/^Owner approved hand-in 1 in chat \("yes to hand-in 1"\)/)], hand_in: 1, workflow_version: '1.1.0' })
-    expect((await events()).find((event) => event.type === 'stage_decided')).toMatchObject({ approved: true, via: 'chat', quote: 'yes to hand-in 1', owner_words: expect.any(String) })
+    expect(applied).toMatchObject({ decided_in_chat: [expect.stringMatching(/^Owner approved hand-in 1 in chat \("yes to hand-in 1\."\)/)], hand_in: 1, workflow_version: '1.1.0' })
+    expect((await events()).find((event) => event.type === 'stage_decided')).toMatchObject({ approved: true, via: 'chat', quote: 'yes to hand-in 1.', owner_words: expect.any(String) })
     expect((await events()).findLast((event) => event.type === 'workflow_changed')).toMatchObject({ staged: { hand_in: 1 } })
   })
 

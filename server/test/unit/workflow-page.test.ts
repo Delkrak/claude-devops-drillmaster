@@ -231,4 +231,13 @@ describe("every step's process and rules, and the workflow after the staged chan
     expect(page.stages[0]!.steps.map((step) => step.name)).toEqual(['run the tests', 'describe the PR', 'old step'])
     expect(workflowPageView(events)!.after!.stages[0]!.steps[0]!.guid).toBe(stage!.steps[0]!.guid)
   })
+
+  it('lists a stage the staged change takes out, with its steps', () => {
+    const page = workflowPageView([init, staged('s1', null, 'no build stage', [{ op: 'remove_input', input: 'kind' }, { op: 'remove_stage', stage: '1' }])])!
+    expect(page.staged).toMatchObject({ does_not_apply: null })
+    expect(page.after!.stages).toEqual([])
+    expect(page.after!.removed_stages).toEqual([
+      { n: 1, name: 'build', steps: [{ ref: '1.1', name: 'run the tests' }, { ref: '1.2', name: 'describe the PR' }, { ref: '1.3', name: 'old step' }] },
+    ])
+  })
 })

@@ -40,11 +40,13 @@ export function usePolled<T>(load: () => Promise<T>, reloadKey: string, refreshM
         .catch((error: unknown) => mounted && setState((shownState) => (shownState.status === 'ready' ? shownState : { status: 'error', error: error instanceof Error ? error.message : String(error) })))
     void refresh()
     let pushed = false
+    let openedBefore = false
     const stream = refreshMs !== null && projectId !== null && typeof EventSource !== 'undefined' ? new EventSource(`/api/projects/${encodeURIComponent(projectId)}/stream`) : undefined
     if (stream) {
       stream.onopen = () => {
-        // Anything stored while the stream was down shows now.
-        if (!pushed) void refresh()
+        // Anything stored while the stream was down shows now; the first open follows the first load.
+        if (openedBefore && !pushed) void refresh()
+        openedBefore = true
         pushed = true
       }
       stream.onerror = () => {
