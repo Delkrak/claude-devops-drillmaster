@@ -117,7 +117,7 @@ plan Owner has not accepted: that is a gate, not a message.
 - 🟩 `grep` finds no `ask_owner`, `renderAskOwner`, `permissionDecision: 'deny'` for AskUserQuestion,
   or "Ask Owner now" in `server/src`, skills or README.
 - 🟩 `/code-review` on the PR's diff; real findings fixed.
-- 🟥 Sandbox with Owner (`restart-sandbox.ps1`, `check.mjs` extended for rejection): issue #3 at
+- 🟩 Sandbox with Owner (`restart-sandbox.ps1`, `check.mjs` extended for rejection): issue #3 at
   1.2 on the new build: "no, also print the file path" sends the gate back; Agent hands in the
   revised spec; "yes" passes it; Agent never shows a Drillmaster question.
 - 🟩 PR opened with base `claude/issue-9-acceptance-eb5d14`, `Closes #<issue>`, stacked with
