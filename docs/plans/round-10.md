@@ -229,10 +229,11 @@ Owner's answers, against the code.
 
 ## Verification
 
-- 🟥 `npm run typecheck`, `npm test` and `npm run test:viewer` in `server/` green; name any flaky test.
-- 🟥 `/code-review` on the diff; real findings fixed.
-- 🟥 PR against `main` with `Closes #11` and `Closes #12`.
-- 🟥 Agent's own sandbox run first: a real retrospective, a few turns of staging, a hand-in, "yes to
-  hand-in N" in chat, apply, with the workflow page open and updating live; what it finds is fixed on
-  the PR.
+- 🟩 `npm run typecheck`, `npm test` and `npm run test:viewer` in `server/` green; name any flaky test (none seen).
+- 🟩 `/code-review` on the diff; real findings fixed (six, in d8ed48a).
+- 🟩 PR #24 against `main` with `Closes #11` and `Closes #12`.
+- 🟩 Agent's own sandbox run first: a few turns of staging, a hand-in, "yes to hand-in N" in chat,
+  apply, with the workflow page open and updating live; what it finds is fixed on the PR. Run through
+  the plugin's MCP server and hooks with the real reviewer; staged outside a retrospective, as the
+  sandbox has no work items for one to read. It found nothing more to fix.
 - 🟥 Then Owner's sandbox test, from the test guide at the end.
