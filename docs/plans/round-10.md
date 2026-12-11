@@ -195,11 +195,11 @@ Owner's answers, against the code.
   every step that cites its policy). Until this step, go-through versions behave as redo.
 - 🟩 Tests: `test/unit/updates.test.ts`, `test/api/updates.test.ts`, one per rule.
 
-### 4. 🟥 The workflow page's data
-- 🟥 `server/src/core/workflowPage.ts`: each stage's purpose; each step's process and rules in full;
+### 4. 🟩 The workflow page's data
+- 🟩 `server/src/core/workflowPage.ts`: each stage's purpose; each step's process and rules in full;
   `tool_captures`; when something is staged, `staged` (the band) and `after`, marked by
   `workflowEdits` (new, changed with the old values, moved, removed).
-- 🟥 Tests: `test/unit/workflow-page.test.ts`, `test/api/viewer-api.test.ts`.
+- 🟩 Tests: `test/unit/workflow-page.test.ts`, `test/api/viewer-api.test.ts`.
 
 ### 5. 🟥 Pushed live
 - 🟥 `server/src/daemon/http.ts`: `GET /api/projects/:id/stream` (server-sent events). Drillmaster

@@ -84,6 +84,18 @@ describe('viewer API', () => {
     expect((await get(`/api/projects/${projectId('/projects/other')}/workflow`)).status).toBe(404)
   })
 
+  it('gives every step its process and rules, and the workflow after a staged change, marked', async () => {
+    expect((await get(`/api/projects/${ID}/workflow`)).body.stages[0].steps[0].process.rules).toEqual([
+      { ref: 'test 1.1', policy: 'test', id: '1.1', rule: 'the tests run green before a PR', verified_by: 'the test output' },
+    ])
+    await app.callTool(DIR, 'workflow_stage', { action: 'add', change: 'test twice', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }], open_items: 'go_through' })
+    const page = (await get(`/api/projects/${ID}/workflow`)).body
+    expect(page.staged).toMatchObject({ base_version: '3.0.0', after_version: '3.1.0', changes: [{ n: 1, change: 'test twice', open_items: 'go_through' }] })
+    expect(page.after.stages[0].steps[0]).toMatchObject({ mark: 'changed', process: { instruction: 'Run npm test twice.' }, was: { instruction: 'Run npm test and fix what is red.' } })
+    await app.callTool(DIR, 'workflow_stage', { action: 'remove', n: 1 })
+    expect((await get(`/api/projects/${ID}/workflow`)).body).toMatchObject({ staged: null, after: null })
+  })
+
   it("gives a project's full status", async () => {
     const { body } = await get(`/api/projects/${ID}`)
     expect(body.workflow.version).toBe('3.0.0')
