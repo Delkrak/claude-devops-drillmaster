@@ -32,13 +32,13 @@ for the address in `daemon.json`.
 ### 0. 🟩 Plan
 - 🟩 `docs/plans/round-11.md`, its row in `docs/plans/README.md`.
 
-### 1. 🟥 The `viewer_open` tool in the MCP shim
-- 🟥 `server/src/viewer.ts`: `openViewer(projectDir, env)` returns the text for Agent: not a
+### 1. 🟩 The `viewer_open` tool in the MCP shim
+- 🟩 `server/src/viewer.ts`: `openViewer(projectDir, env)` returns the text for Agent: not a
   project; or found / started the server, the address `http://127.0.0.1:<port>/`, and whether the
   browser was opened. `openInBrowser` moves here from `cli.ts`, which uses it too.
-- 🟥 `server/src/mcp/shim.ts`: lists `viewer_open` with the other tools (also in a folder that is no
+- 🟩 `server/src/mcp/shim.ts`: lists `viewer_open` with the other tools (also in a folder that is no
   project yet) and answers it locally.
-- 🟥 Tests: `test/mcp/shim.test.ts`: not a project says so and opens nothing; in a project it gives
+- 🟩 Tests: `test/mcp/shim.test.ts`: not a project says so and opens nothing; in a project it gives
   the address of the running server, which serves the viewer; after the server stopped it starts
   it and says so.
 
