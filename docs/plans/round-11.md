@@ -14,18 +14,18 @@ for the address in `daemon.json`.
 
 ## Decisions (Owner's answers)
 
-- 🟥 **One command, `/devops-drillmaster:open`.** It opens the viewer in the default browser and
+- 🟩 **One command, `/devops-drillmaster:open`.** It opens the viewer in the default browser and
   shows its address as a link in chat.
-- 🟥 **Server not running:** it starts the project's server (pinned version, as the tools do), says
+- 🟩 **Server not running:** it starts the project's server (pinned version, as the tools do), says
   it started it, then opens.
-- 🟥 **Not a Drillmaster project:** it says so and that `/devops-drillmaster:setup` makes it one.
+- 🟩 **Not a Drillmaster project:** it says so and that `/devops-drillmaster:setup` makes it one.
   Nothing opens.
-- 🟥 **How:** the skill calls a new MCP tool, `viewer_open`, that the plugin's own MCP shim answers
+- 🟩 **How:** the skill calls a new MCP tool, `viewer_open`, that the plugin's own MCP shim answers
   itself (not the project's server). So it works whatever version a project pins, from the Code tab
   and the CLI, in the work folder or any worktree of it (the committed `.drillmaster` names the
   project). No Bash permission is needed.
-- 🟥 `DRILLMASTER_BROWSER=none` gives the link without opening a browser (tests, remote machines).
-- 🟥 **Version 0.8.0** (a new tool and skill). If round 10 lands first with 0.8.0, this moves on.
+- 🟩 `DRILLMASTER_BROWSER=none` gives the link without opening a browser (tests, remote machines).
+- 🟩 **Version 0.8.0** (a new tool and skill). If round 10 lands first with 0.8.0, this moves on.
 
 ## Build steps (one commit each; `npm run typecheck` and `npm test` green in `server/`)
 
