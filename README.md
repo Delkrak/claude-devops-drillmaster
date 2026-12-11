@@ -417,6 +417,20 @@ the viewer beside them. CI fails when the committed bundle wasn't built from the
 and `test/mcp/marketplace-install.test.ts` installs the plugin the way the marketplace does and
 starts it.
 
+To try a branch in real Claude Code without touching your own projects, make a sandbox: a
+throwaway project with its own Drillmaster home and repository, on this checkout's plugin build.
+
+```
+node server/scripts/sandbox.mjs create <dir> [--worktree] [--plain]   # project, a worktree of it, a plain folder
+node server/scripts/sandbox.mjs start <dir> [--where project|worktree|plain] [--continue] [--reviewer <value>]
+node server/scripts/sandbox.mjs stop <dir>     # stops the sandbox project's server
+node server/scripts/sandbox.mjs remove <dir>   # stops it and deletes the sandbox
+```
+
+`start` runs `claude --plugin-dir <this checkout>` in the sandbox, with the reviewer off unless
+`--reviewer` says otherwise. Run `npm run bundle` first when the server changed. `remove` deletes
+only a folder `create` made.
+
 The plugin's own MCP server is declared in `.claude-plugin/plugin.json`. The root `.mcp.json` is
 for development only: it adds the Playwright MCP, so a Claude Code session in this repo can check
 the viewer interactively.
