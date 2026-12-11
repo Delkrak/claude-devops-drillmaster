@@ -62,7 +62,7 @@ export interface ToolCaptureLine {
   keep: string
 }
 
-/** The staged change, as the band at the top of the workflow page names it. */
+/** The staged change, as the band at the top of the process page names it. */
 export interface StagedBand {
   base_version: string
   after_version: string | null

@@ -108,9 +108,9 @@ test('the measures @screens', async ({ page }) => {
   await page.screenshot({ path: path.join(SCREENS, 'measures-4-list.png') })
 })
 
-// The workflow page with a staged change and a step opened, on the demo project, for the blind read
-// of the after view (blind-read.md).
-test('the Workflow page with a staged change @screens', async ({ page, request }) => {
+// The process page, then with a staged change, on the demo project, for the blind read of the
+// process and the after view (blind-read.md).
+test('the Process page with a staged change @screens', async ({ page, request }) => {
   mkdirSync(SCREENS, { recursive: true })
   const { DEMO_DIR } = await import('./global-setup.js')
   const { VIEWER_PORT } = await import('./port.js')
@@ -119,12 +119,16 @@ test('the Workflow page with a staged change @screens', async ({ page, request }
   await stage({ action: 'add', change: 'test twice', purpose: 'a flaky test slipped through', ops: [{ op: 'change_step', step: '1.2', instruction: 'Run npm test twice.' }], open_items: 'redo' })
   try {
     await page.goto(`http://127.0.0.1:${VIEWER_PORT}/`)
+    await page.getByRole('navigation', { name: 'pages' }).getByRole('link', { name: 'process' }).click()
     await page.getByTestId('staged-band').waitFor()
     await page.evaluate(() => document.fonts.ready)
     await page.screenshot({ path: path.join(SCREENS, 'staged-0-band.png') })
-    await page.getByTestId('step-line').filter({ hasText: 'run the tests' }).locator('summary').click()
-    await page.getByTestId('step-line').filter({ hasText: 'run the tests' }).scrollIntoViewIfNeeded()
-    await page.screenshot({ path: path.join(SCREENS, 'staged-1-step-opened.png') })
+    await page.getByTestId('process-index').getByRole('button', { name: /run the tests/ }).click()
+    await page.waitForTimeout(600)
+    await page.screenshot({ path: path.join(SCREENS, 'staged-1-step.png') })
+    await page.getByTestId('staged-band').getByRole('button', { name: 'now' }).click()
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.screenshot({ path: path.join(SCREENS, 'process-0-now.png') })
   } finally {
     await stage({ action: 'remove', n: 2 })
     await stage({ action: 'remove', n: 1 })

@@ -51,7 +51,7 @@ function approvalWords(band: Band) {
   return `Hand-in ${handIn.n} waits for Owner: a yes counts when it names it ("yes to hand-in ${handIn.n}").`
 }
 
-/** The staged change at the top of the workflow page: what it changes, and where Owner's approval stands. */
+/** The staged change at the top of the process page: what it changes, and where Owner's approval stands. */
 export function StagedBand({ band, showing, show }: { band: Band; showing: 'now' | 'after'; show: (view: 'now' | 'after') => void }) {
   const experiment = band.hand_in?.experiment
   return (

@@ -43,7 +43,7 @@ describe('handling hooks', () => {
     expect(briefOf([INIT, retro])).toContain('The findings of retro_1 are open: stage each change Owner agrees with workflow_stage add')
     const staged = { id: 's', at, type: 'change_staged', base: null, edit: 'add', change: 'lint', purpose: 'p', ops: [], open_items: 'redo', on_version: '0.0.0' } as DrillmasterEvent
     const handedIn = { id: 'h', at, type: 'stage_handed_in', base: 's', hand_in: 1, review: 'fine', experiment: { measure: 'm', purpose: 'p' } } as DrillmasterEvent
-    expect(briefOf([INIT, retro, staged, handedIn])).toContain("A staged change of 1 change to workflow 0.0.0 is open (staged in retro_1), hand-in 1 waits for Owner. workflow_stage show shows it; Owner sees the workflow after it on the viewer's workflow page.")
+    expect(briefOf([INIT, retro, staged, handedIn])).toContain("A staged change of 1 change to workflow 0.0.0 is open (staged in retro_1), hand-in 1 waits for Owner. workflow_stage show shows it; Owner sees the workflow after it on the viewer's process page.")
   })
 
   it('registers a session it sees first in a later hook as implicit', () => {

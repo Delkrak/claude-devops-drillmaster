@@ -1,6 +1,6 @@
 ---
 name: retrospective
-description: Runs a Drillmaster workflow retrospective that Owner called for, and the dialogue that stages the workflow change. Drillmaster's findings come from the post mortems, work reports, Owner's inputs and the measures (including the ones the workflow defines, and where each occurred). Owner and Agent then talk them through, and Agent stages each change Owner agrees with workflow_stage, while Owner watches the workflow after it on the viewer's workflow page. Agent hands it in, and Owner approves the hand-in by its number in Owner's own words. It is applied as one workflow version and measured as one workflow experiment. Use when Owner asks for a retrospective, a retro, to improve the workflow, or to change the workflow.
+description: Runs a Drillmaster workflow retrospective that Owner called for, and the dialogue that stages the workflow change. Drillmaster's findings come from the post mortems, work reports, Owner's inputs and the measures (including the ones the workflow defines, and where each occurred). Owner and Agent then talk them through, and Agent stages each change Owner agrees with workflow_stage, while Owner watches the workflow after it on the viewer's process page. Agent hands it in, and Owner approves the hand-in by its number in Owner's own words. It is applied as one workflow version and measured as one workflow experiment. Use when Owner asks for a retrospective, a retro, to improve the workflow, or to change the workflow.
 ---
 
 # Workflow retrospective
@@ -33,7 +33,7 @@ for Owner. Take your time: a large change is staged over many turns, not rushed 
      steps it touched, at a step that allows the update. With `"go_through"`, they take it at their
      next step and keep the steps they passed. Ask Owner when it isn't clear.
 
-   Owner sees the workflow after the staged changes on the viewer's workflow page, live: new,
+   Owner sees the workflow after the staged changes on the viewer's process page, live: new,
    changed, moved and removed steps are marked, with each step's process and rules.
 5. **Keep shaping it:** `amend {n, ...}` changes one change, `remove {n}` takes one out, and
    `show` shows all of them with each one's level.

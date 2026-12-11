@@ -4,10 +4,11 @@ import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { AfterStep, RemovedStage, StepProcess, ToolCaptureLine } from '../../types'
 
 const styles = stylex.create({
-  stage: { paddingInline: space.xl, paddingBottom: space.xl, fontFamily: font.sans, color: colors.line },
+  stage: { paddingBottom: space.xl, fontFamily: font.sans, color: colors.line, scrollMarginTop: `calc(${shape.headerHeight} + 16px)` },
   purpose: { color: colors.dim, fontSize: font.sizeMd, margin: 0, paddingBottom: space.md },
   step: { borderTopWidth: shape.borderWidth, borderTopStyle: 'solid', borderTopColor: colors.rule, scrollMarginTop: `calc(${shape.headerHeight} + 16px)` },
-  summary: { cursor: 'pointer', paddingBlock: space.sm, fontSize: font.sizeMd, fontWeight: font.weightBold, display: 'flex', gap: space.md, alignItems: 'baseline' },
+  summary: { margin: 0, paddingBlock: space.sm, fontSize: font.sizeMd, fontWeight: font.weightBold, display: 'flex', gap: space.md, alignItems: 'baseline' },
+  stageName: { margin: 0, paddingTop: space.lg, paddingBottom: space.sm, fontSize: font.sizeLg, fontWeight: font.weightHeavy, display: 'flex', gap: space.md, alignItems: 'baseline', scrollMarginTop: `calc(${shape.headerHeight} + 16px)` },
   number: { color: colors.dim, fontVariantNumeric: 'tabular-nums', minWidth: '2.5em' },
   gate: { color: colors.dim, fontWeight: font.weightMedium, fontSize: font.sizeSm, marginLeft: 'auto' },
   mark: { color: colors.sand, fontSize: font.sizeSm, fontWeight: font.weightHeavy, textTransform: 'uppercase', letterSpacing: '1px' },
@@ -17,12 +18,13 @@ const styles = stylex.create({
   list: { margin: 0, paddingLeft: space.lg },
   old: { color: colors.dim, textDecoration: 'line-through', marginRight: space.sm },
   removed: { color: colors.dim, textDecoration: 'line-through', paddingBlock: space.sm, borderTopWidth: shape.borderWidth, borderTopStyle: 'solid', borderTopColor: colors.rule, fontSize: font.sizeMd },
-  captures: { paddingInline: space.xl, paddingBlock: space.xl, fontFamily: font.sans, color: colors.line },
+  captures: { paddingBlock: space.xl, fontFamily: font.sans, color: colors.line, scrollMarginTop: `calc(${shape.headerHeight} + 16px)` },
   heading: { color: colors.dim, fontSize: font.sizeSm, fontWeight: font.weightBold, letterSpacing: '2px', textTransform: 'uppercase', margin: 0, paddingBottom: space.sm },
   code: { fontFamily: 'ui-monospace, monospace', fontSize: font.sizeSm },
 })
 
 export const stepAnchorId = (guid: string) => `step-${guid}`
+export const stageAnchorId = (n: number) => `stage-${n}`
 
 const GATE_WORDS: Record<StepProcess['gate'], string> = { self: 'Agent checks it', drillmaster: 'Drillmaster reviews it', owner: 'Owner approves it' }
 const BY_WORDS: Record<string, string> = { self: 'Agent', agent: 'Agent', drillmaster: 'Drillmaster', owner: 'Owner' }
@@ -97,39 +99,32 @@ export interface ShownStep {
 export const markWords = (step: ShownStep) =>
   step.mark === 'new' ? 'new' : step.mark === 'changed' ? `changed${step.was_at ? `, was ${step.was_at}` : ''}` : step.mark === 'moved' ? `moved from ${step.was_at}` : null
 
-/** A stage's purpose, and one line per step that opens to its process and rules. */
-export function StageSteps({
-  stageN,
-  purpose,
-  when,
-  steps,
-  removed = [],
-  isOpen,
-  onToggle,
-}: {
-  stageN: number
-  purpose: string
-  when: string | null
-  steps: ShownStep[]
-  removed?: { ref: string; name: string }[]
-  isOpen: (guid: string) => boolean
-  onToggle: (guid: string, open: boolean) => void
-}) {
+/** A stage of the process: its purpose, and every step in full with its rules. */
+export function StageSteps({ stage, steps, removed = [] }: { stage: { n: number; name: string; purpose: string; when: string | null; mark?: 'new' | 'changed' | null }; steps: ShownStep[]; removed?: { ref: string; name: string }[] }) {
   return (
-    <section {...stylex.props(styles.stage)} data-testid="stage-steps" aria-label={`the steps of stage ${stageN}`}>
-      {(purpose || when) && (
+    <section id={stageAnchorId(stage.n)} {...stylex.props(styles.stage)} data-testid="stage-steps" aria-label={`stage ${stage.n}, ${stage.name}`}>
+      <h2 {...stylex.props(styles.stageName)}>
+        <span {...stylex.props(styles.number)}>{stage.n}</span>
+        {stage.name}
+        {stage.mark && (
+          <span {...stylex.props(styles.mark)} data-testid="stage-mark">
+            {stage.mark}
+          </span>
+        )}
+      </h2>
+      {(stage.purpose || stage.when) && (
         <p {...stylex.props(styles.purpose)}>
-          {purpose}
-          {when ? ` Only when ${when}.` : ''}
+          {stage.purpose}
+          {stage.when ? ` Only when ${stage.when}.` : ''}
         </p>
       )}
       {steps.map((step) => {
         const mark = markWords(step)
         return (
-          <details key={step.guid} id={stepAnchorId(step.guid)} open={isOpen(step.guid)} onToggle={(event) => onToggle(step.guid, event.currentTarget.open)} {...stylex.props(styles.step)} data-testid="step-line">
-            <summary {...stylex.props(styles.summary)}>
+          <article key={step.guid} id={stepAnchorId(step.guid)} {...stylex.props(styles.step)} data-testid="step-line" aria-label={`step ${stage.n}.${step.n}, ${step.name}`}>
+            <h3 {...stylex.props(styles.summary)}>
               <span {...stylex.props(styles.number)}>
-                {stageN}.{step.n}
+                {stage.n}.{step.n}
               </span>
               <span>{step.name}</span>
               {step.was && step.was.name !== step.name && <del {...stylex.props(styles.old)}>{step.was.name}</del>}
@@ -139,9 +134,9 @@ export function StageSteps({
                 </span>
               )}
               <span {...stylex.props(styles.gate)}>{GATE_WORDS[step.gate]}</span>
-            </summary>
+            </h3>
             <ProcessFields process={step.process} was={step.was ?? null} />
-          </details>
+          </article>
         )
       })}
       {removed.map((step) => (
@@ -173,7 +168,7 @@ export function RemovedStages({ stages }: { stages: RemovedStage[] }) {
 export function ToolCaptures({ captures }: { captures: ToolCaptureLine[] }) {
   if (captures.length === 0) return null
   return (
-    <section {...stylex.props(styles.captures)} data-testid="tool-captures">
+    <section id="tool-captures" {...stylex.props(styles.captures)} data-testid="tool-captures">
       <h3 {...stylex.props(styles.heading)}>Tool captures</h3>
       <dl {...stylex.props(styles.body)}>
         {captures.map((capture) => (

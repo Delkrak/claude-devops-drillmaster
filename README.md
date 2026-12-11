@@ -93,7 +93,7 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
     its purpose, its workflow operations, and what it means for open work items (**redo** the steps
     it touched, or **go through** it at the next step). `amend`, `remove` and `show` shape it. There is
     one staged change per project, shared by every machine, and **Owner** watches the workflow after
-    it, marked, on the viewer's workflow page. Staging works outside a retrospective too.
+    it, marked, on the viewer's process page. Staging works outside a retrospective too.
 14. **Agent** hands it in with `workflow_stage(hand_in)`. **Drillmaster** reviews it (what it sees
     wrong or missing, the open work items it makes wait) and plans one workflow experiment for all
     its changes. **Owner** approves the hand-in in Owner's own words by naming it ("yes to hand-in
@@ -153,7 +153,7 @@ sequenceDiagram
     loop the dialogue, over many turns
         Owner->>Agent: a change Owner agrees
         Agent->>DM: workflow_stage(add, change, purpose, ops, open_items)
-        DM-->>Owner: the workflow after it, marked, live on the workflow page
+        DM-->>Owner: the workflow after it, marked, live on the process page
     end
     Agent->>DM: workflow_stage(hand_in)
     DM->>Rev: the staged change + workflow + measures
@@ -359,12 +359,13 @@ project's server when it isn't running, open your browser and give the address;
 `DRILLMASTER_BROWSER=none` gives only the address. Each page answers one question for Owner:
 - **Workflow** (it opens here): the pipeline, where the work items are, and where each measure the
   workflow shows happened, as a pill in its colour with its short name and count (`PF 2`). The
-  overview comes first; scrolling brings in each stage's steps. Each step opens, from its line or
-  its stop, to its process and its rules in full ("Open every step" opens them all), and the tool
-  captures follow the last stage. With a change staged, a band names its changes, the hand-in,
-  Drillmaster's review and where Owner's approval stands, and the page draws the workflow after the
-  change: new, changed, moved and removed steps marked, old text struck through. A switch shows the
-  workflow now.
+  overview comes first; scrolling brings in each stage's steps.
+- **Process**: the workflow to read. An index of the stages and steps on the left; on the right,
+  every step in full: the work, its gate, what to report, when it updates, the inputs it sets and
+  its rules with how each is verified, then the tool captures. With a change staged, a band names
+  its changes, the hand-in, Drillmaster's review and where Owner's approval stands, and the page
+  shows the workflow after the change: new, changed, moved and removed steps marked, old text struck
+  through. A switch shows the workflow now.
 - **A work item** (`#` find in the header, or a box on the Workflow page): its route through the
   workflow, what it skipped and why, and each occurrence of a shown measure at the step that should
   have caught it. A step opens one level at a time: what happened, the evidence, every tool call.

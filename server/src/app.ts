@@ -403,7 +403,7 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'workflow_stage',
     description: [
-      "The staged change: the changes to the workflow Owner and Agent agree, staged one by one in a dialogue (usually after a retrospective's findings, but at any time), then applied together as one workflow version measured as one workflow experiment. One staged change per project, kept between sessions and machines; Owner sees the workflow after it, marked, on the viewer's workflow page.",
+      "The staged change: the changes to the workflow Owner and Agent agree, staged one by one in a dialogue (usually after a retrospective's findings, but at any time), then applied together as one workflow version measured as one workflow experiment. One staged change per project, kept between sessions and machines; Owner sees the workflow after it, marked, on the viewer's process page.",
       '- add {change, purpose, ops, open_items}: stage one change, in Owner\'s words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), its workflow operations, and what it means for open work items: "redo" (they go back through the steps it touched, at a step that allows the update) or "go_through" (they take it at their next step and keep the steps they passed). Ask Owner which, when it is not clear.',
       '- amend {n, change?, purpose?, ops?, open_items?}: change change n; the others stay exactly as they are. remove {n}: take change n out.',
       '  Each change\'s operations see the workflow as the changes before it leave it. An edit that makes a later change point at another stage, step or rule than before is refused, naming the changes to fix.',
@@ -1241,7 +1241,7 @@ export class Drillmaster {
       })
       return {
         ...toRetroView(storedEvent as Extract<DrillmasterEvent, { type: 'retrospective_ran' }>),
-        note: "Show Owner the findings as they are. Then discuss them with Owner: what to change, and what not. As Owner agrees a change, stage it: workflow_stage({action: 'add', ...}). Owner sees the workflow after the staged changes on the viewer's workflow page. When Owner is happy with it, hand it in (workflow_stage hand_in).",
+        note: "Show Owner the findings as they are. Then discuss them with Owner: what to change, and what not. As Owner agrees a change, stage it: workflow_stage({action: 'add', ...}). Owner sees the workflow after the staged changes on the viewer's process page. When Owner is happy with it, hand it in (workflow_stage hand_in).",
       }
     })
   }
@@ -1335,7 +1335,7 @@ export class Drillmaster {
       const withdrawn = staged?.hand_in ? ` Hand-in ${staged.hand_in.n} is withdrawn: hand it in again when Owner is happy with it.` : ''
       return {
         ...this.stagedView(await this.events(projectDir)),
-        note: `Staged. Owner sees the workflow after the staged changes on the viewer's workflow page.${withdrawn} When Owner is happy with it, hand it in (workflow_stage hand_in).`,
+        note: `Staged. Owner sees the workflow after the staged changes on the viewer's process page.${withdrawn} When Owner is happy with it, hand it in (workflow_stage hand_in).`,
       }
     })
   }

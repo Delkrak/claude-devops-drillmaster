@@ -269,7 +269,7 @@ function stagingLine(state: ProjectState) {
         ? `Owner sent hand-in ${handIn.n} back`
         : `hand-in ${handIn.n} waits for Owner`
   const moved = staged.base_version !== state.workflow?.version ? ` The workflow changed under it (${staged.base_version} to ${state.workflow?.version}): rebase it.` : ''
-  return `A staged change of ${count} to workflow ${staged.base_version} is open (${where}), ${stands}. workflow_stage show shows it; Owner sees the workflow after it on the viewer's workflow page.${moved}`
+  return `A staged change of ${count} to workflow ${staged.base_version} is open (${where}), ${stands}. workflow_stage show shows it; Owner sees the workflow after it on the viewer's process page.${moved}`
 }
 
 function briefSession(state: ProjectState, item: WorkItemState | undefined, context: HookContext) {

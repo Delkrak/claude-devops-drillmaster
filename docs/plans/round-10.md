@@ -1,4 +1,4 @@
-# Round 10: stage a large workflow change as a dialogue; read every step's process and rules on the workflow page (issues #11, #12)
+# Round 10: stage a large workflow change as a dialogue; read every step's process and rules on the process page (issues #11, #12)
 
 Legend: 🟥 not built, already in a version of the plan Owner has seen; 🟧 not built, new or
 changed since the version Owner last saw; 🟩 built.
@@ -22,9 +22,9 @@ Owner's answers, against the code.
 
 - 🟥 A retrospective opens a dialogue. As Owner and Agent agree changes, Agent stages them one by
   one. Owner can also stage a change without a retrospective.
-- 🟥 The workflow page shows the workflow after the staged change, marked, live, while Owner
+- 🟥 The process page shows the workflow after the staged change, marked, live, while Owner
   talks; a switch shows it as it is now.
-- 🟥 Every step on the workflow page opens to its process and its rules in full.
+- 🟥 Every step on the process page shows its process and its rules in full.
 - 🟥 Each change says whether open work items redo the steps it touched or let it go through.
 - 🟥 When it's ready, Agent hands it in as "hand-in N". Drillmaster reviews it and plans the
   experiment. Owner approves with "yes to hand-in N", in any session; it then applies as one version
@@ -99,20 +99,23 @@ Owner's answers, against the code.
 - 🟥 **Staging talk isn't friction**: Owner's words followed by a `workflow_stage` call belong to the
   dialogue, as words before `workflow_retrospective` do today, not to a work item.
 
-### The workflow page
-- 🟥 **Every step's process and rules, on the workflow page we have.** Under each stage's drawing:
-  the stage's purpose and when it applies; one line per step (number, name, gate), which opens, from
-  its line or its stop in the drawing, to the step's process (instruction, gate, what to report,
-  skippable and by whom, update level, when it applies, the inputs set there with their options and
-  who sets them) and its rules in full (policy, id, rule, how it is verified). An "open every step"
-  switch opens them all; the workflow's tool captures follow the last stage.
-- 🟥 **The after, marked.** When something is staged, the page draws the workflow after the staged
-  change: new and changed steps marked, moved steps marked with where they were; an opened step
-  shows a changed field's old text struck through beside the new; removed steps listed under their
-  stage, struck through. The after view shows no work items and no measure rings. A band at the top
-  names the changes (purpose, redo or go through), the level, the retrospectives it spans, the
-  hand-in and Drillmaster's review and experiment once handed in, and where Owner's approval stands.
-  A switch in the band shows the workflow now, with work items and measures as today.
+### The process page
+Owner's sandbox test changed this: the workflow page is for the overview, not for drilling down, so
+it stays as it was, and the process and the after view have a page of their own.
+- 🟩 **A menu at the top** names every page (workflow, process, work items, changes, complaints)
+  and marks the one shown.
+- 🟩 **The workflow page is the overview we had**, untouched: no steps in full, no staged change.
+- 🟩 **Every step's process and rules, on the process page.** On the left, a sticky index of the
+  stages and steps that scrolls to one; on the right, each stage's purpose and when it applies, and
+  every step in full: its process (instruction, gate, what to report, skippable and by whom, update
+  level, when it applies, the inputs set there with their options and who sets them) and its rules
+  (policy, id, rule, how it is verified). The workflow's tool captures follow the last stage.
+- 🟩 **The after, marked, on the process page.** When something is staged, the page shows the
+  workflow after the staged change: new and changed steps marked, moved steps marked with where they
+  were, a changed field's old text struck through beside the new, removed steps and stages struck
+  through, in the index too. A band at the top names the changes (purpose, redo or go through), the
+  level, the retrospectives it spans, the hand-in and Drillmaster's review and experiment once handed
+  in, and where Owner's approval stands. A switch in the band shows the workflow now.
 - 🟥 **Pushed live** (server-sent events) the moment an event is stored, falling back to the
   4-second refresh; with `?at=` the page shows the moment, unrefreshed.
 - 🟥 **The rest of Drillmaster knows staged versions**: the changes page, the history views, and the
@@ -217,11 +220,23 @@ Owner's answers, against the code.
   `test/viewer/blind-read.md` (a staged screen and its truth). `docs/design/workflow.html` is the
   mock Owner accepted and stays as it is: Owner sees the after view in the sandbox first.
 
+### 6b. 🟩 The process page, after Owner's sandbox test
+- 🟩 `server/viewer/src/views/WorkflowPage.tsx` and `views/workflow/StageWalk.tsx` back to `main`'s
+  (only the live stream stays).
+- 🟩 `router.ts`, `App.tsx`: the `process` page; `views/ProjectNav.tsx`, `ui/Shell.tsx`: the menu,
+  every page named and the shown one marked.
+- 🟩 `views/ProcessPage.tsx`: the index and the steps in full, the band and the now/after switch;
+  `views/workflow/StepProcess.tsx` shows steps open, not folded.
+- 🟩 The tools, the hooks, the skills and the README point Owner to the process page.
+- 🟩 Tests: `test/viewer/viewer.spec.ts` (the menu; the process page and its index; a staged change
+  on it, live, and the switch; the overview shows no staged change), `screens.spec.ts` and
+  `blind-read.md` (three process screens).
+
 ### 7. 🟩 Docs, version, bundle
 - 🟩 `skills/retrospective/SKILL.md` rewritten (run, talk, stage, hand in, "yes to hand-in N",
-  apply; staging outside a retrospective; the workflow page; the operation reference);
+  apply; staging outside a retrospective; the process page; the operation reference);
   `skills/concept/SKILL.md`, `skills/work/SKILL.md`.
-- 🟩 `README.md`: the dialogue, `workflow_stage`, redo / go through, the workflow page, the stream.
+- 🟩 `README.md`: the dialogue, `workflow_stage`, redo / go through, the process page, the stream.
 - 🟩 0.9.0 in `.claude-plugin/{marketplace,plugin}.json`, `server/package.json`,
   `server/package-lock.json`, `server/src/version.ts`.
 - 🟩 `npm run bundle`, and `test/mcp/marketplace-install.test.ts` lists `workflow_stage` (it runs

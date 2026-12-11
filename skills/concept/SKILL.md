@@ -188,7 +188,7 @@ have happened, what happened, why, what to keep and what to improve. Drillmaster
 work traces for further investigation.
 
 Owner and Agent then talk the findings through, and Agent stages each change Owner agrees: the
-*staged change*, one per project, which Owner watches on the viewer's workflow page. Each change
+*staged change*, one per project, which Owner watches on the viewer's process page. Each change
 says what it means for open work items: they **redo** the steps it touched, or they **go through**
 it, taking it at their next step and keeping the steps they passed. When Owner is happy with it,
 Agent hands it in. Drillmaster reviews the hand-in and plans its experiment, and Owner approves it

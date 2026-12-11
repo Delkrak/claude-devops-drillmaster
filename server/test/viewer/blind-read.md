@@ -27,14 +27,16 @@ Compare its answers with the truth below, and with the same read of the accepted
 - Owner stepped in 2 times, both after delivery; no friction inside a stage.
 - Splits: 2.1 (bugs) or 2.2 (features, Owner approves); 4.2 (features) or 4.3 (bugs).
 
-## The after view (`staged-0-band.png`, `staged-1-step-opened.png`)
+## The process page and the after view (`staged-0-band.png`, `staged-1-step.png`, `process-0-now.png`)
 
-The same agent reads the two screens of the demo project with a change staged, with this prompt:
+The same agent reads the three screens of the demo project's process page, the first two with a
+change staged and the third switched to the workflow now, with this prompt:
 
 > The page now shows a change to the pipeline that is planned but not made. Answer briefly, SURE or
 > GUESS: 1. What the planned change is, and why. 2. Which steps it adds, changes or moves. 3. Whether
-> it is approved, and what has to happen before it is. 4. In the second screen, what the opened step
-> asks the agent to do, and what changes in it.
+> it is approved, and what has to happen before it is. 4. In the second screen, what "run the tests"
+> asks the agent to do, what changes in it, and which rule it is checked by. 5. In the third screen,
+> how many stages and steps the workflow has now.
 
 The truth:
 
@@ -44,5 +46,6 @@ The truth:
   from 1.2 to 1.3.
 - Not handed in yet, so Owner has not been asked: Agent hands it in, and Owner approves it by naming
   the hand-in.
-- The opened step runs npm test twice; before, it wrote a test and ran npm test until green (struck
-  through).
+- "run the tests" runs npm test twice; before, it wrote a test and ran npm test until green (struck
+  through). Its rule is test 1.1, the tests run green before a PR, verified by the test output.
+- Now: two stages, build (run the tests, describe the PR) and review (Owner approves).
