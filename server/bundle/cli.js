@@ -93,7 +93,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-M6VFPGEU.js";
+} from "./chunk-SAOOQWNV.js";
 import {
   VERSION,
   __commonJS,
@@ -8491,8 +8491,12 @@ function buildOwnerWordsPrompt(questions) {
       ...words.map((line) => line.by === "owner" ? `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}` : `- (${line.at}) Agent: ${JSON.stringify(line.words)}`),
       ""
     ]),
-    "Answer with JSON only, listing only the questions Owner decided:",
-    `{"decided": [{"question": "<the question's key>", "decision": "accepted" or "rejected", "event": "<the event id of Owner's words that decide>", "quote": "<those words, short>", "value": "<for an accepted input: the option Owner chose>", "why": "<one sentence>"}]}`
+    "Under undecided, list each question Owner's latest words were about but that you did not decide, with one plain",
+    "sentence saying why: what is unclear, or what contradicts what. Agent reads it to put that right, so name the thing.",
+    "Leave out of both lists a question Owner said nothing about.",
+    "",
+    "Answer with JSON only:",
+    `{"decided": [{"question": "<the question's key>", "decision": "accepted" or "rejected", "event": "<the event id of Owner's words that decide>", "quote": "<those words, short>", "value": "<for an accepted input: the option Owner chose>", "why": "<one sentence>"}], "undecided": [{"question": "<the question's key>", "why": "<one sentence>"}]}`
   ].join("\n");
 }
 function readOwnerWordsAnswer(questions, answer) {
@@ -8511,6 +8515,18 @@ function readOwnerWordsAnswer(questions, answer) {
     const quote2 = typeof candidate.quote === "string" && candidate.quote.trim() && words.words.includes(candidate.quote.trim()) ? candidate.quote.trim() : words.words;
     return [{ key: asked.key, decision, owner_words: words.event_id, quote: quote2.slice(0, MAX_QUOTE_LENGTH), ...isInput ? { value: candidate.value } : {} }];
   });
+}
+var MAX_UNDECIDED_WHY_LENGTH = 600;
+function readUndecidedReasons(questions, answer, decided) {
+  const parsed = typeof answer === "string" ? extractFirstJsonObject(answer) : answer;
+  const candidates = Array.isArray(parsed?.undecided) ? parsed.undecided : [];
+  const reasons = {};
+  for (const candidate of candidates) {
+    const asked = questions.find((question) => question.key === candidate?.question);
+    if (!asked || decided.some((decision) => decision.key === asked.key) || typeof candidate.why !== "string" || !candidate.why.trim()) continue;
+    reasons[asked.key] ??= candidate.why.trim().replace(/\s+/g, " ").slice(0, MAX_UNDECIDED_WHY_LENGTH);
+  }
+  return reasons;
 }
 function extractFirstJsonObject(text) {
   const start = text.indexOf("{");
@@ -8588,6 +8604,71 @@ function readLateMeasuresAnswer(workflow, unjudged, answer) {
   return readMeasuredAnswer(workflow, new Set(unjudged.map((event) => event.id)), answered?.measured);
 }
 
+// src/core/ownerWords.ts
+var MAX_OWNER_WORDS = 40;
+var AGENT_LINES_BEFORE_OWNER = 2;
+function wordsOfTrace(trace) {
+  if (trace.hook === "UserPromptSubmit") return trace.prompt?.trim() || void 0;
+  if (trace.hook === "PostToolUse" && trace.answers?.length) {
+    return trace.answers.map((answer) => `In AskUserQuestion "${answer.question}", Owner answered "${answer.answer || "(no option)"}"${answer.notes ? ` with the note "${answer.notes}"` : ""}`).join("\n");
+  }
+  return void 0;
+}
+function agentWordsOfTrace(trace) {
+  if (trace.hook === "Stop") return trace.agent_message || void 0;
+  if (trace.hook === "PostToolUse" && (trace.asked?.length || trace.agent_answers?.length)) {
+    return [
+      ...(trace.asked ?? []).map((asked) => `Agent asked in AskUserQuestion "${asked.question}"${asked.options.length ? `, with the options: ${asked.options.join("; ")}` : ""}`),
+      ...(trace.agent_answers ?? []).map((answer) => `Agent filled in the answer to "${answer.question}" itself: "${answer.answer}"`)
+    ].join("\n");
+  }
+  return void 0;
+}
+var isAtStep = (event, window) => event.step_guid && window.step_guid ? event.step_guid === window.step_guid : event.stage === window.stage && event.step === window.step;
+function windowStart(events, window) {
+  if (window.since === "start") return 0;
+  if (window.since === "plan") {
+    const proposed = events.findLastIndex((event) => event.type === "retrospective_planned" && event.retro_id === window.retro_id);
+    return proposed < 0 ? events.length : proposed + 1;
+  }
+  let start = events.length;
+  let wasAtStep = false;
+  events.forEach((event, index) => {
+    if (!("work_item_id" in event) || event.work_item_id !== window.work_item_id) return;
+    if (event.type === "work_trace") {
+      const atStep2 = isAtStep(event, window);
+      if (atStep2 && !wasAtStep) start = index;
+      wasAtStep = atStep2;
+    } else if (window.afterOwnerDecision && (event.type === "gate_verdict" || event.type === "step_skip_decided") && event.by === "owner" && isAtStep(event, window)) {
+      start = index + 1;
+    }
+  });
+  return start;
+}
+var RETROSPECTIVE_TOOL = /(?:^|__)workflow_retrospective$/;
+function planSession(events, retroId) {
+  const proposed = events.findLastIndex((event) => event.type === "retrospective_planned" && event.retro_id === retroId);
+  const call = events.slice(0, Math.max(proposed, 0)).findLast((event) => event.type === "work_trace" && RETROSPECTIVE_TOOL.test(event.tool ?? ""));
+  return call?.session_id;
+}
+function ownerWordsIn(events, window) {
+  const session = window.since === "plan" ? planSession(events, window.retro_id) : void 0;
+  const ofWorkItem = (trace) => window.since === "plan" ? !session || trace.session_id === session : trace.work_item_id === window.work_item_id;
+  const turns = [];
+  let agentLines = [];
+  for (const event of events.slice(windowStart(events, window))) {
+    if (event.type !== "work_trace" || !ofWorkItem(event)) continue;
+    const agent = agentWordsOfTrace(event);
+    if (agent) agentLines.push({ event_id: event.id, at: event.at, by: "agent", words: agent });
+    const owner = wordsOfTrace(event);
+    if (owner) {
+      turns.push([...agentLines.slice(-AGENT_LINES_BEFORE_OWNER), { event_id: event.id, at: event.at, by: "owner", words: owner }]);
+      agentLines = [];
+    }
+  }
+  return turns.slice(-MAX_OWNER_WORDS).flat();
+}
+
 // src/core/retro.ts
 var RETRO_REVIEW_KIND = "retrospective";
 var PLAN_REVIEW_KIND = "retrospective_plan";
@@ -8595,6 +8676,7 @@ var POST_MORTEM_REVIEW_KIND = "post_mortem";
 var DEFAULT_JUDGE_AFTER = 3;
 var MAX_EVENTS_IN_POST_MORTEM_PROMPT = 200;
 var MAX_ANSWER_IN_ERROR2 = 300;
+var MAX_OWNER_WORDS_IN_LINE = 200;
 var StepInput = external_exports.object({
   name: external_exports.string().min(1),
   instruction: external_exports.string().min(1),
@@ -9024,6 +9106,14 @@ function buildRetroPrompt(state, events, tools) {
   const ownerAnswerLines = events.flatMap(
     (event) => event.type === "work_trace" && event.at > lastRetroAt ? (event.answers ?? []).filter((answer) => !drillmasterQuestions.has(answer.question)).map((answer) => `- "${answer.question}": ${answer.answer || "(no option picked)"}${answer.notes ? ` (note: ${answer.notes})` : ""}`) : []
   );
+  const eventsById = new Map(events.map((event) => [event.id, event]));
+  const undecidedLines = events.flatMap(
+    (event) => event.type === "owner_words_judged" && event.at > lastRetroAt ? event.judged.flatMap((judged) => {
+      const said = eventsById.get(judged.last_words);
+      const words = said?.type === "work_trace" ? wordsOfTrace(said) : void 0;
+      return judged.undecided_why ? [`- ${judged.question}${words ? `, after Owner said ${JSON.stringify(words.slice(0, MAX_OWNER_WORDS_IN_LINE))}` : ""}: ${judged.undecided_why}`] : [];
+    }) : []
+  );
   const judgedMeasures = judgedMeasuresOf(events);
   const occurrenceLines = [...recentItemIds].flatMap(
     (workItemId) => (judgedMeasures.get(workItemId) ?? []).flatMap(
@@ -9080,6 +9170,9 @@ function buildRetroPrompt(state, events, tools) {
     "",
     "Owner's answers to Agent's own questions in AskUserQuestion since the last retrospective:",
     ...ownerAnswerLines.length ? ownerAnswerLines : ["- none"],
+    "",
+    "Owner's words Drillmaster read and left undecided since the last retrospective, each with why (Owner may have had to say it again):",
+    ...undecidedLines.length ? undecidedLines : ["- none"],
     "",
     "Occurrences of the judged measures on those work items, each at the step that should have caught it:",
     ...occurrenceLines.length ? occurrenceLines : ["- none"],
@@ -9266,71 +9359,6 @@ var toPlanView = (retroId, plan) => ({
   ...plan.experiment_problem ? { experiment_problem: plan.experiment_problem } : {},
   dropped: plan.dropped
 });
-
-// src/core/ownerWords.ts
-var MAX_OWNER_WORDS = 40;
-var AGENT_LINES_BEFORE_OWNER = 2;
-function wordsOfTrace(trace) {
-  if (trace.hook === "UserPromptSubmit") return trace.prompt?.trim() || void 0;
-  if (trace.hook === "PostToolUse" && trace.answers?.length) {
-    return trace.answers.map((answer) => `In AskUserQuestion "${answer.question}", Owner answered "${answer.answer || "(no option)"}"${answer.notes ? ` with the note "${answer.notes}"` : ""}`).join("\n");
-  }
-  return void 0;
-}
-function agentWordsOfTrace(trace) {
-  if (trace.hook === "Stop") return trace.agent_message || void 0;
-  if (trace.hook === "PostToolUse" && (trace.asked?.length || trace.agent_answers?.length)) {
-    return [
-      ...(trace.asked ?? []).map((asked) => `Agent asked in AskUserQuestion "${asked.question}"${asked.options.length ? `, with the options: ${asked.options.join("; ")}` : ""}`),
-      ...(trace.agent_answers ?? []).map((answer) => `Agent filled in the answer to "${answer.question}" itself: "${answer.answer}"`)
-    ].join("\n");
-  }
-  return void 0;
-}
-var isAtStep = (event, window) => event.step_guid && window.step_guid ? event.step_guid === window.step_guid : event.stage === window.stage && event.step === window.step;
-function windowStart(events, window) {
-  if (window.since === "start") return 0;
-  if (window.since === "plan") {
-    const proposed = events.findLastIndex((event) => event.type === "retrospective_planned" && event.retro_id === window.retro_id);
-    return proposed < 0 ? events.length : proposed + 1;
-  }
-  let start = events.length;
-  let wasAtStep = false;
-  events.forEach((event, index) => {
-    if (!("work_item_id" in event) || event.work_item_id !== window.work_item_id) return;
-    if (event.type === "work_trace") {
-      const atStep2 = isAtStep(event, window);
-      if (atStep2 && !wasAtStep) start = index;
-      wasAtStep = atStep2;
-    } else if (window.afterOwnerDecision && (event.type === "gate_verdict" || event.type === "step_skip_decided") && event.by === "owner" && isAtStep(event, window)) {
-      start = index + 1;
-    }
-  });
-  return start;
-}
-var RETROSPECTIVE_TOOL = /(?:^|__)workflow_retrospective$/;
-function planSession(events, retroId) {
-  const proposed = events.findLastIndex((event) => event.type === "retrospective_planned" && event.retro_id === retroId);
-  const call = events.slice(0, Math.max(proposed, 0)).findLast((event) => event.type === "work_trace" && RETROSPECTIVE_TOOL.test(event.tool ?? ""));
-  return call?.session_id;
-}
-function ownerWordsIn(events, window) {
-  const session = window.since === "plan" ? planSession(events, window.retro_id) : void 0;
-  const ofWorkItem = (trace) => window.since === "plan" ? !session || trace.session_id === session : trace.work_item_id === window.work_item_id;
-  const turns = [];
-  let agentLines = [];
-  for (const event of events.slice(windowStart(events, window))) {
-    if (event.type !== "work_trace" || !ofWorkItem(event)) continue;
-    const agent = agentWordsOfTrace(event);
-    if (agent) agentLines.push({ event_id: event.id, at: event.at, by: "agent", words: agent });
-    const owner = wordsOfTrace(event);
-    if (owner) {
-      turns.push([...agentLines.slice(-AGENT_LINES_BEFORE_OWNER), { event_id: event.id, at: event.at, by: "owner", words: owner }]);
-      agentLines = [];
-    }
-  }
-  return turns.slice(-MAX_OWNER_WORDS).flat();
-}
 
 // src/core/render.ts
 var quoteBlock = (text) => text.split("\n").map((line) => `> ${line}`).join("\n");
@@ -9524,7 +9552,10 @@ function renderDecidedInChat(lines) {
 function renderWaitingForOwner(waiting) {
   return [
     `**Waiting for Owner's decision.** Owner decides in Owner's own words, in chat or in your own question; Drillmaster reads Owner's answer when work_status is called (for a plan, workflow_retrospective apply).`,
-    ...waiting.map((question) => `- ${question.header}: ${question.question}`)
+    ...waiting.map(
+      (question) => `- ${question.header}: ${question.question}${question.still_waiting_because ? `
+  Drillmaster read Owner's latest words and did not decide it: ${question.still_waiting_because}` : ""}`
+    )
   ].join("\n");
 }
 function renderUpdate(update) {
@@ -10427,7 +10458,10 @@ function saidBeforeHandIn(events, question, ownerWords) {
   const handedIn = events.findLastIndex((event) => event.type === type && event.work_item_id === question.work_item_id && event.stage === question.stage && event.step === question.step);
   return events.findIndex((event) => event.id === ownerWords) < handedIn;
 }
-var waitingForOwner = (questions) => questions.map(({ header: header2, question, decides_on }) => ({ header: header2, question, decides_on }));
+var waitingForOwner = (state, questions) => questions.map((waiting) => {
+  const why = state.ownerWordsUndecided[wordsKeyOf(waiting)];
+  return { header: waiting.header, question: waiting.question, decides_on: waiting.decides_on, ...why ? { still_waiting_because: why } : {} };
+});
 var Drillmaster = class {
   constructor(ports, options = {}) {
     this.options = options;
@@ -10940,7 +10974,7 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaste
     }
     const state = await this.state(projectDir);
     const questions = pendingOwnerQuestions(state).filter(ofWorkItem);
-    const waiting = questions.length ? waitingForOwner(questions) : void 0;
+    const waiting = questions.length ? waitingForOwner(state, questions) : void 0;
     const item = state.workItems[workItemId];
     const settledInChat = decidedInChat.length > 0 && (answer.verdict === "pending" && !item.pending_gate || answer.skip === "pending" && !item.pending_skip);
     const settlement = settledInChat ? (await this.events(projectDir)).findLast((event) => (event.type === "gate_verdict" || event.type === "step_skip_decided") && event.work_item_id === workItemId) : void 0;
@@ -10965,10 +10999,12 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaste
     });
     if (toRead.length === 0) return [];
     let decisions = [];
+    let undecided = {};
     let error;
     try {
       const { answer } = await this.ports.reviewer.review({ kind: OWNER_WORDS_REVIEW_KIND, prompt: buildOwnerWordsPrompt(toRead) });
       decisions = readOwnerWordsAnswer(toRead, answer);
+      undecided = readUndecidedReasons(toRead, answer, decisions);
     } catch (failure) {
       error = failure instanceof Error ? failure.message : String(failure);
     }
@@ -10982,7 +11018,7 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaste
         for (const newEvent of decided.events) await this.appendEvent(project, newEvent);
         lines.push(...decided.lines);
       }
-      await this.appendEvent(project, { type: "owner_words_judged", judged: toRead.map(({ key, lastOwnerWords }) => ({ question: key, last_words: lastOwnerWords })), ...error ? { error } : {} });
+      await this.appendEvent(project, { type: "owner_words_judged", judged: toRead.map(({ key, lastOwnerWords }) => ({ question: key, last_words: lastOwnerWords, ...undecided[key] ? { undecided_why: undecided[key] } : {} })), ...error ? { error } : {} });
       return lines;
     });
   }
@@ -11140,7 +11176,7 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaste
       const question = pendingOwnerQuestions(planned).filter((candidate) => candidate.kind === "retro_plan");
       return {
         ...toPlanView(retro.retro_id, planned.retros[retro.retro_id].plan),
-        waiting_for_owner: waitingForOwner(question),
+        waiting_for_owner: waitingForOwner(planned, question),
         note: "Owner decides the plan in Owner's own words: show Owner the plan as it is, every change with its level, and how the plan is measured. workflow_retrospective apply reads Owner's answer, and applies the plan once Owner approved it."
       };
     });
@@ -11161,8 +11197,10 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaste
         throw new UserError(`${retro.retro_id} has no plan yet. Discuss the findings with Owner, then propose what Owner agreed.`, 409);
       }
       if (plan.applied) throw new UserError(`Plan ${plan.n} of ${retro.retro_id} is already applied.`, 409);
+      const waitingPlan = pendingOwnerQuestions(state).find((question) => question.kind === "retro_plan" && question.retro_id === retro.retro_id);
+      const undecidedWhy = waitingPlan && state.ownerWordsUndecided[wordsKeyOf(waitingPlan)];
       if (plan.decided !== "approved") {
-        throw new UserError(plan.decided === "declined" ? `Owner declined plan ${plan.n}.` : `Owner has not approved plan ${plan.n}. Owner decides it in Owner's own words; apply reads Owner's answer.`, 403);
+        throw new UserError(plan.decided === "declined" ? `Owner declined plan ${plan.n}.` : `Owner has not approved plan ${plan.n}. Owner decides it in Owner's own words; apply reads Owner's answer.${undecidedWhy ? ` Drillmaster read Owner's latest words and did not decide it: ${undecidedWhy}` : ""}`, 403);
       }
       const workflow = state.workflow;
       const title = planTitle(retro.retro_id, plan);
@@ -11268,7 +11306,7 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaste
     const verdicts = events.filter((event) => event.type === "gate_verdict" && event.work_item_id === item.work_item_id);
     status.last_verdict = verdicts.at(-1) ?? null;
     const ownerQuestions = pendingOwnerQuestions(state).filter((question) => !("work_item_id" in question) || question.work_item_id === item.work_item_id);
-    if (ownerQuestions.length) status.waiting_for_owner = waitingForOwner(ownerQuestions);
+    if (ownerQuestions.length) status.waiting_for_owner = waitingForOwner(state, ownerQuestions);
     if (args.last !== void 0) status.last_reports = workReportsOf(events, item.work_item_id).slice(-args.last);
     if (args.stage !== void 0 || args.step !== void 0) {
       const atStep2 = args.step !== void 0 ? stepPosition(parseRef(args.step, "step").name) ?? {} : { stage: Number(parseRef(args.stage, "stage").name) };

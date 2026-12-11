@@ -98,6 +98,8 @@ export interface ProjectState {
   ownerComments: Record<string, string>
   /** For each question Drillmaster's judge read Owner's words for: the latest of those words it read. */
   ownerWordsJudged: Record<string, string>
+  /** For each question Drillmaster's judge read and left waiting: why, in its words. */
+  ownerWordsUndecided: Record<string, string>
   traceCount: number
   eventCount: number
 }
@@ -114,6 +116,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
     agentFilledIn: {},
     ownerComments: {},
     ownerWordsJudged: {},
+    ownerWordsUndecided: {},
     traceCount: 0,
     eventCount: 0,
   }
@@ -176,7 +179,13 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         break
       case 'owner_words_judged':
         // A reading that failed read nothing: the same words are read again.
-        if (!event.error) for (const judged of event.judged) state.ownerWordsJudged[judged.question] = judged.last_words
+        if (!event.error) {
+          for (const judged of event.judged) {
+            state.ownerWordsJudged[judged.question] = judged.last_words
+            if (judged.undecided_why) state.ownerWordsUndecided[judged.question] = judged.undecided_why
+            else delete state.ownerWordsUndecided[judged.question]
+          }
+        }
         break
       case 'owner_asked':
         state.ownerAsked[event.tool_use_id] = event.questions

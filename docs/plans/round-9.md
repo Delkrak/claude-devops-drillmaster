@@ -129,8 +129,11 @@ plan Owner has not accepted: that is a gate, not a message.
 - 🟩 Found in the sandbox test: Owner's "yes" on the revised spec decided nothing, because the
   gate still showed an assumption from the version Owner had sent back. Owner's rejection of a
   gate now drops the assumptions reported at that step; Agent reports again what still holds.
-- 🟧 Proposed, not approved: the judge says why a question is still waiting, shown to Agent as
-  information.
+- 🟩 The judge says why a question is still waiting (approved by Owner after the sandbox test):
+  - 🟩 its answer lists the questions it read and did not decide, each with one sentence;
+  - 🟩 `waiting_for_owner` shows it as `still_waiting_because`, and the refusal of `apply` shows it;
+  - 🟩 it is stored on `owner_words_judged`, and the retrospective reads it with Owner's words;
+  - 🟩 tests, the work skill, the README and the bundle.
 - 🟩 Asked by Owner in the sandbox test: the work skill tells Agent to name a step by its
   number and its name when it mentions one to Owner.
 - 🟩 Sandbox, the rest of issue #3: the token is stored redacted, and Owner's skip of step 2.2

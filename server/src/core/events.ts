@@ -415,7 +415,8 @@ export interface PostMortemWritten extends EventEnvelope {
  */
 export interface OwnerWordsJudged extends EventEnvelope {
   type: 'owner_words_judged'
-  judged: { question: string; last_words: string }[]
+  /** undecided_why: why Drillmaster read Owner's words and left the question waiting. */
+  judged: { question: string; last_words: string; undecided_why?: string }[]
   error?: string
 }
 

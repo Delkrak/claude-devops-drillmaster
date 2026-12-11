@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent, GateSubmitted } from '../../src/core/events.js'
 import { pendingOwnerQuestions } from '../../src/core/questions.js'
-import { buildGatePrompt, buildOwnerWordsPrompt, extractFirstJsonObject, InvalidAnswer, readGateAnswer, readOwnerWordsAnswer } from '../../src/core/review.js'
+import { buildGatePrompt, buildOwnerWordsPrompt, extractFirstJsonObject, InvalidAnswer, readGateAnswer, readOwnerWordsAnswer, readUndecidedReasons } from '../../src/core/review.js'
 import { foldState } from '../../src/core/state.js'
 import { WORKFLOW_DM } from '../helpers.js'
 
@@ -132,5 +132,22 @@ describe("Drillmaster reading Owner's words", () => {
         ],
       }),
     ).toEqual([{ key: 'gate', decision: 'rejected', owner_words: 'w1', quote: 'A is good' }])
+  })
+
+  it('reads why a question it did not decide still waits, one sentence each, never for a question it decided', () => {
+    expect(buildOwnerWordsPrompt(questions)).toContain('Under undecided, list each question Owner\'s latest words were about but that you did not decide')
+    const answer = {
+      decided: [{ question: 'input', decision: 'accepted', event: 'w2', value: 'high' }],
+      undecided: [
+        { question: 'gate', why: '  The report says one line,\n but an assumption says two.  ' },
+        { question: 'gate', why: 'a second reason' },
+        { question: 'input', why: 'decided above' },
+        { question: 'nope', why: 'not asked' },
+        { question: 'gate' },
+      ],
+    }
+    expect(readUndecidedReasons(questions, answer, readOwnerWordsAnswer(questions, answer))).toEqual({ gate: 'The report says one line, but an assumption says two.' })
+    expect(readUndecidedReasons(questions, { decided: [] }, [])).toEqual({})
+    expect(readUndecidedReasons(questions, { decided: [], undecided: [{ question: 'gate', why: 'x'.repeat(700) }] }, []).gate).toHaveLength(600)
   })
 })

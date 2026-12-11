@@ -225,8 +225,12 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
       ...words.map((line) => (line.by === 'owner' ? `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}` : `- (${line.at}) Agent: ${JSON.stringify(line.words)}`)),
       '',
     ]),
-    'Answer with JSON only, listing only the questions Owner decided:',
-    '{"decided": [{"question": "<the question\'s key>", "decision": "accepted" or "rejected", "event": "<the event id of Owner\'s words that decide>", "quote": "<those words, short>", "value": "<for an accepted input: the option Owner chose>", "why": "<one sentence>"}]}',
+    'Under undecided, list each question Owner\'s latest words were about but that you did not decide, with one plain',
+    'sentence saying why: what is unclear, or what contradicts what. Agent reads it to put that right, so name the thing.',
+    'Leave out of both lists a question Owner said nothing about.',
+    '',
+    'Answer with JSON only:',
+    '{"decided": [{"question": "<the question\'s key>", "decision": "accepted" or "rejected", "event": "<the event id of Owner\'s words that decide>", "quote": "<those words, short>", "value": "<for an accepted input: the option Owner chose>", "why": "<one sentence>"}], "undecided": [{"question": "<the question\'s key>", "why": "<one sentence>"}]}',
   ].join('\n')
 }
 
@@ -257,6 +261,24 @@ export function readOwnerWordsAnswer(questions: readonly QuestionWithWords[], an
     const quote = typeof candidate.quote === 'string' && candidate.quote.trim() && words.words.includes(candidate.quote.trim()) ? candidate.quote.trim() : words.words
     return [{ key: asked.key, decision, owner_words: words.event_id, quote: quote.slice(0, MAX_QUOTE_LENGTH), ...(isInput ? { value: candidate.value as string } : {}) }]
   })
+}
+
+const MAX_UNDECIDED_WHY_LENGTH = 600
+
+/**
+ * Why each question Drillmaster read Owner's words for, and did not decide, still waits: one
+ * sentence each, for the questions asked that the answer leaves undecided. None when it gives none.
+ */
+export function readUndecidedReasons(questions: readonly QuestionWithWords[], answer: unknown, decided: readonly { key: string }[]): Record<string, string> {
+  const parsed = (typeof answer === 'string' ? extractFirstJsonObject(answer) : answer) as { undecided?: unknown } | undefined
+  const candidates: { question?: unknown; why?: unknown }[] = Array.isArray(parsed?.undecided) ? parsed.undecided : []
+  const reasons: Record<string, string> = {}
+  for (const candidate of candidates) {
+    const asked = questions.find((question) => question.key === candidate?.question)
+    if (!asked || decided.some((decision) => decision.key === asked.key) || typeof candidate.why !== 'string' || !candidate.why.trim()) continue
+    reasons[asked.key] ??= candidate.why.trim().replace(/\s+/g, ' ').slice(0, MAX_UNDECIDED_WHY_LENGTH)
+  }
+  return reasons
 }
 
 export function extractFirstJsonObject(text: string): unknown {

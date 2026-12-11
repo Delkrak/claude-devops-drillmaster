@@ -24,6 +24,7 @@ describe('folding events', () => {
       agentFilledIn: {},
       ownerComments: {},
       ownerWordsJudged: {},
+      ownerWordsUndecided: {},
       traceCount: 0,
       eventCount: 0,
     })

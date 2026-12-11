@@ -40,6 +40,7 @@ import {
   buildSkipPrompt,
   OWNER_WORDS_REVIEW_KIND,
   readOwnerWordsAnswer,
+  readUndecidedReasons,
   readSkipAnswer,
   SKIP_REVIEW_KIND,
   GATE_REVIEW_KIND,
@@ -419,7 +420,11 @@ function saidBeforeHandIn(events: readonly DrillmasterEvent[], question: OwnerQu
 }
 
 /** What waits for Owner's decision, as information for Agent: what Owner decides, and on what. */
-const waitingForOwner = (questions: readonly OwnerQuestion[]) => questions.map(({ header, question, decides_on }) => ({ header, question, decides_on }))
+const waitingForOwner = (state: ProjectState, questions: readonly OwnerQuestion[]) =>
+  questions.map((waiting) => {
+    const why = state.ownerWordsUndecided[wordsKeyOf(waiting)]
+    return { header: waiting.header, question: waiting.question, decides_on: waiting.decides_on, ...(why ? { still_waiting_because: why } : {}) }
+  })
 
 export class Drillmaster {
   private readonly lockByProject = new Map<string, Promise<unknown>>()
@@ -985,7 +990,7 @@ export class Drillmaster {
     }
     const state = await this.state(projectDir)
     const questions = pendingOwnerQuestions(state).filter(ofWorkItem)
-    const waiting = questions.length ? waitingForOwner(questions) : undefined
+    const waiting = questions.length ? waitingForOwner(state, questions) : undefined
     const item = state.workItems[workItemId]!
     // The gate or skip this call left waiting for Owner, which Owner had already decided in chat.
     const settledInChat = decidedInChat.length > 0 && ((answer.verdict === 'pending' && !item.pending_gate) || (answer.skip === 'pending' && !item.pending_skip))
@@ -1016,10 +1021,12 @@ export class Drillmaster {
       })
     if (toRead.length === 0) return []
     let decisions: ReturnType<typeof readOwnerWordsAnswer> = []
+    let undecided: Record<string, string> = {}
     let error: string | undefined
     try {
       const { answer } = await this.ports.reviewer.review({ kind: OWNER_WORDS_REVIEW_KIND, prompt: buildOwnerWordsPrompt(toRead) })
       decisions = readOwnerWordsAnswer(toRead, answer)
+      undecided = readUndecidedReasons(toRead, answer, decisions)
     } catch (failure) {
       error = failure instanceof Error ? failure.message : String(failure)
     }
@@ -1033,7 +1040,7 @@ export class Drillmaster {
         for (const newEvent of decided.events) await this.appendEvent(project, newEvent)
         lines.push(...decided.lines)
       }
-      await this.appendEvent(project, { type: 'owner_words_judged', judged: toRead.map(({ key, lastOwnerWords }) => ({ question: key, last_words: lastOwnerWords })), ...(error ? { error } : {}) })
+      await this.appendEvent(project, { type: 'owner_words_judged', judged: toRead.map(({ key, lastOwnerWords }) => ({ question: key, last_words: lastOwnerWords, ...(undecided[key] ? { undecided_why: undecided[key] } : {}) })), ...(error ? { error } : {}) })
       return lines
     })
   }
@@ -1205,7 +1212,7 @@ export class Drillmaster {
       const question = pendingOwnerQuestions(planned).filter((candidate) => candidate.kind === 'retro_plan')
       return {
         ...toPlanView(retro.retro_id, planned.retros[retro.retro_id]!.plan!),
-        waiting_for_owner: waitingForOwner(question),
+        waiting_for_owner: waitingForOwner(planned, question),
         note: "Owner decides the plan in Owner's own words: show Owner the plan as it is, every change with its level, and how the plan is measured. workflow_retrospective apply reads Owner's answer, and applies the plan once Owner approved it.",
       }
     })
@@ -1227,8 +1234,10 @@ export class Drillmaster {
         throw new UserError(`${retro.retro_id} has no plan yet. Discuss the findings with Owner, then propose what Owner agreed.`, 409)
       }
       if (plan.applied) throw new UserError(`Plan ${plan.n} of ${retro.retro_id} is already applied.`, 409)
+      const waitingPlan = pendingOwnerQuestions(state).find((question) => question.kind === 'retro_plan' && question.retro_id === retro.retro_id)
+      const undecidedWhy = waitingPlan && state.ownerWordsUndecided[wordsKeyOf(waitingPlan)]
       if (plan.decided !== 'approved') {
-        throw new UserError(plan.decided === 'declined' ? `Owner declined plan ${plan.n}.` : `Owner has not approved plan ${plan.n}. Owner decides it in Owner's own words; apply reads Owner's answer.`, 403)
+        throw new UserError(plan.decided === 'declined' ? `Owner declined plan ${plan.n}.` : `Owner has not approved plan ${plan.n}. Owner decides it in Owner's own words; apply reads Owner's answer.${undecidedWhy ? ` Drillmaster read Owner's latest words and did not decide it: ${undecidedWhy}` : ''}`, 403)
       }
       const workflow = state.workflow!
       const title = planTitle(retro.retro_id, plan)
@@ -1340,7 +1349,7 @@ export class Drillmaster {
     const verdicts = events.filter((event) => event.type === 'gate_verdict' && event.work_item_id === item.work_item_id)
     status.last_verdict = verdicts.at(-1) ?? null
     const ownerQuestions = pendingOwnerQuestions(state).filter((question) => !('work_item_id' in question) || question.work_item_id === item.work_item_id)
-    if (ownerQuestions.length) status.waiting_for_owner = waitingForOwner(ownerQuestions)
+    if (ownerQuestions.length) status.waiting_for_owner = waitingForOwner(state, ownerQuestions)
     if (args.last !== undefined) status.last_reports = workReportsOf(events, item.work_item_id).slice(-args.last)
     if (args.stage !== undefined || args.step !== undefined) {
       const atStep = args.step !== undefined ? stepPosition(parseRef(args.step, 'step').name) ?? {} : { stage: Number(parseRef(args.stage!, 'stage').name) }

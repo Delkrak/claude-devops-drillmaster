@@ -20693,6 +20693,7 @@ function foldState(events) {
     agentFilledIn: {},
     ownerComments: {},
     ownerWordsJudged: {},
+    ownerWordsUndecided: {},
     traceCount: 0,
     eventCount: 0
   };
@@ -20754,7 +20755,13 @@ function foldState(events) {
         state.ownerComments[event.question] = event.comment;
         break;
       case "owner_words_judged":
-        if (!event.error) for (const judged of event.judged) state.ownerWordsJudged[judged.question] = judged.last_words;
+        if (!event.error) {
+          for (const judged of event.judged) {
+            state.ownerWordsJudged[judged.question] = judged.last_words;
+            if (judged.undecided_why) state.ownerWordsUndecided[judged.question] = judged.undecided_why;
+            else delete state.ownerWordsUndecided[judged.question];
+          }
+        }
         break;
       case "owner_asked":
         state.ownerAsked[event.tool_use_id] = event.questions;

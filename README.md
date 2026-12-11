@@ -61,7 +61,9 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
         reached the step, in chat and in answers to Agent's own questions, next to what Agent
         said. An acceptance passes the gate; a no or a change request ("no, also print the file
         path") sends it back, so Agent can hand in a revised version. Each decision is recorded
-        with `via: chat` and the event of Owner's words. The same goes for skips Owner decides,
+        with `via: chat` and the event of Owner's words. When the reviewer reads Owner's words
+        and decides nothing, it says why in one sentence: Agent sees it with what waits for
+        Owner, and the retrospective reads it. The same goes for skips Owner decides,
         Owner's inputs and a retrospective's plan. Answers Agent fills in itself are recorded as
         Agent's, never as Owner's. Hooks only inform and remind: when something waits for Owner,
         the `UserPromptSubmit` hook reminds Agent that Drillmaster reads Owner's words when

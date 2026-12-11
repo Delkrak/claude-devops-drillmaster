@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { wordsOfTrace } from './ownerWords.js'
 import type { DrillmasterEvent, MeasureJudgement, PlanChange, PlanExperiment, Proposal, RetroFindings, RetrospectiveRan } from './events.js'
 import { eventLine, MEASURED_ANSWER_EXAMPLE, measuresToJudge, readMeasuredAnswer } from './judgedMeasures.js'
 import { FEEDBACK_REFS_HELP, FeedbackInput, ReflectionInput, resolveFeedback } from './feedback.js'
@@ -18,6 +19,7 @@ export const POST_MORTEM_REVIEW_KIND = 'post_mortem'
 const DEFAULT_JUDGE_AFTER = 3
 const MAX_EVENTS_IN_POST_MORTEM_PROMPT = 200
 const MAX_ANSWER_IN_ERROR = 300
+const MAX_OWNER_WORDS_IN_LINE = 200
 
 const StepInput = z
   .object({
@@ -523,6 +525,16 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
       ? (event.answers ?? []).filter((answer) => !drillmasterQuestions.has(answer.question)).map((answer) => `- "${answer.question}": ${answer.answer || '(no option picked)'}${answer.notes ? ` (note: ${answer.notes})` : ''}`)
       : [],
   )
+  const eventsById = new Map(events.map((event) => [event.id, event]))
+  const undecidedLines = events.flatMap((event) =>
+    event.type === 'owner_words_judged' && event.at > lastRetroAt
+      ? event.judged.flatMap((judged) => {
+          const said = eventsById.get(judged.last_words)
+          const words = said?.type === 'work_trace' ? wordsOfTrace(said) : undefined
+          return judged.undecided_why ? [`- ${judged.question}${words ? `, after Owner said ${JSON.stringify(words.slice(0, MAX_OWNER_WORDS_IN_LINE))}` : ''}: ${judged.undecided_why}`] : []
+        })
+      : [],
+  )
   const judgedMeasures = judgedMeasuresOf(events)
   const occurrenceLines = [...recentItemIds].flatMap((workItemId) =>
     (judgedMeasures.get(workItemId) ?? []).flatMap((judgement) =>
@@ -585,6 +597,9 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
     '',
     "Owner's answers to Agent's own questions in AskUserQuestion since the last retrospective:",
     ...(ownerAnswerLines.length ? ownerAnswerLines : ['- none']),
+    '',
+    "Owner's words Drillmaster read and left undecided since the last retrospective, each with why (Owner may have had to say it again):",
+    ...(undecidedLines.length ? undecidedLines : ['- none']),
     '',
     'Occurrences of the judged measures on those work items, each at the step that should have caught it:',
     ...(occurrenceLines.length ? occurrenceLines : ['- none']),

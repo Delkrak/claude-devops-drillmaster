@@ -52,23 +52,28 @@ const WORKFLOW: WorkflowDocument = {
 /**
  * Drillmaster's reading of Owner's words, as a judge would: a question is decided by the first rule
  * whose key matches it and whose phrase is in one of Owner's words (accepted, unless the rule
- * rejects). `fail` makes the reading fail.
+ * rejects, or leaves it undecided with a reason). `fail` makes the reading fail.
  */
-const accepting: { key: RegExp; phrase: string; value?: string; decision?: 'rejected' }[] = []
+const accepting: { key: RegExp; phrase: string; value?: string; decision?: 'rejected'; undecided?: string }[] = []
 let fail = false
 function judgeOwnerWords(prompt: string) {
   if (fail) throw new Error('the judge is down')
   const sections = prompt.split(/^## Question /m).slice(1)
+  const undecided: { question: string; why: string }[] = []
   const decided = sections.flatMap((section) => {
     const key = section.split('\n')[0]!
     const lines = [...section.matchAll(/^- (\S+) \S+ Owner: (.*)$/gm)]
     for (const rule of accepting.filter((candidate) => candidate.key.test(key))) {
       const words = lines.find((line) => (JSON.parse(line[2]!) as string).includes(rule.phrase))
+      if (words && rule.undecided) {
+        undecided.push({ question: key, why: rule.undecided })
+        return []
+      }
       if (words) return [{ question: key, decision: rule.decision ?? 'accepted', event: words[1], quote: rule.phrase, ...(rule.value ? { value: rule.value } : {}), why: 'Owner said so.' }]
     }
     return []
   })
-  return { decided }
+  return { decided, undecided }
 }
 
 let app: Drillmaster
@@ -234,6 +239,30 @@ describe("Owner's rejection in Owner's own words", () => {
     expect(handedIn).toMatchObject({ verdict: 'pending' })
     expect(handedIn.waiting_for_owner).toEqual([expect.objectContaining({ header: 'Owner gate' })])
     expect((await events()).filter((event) => event.type === 'gate_verdict' && event.by === 'owner' && event.work_item_id === started.value.work_item_id)).toEqual([])
+  })
+
+  it("says why a question still waits when it read Owner's words and did not decide, until it decides", async () => {
+    const started = await tool('work_report', { action: 'start', issue: '#12' })
+    const token = started.value.agent_token
+    await hook('PostToolUse', { tool_name: 'mcp__x__work_start', tool_input: { issue: '#12' }, tool_response: { work_item_id: started.value.work_item_id } })
+    await ownerSays('low value, nice to have')
+    accepting.unshift({ key: /^owner_input /, phrase: 'nice to have', value: 'low' })
+    expect((await tool('work_gate', { token, step: '1.1', text: 'options laid out', self_check: [] })).value).toMatchObject({ verdict: 'accepted' })
+    expect((await tool('work_gate', { token, step: '1.2', text: 'spec: one line' })).value).toMatchObject({ verdict: 'pending' })
+
+    const why = 'The report says one line, but what Agent showed Owner says two.'
+    await ownerSays('yes then')
+    accepting.unshift({ key: /^owner_gate .* 1\.2$/, phrase: 'yes then', undecided: why })
+    const waiting = await tool('work_status', { token })
+    expect(waiting.value.waiting_for_owner).toEqual([expect.objectContaining({ header: 'Owner gate', still_waiting_because: why })])
+    const reported = await tool('work_report', { token, kind: 'assumption', step: '1.2', text: 'the spec stays one line' })
+    expect(reported.text).toContain(`Drillmaster read Owner's latest words and did not decide it: ${why}`)
+    expect((await events()).findLast((event) => event.type === 'owner_words_judged')).toMatchObject({ judged: [expect.objectContaining({ undecided_why: why })] })
+
+    await ownerSays('yes, I approve the one-line spec')
+    accepting.unshift({ key: /^owner_gate .* 1\.2$/, phrase: 'I approve the one-line spec' })
+    expect((await tool('work_status', { token })).value).toMatchObject({ stage: 2, step: 1, pending_gate: null })
+    expect((await app.state(PROJECT)).ownerWordsUndecided).toEqual({})
   })
 })
 

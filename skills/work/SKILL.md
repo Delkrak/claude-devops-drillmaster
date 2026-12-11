@@ -105,6 +105,9 @@ waits for Owner, each with `decides_on`, what Owner decides on.
     the version Owner sent back: report again the ones that still hold. A rejected skip means: do
     the step. A declined plan stays as it is.
   - A question back, or words that decide something else, leave it waiting: talk it through.
+  - When Drillmaster read Owner's words and did not decide, `waiting_for_owner` says why
+    (`still_waiting_because`), for example that what you showed Owner differs from what you handed
+    in. Put that right, tell Owner what it was, and ask again; don't guess at another reason.
 - What Owner already said at the step counts when you hand in: say it once, not twice.
 - An input needs one of its options, in whatever words Owner uses.
 
