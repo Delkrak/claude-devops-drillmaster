@@ -2,56 +2,68 @@ import * as stylex from '@stylexjs/stylex'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { AfterStep, RemovedStage, StepProcess, ToolCaptureLine } from '../../types'
 
-// The process, in three levels that never look alike: a stage is a chapter (its name and what it
-// does), a step is a card (what it does), and a step's policies are the card's footer (what its work
-// must meet). Everything else about a step is a glyph with its words in its tip.
+// The process as a sheet per stage. Where a thing sits says what it is: the stage is the band on top
+// (its name and what it does), each step is a row, what the step does is the row's left column and the
+// policies its work must meet are its right column. Everything else is a glyph with its words in a tip.
 
 const anchored = `calc(${shape.headerHeight} + 16px)`
+const NARROW = '@media (max-width: 720px)'
+const COLUMNS = 'minmax(0, 1.25fr) minmax(0, 1fr)'
+const hairline = { borderTopWidth: shape.borderWidth, borderTopStyle: 'solid', borderTopColor: colors.panelRule } as const
 
 const styles = stylex.create({
-  // Three levels, each with a look nothing else uses. A stage is a chapter: a heading and a lead
-  // paragraph on the page, never boxed. A step is a card. A step's policies are the card's footer.
-  stage: { fontFamily: font.sans, color: colors.line, scrollMarginTop: anchored, display: 'grid', rowGap: space.lg, paddingTop: space.xxl, borderTopWidth: shape.borderWidth, borderTopStyle: 'solid', borderTopColor: colors.panelRule },
-  stageTop: { display: 'grid', rowGap: space.sm },
-  stageHead: { display: 'flex', alignItems: 'baseline', gap: space.md, margin: 0 },
+  stage: { fontFamily: font.sans, color: colors.line, scrollMarginTop: anchored, borderWidth: shape.borderWidth, borderStyle: 'solid', borderColor: colors.panelRule, borderRadius: shape.radiusLg, overflow: 'hidden' },
+  // The band: the only filled surface on the page, so a stage is never taken for a step.
+  stageTop: { display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', columnGap: space.lg, alignItems: 'start', paddingBlock: space.lg, paddingInline: space.xl, backgroundColor: 'rgb(217 222 214 / 0.07)' },
+  stageNumber: { fontSize: '34px', fontWeight: font.weightHeavy, lineHeight: 1, color: colors.dim, fontVariantNumeric: 'tabular-nums' },
+  stageText: { display: 'grid', rowGap: '2px' },
+  stageHead: { display: 'flex', alignItems: 'baseline', gap: space.sm, margin: 0 },
   stageLabel: { color: colors.dim, fontSize: '11.5px', fontWeight: font.weightHeavy, letterSpacing: '0.08em', textTransform: 'uppercase' },
-  stageName: { fontSize: '28px', fontWeight: font.weightHeavy, lineHeight: 1.1 },
-  stagePurpose: { margin: 0, color: colors.line, fontSize: '19px', fontWeight: font.weightMedium, lineHeight: 1.4, maxWidth: '52ch' },
+  stageName: { fontSize: '22px', fontWeight: font.weightHeavy, lineHeight: 1.2 },
+  stagePurpose: { margin: 0, color: colors.line, fontSize: font.sizeMd, lineHeight: 1.45 },
+  capturesNote: { margin: 0, color: colors.dim, fontSize: font.sizeSm },
   stageWhen: { color: colors.dim },
-  steps: { margin: 0, padding: 0, listStyle: 'none', display: 'grid', rowGap: space.md },
-  card: {
-    scrollMarginTop: anchored,
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: colors.panelRule,
-    borderRadius: shape.radiusLg,
-    backgroundColor: 'rgb(217 222 214 / 0.03)',
-    overflow: 'hidden',
-  },
-  cardRemoved: { borderStyle: 'dashed', backgroundColor: 'transparent', opacity: 0.5 },
-  cardBody: { display: 'grid', rowGap: space.xs, paddingBlock: space.lg, paddingInline: space.lg },
-  head: { display: 'flex', alignItems: 'center', gap: space.sm, margin: 0, fontSize: font.sizeLg, fontWeight: font.weightHeavy, lineHeight: 1.3 },
-  number: { color: colors.dim, fontWeight: font.weightBold, fontVariantNumeric: 'tabular-nums', fontSize: font.sizeMd },
-  mark: { color: colors.line, fontSize: '11px', fontWeight: font.weightHeavy, letterSpacing: '0.08em', textTransform: 'uppercase', borderWidth: shape.borderWidth, borderStyle: 'solid', borderColor: colors.dim, borderRadius: '4px', paddingInline: '5px', paddingBlock: '1px', marginLeft: space.xs },
-  work: { margin: 0, paddingLeft: '32px', fontSize: font.sizeMd, lineHeight: 1.5, maxWidth: '64ch', color: colors.line },
+  columns: { ...hairline, display: { default: 'grid', [NARROW]: 'none' }, gridTemplateColumns: COLUMNS },
+  columnName: { paddingBlock: space.sm, paddingInline: space.xl, color: colors.dim, fontSize: '11.5px', fontWeight: font.weightHeavy, letterSpacing: '0.08em', textTransform: 'uppercase' },
+  steps: { margin: 0, padding: 0, listStyle: 'none' },
+  step: { ...hairline, scrollMarginTop: anchored, display: 'grid', gridTemplateColumns: { default: COLUMNS, [NARROW]: 'minmax(0, 1fr)' } },
+  does: { display: 'grid', gridTemplateColumns: '24px minmax(0, 1fr)', columnGap: space.md, rowGap: space.xs, alignContent: 'start', paddingBlock: space.lg, paddingInline: space.xl },
+  stopCell: { display: 'flex', justifyContent: 'center', paddingTop: '1px' },
+  head: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: space.sm, rowGap: '2px', margin: 0, fontSize: font.sizeMd, fontWeight: font.weightHeavy, lineHeight: 1.35 },
+  number: { color: colors.dim, fontWeight: font.weightBold, fontVariantNumeric: 'tabular-nums' },
+  mark: { color: colors.line, fontSize: '11px', fontWeight: font.weightHeavy, letterSpacing: '0.08em', textTransform: 'uppercase', borderWidth: shape.borderWidth, borderStyle: 'solid', borderColor: colors.dim, borderRadius: '4px', paddingInline: '5px', paddingBlock: '1px' },
+  work: { margin: 0, gridColumnStart: 2, fontSize: '14px', lineHeight: 1.5, color: colors.line },
+  factsRow: { gridColumnStart: 2, paddingTop: space.xs },
   old: { display: 'block', color: colors.dim, textDecoration: 'line-through', fontSize: font.sizeSm },
   oldInline: { color: colors.dim, textDecoration: 'line-through', fontSize: font.sizeSm, fontWeight: font.weightBold },
-  facts: { display: 'inline-flex', gap: space.sm, marginLeft: 'auto', alignSelf: 'center' },
+  facts: { display: 'inline-flex', gap: space.sm },
   fact: { display: 'inline-flex', color: colors.dim, cursor: 'help', borderRadius: '3px', outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` } },
   factChanged: { color: colors.line },
   factGlyph: { fill: 'none', stroke: 'currentColor', strokeWidth: '1.4px', strokeLinecap: 'round', strokeLinejoin: 'round' },
-  // The policies: the card's footer, one rule a line, what it asks first and its policy after.
-  policies: { borderTopWidth: shape.borderWidth, borderTopStyle: 'solid', borderTopColor: colors.panelRule, backgroundColor: 'rgb(0 0 0 / 0.22)', paddingBlock: space.md, paddingInline: space.lg, display: 'grid', rowGap: space.sm },
-  policiesLabel: { margin: 0, color: colors.dim, fontSize: '11.5px', fontWeight: font.weightHeavy, letterSpacing: '0.08em', textTransform: 'uppercase' },
-  rules: { margin: 0, padding: 0, listStyle: 'none', display: 'grid', rowGap: space.sm },
-  rule: { display: 'grid', gridTemplateColumns: '16px minmax(0, 1fr) max-content', alignItems: 'baseline', columnGap: space.sm, fontSize: font.sizeMd, lineHeight: 1.4, cursor: 'help', borderRadius: '3px', outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` } },
-  ruleBox: { width: '11px', height: '11px', borderWidth: '1.5px', borderStyle: 'solid', borderColor: colors.dim, borderRadius: '3px', alignSelf: 'center' },
-  ruleText: { fontWeight: font.weightBold },
-  rulePolicy: { color: colors.dim, fontSize: font.sizeSm, fontWeight: font.weightBold, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
-  noRules: { color: colors.dim, fontSize: font.sizeSm },
+  // The policies lane: the right column of every step, a shade darker, its rules ticked.
+  policies: {
+    display: 'grid',
+    rowGap: space.md,
+    alignContent: 'start',
+    paddingBlock: space.lg,
+    paddingInline: space.xl,
+    backgroundColor: 'rgb(0 0 0 / 0.25)',
+    borderLeftWidth: { default: shape.borderWidth, [NARROW]: 0 },
+    borderLeftStyle: 'solid',
+    borderLeftColor: colors.panelRule,
+    borderTopWidth: { default: 0, [NARROW]: shape.borderWidth },
+    borderTopStyle: 'solid',
+    borderTopColor: colors.panelRule,
+  },
+  policy: { display: 'grid', rowGap: space.xs },
+  policyName: { margin: 0, color: colors.dim, fontSize: '11.5px', fontWeight: font.weightHeavy, letterSpacing: '0.08em', textTransform: 'uppercase' },
+  rules: { margin: 0, padding: 0, listStyle: 'none', display: 'grid', rowGap: space.xs },
+  rule: { display: 'grid', gridTemplateColumns: '16px minmax(0, 1fr)', columnGap: space.sm, alignItems: 'start', fontSize: '14px', lineHeight: 1.45, cursor: 'help', borderRadius: '3px', outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` } },
+  tick: { marginTop: '3px', fill: 'none', stroke: colors.line, strokeWidth: '1.8px', strokeLinecap: 'round', strokeLinejoin: 'round' },
+  noRules: { color: colors.notReached, fontSize: font.sizeMd, fontWeight: font.weightHeavy },
   faded: { opacity: 0.45 },
   struck: { textDecoration: 'line-through' },
-  captures: { fontFamily: font.sans, color: colors.line, display: 'grid', rowGap: space.sm, paddingTop: space.xxl, borderTopWidth: shape.borderWidth, borderTopStyle: 'solid', borderTopColor: colors.rule, scrollMarginTop: anchored },
+  captures: { fontFamily: font.sans, color: colors.line, display: 'grid', rowGap: space.sm, paddingTop: space.lg, borderTopWidth: shape.borderWidth, borderTopStyle: 'solid', borderTopColor: colors.rule, scrollMarginTop: anchored },
   capture: { display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', columnGap: space.md, fontSize: font.sizeSm },
   code: { fontFamily: 'ui-monospace, monospace', fontSize: font.sizeSm, color: colors.dim },
   // The overview's symbols.
@@ -177,33 +189,42 @@ function Facts({ process, before }: { process: StepProcess; before: StepProcess 
   )
 }
 
-/** A step's policies, as the footer of its card: each rule it must meet, its policy after it, how it is checked in its tip. */
+/** The policies a step's work must meet: its rules, ticked, under their policy's name. How a rule is checked is in its tip. */
 function Policies({ process, before }: { process: StepProcess; before: StepProcess | null }) {
   const removedRules = before ? before.rules.filter((rule) => !process.rules.some((now) => ruleKey(now) === ruleKey(rule))) : []
   const newRules = new Set(before ? process.rules.filter((rule) => !before.rules.some((old) => ruleKey(old) === ruleKey(rule))).map(ruleKey) : [])
   const rows = [...process.rules.map((rule) => ({ rule, gone: false })), ...removedRules.map((rule) => ({ rule, gone: true }))]
+  const policies = [...new Set(rows.map((row) => row.rule.policy))]
   return (
-    <div {...stylex.props(styles.policies)} data-testid="step-policies">
-      <p {...stylex.props(styles.policiesLabel)}>Must meet</p>
-      {rows.length === 0 ? (
-        <span {...stylex.props(styles.noRules)}>No policy: the gate alone decides.</span>
-      ) : (
-        <ul {...stylex.props(styles.rules)} aria-label="policies">
-          {rows.map(({ rule, gone }) => (
-            <li key={`${gone ? 'gone' : 'now'}-${ruleKey(rule)}`} data-tip={`Checked by ${rule.verified_by}`} tabIndex={0} {...stylex.props(styles.rule, gone && styles.faded)} data-testid="rule">
-              <span aria-hidden {...stylex.props(styles.ruleBox)} />
-              <span>
-                {gone ? <del {...stylex.props(styles.ruleText)}>{rule.rule}</del> : <span {...stylex.props(styles.ruleText)}>{rule.rule}</span>}
-                {newRules.has(ruleKey(rule)) && <span {...stylex.props(styles.mark)}>new</span>}
-                {gone && <span {...stylex.props(styles.mark)}>removed</span>}
-              </span>
-              <span {...stylex.props(styles.rulePolicy)} data-testid="rule-policy">
-                {rule.policy} {rule.id}
-              </span>
-            </li>
-          ))}
-        </ul>
+    <div {...stylex.props(styles.policies)} data-testid="step-policies" aria-label="policies its work must meet">
+      {rows.length === 0 && (
+        <span {...stylex.props(styles.noRules)} data-tip="No policy: the gate alone decides" aria-label="No policy: the gate alone decides" role="img" tabIndex={0}>
+          –
+        </span>
       )}
+      {policies.map((policy) => (
+        <div key={policy} {...stylex.props(styles.policy)}>
+          <p {...stylex.props(styles.policyName)} data-testid="policy-name">
+            {policy}
+          </p>
+          <ul {...stylex.props(styles.rules)} aria-label={`${policy} rules`}>
+            {rows
+              .filter((row) => row.rule.policy === policy)
+              .map(({ rule, gone }) => (
+                <li key={`${gone ? 'gone' : 'now'}-${ruleKey(rule)}`} data-tip={`${rule.policy} ${rule.id}. Checked by ${rule.verified_by}`} tabIndex={0} {...stylex.props(styles.rule, gone && styles.faded)} data-testid="rule">
+                  <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden {...stylex.props(styles.tick)}>
+                    {gone ? <path d="M3 7 H11" /> : <path d="M2.5 7.5 L5.8 10.5 L11.5 3.5" />}
+                  </svg>
+                  <span>
+                    {gone ? <del>{rule.rule}</del> : rule.rule}
+                    {newRules.has(ruleKey(rule)) && <> <span {...stylex.props(styles.mark)}>new</span></>}
+                    {gone && <> <span {...stylex.props(styles.mark)}>removed</span></>}
+                  </span>
+                </li>
+              ))}
+          </ul>
+        </div>
+      ))}
     </div>
   )
 }
@@ -221,34 +242,47 @@ function inPlace(steps: ShownStep[], removed: { ref: string; name: string }[]) {
   return rows
 }
 
-/** A stage of the process: a chapter heading and what it does, then its steps as cards. */
+/** A stage: the band with its name and what it does, then its steps as rows: what each does, and the policies its work must meet. */
 export function StageSteps({ stage, steps, removed = [] }: { stage: { n: number; name: string; purpose: string; when: string | null; mark?: 'new' | 'changed' | null }; steps: ShownStep[]; removed?: { ref: string; name: string }[] }) {
+  const rows = inPlace(steps, removed)
   return (
     <section id={stageAnchorId(stage.n)} {...stylex.props(styles.stage)} data-testid="stage-steps" aria-label={`stage ${stage.n}, ${stage.name}`}>
       <header {...stylex.props(styles.stageTop)}>
-        <h2 {...stylex.props(styles.stageHead)}>
-          <span {...stylex.props(styles.stageLabel)}>Stage {stage.n}</span>
-          <span {...stylex.props(styles.stageName)}>{stage.name}</span>
-          {stage.mark && (
-            <span {...stylex.props(styles.mark)} data-testid="stage-mark">
-              {stage.mark}
-            </span>
+        <span {...stylex.props(styles.stageNumber)} aria-hidden>
+          {stage.n}
+        </span>
+        <div {...stylex.props(styles.stageText)}>
+          <h2 {...stylex.props(styles.stageHead)}>
+            <span {...stylex.props(styles.stageName)}>{stage.name}</span>
+            {stage.mark && (
+              <span {...stylex.props(styles.mark)} data-testid="stage-mark">
+                {stage.mark}
+              </span>
+            )}
+          </h2>
+          {(stage.purpose || stage.when) && (
+            <p {...stylex.props(styles.stagePurpose)} data-testid="stage-purpose">
+              {stage.purpose}
+              {stage.when && <span {...stylex.props(styles.stageWhen)}> Only when {stage.when}.</span>}
+            </p>
           )}
-        </h2>
-        {(stage.purpose || stage.when) && (
-          <p {...stylex.props(styles.stagePurpose)} data-testid="stage-purpose">
-            {stage.purpose}
-            {stage.when && <span {...stylex.props(styles.stageWhen)}> Only when {stage.when}.</span>}
-          </p>
-        )}
+        </div>
       </header>
+      {rows.length > 0 && (
+        <div {...stylex.props(styles.columns)} aria-hidden>
+          <span {...stylex.props(styles.columnName)}>Step</span>
+          <span {...stylex.props(styles.columnName)}>Policies its work must meet</span>
+        </div>
+      )}
       <ol {...stylex.props(styles.steps)}>
-        {inPlace(steps, removed).map((row) =>
+        {rows.map((row) =>
           row.kind === 'removed' ? (
-            <li key={`removed-${row.ref}`} {...stylex.props(styles.card, styles.cardRemoved)} data-testid="step-removed">
-              <div {...stylex.props(styles.cardBody)}>
+            <li key={`removed-${row.ref}`} {...stylex.props(styles.step, styles.faded)} data-testid="step-removed">
+              <div {...stylex.props(styles.does)}>
+                <span {...stylex.props(styles.stopCell)}>
+                  <GateStop kind="removed" size={20} />
+                </span>
                 <h3 {...stylex.props(styles.head)}>
-                  <GateStop kind="removed" />
                   <span {...stylex.props(styles.number)}>{row.ref}</span>
                   <span {...stylex.props(styles.struck)}>{row.name}</span>
                   <span {...stylex.props(styles.mark)}>removed</span>
@@ -271,10 +305,12 @@ function StepRow({ stageN, step }: { stageN: number; step: ShownStep }) {
   const gateBefore = before && before.gate !== step.gate ? ` (was: ${STOP_TIPS[stopKindOf(before.gate, before.when)]})` : ''
   const instructionBefore = before && before.instruction !== step.process.instruction ? before.instruction : null
   return (
-    <li id={stepAnchorId(step.guid)} {...stylex.props(styles.card)} data-testid="step-line" aria-label={`step ${stageN}.${step.n}, ${step.name}`}>
-      <div {...stylex.props(styles.cardBody)}>
+    <li id={stepAnchorId(step.guid)} {...stylex.props(styles.step)} data-testid="step-line" aria-label={`step ${stageN}.${step.n}, ${step.name}`}>
+      <div {...stylex.props(styles.does)}>
+        <span {...stylex.props(styles.stopCell)}>
+          <GateStop kind={kind} size={20} tip={`${STOP_TIPS[kind]}${step.process.when ? `: only when ${step.process.when}` : ''}${gateBefore}`} />
+        </span>
         <h3 {...stylex.props(styles.head)}>
-          <GateStop kind={kind} tip={`${STOP_TIPS[kind]}${step.process.when ? `: only when ${step.process.when}` : ''}${gateBefore}`} />
           <span {...stylex.props(styles.number)}>
             {stageN}.{step.n}
           </span>
@@ -285,12 +321,14 @@ function StepRow({ stageN, step }: { stageN: number; step: ShownStep }) {
               {mark}
             </span>
           )}
-          <Facts process={step.process} before={before} />
         </h3>
         <p {...stylex.props(styles.work)} data-testid="step-process">
           {instructionBefore && <del {...stylex.props(styles.old)}>{instructionBefore}</del>}
           {step.process.instruction}
         </p>
+        <div {...stylex.props(styles.factsRow)}>
+          <Facts process={step.process} before={before} />
+        </div>
       </div>
       <Policies process={step.process} before={before} />
     </li>
@@ -314,7 +352,7 @@ export function ToolCaptures({ captures }: { captures: ToolCaptureLine[] }) {
       <h2 {...stylex.props(styles.stageHead)}>
         <span {...stylex.props(styles.stageLabel)}>Tool captures</span>
       </h2>
-      <p {...stylex.props(styles.stagePurpose)}>What a step's trace keeps of a command's output.</p>
+      <p {...stylex.props(styles.capturesNote)}>What a step's trace keeps of a command's output.</p>
       {captures.map((capture) => (
         <div key={capture.name} {...stylex.props(styles.capture)}>
           <span>{capture.name}</span>

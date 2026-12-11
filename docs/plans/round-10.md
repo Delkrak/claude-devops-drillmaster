@@ -107,12 +107,12 @@ it stays as it was, and the process and the after view have a page of their own.
 - 🟩 **The workflow page is the overview we had**, untouched: no steps in full, no staged change.
 - 🟩 **What each stage and step does, and its policies, on the process page.** On the left, a
   sticky index of the stages, each with what it does, and their steps; it scrolls to one. On the
-  right, three levels that never look alike: a stage is a chapter (its name large and what it does
-  as a lead line, unboxed), a step is a card (its gate symbol, name and what it does), and the
-  step's policies are the card's footer, "Must meet", one rule a line with its policy after it.
-  The rest is glyphs whose words show on hover, as the overview's symbols do: the gate, how a rule
-  is checked, and what the step reports, the inputs it sets, who may skip it and when it updates.
-  The workflow's tool captures follow the last stage.
+  right, a sheet per stage, where a thing's place says what it is: the band on top is the stage
+  (its number, name and what it does), each row is a step, the row's left column is what the step
+  does and its right column, a shade darker, is the policies its work must meet: its rules,
+  ticked, under their policy's name. The rest is glyphs whose words show on hover, as the
+  overview's symbols do: the gate, how a rule is checked, and what the step reports, the inputs it
+  sets, who may skip it and when it updates. The workflow's tool captures follow the last stage.
 - 🟩 **The after, marked, on the process page.** When something is staged, the page shows the
   workflow after the staged change: new and changed steps marked, moved steps marked with where they
   were, a changed instruction struck through above the new, removed rules, steps and stages struck

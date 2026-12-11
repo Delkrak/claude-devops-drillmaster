@@ -13,9 +13,9 @@ import { GateStop, RemovedStages, stageAnchorId, StageSteps, stepAnchorId, stopK
 const styles = stylex.create({
   layout: {
     display: 'grid',
-    gridTemplateColumns: '220px minmax(0, 1fr)',
-    columnGap: '48px',
-    maxWidth: '1040px',
+    gridTemplateColumns: '210px minmax(0, 1fr)',
+    columnGap: '40px',
+    maxWidth: '1180px',
     marginInline: 'auto',
     paddingInline: space.xxl,
     paddingBottom: '50vh',

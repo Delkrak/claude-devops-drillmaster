@@ -361,10 +361,10 @@ project's server when it isn't running, open your browser and give the address;
   workflow shows happened, as a pill in its colour with its short name and count (`PF 2`). The
   overview comes first; scrolling brings in each stage's steps.
 - **Process**: the workflow to read. An index of the stages, with what each does, and their steps
-  on the left; on the right, each stage as a chapter with what it does, and each step as a card:
-  what it does, then the rules its work must meet. Its gate is the overview's symbol; what it
-  reports, the inputs it sets, who may skip it and when it updates are small icons, explained on
-  hover, as is how each rule is checked.
+  on the left; on the right, a sheet per stage: a band with the stage's name and what it does,
+  then a row per step, with what the step does on the left and the policies its work must meet on
+  the right. Its gate is the overview's symbol; what it reports, the inputs it sets, who may skip
+  it and when it updates are small icons, explained on hover, as is how each rule is checked.
 - **A work item** (`#` find in the header, or a box on the Workflow page): its route through the
   workflow, what it skipped and why, and each occurrence of a shown measure at the step that should
   have caught it. A step opens one level at a time: what happened, the evidence, every tool call.
