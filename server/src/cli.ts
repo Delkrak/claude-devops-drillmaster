@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import { spawn } from 'node:child_process'
 import { parseArgs } from 'node:util'
 import { defaultFolderOf } from './adapters/projects.js'
 import { requestJson } from './client.js'
@@ -9,6 +8,7 @@ import { runShim } from './mcp/shim.js'
 import { projectToServe } from './projectLocator.js'
 import { findOrStartProjectServer, upgradeProject } from './projectServer.js'
 import { VERSION } from './version.js'
+import { openViewer } from './viewer.js'
 
 const USAGE = `drillmaster ${VERSION}
 
@@ -20,7 +20,8 @@ Usage:
                                         the folder of the Drillmaster repository, named in .drillmaster.
   drillmaster inspect [--project <dir>] [--json]
                                         Show the project's events and folded state.
-  drillmaster open [--project <dir>]    Open the project's read-only viewer in the browser.
+  drillmaster open [--project <dir>]    Open the project's read-only viewer in the browser, and give its address
+                                        (starts the project's server when it isn't running).
   drillmaster upgrade [--to <version>] [--project <dir>]
                                         Pin the project to a Drillmaster version (default: this one's,
                                         ${VERSION}): pushed to the Drillmaster repository's main first,
@@ -33,6 +34,7 @@ Environment:
   DRILLMASTER_REVIEW_MODEL, DRILLMASTER_REVIEW_TIMEOUT (seconds per attempt, default 90),
   DRILLMASTER_REVIEW_ATTEMPTS (default 2)
   DRILLMASTER_CLOCK     system | fixed:<iso time>
+  DRILLMASTER_BROWSER   none gives the viewer's address without opening a browser.
   DRILLMASTER_RECORD    1 keeps raw hook payloads in the work traces, for test fixtures.
 `
 
@@ -81,9 +83,9 @@ async function runCommand(argv: string[]) {
     }
     case 'open': {
       const { values } = parseArgs({ args: commandArgs, options: { project: { type: 'string' } } })
-      const url = await findOrStartProjectServer(requireProject(values.project ?? process.cwd()))
-      console.log(`Drillmaster viewer: ${url}/`)
-      openInBrowser(`${url}/`)
+      const projectDir = values.project ?? process.cwd()
+      requireProject(projectDir)
+      console.log((await openViewer(projectDir)).text)
       return
     }
     case 'upgrade': {
@@ -109,12 +111,6 @@ function requireProject(projectDir: string) {
   const project = projectToServe(projectDir)
   if (!project) throw new Error(`${projectDir} is not a Drillmaster project: it has no .drillmaster file. Set it up with /devops-drillmaster:setup, or drillmaster init.`)
   return project
-}
-
-function openInBrowser(url: string) {
-  const [opener, openerArgs] =
-    process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]]
-  spawn(opener, openerArgs, { detached: true, stdio: 'ignore', windowsHide: true }).unref()
 }
 
 runCommand(process.argv.slice(2)).catch((error: unknown) => {
