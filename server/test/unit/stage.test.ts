@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest'
+import type { DrillmasterEvent, StagedChange } from '../../src/core/events.js'
+import { applyStagedChanges, checkEdit, goThroughSteps } from '../../src/core/stage.js'
+import { foldState } from '../../src/core/state.js'
+import { WORKFLOW_3 } from '../helpers.js'
+
+const addStep = (name: string, after: string) => ({ op: 'add_step', stage: '1', after, step: { name, instruction: `Do ${name}.`, gate: 'self', rules: [], report: [name] } })
+const change = (added_by: string, ops: unknown[], open_items: StagedChange['open_items'] = 'redo'): StagedChange => ({ change: added_by, purpose: '', ops, open_items, added_by })
+
+describe('applying staged changes', () => {
+  it('applies them in order with the same GUIDs every time, and bumps the version by their level', () => {
+    const changes = [change('ev_a', [addStep('lint', '1.1')]), change('ev_b', [{ op: 'change_step', step: '1.3', instruction: 'Write it well.' }])]
+    const first = applyStagedChanges(WORKFLOW_3, changes)
+    const again = applyStagedChanges(WORKFLOW_3, changes)
+    expect(first.workflow).toEqual(again.workflow)
+    expect(first.workflow.stages[0]!.steps.map((step) => step.name)).toEqual(['run the tests', 'lint', 'say what the pull request changes'])
+    expect(first.workflow.version).toBe('4.0.0')
+    expect(first.effects[1]!.steps).toEqual([WORKFLOW_3.stages[0]!.steps[1]!.guid])
+  })
+
+  it('names the change that does not apply', () => {
+    expect(() => applyStagedChanges(WORKFLOW_3, [change('ev_a', [{ op: 'remove_step', step: '4.1' }])])).toThrow(/Change 1 \("ev_a"\) doesn't apply/)
+  })
+})
+
+describe('checking an edit', () => {
+  // Change 2 points at 1.2, the step change 1 adds.
+  const before = [change('ev_a', [addStep('lint', '1.1')]), change('ev_b', [{ op: 'change_step', step: '1.2', instruction: 'Lint well.' }])]
+
+  it('refuses an amend that makes a later change hit another step', () => {
+    const amended = [change('ev_a', [{ op: 'change_step', step: '1.1', instruction: 'Run all tests.' }]), before[1]!]
+    expect(() => checkEdit(WORKFLOW_3, before, amended, 1)).toThrow(/change 2 \("ev_b"\) touch other stages/)
+  })
+
+  it('accepts an amend that leaves later changes where they were', () => {
+    const amended = [change('ev_a', [{ ...addStep('lint', '1.1'), step: { ...addStep('lint', '1.1').step, report: ['lint output'] } }]), before[1]!]
+    expect(() => checkEdit(WORKFLOW_3, before, amended, 1)).not.toThrow()
+  })
+
+  it('refuses a remove that moves what a later change points at', () => {
+    expect(() => checkEdit(WORKFLOW_3, before, [before[1]!], 0)).toThrow(/change 1 \("ev_b"\)/)
+  })
+})
+
+describe('go through', () => {
+  it('lets open items go through the steps only go-through changes touched', () => {
+    const changes = [change('ev_a', [{ op: 'change_step', step: '1.1', instruction: 'Run all tests.' }], 'go_through'), change('ev_b', [{ op: 'change_step', step: '1.2', instruction: 'Say it.' }], 'redo'), change('ev_c', [{ op: 'change_step', step: '1.2', report: ['x'] }], 'go_through')]
+    const { effects } = applyStagedChanges(WORKFLOW_3, changes)
+    expect(goThroughSteps(changes, effects)).toEqual([WORKFLOW_3.stages[0]!.steps[0]!.guid])
+  })
+})
+
+describe('folding the staged change', () => {
+  const at = (n: number) => `2026-12-11T10:0${n}:00Z`
+  const base: DrillmasterEvent[] = [
+    { id: 'ev_0', at: at(0), type: 'project_initialized', dir: '/p', workflow: WORKFLOW_3 },
+    { id: 'ev_r', at: at(1), type: 'retrospective_ran', retro_id: 'retro_1', work_items: [], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] },
+    { id: 'ev_1', at: at(2), type: 'change_staged', base: null, edit: 'add', change: 'lint', purpose: 'catch style', ops: [addStep('lint', '1.1')], open_items: 'go_through', on_version: '3.0.0' },
+  ]
+
+  it('keeps the changes, the retrospective they began in, and the hand-in', () => {
+    const state = foldState([
+      ...base,
+      { id: 'ev_2', at: at(3), type: 'stage_handed_in', base: 'ev_1', hand_in: 1, review: 'fine', experiment: { measure: 'm', purpose: 'p' } },
+      { id: 'ev_3', at: at(4), type: 'stage_decided', base: 'ev_2', hand_in: 1, approved: true, by: 'owner', via: 'chat', quote: 'yes to hand-in 1' },
+    ])
+    expect(state.staged).toMatchObject({ base_version: '3.0.0', retro_ids: ['retro_1'], changes: [{ change: 'lint', open_items: 'go_through', added_by: 'ev_1' }], hand_in: { n: 1, decided: 'approved' } })
+    expect(state.handIns).toBe(1)
+  })
+
+  it('withdraws the hand-in on an edit, and ignores an edit made on an older staged change', () => {
+    const state = foldState([
+      ...base,
+      { id: 'ev_2', at: at(3), type: 'stage_handed_in', base: 'ev_1', hand_in: 1, review: 'fine', experiment: { measure: 'm', purpose: 'p' } },
+      { id: 'ev_3', at: at(4), type: 'change_staged', base: 'ev_2', edit: 'amend', n: 1, purpose: 'catch more', on_version: '3.0.0' },
+      { id: 'ev_4', at: at(5), type: 'change_staged', base: 'ev_2', edit: 'remove', n: 1, on_version: '3.0.0' },
+    ])
+    expect(state.staged).toMatchObject({ hand_in: null, changes: [{ purpose: 'catch more' }] })
+    expect(state.ignoredStaging).toEqual([expect.objectContaining({ event: 'ev_4', type: 'change_staged' })])
+  })
+
+  it('records every retrospective it spans, and is gone once dropped', () => {
+    const spanned = foldState([...base, { id: 'ev_r2', at: at(3), type: 'retrospective_ran', retro_id: 'retro_2', work_items: [], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] }])
+    expect(spanned.staged?.retro_ids).toEqual(['retro_1', 'retro_2'])
+    const dropped = foldState([...base, { id: 'ev_2', at: at(3), type: 'stage_dropped', base: 'ev_1', quote: 'drop the staged change' }])
+    expect(dropped.staged).toBeNull()
+    expect(dropped.openRetroId).toBeNull()
+  })
+
+  it('keeps a version\'s go-through steps, and clears the staged change it applied', () => {
+    const state = foldState([...base, { id: 'ev_2', at: at(3), type: 'workflow_changed', workflow: { ...WORKFLOW_3, version: '3.1.0' }, reason: 'r', staged: { hand_in: 1, retro_ids: ['retro_1'] }, go_through: ['g1'] }])
+    expect(state.staged).toBeNull()
+    expect(state.goThrough['3.1.0']).toEqual(['g1'])
+    expect(state.latestStagingEvent).toBe('ev_2')
+  })
+})

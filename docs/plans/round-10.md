@@ -127,8 +127,8 @@ Owner's answers, against the code.
 ### 0. 🟩 Plan
 - 🟩 `docs/plans/round-10.md`, row in `docs/plans/README.md`.
 
-### 1. 🟥 The staged change
-- 🟥 `server/src/core/events.ts`. Every staging event records `base`, the staging event it was made
+### 1. 🟩 The staged change
+- 🟩 `server/src/core/events.ts`. Every staging event records `base`, the staging event it was made
   on.
   - `change_staged {edit: 'add' | 'amend' | 'remove', n?, change?, purpose?, ops?, open_items?}`
     (`open_items: 'redo' | 'go_through'`);
@@ -138,16 +138,16 @@ Owner's answers, against the code.
   - `stage_dropped {quote}`;
   - `workflow_changed` gains `go_through` (the step guids that go through) and `staged {hand_in,
     retro_ids}`.
-- 🟥 `server/src/core/state.ts`: `ProjectState.staged` (changes, base workflow version, retro ids
+- 🟩 `server/src/core/state.ts`: `ProjectState.staged` (changes, base workflow version, retro ids
   spanned, latest hand-in and its decision); the fold ignores, and lists for `show`, any staging
   event (edit, hand-in, decision) whose `base` is no longer the latest; `ProjectState.versions` keeps
   each version's go-through steps.
-- 🟥 `server/src/core/stage.ts`: the edits, checked in order against the base version. After each
+- 🟩 `server/src/core/stage.ts`: the edits, checked in order against the base version. After each
   edit, every change is re-applied and the stages, steps and rules each later change touches (by
   guid) are compared with before the edit; if any differ, the edit is refused, naming the changes
   whose references to fix. New guids come from the change's original `add` event and the operation's
   position (`applyWorkflowOps`' `makeGuid`), so the after view, `go_through` and `apply` agree.
-- 🟥 Tests: `test/unit/stage.test.ts`, `test/unit/state.test.ts`. Nothing reads the new state yet,
+- 🟩 Tests: `test/unit/stage.test.ts`, `test/unit/state.test.ts`. Nothing reads the new state yet,
   so existing tests stay as they are.
 
 ### 2a. 🟥 The `workflow_stage` tool, approval and drop; `propose` goes

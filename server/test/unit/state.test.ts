@@ -27,6 +27,12 @@ describe('folding events', () => {
       ownerWordsUndecided: {},
       traceCount: 0,
       eventCount: 0,
+      staged: null,
+      latestStagingEvent: null,
+      ignoredStaging: [],
+      handIns: 0,
+      openRetroId: null,
+      goThrough: {},
     })
   })
 
