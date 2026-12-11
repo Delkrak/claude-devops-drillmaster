@@ -96,6 +96,28 @@ describe('viewer API', () => {
     expect((await get(`/api/projects/${ID}/workflow`)).body).toMatchObject({ staged: null, after: null })
   })
 
+  it('pushes each stored event of the project to an open stream, and ends the stream when the server stops', async () => {
+    const own = await listen(app, 0, ID)
+    const response = await fetch(`${own.url}/api/projects/${ID}/stream`)
+    expect(response.headers.get('content-type')).toBe('text/event-stream')
+    const reader = response.body!.getReader()
+    const decoder = new TextDecoder()
+    let received = ''
+    const readUntil = async (text: string) => {
+      while (!received.includes(text)) {
+        const { value, done } = await reader.read()
+        if (done) return 'ended'
+        received += decoder.decode(value)
+      }
+      return 'found'
+    }
+    expect(await readUntil(': stream open')).toBe('found')
+    await app.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt: 'and the docs too' })
+    expect(await readUntil('event: stored')).toBe('found')
+    await own.close()
+    expect(await readUntil('never sent')).toBe('ended')
+  })
+
   it("gives a project's full status", async () => {
     const { body } = await get(`/api/projects/${ID}`)
     expect(body.workflow.version).toBe('3.0.0')

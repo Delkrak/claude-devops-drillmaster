@@ -201,11 +201,11 @@ Owner's answers, against the code.
   `workflowEdits` (new, changed with the old values, moved, removed).
 - 🟩 Tests: `test/unit/workflow-page.test.ts`, `test/api/viewer-api.test.ts`.
 
-### 5. 🟥 Pushed live
-- 🟥 `server/src/daemon/http.ts`: `GET /api/projects/:id/stream` (server-sent events). Drillmaster
+### 5. 🟩 Pushed live
+- 🟩 `server/src/daemon/http.ts`: `GET /api/projects/:id/stream` (server-sent events). Drillmaster
   tells it from `appendEvent` and from the repository import; stopping the server ends open streams.
-- 🟥 `server/viewer/src/api.ts`: `usePolled` reloads on a pushed event, and falls back to the timer.
-- 🟥 Tests: `test/api/viewer-api.test.ts` (a stored event reaches the stream; stop ends it).
+- 🟩 `server/viewer/src/api.ts`: `usePolled` reloads on a pushed event, and falls back to the timer.
+- 🟩 Tests: `test/api/viewer-api.test.ts` (a stored event reaches the stream; stop ends it).
 
 ### 6. 🟥 The workflow page in the viewer
 - 🟥 `server/viewer/src/types.ts`; `views/workflow/StepProcess.tsx`, `StagedBand.tsx`;

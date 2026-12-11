@@ -521,6 +521,18 @@ export class Drillmaster {
     return known
   }
 
+  private readonly storedListeners = new Set<(projectKey: string) => void>()
+
+  /** Calls `listener` with the project's key each time an event of it is stored or imported. Returns how to stop. */
+  onStored(listener: (projectKey: string) => void) {
+    this.storedListeners.add(listener)
+    return () => void this.storedListeners.delete(listener)
+  }
+
+  private tellStored(projectKey: string) {
+    for (const listener of this.storedListeners) listener(projectKey)
+  }
+
   private async appendEvent(project: ProjectRef, newEvent: NewEvent): Promise<DrillmasterEvent> {
     const known = await this.versionsOf(project.key)
     const workItemId = 'work_item_id' in newEvent && typeof newEvent.work_item_id === 'string' ? newEvent.work_item_id : undefined
@@ -539,6 +551,7 @@ export class Drillmaster {
     if (storedEvent.type === 'work_item_started') known.items.set(storedEvent.work_item_id, toSemver(storedEvent.workflow_version))
     if (storedEvent.type === 'work_item_updated') known.items.set(storedEvent.work_item_id, storedEvent.to_version)
     this.takeDrillmasterInputsAfter(project, storedEvent)
+    this.tellStored(project.key)
     return storedEvent
   }
 
@@ -613,7 +626,10 @@ export class Drillmaster {
       const knownIds = new Set((await this.ports.store.read(projectId)).map((event) => event.id))
       const unseen = [...new Map(imported.filter((event) => !knownIds.has(event.id)).map((event) => [event.id, event])).values()].sort((a, b) => a.at.localeCompare(b.at))
       for (const event of unseen) await this.ports.store.append(projectId, event)
-      if (unseen.length) this.knownVersionsByProject.delete(projectId)
+      if (unseen.length) {
+        this.knownVersionsByProject.delete(projectId)
+        this.tellStored(projectId)
+      }
     })
   }
 
