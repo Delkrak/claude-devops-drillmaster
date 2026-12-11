@@ -9,7 +9,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-V4S4BLH3.js";
+} from "./chunk-L2ERDLEH.js";
 
 // src/projectServer.ts
 import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
@@ -20183,6 +20183,7 @@ var RETROSPECTIVE_TOOL = /(?:^|__)workflow_retrospective$/;
 var ACTING_DRILLMASTER_TOOL = /(?:^|__)(?!workflow_get$|work_status$)(work_\w+|workflow_\w+)$/;
 var WORK_CHANGING_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell)$/;
 function ownerInputsOf(events) {
+  const decisionWords = new Set(events.flatMap((event) => "owner_words" in event && typeof event.owner_words === "string" ? [event.owner_words] : []));
   const inputs = [];
   const openBySession = /* @__PURE__ */ new Map();
   const deliveredItems = /* @__PURE__ */ new Set();
@@ -20206,7 +20207,7 @@ function ownerInputsOf(events) {
         at: event.at,
         session_id: event.session_id,
         prompt: event.prompt ?? "",
-        role: "input",
+        role: decisionWords.has(event.id) ? "decision" : "input",
         work_item_id: event.work_item_id,
         stage: event.stage,
         step_guid: event.step_guid ?? null,
@@ -20214,7 +20215,8 @@ function ownerInputsOf(events) {
         changed_work_after: false
       };
       inputs.push(input2);
-      openBySession.set(event.session_id, { input: input2 });
+      if (input2.role === "decision") settle2(event.session_id);
+      else openBySession.set(event.session_id, { input: input2 });
       latestBySession.set(event.session_id, input2);
       continue;
     }
@@ -20678,7 +20680,7 @@ function migrateWorkflow(raw, previous) {
 }
 
 // src/core/state.ts
-var questionKeyOf = (question) => question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`;
+var questionKeyOf = (question) => question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`;
 function foldState(events) {
   const state = {
     initialized: false,
@@ -20688,7 +20690,10 @@ function foldState(events) {
     sessions: {},
     workItems: {},
     ownerAsked: {},
+    agentFilledIn: {},
     ownerComments: {},
+    ownerWordsJudged: {},
+    ownerWordsUndecided: {},
     traceCount: 0,
     eventCount: 0
   };
@@ -20707,10 +20712,14 @@ function foldState(events) {
         state.workflow = workflow;
         state.versions.push(workflow);
         if (event.retro_id && event.proposal !== void 0) state.retros[event.retro_id]?.applied.push(event.proposal);
+        if (event.retro_id && event.plan !== void 0) {
+          const plan = state.retros[event.retro_id]?.plan;
+          if (plan?.n === event.plan) plan.applied = true;
+        }
         break;
       }
       case "retrospective_ran":
-        state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [] };
+        state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null };
         state.latestRetroId = event.retro_id;
         break;
       case "owner_decided": {
@@ -20721,8 +20730,38 @@ function foldState(events) {
         }
         break;
       }
+      case "retrospective_planned": {
+        const retro = state.retros[event.retro_id];
+        if (retro) {
+          retro.plan = {
+            n: (retro.plan?.n ?? 0) + 1,
+            agreed: event.agreed,
+            changes: event.changes,
+            experiment: event.experiment,
+            ...event.experiment_problem ? { experiment_problem: event.experiment_problem } : {},
+            dropped: event.dropped,
+            decided: null,
+            applied: false
+          };
+        }
+        break;
+      }
+      case "plan_decided": {
+        const plan = state.retros[event.retro_id]?.plan;
+        if (plan?.n === event.plan) plan.decided = event.approved ? "approved" : "declined";
+        break;
+      }
       case "owner_commented":
         state.ownerComments[event.question] = event.comment;
+        break;
+      case "owner_words_judged":
+        if (!event.error) {
+          for (const judged of event.judged) {
+            state.ownerWordsJudged[judged.question] = judged.last_words;
+            if (judged.undecided_why) state.ownerWordsUndecided[judged.question] = judged.undecided_why;
+            else delete state.ownerWordsUndecided[judged.question];
+          }
+        }
         break;
       case "owner_asked":
         state.ownerAsked[event.tool_use_id] = event.questions;
@@ -20759,6 +20798,8 @@ function foldState(events) {
           stage_guids: event.stage_guids ?? null,
           resumed: 0,
           last_update: null,
+          owner_approved_step_guids: [],
+          owner_gates_for_drillmaster: [],
           post_mortems: []
         };
         break;
@@ -20766,7 +20807,7 @@ function foldState(events) {
         const item = state.workItems[event.work_item_id];
         if (item) {
           item.reports++;
-          if (event.kind === "assumption") item.assumptions.push(event.text);
+          if (event.kind === "assumption") item.assumptions.push({ text: event.text, stage: event.stage, step: event.step });
         }
         break;
       }
@@ -20787,8 +20828,10 @@ function foldState(events) {
           item.step = event.next.step;
           item.gates_done = event.done;
           if (!event.accepted) item.rejections++;
+          if (!event.accepted && event.by === "owner") item.assumptions = item.assumptions.filter((assumption) => assumption.stage !== event.stage || assumption.step !== event.step);
           const guid3 = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step);
           if (event.accepted && guid3) item.passed_step_guids.push(guid3);
+          if (event.accepted && guid3 && event.by === "owner" && !item.owner_approved_step_guids.includes(guid3)) item.owner_approved_step_guids.push(guid3);
         }
         break;
       }
@@ -20816,8 +20859,10 @@ function foldState(events) {
         const item = state.workItems[event.work_item_id];
         if (item) {
           const kept = new Set(event.kept);
+          const sentBack = item.owner_approved_step_guids.filter((guid3) => !kept.has(guid3) && !item.owner_gates_for_drillmaster.includes(guid3));
           Object.assign(item, {
             workflow_version: event.to_version,
+            owner_gates_for_drillmaster: [...item.owner_gates_for_drillmaster, ...sentBack],
             stage: event.resumes_at.stage,
             step: event.resumes_at.step,
             pending_gate: null,
@@ -20882,6 +20927,7 @@ function foldState(events) {
       }
       case "work_trace":
         state.traceCount++;
+        if (event.hook === "PreToolUse" && event.agent_answers?.length && event.tool_use_id) state.agentFilledIn[event.tool_use_id] = true;
         if (event.work_item_id) {
           const item = state.workItems[event.work_item_id];
           if (item) item.traces++;

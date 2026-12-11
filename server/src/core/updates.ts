@@ -1,6 +1,6 @@
 import type { NewEvent, Position } from './events.js'
 import { refOfGuid, stepName } from './refs.js'
-import type { ProjectState, WorkItemState } from './state.js'
+import { findVersion, type ProjectState, type WorkItemState } from './state.js'
 import { compareVersions, findRule, type VersionLevel, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
 
 export type UpdateLevel = VersionLevel | 'none'
@@ -66,8 +66,10 @@ export interface ItemUpdate {
  * the latest version and keeps every step it passed or skipped that is unchanged, from the first
  * step on; it resumes at the first step that is not, even one before where it was.
  */
-export function updateOnReaching(state: ProjectState, item: WorkItemState, from: WorkflowDocument, next: Position, doneNow: readonly string[] = []): ItemUpdate | undefined {
+export function updateOnReaching(state: ProjectState, item: WorkItemState, itemWorkflow: WorkflowDocument, next: Position, doneNow: readonly string[] = []): ItemUpdate | undefined {
   const latest = state.workflow
+  // Compared as written: the work item's view of its version turns some Owner gates into Drillmaster gates.
+  const from = findVersion(state, itemWorkflow.version) ?? itemWorkflow
   if (!latest || next.stage === null || next.step === null) return undefined
   const reached = from.stages.find((stage) => stage.n === next.stage)?.steps.find((step) => step.n === next.step)
   const wanted = reached?.update ?? 'none'

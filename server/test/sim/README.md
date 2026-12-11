@@ -42,10 +42,9 @@ Each run takes 15 to 40 minutes and costs a few dollars of Claude usage. It need
    - every rejection cites a rule;
    - no token was stored;
    - the retrospective ran, and the workflow grew with experiments and baselines;
-   - Owner decided through AskUserQuestion;
+   - Owner decided in Owner's own words, read by Drillmaster;
    - every work stage has a work step with an instruction;
    - work item inputs were set (when the workflow has any);
-   - Owner gates showed what Owner approves beside the question;
    - the Drillmaster repository holds one squash commit per complete work item;
    - what the scenario's `expects` names: an update, a skip, an input on every delivered work
      item, steps skipped by their `if` with no work item through a step it doesn't meet, a tool

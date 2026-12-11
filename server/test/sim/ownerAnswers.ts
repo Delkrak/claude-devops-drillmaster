@@ -5,7 +5,7 @@ import path from 'node:path'
 export interface AskedQuestion {
   question: string
   header?: string
-  options: { label: string; description?: string; preview?: string }[]
+  options: { label: string; description?: string }[]
 }
 
 export interface OwnerAnswers {
@@ -13,7 +13,7 @@ export interface OwnerAnswers {
   annotations: Record<string, { notes: string }>
 }
 
-/** Owner's answer when no one decides otherwise: approve, or the first option. */
+/** Owner's answer when no one decides otherwise: Approve when Agent offers it, or the first option. */
 export const defaultAnswers = (questions: readonly AskedQuestion[]): OwnerAnswers => ({
   answers: Object.fromEntries(questions.map((question) => [question.question, (question.options.find((option) => option.label === 'Approve') ?? question.options[0])?.label ?? 'Approve'])),
   annotations: {},

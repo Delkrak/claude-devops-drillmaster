@@ -28,11 +28,28 @@ export type GateArgs = { stage: number; step: number; self_check: SelfCheck[]; t
 export type DeliverArgs = { pr: string; summary: string; artifacts: Artifact[] }
 export type PostMortemArgs = { keep: Feedback[]; change: Feedback[]; experiment_reflections: ExperimentReflection[] }
 /** A work item runs on its own workflow version; it moves to a newer one only at an update step. */
+/**
+ * The workflow version a work item runs on, as the work item sees it: an Owner gate that Owner
+ * approved once, and that a workflow update sent the work item back through, is a Drillmaster gate.
+ */
 export function workflowOfWorkItem(state: ProjectState, item: WorkItemState): WorkflowDocument {
   const workflow = findVersion(state, item.workflow_version)
   if (!workflow) throw new Error(`Work item ${item.work_item_id} runs on unknown workflow version ${item.workflow_version}`)
-  return workflow
+  const forDrillmaster = new Set(item.owner_gates_for_drillmaster)
+  const judgedByOwner = (step: WorkStep) => step.gate === 'owner' && !forDrillmaster.has(step.guid)
+  if (workflow.stages.every((stage) => stage.steps.every((step) => step.gate !== 'owner' || judgedByOwner(step)))) return workflow
+  return {
+    ...workflow,
+    stages: workflow.stages.map((stage) => ({
+      ...stage,
+      steps: stage.steps.map((step) => (step.gate !== 'owner' || judgedByOwner(step) ? step : { ...step, gate: 'drillmaster', instruction: `${OWNER_APPROVED_ONCE} ${step.instruction}`.trim() })),
+    })),
+  }
 }
+
+/** What Agent reads at an Owner gate that Drillmaster now judges for Owner. */
+export const OWNER_APPROVED_ONCE =
+  'Owner approved this gate before a workflow update sent the work item back through it, so Drillmaster judges it for Owner this time: hand it in with one self check per rule, and Owner is not asked.'
 
 /** An update as a tool's answer tells it. */
 export const describeUpdate = (update: ItemUpdate) => ({ from_version: update.from.version, to_version: update.to.version, kept: update.kept, changes: update.changes })
@@ -80,7 +97,7 @@ export function agentInputEvents(workflow: WorkflowDocument, workItemId: string,
   })
 }
 
-export const inputSetEvent = (workflow: WorkflowDocument, workItemId: string, at: { stage: number; step: number } | null, answer: InputAnswer & { by: 'agent' | 'drillmaster' | 'owner' }): NewEvent => ({
+export const inputSetEvent = (workflow: WorkflowDocument, workItemId: string, at: { stage: number; step: number } | null, answer: InputAnswer & { by: 'agent' | 'drillmaster' | 'owner'; owner_words?: string }): NewEvent => ({
   type: 'input_set',
   work_item_id: workItemId,
   ...(at ? atStep(workflow, at.stage, at.step) : { stage: null, step: null }),
@@ -88,6 +105,7 @@ export const inputSetEvent = (workflow: WorkflowDocument, workItemId: string, at
   value: answer.value,
   ...(answer.explanation ? { explanation: answer.explanation } : {}),
   by: answer.by,
+  ...(answer.owner_words ? { owner_words: answer.owner_words } : {}),
 })
 
 export const inputValuesOf = (item: WorkItemState, alsoSet: readonly InputAnswer[] = []): InputValues => ({
@@ -225,7 +243,7 @@ function refuseUnlessStepApplies(workflow: WorkflowDocument, item: WorkItemState
  * Inputs set by Drillmaster or Owner, or changed by Agent, after the work item moved on. When the
  * item waits at a step whose `if` they decide, it moves on.
  */
-export function inputEventsWithMove(state: ProjectState, item: WorkItemState, at: { stage: number; step: number } | null, answers: readonly (InputAnswer & { by: 'agent' | 'drillmaster' | 'owner' })[]): NewEvent[] {
+export function inputEventsWithMove(state: ProjectState, item: WorkItemState, at: { stage: number; step: number } | null, answers: readonly (InputAnswer & { by: 'agent' | 'drillmaster' | 'owner'; owner_words?: string })[]): NewEvent[] {
   const workflow = workflowOfWorkItem(state, item)
   const events = answers.map((answer) => inputSetEvent(workflow, item.work_item_id, at, answer))
   if (item.status !== 'active' || item.pending_gate || item.pending_skip || item.stage === null) return events
@@ -362,7 +380,7 @@ export function handInGate(state: ProjectState, item: WorkItemState, args: GateA
         gate: step.gate,
         stage: args.stage,
         step: args.step,
-        note: step.gate === 'owner' ? 'Owner must approve this gate. Ask Owner, then check work_status.' : 'Drillmaster is judging this gate. Check work_status.',
+        note: step.gate === 'owner' ? "Owner decides this gate in Owner's own words. Drillmaster reads Owner's answer when work_status is called." : 'Drillmaster is judging this gate. Check work_status.',
       },
     }
   }
@@ -415,7 +433,7 @@ export function requestSkip(state: ProjectState, item: WorkItemState, args: Skip
   if (step.skippable !== 'self') {
     return {
       events: [requested],
-      answer: { skip: 'pending', decided_by: step.skippable, stage: args.stage, step: args.step, note: step.skippable === 'owner' ? 'Owner decides this skip. Ask Owner, then check work_status.' : 'Drillmaster is judging this skip.' },
+      answer: { skip: 'pending', decided_by: step.skippable, stage: args.stage, step: args.step, note: step.skippable === 'owner' ? "Owner decides this skip in Owner's own words. Drillmaster reads Owner's answer when work_status is called." : 'Drillmaster is judging this skip.' },
     }
   }
   const decided = decideSkip(state, item, { accepted: true, by: 'agent', why: args.why })
@@ -423,7 +441,7 @@ export function requestSkip(state: ProjectState, item: WorkItemState, args: Skip
 }
 
 /** The decision on a skip: an accepted one moves the work item past the step. */
-export function decideSkip(state: ProjectState, item: WorkItemState, verdict: { accepted: boolean; by: 'agent' | 'drillmaster' | 'owner'; why: string; via?: 'question' }): Decision {
+export function decideSkip(state: ProjectState, item: WorkItemState, verdict: { accepted: boolean; by: 'agent' | 'drillmaster' | 'owner'; why: string; via?: 'question' | 'chat'; owner_words?: string }): Decision {
   const workflow = workflowOfWorkItem(state, item)
   const stage = item.stage!
   const stepNumber = item.step!

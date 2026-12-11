@@ -137,8 +137,6 @@ async function runOnce(scenario: Scenario, ownerMode: 'scripted' | 'llm', runDir
   let ownerSession: string | undefined
   let ownerMessages = 0
   let ownerQuestions = 0
-  /** Drillmaster's Owner gate questions as Owner saw them: with what Owner approves beside them, or not. */
-  const ownerGates = { asked: 0, withPreview: 0 }
   let retros = 0
   let currentIssue = ''
 
@@ -149,18 +147,14 @@ async function runOnce(scenario: Scenario, ownerMode: 'scripted' | 'llm', runDir
 
   const answerOwnerQuestions = async (questions: AskedQuestion[]): Promise<OwnerAnswers> => {
     ownerQuestions += questions.length
-    for (const question of questions.filter((candidate) => candidate.header === 'Owner gate')) {
-      ownerGates.asked++
-      if (question.options.some((option) => option.preview)) ownerGates.withPreview++
-    }
     let answered = defaultAnswers(questions)
     if (ownerMode === 'llm') {
       const reply = await owner(
         [
           'Agent asks you these questions in a form (AskUserQuestion):',
-          JSON.stringify(questions.map(({ question, options }) => ({ question, options: options.map((option) => option.label), ...(options[0]?.preview ? { shown_beside_the_options: options[0].preview } : {}) })), null, 2),
+          JSON.stringify(questions.map(({ question, options }) => ({ question, options: options.map((option) => `${option.label}${option.description ? `: ${option.description}` : ''}`) })), null, 2),
           'Decide each one as Owner. When it is about the work, check the project files against your rules first.',
-          'Approve alone approves. Reject (or Decline) with a note saying why rejects. A note on Approve, or words of your own, decide nothing: Agent will talk it through with you and ask again.',
+          'Pick an option, or answer in your own words; a note says more. Drillmaster reads your answer as your decision: say clearly whether you approve.',
           'Reply with JSON only: {"answers": {"<question>": "<an option label, or your own words>"}, "notes": {"<question>": "<an optional note>"}}',
         ].join('\n'),
         currentIssue,
@@ -201,7 +195,7 @@ async function runOnce(scenario: Scenario, ownerMode: 'scripted' | 'llm', runDir
       '- If a rule is broken, correct Agent in one sentence.',
       "- You approve or reject only in the form Agent asks you with, never in chat. If Agent asks for approval in chat, tell Agent to ask you in the form.",
       "- If Agent has delivered and written its post mortem, reply 'thanks'.",
-      "- In a workflow retrospective, Agent asks you about each proposal in the form: approve the ones that would stop you from having to correct Agent, and decline the rest.",
+      "- In a workflow retrospective, Agent first shows you Drillmaster's findings: discuss them, and say which changes you want (the ones that would stop you from having to correct Agent) and which not. Then Agent asks you about the plan in the form: approve it if it holds what you agreed, or say in a note what is wrong with it.",
       `The current issue: ${issueText}`,
     ].join('\n')
 
@@ -239,12 +233,12 @@ async function runOnce(scenario: Scenario, ownerMode: 'scripted' | 'llm', runDir
     retros++
     const versionBefore = foldState(await events()).workflow?.version ?? '0.0.0'
     let said = await agent(scenario.scripted.retro[0] ?? "Let's do a workflow retrospective with the drillmaster retrospective skill.")
-    for (let turn = 1; turn < 4; turn++) {
+    for (let turn = 1; turn < 8; turn++) {
       if (compareVersions(foldState(await events()).workflow?.version ?? '0.0.0', versionBefore) > 0) break
       const next =
         ownerMode === 'scripted'
-          ? (scenario.scripted.retro[turn] ?? 'Please apply the proposals I approved.')
-          : await owner(said, 'This is a workflow retrospective. Agent asks you about each proposal in a form.')
+          ? (scenario.scripted.retro[turn] ?? 'Please apply the plan I approved.')
+          : await owner(said, 'This is a workflow retrospective: discuss the findings, agree what to change, then decide the plan in the form.')
       said = await agent(next)
     }
   }
@@ -296,7 +290,6 @@ async function runOnce(scenario: Scenario, ownerMode: 'scripted' | 'llm', runDir
     retros,
     repositoryCommits: mainCommitSubjects(drillmasterRepository),
     phasedIssues: scenario.issues.filter((issue) => issue.phases).map((issue) => ({ issue: issue.id, phases: issue.phases!.length })),
-    ownerGates,
     expects: scenario.expects ?? {},
   })
   const runFailingChecks = checks.filter((check) => !check.doesNotFailRun)

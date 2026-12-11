@@ -1,34 +1,30 @@
 import type { NewEvent } from './events.js'
 import { resolveRef, stepGuidAt, stepPosition } from './refs.js'
+import type { WordsWindow } from './ownerWords.js'
 import { questionKeyOf, type ProjectState, type WorkItemState } from './state.js'
 import { atStep, decideSkip, describeMove, describeUpdate, inputEventsWithMove, moveOn, nextPosition, stepAt, workflowOfWorkItem } from './work.js'
 import { AT_START, findRule, type WorkflowDocument, type WorkItemInput } from './workflow.js'
 
-/** AskUserQuestion takes at most this many questions per call. */
-export const MAX_QUESTIONS_PER_ASK = 4
 const MAX_HEADER_LENGTH = 12
 const MAX_QUOTED_ANSWER_LENGTH = 300
-
-export const APPROVE = 'Approve'
-export const REJECT = 'Reject'
-export const DECLINE = 'Decline'
 
 export interface QuestionOption {
   label: string
   description: string
-  /** Markdown AskUserQuestion shows beside the options: what Owner decides on. */
-  preview?: string
 }
 
+/**
+ * Something that waits for Owner's decision, as information: Agent asks Owner in its own words, and
+ * Drillmaster reads Owner's answer. `decides_on` is what Owner decides on.
+ */
 export type OwnerQuestion = {
   question: string
   header: string
-  options: QuestionOption[]
-  multiSelect: false
+  decides_on: string
 } & (
   | { kind: 'owner_gate'; work_item_id: string; stage: number; step: number }
-  | { kind: 'proposal'; retro_id: string; proposal: number }
-  | { kind: 'owner_input'; work_item_id: string; stage: number | null; step: number | null; input: string }
+  | { kind: 'retro_plan'; retro_id: string; plan: number }
+  | { kind: 'owner_input'; work_item_id: string; stage: number | null; step: number | null; input: string; options: QuestionOption[] }
   | { kind: 'step_skip'; work_item_id: string; stage: number; step: number }
 )
 
@@ -51,18 +47,12 @@ function ownerGatePreview(workflow: WorkflowDocument, item: WorkItemState, stage
     report.trim() || 'Nothing.',
     '',
     '## Assumptions Agent made',
-    ...bulletsOr(item.assumptions, 'none'),
+    ...bulletsOr(item.assumptions.map((assumption) => assumption.text), 'none'),
     '',
     '## The rules it must meet',
     ...bulletsOr(rules, 'none: judge it by what you want'),
   ].join('\n')
 }
-
-const withPreview = (options: QuestionOption[], preview: string) => options.map((option) => ({ ...option, preview }))
-
-
-/** The preview with what Owner said on the question last time, so Owner sees it when asked again. */
-const withOwnerComment = (preview: string, comment: string | undefined) => (comment ? `${preview}\n\n## Your note last time\n${comment}` : preview)
 
 function ownerGateQuestion(state: ProjectState, item: WorkItemState): OwnerQuestion | undefined {
   const gate = item.pending_gate
@@ -74,16 +64,9 @@ function ownerGateQuestion(state: ProjectState, item: WorkItemState): OwnerQuest
     work_item_id: item.work_item_id,
     stage: gate.stage,
     step: gate.step,
-    question: `Owner gate of ${item.work_item_id} (${item.issue}), step ${gate.stage}.${gate.step} "${step?.name ?? ''}": is this what you want? What you approve is beside the options.`,
+    question: `Owner gate of ${item.work_item_id} (${item.issue}), step ${gate.stage}.${gate.step} "${step?.name ?? ''}": is this what Owner wants?`,
     header: 'Owner gate',
-    options: withPreview(
-      [
-        { label: APPROVE, description: 'This is what you want: the work moves on. With a note, nothing is decided yet: Agent talks it through with you.' },
-        { label: REJECT, description: 'It goes back. Say what to change in a note.' },
-      ],
-      withOwnerComment(ownerGatePreview(workflow, item, gate.stage, gate.step, gate.text), state.ownerComments[questionKeyOf({ kind: 'owner_gate', work_item_id: item.work_item_id, stage: gate.stage, step: gate.step })]),
-    ),
-    multiSelect: false,
+    decides_on: ownerGatePreview(workflow, item, gate.stage, gate.step, gate.text),
   }
 }
 
@@ -93,7 +76,7 @@ function stepSkipQuestion(state: ProjectState, item: WorkItemState): OwnerQuesti
   const skip = item.pending_skip
   if (skip?.decided_by !== 'owner') return undefined
   const step = stepAt(workflowOfWorkItem(state, item), skip.stage, skip.step)
-  const preview = [
+  const decidesOn = [
     `## ${item.issue}: skip step ${skip.stage}.${skip.step} "${step?.name ?? ''}"?`,
     '',
     '## Why Agent wants to skip it',
@@ -109,54 +92,38 @@ function stepSkipQuestion(state: ProjectState, item: WorkItemState): OwnerQuesti
     step: skip.step,
     question: `Skip step ${skip.stage}.${skip.step} "${step?.name ?? ''}" of ${item.work_item_id} (${item.issue})? Agent says: ${quote(skip.why, MAX_QUOTED_JUSTIFICATION_LENGTH)}`,
     header: 'Skip step',
-    options: withPreview(
-      [
-        { label: APPROVE, description: 'The step is not needed for this work item: it moves on. With a note, nothing is decided yet: Agent talks it through with you.' },
-        { label: REJECT, description: 'Agent does the step. Say why in a note.' },
-      ],
-      withOwnerComment(preview, state.ownerComments[questionKeyOf({ kind: 'step_skip', work_item_id: item.work_item_id, stage: skip.stage, step: skip.step })]),
-    ),
-    multiSelect: false,
+    decides_on: decidesOn,
   }
 }
 
-function proposalQuestions(state: ProjectState): OwnerQuestion[] {
+/** The latest retrospective's plan, while Owner has not decided it: one question for all its changes. */
+function planQuestion(state: ProjectState): OwnerQuestion | undefined {
   const retro = state.latestRetroId ? state.retros[state.latestRetroId] : undefined
-  if (!retro) return []
-  const decided = new Set([...retro.approved, ...retro.declined, ...retro.applied])
-  return retro.proposals
-    .filter((proposal) => !decided.has(proposal.id))
-    .map((proposal) => ({
-      kind: 'proposal' as const,
-      retro_id: retro.retro_id,
-      proposal: proposal.id,
-      question: `Proposal ${proposal.id} of ${retro.retro_id}: ${proposal.change}. Approve it?`,
-      header: header(`Proposal ${proposal.id}`),
-      options: withPreview(
-        [
-          { label: APPROVE, description: 'Apply it as a workflow experiment. With a note, nothing is decided yet: Agent talks it through with you.' },
-          { label: DECLINE, description: 'Leave the workflow as it is. Say why in a note.' },
-        ],
-        withOwnerComment(proposalPreview(proposal), state.ownerComments[questionKeyOf({ kind: 'proposal', retro_id: retro.retro_id, proposal: proposal.id })]),
-      ),
-      multiSelect: false as const,
-    }))
+  const plan = retro?.plan
+  if (!retro || !plan || plan.decided || plan.applied) return undefined
+  return {
+    kind: 'retro_plan',
+    retro_id: retro.retro_id,
+    plan: plan.n,
+    question: `Plan ${plan.n} of ${retro.retro_id}: ${plan.changes.length} change${plan.changes.length === 1 ? '' : 's'} to the workflow, applied together. Does Owner approve it?`,
+    header: 'Plan',
+    decides_on: planPreview(plan),
+  }
 }
 
-/** Owner's inputs of a work item that are due, set at work_start or at a step it passed, and not set yet. */
-function proposalPreview(proposal: ProjectState['retros'][string]['proposals'][number]) {
+/** What Owner approves in a plan: each change and why, then how the plan as a whole is measured. */
+function planPreview(plan: NonNullable<ProjectState['retros'][string]['plan']>) {
+  const { experiment } = plan
   return [
-    `## Proposal ${proposal.id}: ${proposal.change}`,
+    `## The changes (${plan.changes.length})`,
+    ...plan.changes.map((planned) => `${planned.id}. ${planned.change}: ${planned.purpose || 'no purpose given'}`),
     '',
-    '## Why',
-    proposal.purpose || 'Not said.',
-    '',
-    '## What should happen',
-    proposal.hypothesis || 'Not said.',
-    ...(proposal.null_hypothesis ? ['', '## What would show it made no difference', proposal.null_hypothesis] : []),
-    '',
-    `## How it is judged`,
-    `On ${proposal.measure}${proposal.target !== undefined && proposal.target !== null ? `, aiming for ${proposal.target}` : ''}, after ${proposal.judge_after ?? 3} delivered work items.`,
+    '## How the plan is judged',
+    plan.experiment_problem
+      ? `Not measured: ${plan.experiment_problem}`
+      : `On ${experiment.measure}${experiment.target !== undefined && experiment.target !== null ? `, aiming for ${experiment.target}` : ''}, after ${experiment.judge_after ?? 3} delivered work items.`,
+    ...(experiment.hypothesis ? ['', '## What should happen', experiment.hypothesis] : []),
+    ...(plan.dropped.length ? ['', '## Left out, as they could not apply', ...plan.dropped.map((left) => `- ${left.change}: ${left.error}`)] : []),
   ].join('\n')
 }
 
@@ -173,11 +140,8 @@ function ownerInputQuestions(state: ProjectState, item: WorkItemState): OwnerQue
       input: input.name,
       question: `Input "${input.name}" for ${item.work_item_id} (${item.issue}): ${input.instruction}`,
       header: header(input.name),
-      options: withPreview(
-        input.options.map((option) => ({ label: option.value, description: option.description })),
-        [`## ${item.issue}: ${input.name}`, ...(item.description ? ['', item.description] : []), '', `## The question`, input.instruction].join('\n'),
-      ),
-      multiSelect: false as const,
+      options: input.options.map((option) => ({ label: option.value, description: option.description })),
+      decides_on: [`## ${item.issue}: ${input.name}`, ...(item.description ? ['', item.description] : []), '', `## The question`, input.instruction].join('\n'),
     }))
 }
 
@@ -187,19 +151,21 @@ export function pendingOwnerQuestions(state: ProjectState): OwnerQuestion[] {
     ...items.flatMap((item) => ownerGateQuestion(state, item) ?? []),
     ...items.flatMap((item) => stepSkipQuestion(state, item) ?? []),
     ...items.flatMap((item) => (item.status === 'active' ? ownerInputQuestions(state, item) : [])),
-    ...proposalQuestions(state),
+    ...[planQuestion(state)].filter((question) => question !== undefined),
   ]
 }
 
-export const askUserQuestionInput = (questions: readonly OwnerQuestion[]) => ({
-  questions: questions.slice(0, MAX_QUESTIONS_PER_ASK).map(({ question, header: questionHeader, options, multiSelect }) => ({ question, header: questionHeader, options, multiSelect })),
-})
-
 const quote = (text: string, maxLength = MAX_QUOTED_ANSWER_LENGTH) => (text.length > maxLength ? `${text.slice(0, maxLength)}...` : text)
 
-export interface OwnerAnswer {
-  answer: string
-  notes?: string
+/** Owner's decision that Drillmaster's judge read in Owner's own words: an acceptance or a rejection. */
+export interface ChatDecision {
+  decision: 'accepted' | 'rejected'
+  /** The event of Owner's words. */
+  owner_words: string
+  /** Owner's words, short. */
+  quote: string
+  /** For an input: the option Owner chose. */
+  value?: string
 }
 
 export interface AnswerOutcome {
@@ -207,43 +173,19 @@ export interface AnswerOutcome {
   lines: string[]
 }
 
-type Approval = { decision: 'approved' } | { decision: 'rejected'; reason: string } | { decision: 'undecided'; comment: string }
+const decidedVia = (chat: ChatDecision) => ({ via: 'chat' as const, owner_words: chat.owner_words })
+const chatWhy = (chat: ChatDecision) => `Owner ${chat.decision} in chat: "${quote(chat.quote)}"`
+const inChat = (chat: ChatDecision) => ` in chat ("${quote(chat.quote)}")`
 
 /**
- * Approve with nothing added approves; Reject or Decline rejects, a note being the reason. Anything
- * else (a note on Approve, an answer Owner typed, a note alone) decides nothing: Owner has
- * something to say first.
+ * Decides a question by a decision Drillmaster's judge read in Owner's own words: an acceptance
+ * approves, or sets the input to the option Owner chose; a rejection sends a gate back, refuses a
+ * skip, or declines a plan.
  */
-function readApproval(ownerAnswer: OwnerAnswer): Approval {
-  const notes = ownerAnswer.notes ?? ''
-  if (ownerAnswer.answer === APPROVE && !notes) return { decision: 'approved' }
-  if (ownerAnswer.answer === REJECT || ownerAnswer.answer === DECLINE) return { decision: 'rejected', reason: notes }
-  return { decision: 'undecided', comment: [ownerAnswer.answer === APPROVE ? '' : ownerAnswer.answer.trim(), notes].filter(Boolean).join(' - ') }
-}
-
-const QUESTION_SUBJECTS: Record<Exclude<OwnerQuestion['kind'], 'owner_input'>, (question: OwnerQuestion) => string> = {
-  owner_gate: (question) => `the Owner gate of step ${'stage' in question ? `${question.stage}.${question.step}` : ''}`,
-  step_skip: (question) => `skipping step ${'stage' in question ? `${question.stage}.${question.step}` : ''}`,
-  proposal: (question) => `proposal ${'proposal' in question ? question.proposal : ''}`,
-}
-
-/** Owner's words on a question Owner did not decide: kept, so the question shows them when asked again. */
-function leftUndecided(question: Exclude<OwnerQuestion, { kind: 'owner_input' }>, comment: string): AnswerOutcome {
-  return {
-    events: [{ type: 'owner_commented', question: questionKeyOf(question), ...('work_item_id' in question ? { work_item_id: question.work_item_id } : {}), comment }],
-    lines: [
-      `Owner did not decide ${QUESTION_SUBJECTS[question.kind](question)} and said: "${quote(comment)}". Talk it through with Owner; once Owner is ready, ask again with the question below, which shows Owner's note.`,
-    ],
-  }
-}
-
-export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion, ownerAnswer: OwnerAnswer): AnswerOutcome {
+export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion, chat: ChatDecision): AnswerOutcome {
+  const accepted = chat.decision === 'accepted'
   switch (question.kind) {
     case 'owner_gate': {
-      const approval = readApproval(ownerAnswer)
-      if (approval.decision === 'undecided') return leftUndecided(question, approval.comment)
-      const accepted = approval.decision === 'approved'
-      const reason = approval.decision === 'rejected' ? approval.reason : ''
       const item = state.workItems[question.work_item_id]!
       const workflow = workflowOfWorkItem(state, item)
       const passed = accepted ? nextPosition(workflow, question.stage, question.step) : { next: { stage: question.stage, step: question.step }, done: false }
@@ -258,8 +200,8 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
             ...atStep(workflow, question.stage, question.step),
             accepted,
             by: 'owner',
-            via: 'question',
-            why: accepted ? 'Owner approved.' : `Owner rejected${reason ? `: "${quote(reason)}"` : '.'}`,
+            ...decidedVia(chat),
+            why: chatWhy(chat),
             rule: rules.length ? rules.join(', ') : null,
             ...passed,
           },
@@ -267,58 +209,39 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
         ],
         lines: [
           moved
-            ? `Owner approved the Owner gate of ${stepLabel}. ${moved.update ? `${updateLine(describeUpdate(moved.update))} ` : ''}${nextLine(describeMove(moved))}`
-            : `Owner rejected the Owner gate of ${stepLabel}${reason ? `: "${quote(reason)}"` : ''}. Do what Owner asks, report the impediment, and hand the gate in again.`,
+            ? `Owner approved the Owner gate of ${stepLabel}${inChat(chat)}. ${moved.update ? `${updateLine(describeUpdate(moved.update))} ` : ''}${nextLine(describeMove(moved))}`
+            : `Owner rejected the Owner gate of ${stepLabel} in chat: "${quote(chat.quote)}". Do what Owner asks, and hand the gate in again.`,
         ],
       }
     }
-    case 'proposal': {
-      const approval = readApproval(ownerAnswer)
-      if (approval.decision === 'undecided') return leftUndecided(question, approval.comment)
-      const approved = approval.decision === 'approved'
-      const reason = approval.decision === 'rejected' ? approval.reason : ''
+    case 'retro_plan':
       return {
-        events: [
-          {
-            type: 'owner_decided',
-            retro_id: question.retro_id,
-            approved: approved ? [question.proposal] : [],
-            declined: approved ? [] : [question.proposal],
-            prompt: ownerAnswer.answer,
-            via: 'question',
-            ...(reason ? { comment: reason } : {}),
-          },
+        events: [{ type: 'plan_decided', retro_id: question.retro_id, plan: question.plan, approved: accepted, prompt: chat.quote, ...decidedVia(chat) }],
+        lines: [
+          accepted
+            ? `Owner approved plan ${question.plan}${inChat(chat)}.`
+            : `Owner declined plan ${question.plan} in chat ("${quote(chat.quote)}"). The workflow stays as it is; talk it through with Owner, and plan again with workflow_retrospective({action: "propose"}) if Owner wants another plan.`,
         ],
-        lines: [`Owner ${approved ? 'approved' : 'declined'} proposal ${question.proposal}${reason ? ` ("${quote(reason)}")` : ''}.`],
       }
-    }
     case 'step_skip': {
-      const approval = readApproval(ownerAnswer)
-      if (approval.decision === 'undecided') return leftUndecided(question, approval.comment)
-      const accepted = approval.decision === 'approved'
-      const reason = approval.decision === 'rejected' ? approval.reason : ''
       const item = state.workItems[question.work_item_id]!
-      const decided = decideSkip(state, item, { accepted, by: 'owner', via: 'question', why: accepted ? 'Owner approved.' : `Owner rejected${reason ? `: "${quote(reason)}"` : '.'}` })
+      const decided = decideSkip(state, item, { accepted, by: 'owner', ...decidedVia(chat), why: chatWhy(chat) })
       const move = decided.answer as MoveAnswer
       return {
         events: decided.events,
         lines: [
           accepted
-            ? `Owner approved skipping step ${question.stage}.${question.step}. ${move.update ? `${updateLine(move.update)} ` : ''}${nextLine(move)}`
-            : `Owner rejected skipping step ${question.stage}.${question.step}${reason ? `: "${quote(reason)}"` : ''}. Do the step.`,
+            ? `Owner approved skipping step ${question.stage}.${question.step}${inChat(chat)}. ${move.update ? `${updateLine(move.update)} ` : ''}${nextLine(move)}`
+            : `Owner rejected skipping step ${question.stage}.${question.step} in chat: "${quote(chat.quote)}". Do the step.`,
         ],
       }
     }
     case 'owner_input': {
-      const option = question.options.find((candidate) => candidate.label === ownerAnswer.answer)
-      if (!option) {
-        return { events: [], lines: [`Owner typed "${quote(ownerAnswer.answer)}" for input "${question.input}", which is none of its options, so it stays open. Ask again with the same question.`] }
-      }
+      const option = question.options.find((candidate) => candidate.label === chat.value)
+      if (!accepted || !option) return { events: [], lines: [] }
       const at = question.stage === null || question.step === null ? null : { stage: question.stage, step: question.step }
-      const events = inputEventsWithMove(state, state.workItems[question.work_item_id]!, at, [
-        { name: question.input, value: option.label, ...(ownerAnswer.notes ? { explanation: ownerAnswer.notes } : {}), by: 'owner' },
-      ])
-      return { events, lines: [`Owner set input "${question.input}": ${option.label}.`] }
+      const events = inputEventsWithMove(state, state.workItems[question.work_item_id]!, at, [{ name: question.input, value: option.label, explanation: chatWhy(chat), by: 'owner', owner_words: chat.owner_words }])
+      return { events, lines: [`Owner set input "${question.input}"${inChat(chat)}: ${option.label}.`] }
     }
   }
 }
@@ -337,27 +260,25 @@ const nextLine = (move: Pick<MoveAnswer, 'next' | 'done' | 'session_done' | 'wai
 const updateLine = (update: { from_version: string; to_version: string; kept: string[] }) =>
   `The work item updated from workflow ${update.from_version} to ${update.to_version}, keeping ${update.kept.length ? `step ${update.kept.join(', ')}` : 'no step'} as done.`
 
+/** A question's key for Drillmaster's reading of Owner's words: an input's key names the input too. */
+export const wordsKeyOf = (question: OwnerQuestion) => (question.kind === 'owner_input' ? `${questionKeyOf(question)} ${question.input}` : questionKeyOf(question))
+
 /**
- * Decides each question Owner answered, by its text; a note alone, with no option picked, is an
- * answer too. The questions Owner left undecided come back with Owner's words in their preview.
+ * Where Owner's words for a question start counting: since its step began, and for an Owner gate or
+ * a skip since Owner last decided there; for an input set at the start, since the work item started;
+ * for a plan, since it was proposed.
  */
-export function decideOwnerAnswers(state: ProjectState, answers: Record<string, unknown>, annotations: Record<string, unknown>): AnswerOutcome & { askAgain?: ReturnType<typeof askUserQuestionInput> } {
-  const pending = pendingOwnerQuestions(state)
-  const outcome: AnswerOutcome = { events: [], lines: [] }
-  const comments: Record<string, string> = {}
-  for (const questionText of new Set([...Object.keys(answers), ...Object.keys(annotations)])) {
-    const question = pending.find((candidate) => candidate.question === questionText)
-    const answer = answers[questionText] ?? ''
-    const notes = (annotations[questionText] as { notes?: unknown } | undefined)?.notes
-    const trimmedNotes = typeof notes === 'string' ? notes.trim() : ''
-    if (!question || typeof answer !== 'string' || (!answer.trim() && !trimmedNotes)) continue
-    const decided = decideOwnerQuestion(state, question, { answer, ...(trimmedNotes ? { notes: trimmedNotes } : {}) })
-    outcome.events.push(...decided.events)
-    outcome.lines.push(...decided.lines)
-    for (const event of decided.events) if (event.type === 'owner_commented') comments[event.question] = event.comment
+export function wordsWindowOf(state: ProjectState, question: OwnerQuestion): WordsWindow {
+  if (question.kind === 'retro_plan') return { since: 'plan', retro_id: question.retro_id }
+  if (question.stage === null || question.step === null) return { since: 'start', work_item_id: question.work_item_id }
+  const workflow = workflowOfWorkItem(state, state.workItems[question.work_item_id]!)
+  const guid = stepGuidAt(workflow, question.stage, question.step)
+  return {
+    since: 'step',
+    work_item_id: question.work_item_id,
+    stage: question.stage,
+    step: question.step,
+    ...(guid ? { step_guid: guid } : {}),
+    afterOwnerDecision: question.kind !== 'owner_input',
   }
-  if (Object.keys(comments).length === 0) return outcome
-  const withComments = { ...state, ownerComments: { ...state.ownerComments, ...comments } }
-  const askAgain = askUserQuestionInput(pendingOwnerQuestions(withComments).filter((question) => question.kind !== 'owner_input' && comments[questionKeyOf(question)] !== undefined))
-  return { ...outcome, askAgain }
 }

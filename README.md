@@ -52,13 +52,22 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
       - **Self gate:** accepted or rejected at once.
       - **Drillmaster gate:** the reviewer (`claude -p`) judges it from the rules, the work reports
         and the work traces.
-      - **Owner gate:** handed in with no self check, and pending. The result gives the exact
-        AskUserQuestion to ask, with what Owner approves beside the options: Agent's report, the
-        assumptions Agent reported and the rules. The `PreToolUse` hook blocks a call that changes
-        it. Approve alone approves, and Reject rejects, a note being the reason; a note on
-        Approve or a typed answer decides nothing, and Agent asks again once they have talked it
-        through. The hooks record the answer as the verdict.
-        Owner's chat messages never decide: they are Owner inputs.
+      - **Owner gate:** handed in with no self check, and pending. The result says what waits
+        for Owner (`waiting_for_owner`), with what Owner decides on: Agent's report, the
+        assumptions Agent reported and the rules. Drillmaster never writes the question and
+        never blocks a call: Agent asks Owner in its own words, in chat or in its own
+        AskUserQuestion.
+      - **Owner's own words:** Drillmaster's reviewer reads what Owner said since the work item
+        reached the step, in chat and in answers to Agent's own questions, next to what Agent
+        said. An acceptance passes the gate; a no or a change request ("no, also print the file
+        path") sends it back, so Agent can hand in a revised version. Each decision is recorded
+        with `via: chat` and the event of Owner's words. When the reviewer reads Owner's words
+        and decides nothing, it says why in one sentence: Agent sees it with what waits for
+        Owner, and the retrospective reads it. The same goes for skips Owner decides,
+        Owner's inputs and a retrospective's plan. Answers Agent fills in itself are recorded as
+        Agent's, never as Owner's. Hooks only inform and remind: when something waits for Owner,
+        the `UserPromptSubmit` hook reminds Agent that Drillmaster reads Owner's words when
+        `work_status` is called.
    4. The result shows the next step in full, or where a rejection sends the work back to.
    5. At the end of each work stage, the work item's events are committed and pushed to its own
       branch in the Drillmaster repository.
@@ -76,16 +85,20 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
 10. **Owner** runs `/devops-drillmaster:retrospective`.
 11. **Agent** calls `workflow_retrospective(run)`. **Drillmaster** first judges the last
     retrospective's actions, then reads the post mortems, the work reports, Owner's inputs, the
-    measures, and where each defined measure happened. It returns findings and at most four proposals,
-    each with a hypothesis, a null hypothesis and a target. The server's verdicts on the running
-    experiments come with them.
-12. **Owner** decides each proposal in AskUserQuestion: Approve alone approves, and Decline
-    declines. A note on Approve or a typed answer decides nothing: Agent talks it through with Owner
-    and asks again, with Owner's note beside the proposal. The hooks record the decision.
-13. **Agent** calls `workflow_retrospective(apply)`. The server applies every proposal Owner
-    approved, and refuses the rest. Each change makes a new workflow version (major, minor or patch,
-    set by what changed) and opens a workflow experiment with its measure's baseline. Open work
-    items stay on their version until they reach a step that allows an update (below).
+    measures, and where each defined measure happened. It returns its findings only, with the
+    server's verdicts on the running experiments: no changes yet.
+12. **Owner** and **Agent** discuss the findings, as long as Owner wants, until Owner agrees what to
+    change.
+13. **Agent** calls `workflow_retrospective(propose)` with what Owner agreed, in Owner's words.
+    **Drillmaster** plans it: every change in order, and one workflow experiment for them all, with a
+    hypothesis, a null hypothesis and a target. There is no limit on the changes.
+14. **Owner** decides the plan as a whole in Owner's own words, once Agent has shown it: at
+    `apply`, Drillmaster reads what Owner said since the plan was proposed. An acceptance approves
+    it, and a no declines it; if Owner wants changes, Agent plans again.
+15. **Agent** calls `workflow_retrospective(apply)`. The server applies the approved plan as one
+    workflow version (major, minor or patch, set by what changed) and opens its one workflow
+    experiment with the measure's baseline; it refuses a plan Owner hasn't approved. Open work items
+    stay on their version until they reach a step that allows an update (below).
 
 ```mermaid
 sequenceDiagram
@@ -116,10 +129,14 @@ sequenceDiagram
             Rev-->>DM: verdict citing the rule
             DM-->>Agent: accepted / rejected, back_to
         else Owner gate
-            DM-->>Agent: pending, the AskUserQuestion to ask
-            Agent->>Owner: AskUserQuestion
-            Owner->>Agent: Approve (and a note)
-            Hooks->>DM: Pre/PostToolUse: Owner's verdict
+            DM-->>Agent: pending, what waits for Owner
+            Agent->>Owner: the work, asked in Agent's own words
+            Owner->>Agent: yes, or no and what to change
+            Hooks->>DM: UserPromptSubmit / Stop: Owner's and Agent's words
+            Agent->>DM: work_status
+            DM->>Rev: Owner's words + what Agent said
+            Rev-->>DM: accepted or rejected, quoting Owner
+            DM-->>Agent: passed, or sent back
         end
     end
     Agent->>DM: work_deliver (summary, artifacts)
@@ -128,12 +145,18 @@ sequenceDiagram
     Owner->>Agent: /retrospective
     Agent->>DM: workflow_retrospective(run)
     DM->>Rev: post mortems + work reports + measures
-    Rev-->>DM: findings + proposals
-    Agent->>Owner: AskUserQuestion: one question per proposal
-    Owner->>Agent: Approve 1, Decline 2
-    Hooks->>DM: Pre/PostToolUse: Owner's decision
+    Rev-->>DM: findings
+    Agent->>Owner: the findings
+    Owner->>Agent: discussion, until Owner agrees what to change
+    Agent->>DM: workflow_retrospective(propose, what Owner agreed)
+    DM->>Rev: findings + what Owner agreed + workflow
+    Rev-->>DM: one plan: the changes + one experiment
+    Agent->>Owner: the plan, in Agent's own words
+    Owner->>Agent: yes, apply it
+    Hooks->>DM: UserPromptSubmit: Owner's words
     Agent->>DM: workflow_retrospective(apply)
-    DM-->>Agent: workflow n+1 + experiment with baseline
+    DM->>Rev: Owner's words: was the plan approved?
+    DM-->>Agent: workflow n+1 + one experiment with baseline
 ```
 
 ## Skills
@@ -143,7 +166,7 @@ sequenceDiagram
 | `/devops-drillmaster:concept` | Explains the Drillmaster concept: the philosophy, the chain of command and the workflow. |
 | `/devops-drillmaster:setup` | Owner sets the objective, its measures and the Drillmaster repository, and Drillmaster creates workflow `0.0.0`, which holds only that objective. |
 | `/devops-drillmaster:work` | How Agent runs a work item with the drillmaster tools: start it, do each step, report, hand in each gate, ask Owner, deliver, then write the post mortem. |
-| `/devops-drillmaster:retrospective` | Drillmaster's findings and proposals. Owner decides each proposal in AskUserQuestion, and each approved one becomes a workflow experiment. |
+| `/devops-drillmaster:retrospective` | Drillmaster's findings, discussed with Owner; then one plan of what Owner agreed, approved once in Owner's own words and applied as one workflow version with one workflow experiment. |
 
 The concept lives in [`skills/concept/SKILL.md`](skills/concept/SKILL.md). Everything else in
 Drillmaster is built on it.
@@ -186,8 +209,8 @@ on different versions run side by side and know nothing of each other.
 | `work_gate` | Hands in the current step's gate, with one self check per rule and Agent's work item inputs. Returns the verdict and the next step in full. |
 | `work_deliver` | Delivers the work item, with a summary and artifacts. |
 | `work_post_mortem` | Agent's workflow post mortem. |
-| `workflow_retrospective` | `setup` creates workflow `0.0.0`. `run` returns Drillmaster's findings and proposals. `apply` applies the proposals Owner approved. |
-| `work_status` | Shows where a work item is, with its work reports, work traces, and any question waiting for Owner. |
+| `workflow_retrospective` | `setup` creates workflow `0.0.0`. `run` returns Drillmaster's findings. `propose` plans the changes Owner agreed. `apply` applies the plan Owner approved. |
+| `work_status` | Shows where a work item is, with its work reports, work traces, and what waits for Owner; reads Owner's words and records Owner's decisions. |
 
 Every work tool answers in markdown, for Agent, and with the same data as `structuredContent`.
 
@@ -233,7 +256,10 @@ else is a patch. Every event records the workflow and Drillmaster versions it wa
 at least that much, the work item moves to it. It keeps every step it passed or skipped that is
 unchanged (the step, its stage and the policies of its rules, matched by GUID), and resumes at the
 first one that isn't, even an earlier one. So a step added to a stage that is done doesn't call for
-a new approval, while a changed step is done again.
+a new approval, while a changed step is done again. An Owner gate that Owner already approved, and
+that the update sends the work item back through, is a Drillmaster gate from then on: Drillmaster
+judges it for Owner, with what Owner approved and what the update changed, and Owner is not asked
+again.
 
 **Skippable steps.** A step can be skippable (`"skippable": "self" | "drillmaster" | "owner"`), for
 example a production test that not every work item needs. Agent asks with `work_skip` at that
@@ -259,7 +285,8 @@ removes the rules, which start empty.
 **Owner inputs.** Owner's chat prompts are Owner inputs. Each belongs to what it leads to: one after
 which Agent calls `work_start` or `work_resume` starts or resumes that work item, one after which
 Agent calls `workflow_retrospective` belongs to the retrospective, and any other to the work item
-the session is on. The measures the workflow defines are judged from them, with the rest of the
+the session is on. One that Drillmaster read as Owner accepting a question is a decision, not
+friction. The measures the workflow defines are judged from them, with the rest of the
 work item's trace.
 
 Drillmaster 0.3 had one judged measure built in, `owner_friction_per_item`, with a friction judge
@@ -276,11 +303,13 @@ Each work gate is judged by the level of the chain of command it belongs to:
 - **Self gate:** Agent's own self check decides it at once.
 - **Drillmaster gate:** a headless `claude -p` reviewer judges it. It gets the rules, the new and
   past work reports, and the work traces. It runs with no tools and no MCP, and needs no API key.
-- **Owner gate:** it stays pending until Owner decides it in AskUserQuestion, with what Owner
-  approves shown beside the question. Agent can't answer for Owner: an AskUserQuestion that already carries answers is refused,
-  and answers only count for a question the PreToolUse hook saw asked.
+- **Owner gate:** it stays pending until Owner decides it in Owner's own words, read by the same
+  reviewer: an acceptance passes it, a no sends it back. Agent can't answer for Owner: answers
+  Agent fills in to an AskUserQuestion are recorded as Agent's words.
 
-The hooks (`hooks/hooks.json`) record every action and every Owner prompt as a work trace. They
+The hooks (`hooks/hooks.json`) record every action, every Owner prompt, and what Agent says to
+Owner (its message at the end of each turn, and the questions it asks in AskUserQuestion) as a work
+trace, with secrets redacted. They
 cover SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure (a tool call
 that failed, such as a red test run), Stop and SubagentStop. A project
 without a workflow is never traced.

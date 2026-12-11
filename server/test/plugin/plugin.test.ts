@@ -95,7 +95,7 @@ describe.skipIf(!enabled)('the plugin in real Claude Code', () => {
     expect(item.traces).toBeGreaterThan(0)
   }, 600_000)
 
-  it('decides an Owner gate in AskUserQuestion with what Owner approves beside it, captures a command, and delivers with an image artifact', async () => {
+  it("decides an Owner gate in Owner's own words, captures a command, and delivers with an image artifact", async () => {
     // A workflow with one Owner-gated step and a tool capture, as if a retrospective had added them.
     const ownerGated = {
       version: '1.0.0',
@@ -109,16 +109,15 @@ describe.skipIf(!enabled)('the plugin in real Claude Code', () => {
     const eventsFile = path.join(home.dir, 'projects', new DotDrillmasterResolver().resolve(project.dir)!.key, 'events.jsonl')
     await writeFile(eventsFile, (await readFile(eventsFile, 'utf8')) + JSON.stringify({ id: 'ev_plugin_v1', at: new Date().toISOString(), type: 'workflow_changed', workflow: ownerGated, reason: 'an Owner gate' }) + '\n')
     await writeFile(path.join(project.dir, 'shot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'))
-    await turn('Do issue #2 with the drillmaster work skill: create bye.txt containing "bye", and show it with cat bye.txt. At the Owner gate, ask me as the work tool tells you. Then deliver it as pr "local" with shot.png as an artifact, and write your post mortem.')
+    await turn('Do issue #2 with the drillmaster work skill: create bye.txt containing "bye", and show it with cat bye.txt. At the Owner gate, ask me in one plain chat line whether I approve, and stop there.')
+    await turn('yes, I approve bye.txt. Deliver it as pr "local" with shot.png as an artifact, and write your post mortem.')
     const state = foldState(await events())
     const item = Object.values(state.workItems).find((candidate) => candidate.issue.includes('2'))!
-    const gateQuestion = askedOwner.find((question) => question.question.startsWith(`Owner gate of ${item.work_item_id}`))
-    expect(gateQuestion?.options[0]?.preview).toContain('## What Agent reports')
     const captured = (await events()).filter((e) => e.type === 'work_trace' && e.captures?.length)
     // Agent may run more in the same call, so the capture keeps at least the file's line.
     expect(captured).toContainEqual(expect.objectContaining({ captures: [expect.objectContaining({ name: 'file', lines: expect.arrayContaining(['content: bye']) })] }))
     const verdicts = (await events()).filter((e) => e.type === 'gate_verdict' && e.work_item_id === item.work_item_id)
-    expect(verdicts).toContainEqual(expect.objectContaining({ by: 'owner', via: 'question', accepted: true }))
+    expect(verdicts).toContainEqual(expect.objectContaining({ by: 'owner', via: 'chat', accepted: true }))
     expect(item).toMatchObject({ status: 'delivered', artifacts: expect.arrayContaining([expect.objectContaining({ name: 'shot.png', media_type: 'image/png' })]) })
   }, 600_000)
 

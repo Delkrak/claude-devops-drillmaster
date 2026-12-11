@@ -20,7 +20,7 @@ const events: DrillmasterEvent[] = [
   { id: 'i', at: at(0), type: 'project_initialized', dir: '/p', workflow: w0 },
   ...item(1, 1, 2),
   { id: 'r', at: at(10), type: 'retrospective_ran', retro_id: 'retro_1', work_items: ['wi_1'], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] },
-  { id: 'o', at: at(10), type: 'owner_decided', retro_id: 'retro_1', approved: [1], declined: [], prompt: 'Approve', via: 'question' },
+  { id: 'o', at: at(10), type: 'plan_decided', retro_id: 'retro_1', plan: 1, approved: true, prompt: 'yes, apply it', via: 'chat', owner_words: 'p1' },
   { id: 'c', at: at(11), type: 'workflow_changed', workflow: w1, reason: 'c' },
   ...item(2, 20, 0),
 ]
@@ -62,15 +62,14 @@ describe('the checks of a pipeline run', () => {
     { id: 'j', at: at(6), type: 'post_mortem_written', work_item_id: 'wi_1', author: 'drillmaster', keep: [], change: [], experiment_reflections: [], measured: [{ measure: 'owner_friction_per_item', occurrences: [] }] },
   ]
   const expects = { condition_skip: true, capture: 'tests', measures_judged: true }
-  const named = (events: DrillmasterEvent[], name: string) => checkRun(events, { ownerMessages: 1, issues: 1, retros: 0, expects, ownerGates: { asked: 2, withPreview: 1 } }).checks.find((check) => check.name === name)!
+  const named = (events: DrillmasterEvent[], name: string) => checkRun(events, { ownerMessages: 1, issues: 1, retros: 0, expects }).checks.find((check) => check.name === name)!
 
-  it('sees steps skipped by condition, captures linked from gates, the measures judged, and Owner gates without their preview', () => {
+  it('sees steps skipped by condition, captures linked from gates, and the measures judged', () => {
     expect(named(run(false), 'steps were skipped by their if').ok).toBe(true)
     expect(named(run(false), 'no work item went through a step whose if it does not meet').ok).toBe(true)
     expect(named(run(false), 'the tool capture "tests" kept output').ok).toBe(true)
     expect(named(run(false), 'gates link the captures at their step').ok).toBe(true)
     expect(named(run(false), "Drillmaster's post mortems judged the measures").ok).toBe(true)
-    expect(named(run(false), 'Owner gates showed what Owner approves beside the question')).toMatchObject({ ok: false, detail: '1 of 2' })
   })
 
   it('fails a run where a work item went through a step whose if it does not meet', () => {

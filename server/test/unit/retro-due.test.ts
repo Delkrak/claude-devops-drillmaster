@@ -62,6 +62,17 @@ describe('what a retrospective reads', () => {
     expect(prompt).toContain('- wi_open, input: "tell the stakeholders"\n')
     expect(prompt).toContain('stakeholders were not told')
   })
+
+  it("includes Owner's words Drillmaster read and left undecided, with why", () => {
+    const undecided: DrillmasterEvent[] = [
+      { id: 'u1', at: at(2), type: 'work_item_started', work_item_id: 'wi_open', issue: '#9', workflow_version: '2.0.0', token_hash: 'h9', stage: 1, step: 1 },
+      { id: 'u2', at: at(3), type: 'work_trace', session_id: 's9', work_item_id: 'wi_open', stage: 1, step: 1, hook: 'UserPromptSubmit', prompt: 'yes' },
+      { id: 'u3', at: at(4), type: 'owner_words_judged', judged: [{ question: 'owner_gate wi_open 1.1', last_words: 'u2', undecided_why: 'An assumption contradicts the spec.' }, { question: 'owner_gate wi_open 1.2', last_words: 'u2' }] },
+    ]
+    const events = [init, grown, ...undecided]
+    const prompt = buildRetroPrompt(foldState(events), events, [])
+    expect(prompt).toContain("each with why (Owner may have had to say it again):\n- owner_gate wi_open 1.1, after Owner said \"yes\": An assumption contradicts the spec.\n\n")
+  })
 })
 
 describe("Owner's discussion before a retrospective", () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { handleHook } from '../../src/core/hooks.js'
 import { measureDeliveredItems } from '../../src/core/measures.js'
-import { askUserQuestionInput, pendingOwnerQuestions } from '../../src/core/questions.js'
+import { decideOwnerQuestion, pendingOwnerQuestions } from '../../src/core/questions.js'
 import { foldState } from '../../src/core/state.js'
 import type { WorkflowDocument } from '../../src/core/workflow.js'
 import { WORKFLOW_3 } from '../helpers.js'
@@ -31,14 +31,14 @@ const base = asEvents([
   { type: 'gate_verdict', work_item_id: 'wi_1', stage: 1, step: 2, accepted: true, by: 'agent', why: 'ok', rule: null, next: { stage: 2, step: 1 }, done: false },
   { type: 'gate_submitted', work_item_id: 'wi_1', stage: 2, step: 1, gate: 'owner', self_check: [], text: 'PR #40' },
 ])
-const GATE_QUESTION = 'Owner gate of wi_1 (#7), step 2.1 "Owner approves": is this what you want? What you approve is beside the options.'
+const GATE_QUESTION = 'Owner gate of wi_1 (#7), step 2.1 "Owner approves": is this what Owner wants?'
 const INPUT_QUESTION = 'Input "value" for wi_1 (#7): How much is this worth to you?'
 
 const hook = (events: DrillmasterEvent[], hookEvent: string, payload: Record<string, unknown>) => handleHook(foldState(events), hookEvent, { session_id: 's1', ...payload }, false)
 const ask = (events: DrillmasterEvent[], toolUseId: string, input: Record<string, unknown>) =>
   hook(events, 'PreToolUse', { tool_name: 'AskUserQuestion', tool_use_id: toolUseId, tool_input: input })
-const answered = (events: DrillmasterEvent[], toolUseId: string, answers: Record<string, string>, annotations: Record<string, unknown> = {}) =>
-  hook(events, 'PostToolUse', { tool_name: 'AskUserQuestion', tool_use_id: toolUseId, tool_input: { answers }, tool_response: { answers, annotations } })
+const answered = (events: DrillmasterEvent[], toolUseId: string, input: Record<string, unknown>, answers: Record<string, string>) =>
+  hook(events, 'PostToolUse', { tool_name: 'AskUserQuestion', tool_use_id: toolUseId, tool_input: input, tool_response: { answers } })
 
 describe("Owner's pending questions", () => {
   it('asks the Owner gate, and the input Owner sets at a step already passed', () => {
@@ -47,132 +47,125 @@ describe("Owner's pending questions", () => {
       ['owner_gate', GATE_QUESTION],
       ['owner_input', INPUT_QUESTION],
     ])
-    expect(askUserQuestionInput(questions).questions[1]).toEqual({
+    expect(questions[1]).toMatchObject({
       question: INPUT_QUESTION,
       header: 'value',
       options: [
-        { label: 'low', description: 'nice to have', preview: expect.stringContaining('How much is this worth to you?') },
-        { label: 'high', description: 'Owner needs it', preview: expect.stringContaining('How much is this worth to you?') },
+        { label: 'low', description: 'nice to have' },
+        { label: 'high', description: 'Owner needs it' },
       ],
-      multiSelect: false,
+      decides_on: expect.stringContaining('How much is this worth to you?'),
     })
   })
 
-  it("shows beside an Owner gate what Owner approves: Agent's report, the assumptions, and the rules", () => {
+  it("says what Owner decides on at an Owner gate: Agent's report, the assumptions, and the rules", () => {
     const withAssumption = [...base, ...asEvents([{ type: 'work_reported', work_item_id: 'wi_1', stage: 1, step: 1, kind: 'assumption', text: 'CSV uses ; as separator' }])]
     const gate = pendingOwnerQuestions(foldState(withAssumption)).find((question) => question.kind === 'owner_gate')!
-    const preview = gate.options[0]!.preview!
-    expect(gate.options[1]!.preview).toBe(preview)
+    const preview = gate.decides_on
     expect(preview).toContain('## What Agent reports\nPR #40')
     expect(preview).toContain('## Assumptions Agent made\n- CSV uses ; as separator')
     expect(preview).toContain('## The rules it must meet\n- pr 1.1: the PR says what it changes (verified by reading the PR description)')
   })
 
-  it('asks one question per open proposal', () => {
+  it("waits for one decision on a retrospective's plan, on every change and how it is judged", () => {
     const retro = asEvents([
+      { type: 'retrospective_ran', retro_id: 'retro_1', work_items: [], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] },
       {
-        type: 'retrospective_ran',
+        type: 'retrospective_planned',
         retro_id: 'retro_1',
-        work_items: [],
-        findings: { should: '', did: '', why: '', keep: '', improve: '' },
-        proposals: [
-          { id: 1, change: 'add a lint step', purpose: 'Owner fixed lint', hypothesis: 'no more lint fixes', measure: 'owner_friction_per_item', ops: [] },
-          { id: 2, change: 'time it', purpose: 'see speed', measure: 'minutes_per_item', ops: [] },
+        agreed: 'lint, and time it',
+        changes: [
+          { id: 1, change: 'add a lint step', purpose: 'Owner fixed lint', ops: [] },
+          { id: 2, change: 'time it', purpose: 'see speed', ops: [] },
         ],
+        experiment: { measure: 'owner_friction_per_item', purpose: 'fewer fixes', hypothesis: 'no more lint fixes', target: 0, judge_after: 2 },
+        dropped: [{ change: 'broken', error: 'There is no stage 9.' }],
       },
-      { type: 'owner_decided', retro_id: 'retro_1', approved: [], declined: [2], prompt: 'not 2' },
     ])
-    const proposals = pendingOwnerQuestions(foldState([...base, ...retro])).filter((question) => question.kind === 'proposal')
-    expect(proposals).toEqual([
+    const plans = pendingOwnerQuestions(foldState([...base, ...retro])).filter((question) => question.kind === 'retro_plan')
+    expect(plans).toEqual([
       expect.objectContaining({
-        question: 'Proposal 1 of retro_1: add a lint step. Approve it?',
-        header: 'Proposal 1',
-        options: [
-          { label: 'Approve', description: 'Apply it as a workflow experiment. With a note, nothing is decided yet: Agent talks it through with you.', preview: expect.stringContaining('## Why\nOwner fixed lint\n\n## What should happen\nno more lint fixes') },
-          { label: 'Decline', description: 'Leave the workflow as it is. Say why in a note.', preview: expect.stringContaining('On owner_friction_per_item') },
-        ],
+        question: 'Plan 1 of retro_1: 2 changes to the workflow, applied together. Does Owner approve it?',
+        header: 'Plan',
+        decides_on: expect.stringContaining('## The changes (2)\n1. add a lint step: Owner fixed lint\n2. time it: see speed'),
       }),
     ])
+    expect(plans[0]!.decides_on).toContain('On owner_friction_per_item, aiming for 0, after 2 delivered work items.')
+    expect(plans[0]!.decides_on).toContain('## Left out, as they could not apply\n- broken: There is no stage 9.')
+    const decided = foldState([...base, ...retro, ...asEvents([{ type: 'plan_decided', retro_id: 'retro_1', plan: 1, approved: false, prompt: 'Decline', via: 'question' }])])
+    expect(pendingOwnerQuestions(decided).filter((question) => question.kind === 'retro_plan')).toEqual([])
   })
+
 })
 
-describe('Owner decides through AskUserQuestion', () => {
-  const pendingAsk = askUserQuestionInput(pendingOwnerQuestions(foldState(base)))
-  const askedEvents = [...base, ...asEvents(ask(base, 'tu_1', pendingAsk).events)]
+describe("Owner decides in Owner's own words; the hooks only record and remind", () => {
+  const gateQuestion = { question: GATE_QUESTION, header: 'Owner gate', options: [{ label: 'Approve', description: 'ship it' }, { label: 'Reject', description: 'no' }], multiSelect: false }
 
-  it('records the clean call in PreToolUse', () => {
-    expect(askedEvents.filter((event) => event.type === 'owner_asked')).toEqual([expect.objectContaining({ tool_use_id: 'tu_1', questions: [GATE_QUESTION, INPUT_QUESTION] })])
-  })
-
-  it('refuses a call whose input already carries the answers', () => {
-    const outcome = ask(base, 'tu_2', { questions: pendingAsk.questions.slice(0, 1), answers: { [GATE_QUESTION]: 'Approve' } })
-    expect(outcome.output).toMatchObject({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' } })
-    expect(outcome.events.some((event) => event.type === 'owner_asked')).toBe(false)
-  })
-
-  it("blocks a call that changes Drillmaster's question, and lets Agent's own questions through", () => {
-    const [gate, input] = pendingAsk.questions
-    const withoutPreview = { ...gate!, options: gate!.options.map(({ preview: _preview, ...option }) => option) }
-    const blocked = ask(base, 'tu_3', { questions: [withoutPreview, input] })
-    expect(blocked.output).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('option "Approve" is missing its preview') } })
-    expect(blocked.events.map((event) => event.type)).toEqual(['work_trace'])
-    const reworded = ask(base, 'tu_4', { questions: [{ ...gate!, question: 'Shall we ship #7?' }] })
-    expect((reworded.output as any).hookSpecificOutput.permissionDecisionReason).toContain(`the question with header "Owner gate" is not one Drillmaster asks; ask "${GATE_QUESTION}" word for word`)
-    const own = ask(base, 'tu_5', { questions: [{ question: 'Which CSV separator do you want?', header: 'Separator', options: [{ label: ';', description: 'semicolon' }, { label: ',', description: 'comma' }], multiSelect: false }] })
-    expect(own.output).toBeUndefined()
-    expect(own.events.map((event) => event.type)).toEqual(['work_trace'])
-  })
-
-  it("records Owner's choices, and tells Agent", () => {
-    const outcome = answered(askedEvents, 'tu_1', { [GATE_QUESTION]: 'Approve', [INPUT_QUESTION]: 'high' }, { [INPUT_QUESTION]: { notes: 'a customer asked' } })
-    expect(outcome.events).toContainEqual(expect.objectContaining({ type: 'gate_verdict', accepted: true, by: 'owner', via: 'question', why: 'Owner approved.', done: true }))
-    expect(outcome.events).toContainEqual(expect.objectContaining({ type: 'input_set', name: 'value', value: 'high', explanation: 'a customer asked', by: 'owner' }))
-    expect((outcome.output as any).hookSpecificOutput.additionalContext).toMatch(/Owner approved the Owner gate of step 2.1\. Every work gate has passed/)
-  })
-
-  it('leaves the question undecided after a note on Approve, and asks it again with the note beside it', () => {
-    const outcome = answered(askedEvents, 'tu_1', { [GATE_QUESTION]: 'Approve' }, { [GATE_QUESTION]: { notes: 'but rename the file' } })
-    expect(outcome.events.filter((event) => event.type === 'gate_verdict')).toEqual([])
-    expect(outcome.events).toContainEqual(expect.objectContaining({ type: 'owner_commented', comment: 'but rename the file' }))
-    const context = (outcome.output as any).hookSpecificOutput.additionalContext as string
-    expect(context).toMatch(/did not decide the Owner gate of step 2\.1 and said: "but rename the file"/)
-    expect(context).toContain('Your note last time\\nbut rename the file')
-    const askedAgain = pendingOwnerQuestions(foldState([...askedEvents, ...asEvents(outcome.events)])).find((question) => question.kind === 'owner_gate')!
-    expect(askedAgain.options[0]!.preview).toMatch(/## Your note last time\nbut rename the file$/)
-  })
-
-  it('rejects with Reject, a note being the reason', () => {
-    const outcome = answered(askedEvents, 'tu_1', { [GATE_QUESTION]: 'Reject' }, { [GATE_QUESTION]: { notes: 'rename the file' } })
-    expect(outcome.events).toContainEqual(expect.objectContaining({ type: 'gate_verdict', accepted: false, by: 'owner', why: 'Owner rejected: "rename the file"', next: { stage: 2, step: 1 } }))
-  })
-
-  it('takes a note with no option picked as words to talk through, not a decision', () => {
-    const outcome = answered(askedEvents, 'tu_1', {}, { [GATE_QUESTION]: { notes: 'why a header?' } })
-    expect(outcome.events.filter((event) => event.type !== 'work_trace')).toEqual([expect.objectContaining({ type: 'owner_commented', comment: 'why a header?' })])
-  })
-
-  it('ignores answers to a call PreToolUse never saw: Agent cannot answer for Owner', () => {
-    const outcome = answered(base, 'tu_9', { [GATE_QUESTION]: 'Approve' })
-    expect(outcome.events.filter((event) => event.type === 'gate_verdict')).toEqual([])
-  })
-
-  it('takes any answer Owner typed as words to talk through, never as a decision', () => {
-    for (const typed of ['looks good, ship it', 'what does step 2 cover?']) {
-      const outcome = answered(askedEvents, 'tu_1', { [GATE_QUESTION]: typed })
-      expect(outcome.events.filter((event) => event.type !== 'work_trace')).toEqual([expect.objectContaining({ type: 'owner_commented', comment: typed })])
+  it('never blocks an AskUserQuestion, and decides nothing from one', () => {
+    for (const input of [{ questions: [gateQuestion] }, { questions: [gateQuestion], answers: { [GATE_QUESTION]: 'Approve' } }]) {
+      const outcome = ask(base, 'tu_1', input)
+      expect(outcome.output).toBeUndefined()
+      expect(outcome.events.map((event) => event.type)).toEqual(['work_trace'])
     }
+    // Claude Code puts Owner's answers from the dialog into tool_input too, by the time of PostToolUse.
+    const outcome = answered(base, 'tu_1', { questions: [gateQuestion], answers: { [GATE_QUESTION]: 'Approve' } }, { [GATE_QUESTION]: 'Approve' })
+    expect(outcome.output).toBeUndefined()
+    expect(outcome.events.map((event) => event.type)).toEqual(['work_trace'])
+    expect(outcome.events[0]).toMatchObject({ answers: [{ question: GATE_QUESTION, answer: 'Approve' }] })
   })
 
-  it('leaves an input open when Owner types something that is none of its options', () => {
-    const outcome = answered(askedEvents, 'tu_1', { [INPUT_QUESTION]: 'quite high' })
-    expect(outcome.events.filter((event) => event.type === 'input_set')).toEqual([])
-    expect((outcome.output as any).hookSpecificOutput.additionalContext).toMatch(/none of its options, so it stays open/)
+  it('records answers Agent filled in itself as Agent\'s, never as Owner\'s', () => {
+    const filledIn = { questions: [gateQuestion], answers: { [GATE_QUESTION]: 'Approve' } }
+    const pre = ask(base, 'tu_2', filledIn)
+    expect(pre.events[0]).toMatchObject({ hook: 'PreToolUse', agent_answers: [{ question: GATE_QUESTION, answer: 'Approve' }] })
+    const outcome = answered([...base, ...asEvents(pre.events)], 'tu_2', filledIn, { [GATE_QUESTION]: 'Approve' })
+    expect(outcome.events[0]).toMatchObject({ agent_answers: [{ question: GATE_QUESTION, answer: 'Approve' }] })
+    expect(outcome.events[0]).not.toHaveProperty('answers')
   })
 
-  it('decides nothing from a chat prompt, however it sounds', () => {
+  it('reminds Agent, at a chat prompt, what waits for Owner and when Drillmaster reads it', () => {
     const outcome = hook(base, 'UserPromptSubmit', { prompt: 'looks good, approve' })
     expect(outcome.events.map((event) => event.type)).toEqual(['work_trace'])
-    expect(outcome.output).toBeUndefined()
+    expect((outcome.output as any).hookSpecificOutput).toEqual({
+      hookEventName: 'UserPromptSubmit',
+      additionalContext: "Drillmaster: 2 decisions wait for Owner (owner gate, value). Drillmaster reads Owner's words, and records what Owner accepted or rejected, when work_status is called.",
+    })
+  })
+
+  it('still folds the events of the old Approve/Reject questions', () => {
+    const old = asEvents([
+      { type: 'owner_asked', session_id: 's1', tool_use_id: 'tu_1', questions: [GATE_QUESTION] },
+      { type: 'owner_commented', question: 'owner_gate wi_1 2.1', work_item_id: 'wi_1', comment: 'why a header?' },
+      { type: 'gate_verdict', work_item_id: 'wi_1', stage: 2, step: 1, accepted: false, by: 'owner', via: 'question', why: 'Owner rejected.', rule: null, next: { stage: 2, step: 1 }, done: false },
+    ])
+    const state = foldState([...base, ...old])
+    expect(state.workItems.wi_1).toMatchObject({ stage: 2, step: 1, pending_gate: null, rejections: 1 })
+    expect(pendingOwnerQuestions(state).map((question) => question.kind)).toEqual(['owner_input'])
+  })
+
+  it("drops the assumptions of a step when Owner sends its gate back, and keeps those of other steps", () => {
+    const assumed = asEvents([
+      { type: 'work_reported', work_item_id: 'wi_1', stage: 1, step: 1, kind: 'assumption', text: 'CSV uses ; as separator' },
+      { type: 'work_reported', work_item_id: 'wi_1', stage: 2, step: 1, kind: 'assumption', text: 'the path stays on its own line' },
+      { type: 'gate_verdict', work_item_id: 'wi_1', stage: 2, step: 1, accepted: false, by: 'owner', via: 'chat', why: 'Owner rejected in chat: "one line"', rule: null, next: { stage: 2, step: 1 }, done: false },
+      { type: 'work_reported', work_item_id: 'wi_1', stage: 2, step: 1, kind: 'assumption', text: 'one line, path last' },
+      { type: 'gate_submitted', work_item_id: 'wi_1', stage: 2, step: 1, gate: 'owner', self_check: [], text: 'PR #40, revised' },
+    ])
+    const gate = pendingOwnerQuestions(foldState([...base, ...assumed])).find((question) => question.kind === 'owner_gate')!
+    expect(gate.decides_on).toContain('## Assumptions Agent made\n- CSV uses ; as separator\n- one line, path last\n')
+    expect(gate.decides_on).not.toContain('the path stays on its own line')
+  })
+
+  it('passes the Owner gate on an acceptance, and sends it back on a rejection, with Owner\'s words as why', () => {
+    const state = foldState(base)
+    const [gate, input] = pendingOwnerQuestions(state)
+    const accepted = decideOwnerQuestion(state, gate!, { decision: 'accepted', owner_words: 'x9', quote: 'ship it' })
+    expect(accepted.events[0]).toMatchObject({ type: 'gate_verdict', accepted: true, by: 'owner', via: 'chat', owner_words: 'x9', why: 'Owner accepted in chat: "ship it"', done: true })
+    const rejected = decideOwnerQuestion(state, gate!, { decision: 'rejected', owner_words: 'x9', quote: 'rename the file' })
+    expect(rejected.events[0]).toMatchObject({ type: 'gate_verdict', accepted: false, by: 'owner', via: 'chat', why: 'Owner rejected in chat: "rename the file"', next: { stage: 2, step: 1 } })
+    expect(rejected.lines).toEqual(['Owner rejected the Owner gate of step 2.1 in chat: "rename the file". Do what Owner asks, and hand the gate in again.'])
+    expect(decideOwnerQuestion(state, input!, { decision: 'rejected', owner_words: 'x9', quote: 'no' })).toEqual({ events: [], lines: [] })
+    expect(decideOwnerQuestion(state, input!, { decision: 'accepted', owner_words: 'x9', quote: 'high', value: 'high' }).events).toContainEqual(expect.objectContaining({ type: 'input_set', value: 'high', by: 'owner', owner_words: 'x9' }))
   })
 })
 

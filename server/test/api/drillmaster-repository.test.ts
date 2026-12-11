@@ -8,7 +8,7 @@ import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { Drillmaster } from '../../src/app.js'
 import { VERSION } from '../../src/version.js'
 import { workflowZero } from '../../src/core/workflow.js'
-import { OBJECTIVE, ownerAnswers, tempDir, testPorts } from '../helpers.js'
+import { FINDINGS, OBJECTIVE, ownerDecides, planOf, tempDir, testPorts } from '../helpers.js'
 
 let root: Awaited<ReturnType<typeof tempDir>>
 let drillmasterRepository: string
@@ -20,24 +20,18 @@ const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
 const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
 
 const testRule = { id: '1.1', rule: 'the tests run green', verified_by: 'the test output' }
-const buildAndShip = {
-  findings: { should: 's', did: 'd', why: 'w', keep: [], improve: [] },
-  proposals: [
-    {
-      id: 1,
-      change: 'a build stage that runs the tests',
-      purpose: 'Owner asked for tests',
-      measure: 'owner_friction_per_item',
-      hypothesis: 'no more asking',
-      ops: [
+const buildAndShip = planOf([
+  {
+    change: 'a build stage that runs the tests',
+    purpose: 'Owner asked for tests',
+    ops: [
         { op: 'add_policy', name: 'test', rules: [testRule] },
         { op: 'add_stage', name: 'build', purpose: 'it works', steps: [{ name: 'run the tests', instruction: 'Run npm test.', gate: 'self', rules: ['test 1.1'], report: ['result'] }] },
         { op: 'add_stage', name: 'ship', purpose: 'it is out', steps: [{ name: 'tag it', instruction: 'Tag the release.', gate: 'self', rules: [], report: [] }] },
-      ],
-    },
-  ],
-}
-const timeIt = { findings: { should: 's', did: 'd', why: 'w', keep: [], improve: [] }, proposals: [{ id: 1, change: 'time it', purpose: 'p', measure: 'minutes_per_item', ops: [{ op: 'set_objective', measures: ['minutes_per_item'] }] }] }
+    ],
+  },
+])
+const timeIt = planOf([{ change: 'time it', ops: [{ op: 'set_objective', measures: ['minutes_per_item'] }] }], 'minutes_per_item')
 const postMortem = { keep: [{ refs: [], text: 'k' }], change: [{ refs: [], text: 'c' }], experiment_reflections: [] }
 
 const tokenByIssue: Record<string, string> = {}
@@ -64,7 +58,7 @@ beforeAll(async () => {
   work = path.join(root.dir, 'work')
   await mkdir(work)
   execFileSync('git', ['init', '--quiet'], { cwd: work })
-  app = machine('w_a', { retrospective: [buildAndShip, timeIt], post_mortem: [postMortem, postMortem] })
+  app = machine('w_a', { retrospective: [FINDINGS, FINDINGS], retrospective_plan: [buildAndShip, timeIt], post_mortem: [postMortem, postMortem] })
 })
 afterAll(() => root.remove())
 
@@ -120,11 +114,12 @@ describe('a project kept in its Drillmaster repository', () => {
 
   it('pushes each workflow change to main before it applies, so main has the workflow history', async () => {
     await app.callTool(work, 'workflow_retrospective', { action: 'run' })
-    await ownerAnswers(app, work, () => 'Approve')
+    await app.callTool(work, 'workflow_retrospective', { action: 'propose', agreed: 'a build stage' })
+    await ownerDecides(app, work, () => 'Approve')
     const applied = await app.callTool(work, 'workflow_retrospective', { action: 'apply' })
     expect(applied.structuredContent).toMatchObject({ workflow_version: '1.0.0' })
     expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/workflow.json'))).toMatchObject({ version: '1.0.0', stages: [{ name: 'build' }, { name: 'ship' }] })
-    expect(git(drillmasterRepository, 'log', '--format=%s', 'main', '--', 'shop/workflow.json').split('\n')).toEqual(['workflow 1.0.0: a build stage that runs the tests', 'shop: set up, workflow 0.0.0'])
+    expect(git(drillmasterRepository, 'log', '--format=%s', 'main', '--', 'shop/workflow.json').split('\n')).toEqual([expect.stringMatching(/^workflow 1\.0\.0: plan 1 of \w+: a build stage that runs the tests$/), 'shop: set up, workflow 0.0.0'])
   })
 
   it("doesn't apply a change main didn't take, because another machine changed the workflow first", async () => {
@@ -136,7 +131,8 @@ describe('a project kept in its Drillmaster repository', () => {
     git(elsewhere, 'push', '--quiet', 'origin', 'main')
 
     await app.callTool(work, 'workflow_retrospective', { action: 'run' })
-    await ownerAnswers(app, work, () => 'Approve')
+    await app.callTool(work, 'workflow_retrospective', { action: 'propose', agreed: 'time it' })
+    await ownerDecides(app, work, () => 'Approve')
     const refused = await app.callTool(work, 'workflow_retrospective', { action: 'apply' })
     expect(textOf(refused)).toMatch(/didn't take workflow 1.1.0, so it doesn't apply: The workflow on main is version 1.1.0, not 1.0.0/)
     expect((await app.state(work)).workflow?.version).toBe('1.0.0')

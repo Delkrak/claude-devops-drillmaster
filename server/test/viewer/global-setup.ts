@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { ownerAnswers, TEST_REPOSITORY, workToolCall } from '../helpers.js'
+import { ownerDecides, TEST_REPOSITORY, withOwnerWordsJudge, workToolCall } from '../helpers.js'
 import { RUN_VIEWER_PORT, VIEWER_PORT } from './port.js'
 
 const dist = (file: string) => import(pathToFileURL(path.resolve(import.meta.dirname, '../../dist', file)).href)
@@ -33,7 +33,8 @@ export default async function setup() {
   writeFileSync(path.join(home, 'projects', projectId(runDir), 'events.jsonl'), run.map((e) => JSON.stringify(e)).join('\n') + '\n')
 
   // A synthetic project through the real app.
-  const reviewer = new ScriptedReviewer({
+  // Owner decides in Owner's own words here too: the test judge reads them.
+  const reviewer = withOwnerWordsJudge(new ScriptedReviewer({
     gate: [{ accepted: false, rule: 'pr 1.1', why: 'The PR description does not say what changed.', back_to: { stage: 1, step: 1 } }],
     post_mortem: [
       {
@@ -44,7 +45,7 @@ export default async function setup() {
         free_text: '',
       },
     ],
-  })
+  }))
   const app = new Drillmaster({ store, artifacts: new FileArtifactStore(path.join(home, 'projects')), clock: systemClock, ids: sequentialIds(), reviewer, projects: new FolderResolver() })
   const missedDocs = { name: 'missed docs', short: 'MD', color: 'orange', definition: 'Owner had to ask for documentation Agent should have written.', show: true }
   await app.callTool(DEMO_DIR, 'workflow_retrospective', { action: 'setup', drillmaster_repository: TEST_REPOSITORY, objective: 'every change is documented', measures: ['missed docs'], define_measures: [missedDocs] })
@@ -121,7 +122,7 @@ export default async function setup() {
   reviewer.enqueue('gate', { accepted: true, rule: null, why: 'The PR says what it changes.' })
   await call({ token: one.agent_token, action: 'gate', step: '1.2', self_check: check('pr 1.1'), text: 'adds CSV export, with a What section' })
   await call({ token: one.agent_token, action: 'gate', step: '2.1', text: 'look at src/csv.js' })
-  await ownerAnswers(app, DEMO_DIR, () => 'Approve', 'demo')
+  await ownerDecides(app, DEMO_DIR, () => 'Approve', 'demo')
   await call({ token: one.agent_token, action: 'deliver', pr: '#40', summary: 'CSV export with a header line; the test checks the header.', artifacts: ['after.png'] })
   await call({ token: one.agent_token, action: 'post_mortem', keep: [{ refs: ['step 1.1'], text: 'the gates' }], change: [{ refs: ['tool work_deliver'], text: 'take more file types' }], experiment_reflections: [{ experiment: 1, text: 'experiment 1 helped' }] })
   await app.hook(DEMO_DIR, 'UserPromptSubmit', { session_id: 'demo', prompt: 'you forgot CHANGES.md' })

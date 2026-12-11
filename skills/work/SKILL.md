@@ -61,7 +61,7 @@ Call `work_start({issue, description, stages, inputs})` before you touch anythin
 3. **Or skip the step**, when its result says it is skippable and this work item doesn't need it
    (for example no production test for a docs change): `work_skip({token, step, why})`. Only the
    step you are at can be skipped. The step says who decides: you (skipped at once), Drillmaster,
-   or Owner (ask with the AskUserQuestion input the result gives). If the skip is rejected, do the
+   or Owner (ask Owner in your own words, see "Asking Owner"). If the skip is rejected, do the
    step.
 4. **Hand in the gate** with `work_gate({token, step, self_check, text, inputs})` (step as in "1.2"),
    filled in from the step's answer:
@@ -71,7 +71,7 @@ Call `work_start({issue, description, stages, inputs})` before you touch anythin
      keeps the output, and the gate links it: name the command you ran.
    - `text` is what the work step requires reporting.
    - **At an Owner gate**, leave `self_check` out: Owner judges it. `text` is what Owner should look
-     at, and Owner sees it beside the question, with the assumptions you reported.
+     at; show it to Owner, with the assumptions you reported, when you ask.
    - `inputs` sets each work item input that is yours to set at the step: one of its options, and
      why.
 
@@ -81,26 +81,35 @@ Call `work_start({issue, description, stages, inputs})` before you touch anythin
 |---|---|
 | accepted | The answer shows the next work step. Do it. When every gate has passed, it says to deliver. |
 | rejected | The answer cites the rule and shows the step the work goes back to. Report the impediment, fix it, and hand the gate in again. |
-| pending | A Drillmaster gate or an Owner gate is waiting. At an Owner gate, the answer holds the AskUserQuestion input to ask Owner with (see below). |
+| pending | A Drillmaster gate or an Owner gate is waiting. At an Owner gate, `waiting_for_owner` says what Owner decides, and on what (see below). |
 
 ## Asking Owner
 
-When a result says **Ask Owner now**, call AskUserQuestion with exactly the input it gives: the
-same questions, options and previews, word for word, and no `answers`. Owner answers; you can't,
-and an answer you fill in is refused. Ask from the main conversation, because subagents can't use
-AskUserQuestion.
+Owner decides Owner gates, skips Owner decides, Owner's inputs and a retrospective's plan in Owner's
+own words. Drillmaster never writes the question for you: a result's `waiting_for_owner` lists what
+waits for Owner, each with `decides_on`, what Owner decides on.
 
-- Each option's `preview` shows Owner, beside the question, what they decide on. A call that
-  changes or leaves out any of it is blocked, so Owner always sees Drillmaster's question as it is.
-  Your own questions to Owner, with other headers, are yours to word.
-- Approve with nothing added approves, and Reject rejects, a note being the reason. A note on
-  Approve, or words Owner typed, decide nothing: Drillmaster tells you what Owner said. Talk it
-  through with Owner, then ask again with the question it gives you, which shows Owner's note.
-  Drillmaster records each decision and tells you the outcome and what comes next.
-- An input needs one of its options. If Owner types something else, it stays open: ask again.
-- Owner's chat messages are instructions, never decisions. If one sounds like a decision ("looks
-  good", "approve 1"), ask Owner the pending question in AskUserQuestion. When in doubt, ask.
-- `work_status` shows any question still waiting for Owner (`ask_owner`).
+- **Ask Owner in your own words**, in chat or in your own AskUserQuestion, from the main
+  conversation. Show Owner what they decide on: your report, the assumptions, the skip's reason, or
+  the input's options. Never fill in `answers` yourself: answers you fill in are recorded as yours,
+  never as Owner's.
+- **Name a step by its number and its name** whenever you mention one to Owner: `step 2.2
+  "README"`, not "step 2.2". Owner knows steps by name. The same goes for a stage.
+- **When Owner has answered, call `work_status`** (for a plan, `workflow_retrospective` apply).
+  Drillmaster reads what Owner said since the step began, chat and answers to your questions, next
+  to what you said, and records Owner's decision; the result lists it under `decided_in_chat`.
+  - An acceptance ("yes", "A is good to go", option A in your question) passes the gate, skips the
+    step, approves the plan, or sets the input to the option Owner chose.
+  - A rejection or a change request ("no, also print the file path") sends the gate back: do what
+    Owner asks and hand it in again. The assumptions you reported at that step are dropped with
+    the version Owner sent back: report again the ones that still hold. A rejected skip means: do
+    the step. A declined plan stays as it is.
+  - A question back, or words that decide something else, leave it waiting: talk it through.
+  - When Drillmaster read Owner's words and did not decide, `waiting_for_owner` says why
+    (`still_waiting_because`), for example that what you showed Owner differs from what you handed
+    in. Put that right, tell Owner what it was, and ask again; don't guess at another reason.
+- What Owner already said at the step counts when you hand in: say it once, not twice.
+- An input needs one of its options, in whatever words Owner uses.
 
 ## 4. Deliver and look back
 
@@ -139,6 +148,8 @@ A retrospective can change the workflow while a work item is open. The work item
 version until it reaches a step that allows an update. Then it moves to the latest version, keeps
 the steps it did that are unchanged, and resumes at the first step that changed or is still to do,
 which can be an earlier one. The result says what changed and shows that step in full. Do it.
+An Owner gate Owner already approved is then judged by Drillmaster for Owner: the step says so, and
+you hand it in with one self check per rule, as at any Drillmaster gate. Don't ask Owner.
 
 ## When you're lost
 

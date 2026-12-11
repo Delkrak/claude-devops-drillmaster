@@ -23,9 +23,13 @@ export interface WorkflowChanged extends EventEnvelope {
   reason: string
   level?: VersionLevel
   retro_id?: string
+  /** The proposal it applied, before retrospectives made one plan. */
   proposal?: number
+  /** The plan of the retrospective it applied. */
+  plan?: number
 }
 
+/** A retrospective's proposal, from before Drillmaster made one plan of what Owner agreed. */
 export interface Proposal {
   id: number
   change: string
@@ -55,11 +59,59 @@ export interface RetrospectiveRan extends EventEnvelope {
   retro_id: string
   work_items: string[]
   findings: RetroFindings
+  /** Empty since retrospectives make one plan of what Owner agreed (retrospective_planned). */
   proposals: Proposal[]
 }
 
-/** 'prompt' is from Drillmaster before 0.3, when Owner's chat words could decide. */
-export type DecidedVia = 'prompt' | 'question'
+/** One change of a retrospective's plan: what Owner agreed, as workflow operations. */
+export interface PlanChange {
+  id: number
+  change: string
+  purpose: string
+  ops: unknown[]
+}
+
+/** The one workflow experiment a plan opens, for all its changes together. */
+export interface PlanExperiment {
+  measure: string
+  purpose: string
+  hypothesis?: string
+  null_hypothesis?: string
+  target?: number | null
+  judge_after?: number
+}
+
+/** Drillmaster's plan of the changes Owner agreed after discussing a retrospective's findings. */
+export interface RetrospectivePlanned extends EventEnvelope {
+  type: 'retrospective_planned'
+  retro_id: string
+  /** What Owner agreed, in Owner's words, as Agent passed it on. */
+  agreed: string
+  changes: PlanChange[]
+  experiment: PlanExperiment
+  /** Why the plan's measure could never show an improvement: the plan then applies without an experiment. */
+  experiment_problem?: string
+  dropped: { change: string; error: string }[]
+}
+
+/** Owner approved or declined a retrospective's plan as a whole, in AskUserQuestion. */
+export interface PlanDecided extends EventEnvelope {
+  type: 'plan_decided'
+  retro_id: string
+  plan: number
+  approved: boolean
+  prompt: string
+  via: 'question' | 'chat'
+  comment?: string
+  /** For a decision in chat: the event of Owner's words it rests on. */
+  owner_words?: string
+}
+
+/**
+ * 'prompt' is from Drillmaster before 0.3, when a word filter read Owner's chat words; 'chat' is
+ * since 0.6, when Drillmaster's judge reads that Owner accepted in Owner's own words.
+ */
+export type DecidedVia = 'prompt' | 'question' | 'chat'
 
 export interface OwnerDecided extends EventEnvelope {
   type: 'owner_decided'
@@ -139,6 +191,8 @@ export interface StepSkipDecided extends EventEnvelope {
   /** 'condition' when the step's or its stage's `if` isn't met, with no request. */
   by: 'agent' | 'drillmaster' | 'owner' | 'condition'
   via?: DecidedVia
+  /** For a decision in chat: the event of Owner's words it rests on. */
+  owner_words?: string
   why: string
   next: Position
   done: boolean
@@ -171,8 +225,14 @@ export interface WorkTrace extends EventEnvelope {
   capture_found_nothing?: string[]
   output_may_be_shortened?: boolean
   prompt?: string
+  /** Agent's message at the end of its turn (Stop), as Owner read it. */
+  agent_message?: string
+  /** The questions Agent asked Owner in AskUserQuestion (PreToolUse), with their options. */
+  asked?: { question: string; options: string[] }[]
   /** What Owner answered in AskUserQuestion, each question in full, with Owner's note. */
   answers?: { question: string; answer: string; notes?: string }[]
+  /** Answers Agent filled in itself in an AskUserQuestion call: Agent's words, never Owner's. */
+  agent_answers?: { question: string; answer: string; notes?: string }[]
   raw?: unknown
 }
 
@@ -230,6 +290,8 @@ export interface InputSet extends EventEnvelope {
   value: string
   explanation?: string
   by: 'agent' | 'drillmaster' | 'owner'
+  /** For an input Owner set in chat: the event of Owner's words it rests on. */
+  owner_words?: string
   /**
    * When the change makes a step that was skipped by its condition apply: the step the work item
    * goes back to, and the GUIDs of the done steps before it, which it keeps.
@@ -251,6 +313,8 @@ export interface GateVerdict extends EventEnvelope {
   accepted: boolean
   by: 'agent' | 'drillmaster' | 'owner'
   via?: DecidedVia
+  /** For a decision in chat: the event of Owner's words it rests on. */
+  owner_words?: string
   why: string
   rule: string | null
   next: Position
@@ -345,6 +409,17 @@ export interface PostMortemWritten extends EventEnvelope {
   judged_through?: string
 }
 
+/**
+ * Drillmaster's judge read Owner's words for these questions: each with the latest of Owner's words
+ * it read, so the same words aren't read twice. What it found Owner accepted follows as decisions.
+ */
+export interface OwnerWordsJudged extends EventEnvelope {
+  type: 'owner_words_judged'
+  /** undecided_why: why Drillmaster read Owner's words and left the question waiting. */
+  judged: { question: string; last_words: string; undecided_why?: string }[]
+  error?: string
+}
+
 export type DrillmasterEvent =
   | ProjectInitialized
   | WorkflowChanged
@@ -369,8 +444,11 @@ export type DrillmasterEvent =
   | ComplaintsGrouped
   | RetrospectiveRan
   | OwnerDecided
+  | RetrospectivePlanned
+  | PlanDecided
   | OwnerAsked
   | OwnerCommented
+  | OwnerWordsJudged
 
 export type NewEvent = DrillmasterEvent extends infer E
   ? E extends DrillmasterEvent

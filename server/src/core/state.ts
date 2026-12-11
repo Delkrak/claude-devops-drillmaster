@@ -1,10 +1,14 @@
-import type { Artifact, DrillmasterEvent, Proposal, WorkTrace } from './events.js'
+import type { Artifact, DrillmasterEvent, PlanChange, PlanExperiment, Proposal, WorkTrace } from './events.js'
 import { stepGuidAt } from './refs.js'
 import { findRule, migrateWorkflow, toSemver, type WorkflowDocument } from './workflow.js'
 
 /** A question of Drillmaster's to Owner by its key, the same each time it is asked, for Owner's words on it. */
-export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; retro_id: string; proposal: number }>) =>
-  question.kind === 'proposal' ? `proposal ${question.retro_id} ${question.proposal}` : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`
+export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; retro_id: string; proposal: number; plan: number }>) =>
+  question.kind === 'proposal'
+    ? `proposal ${question.retro_id} ${question.proposal}`
+    : question.kind === 'retro_plan'
+      ? `retro_plan ${question.retro_id} ${question.plan}`
+      : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`
 
 export interface WorkItemState {
   work_item_id: string
@@ -27,7 +31,8 @@ export interface WorkItemState {
   traces: number
   reports: number
   /** What Agent reported taking as true without being told. */
-  assumptions: string[]
+  /** The assumptions Agent reported, each with the step it was reported at. */
+  assumptions: { text: string; stage: number | null; step: number | null }[]
   rejections: number
   /** GUIDs of the steps whose gate passed, and of the steps skipped. */
   passed_step_guids: string[]
@@ -39,6 +44,13 @@ export interface WorkItemState {
   stage_guids: string[] | null
   resumed: number
   last_update: { from_version: string; to_version: string } | null
+  /** GUIDs of the steps whose Owner gate Owner approved. */
+  owner_approved_step_guids: string[]
+  /**
+   * Of those, the steps a workflow update sent the work item back through: Owner has approved them
+   * once, so Drillmaster judges their gate for Owner from then on.
+   */
+  owner_gates_for_drillmaster: string[]
   post_mortems: ('agent' | 'drillmaster')[]
 }
 
@@ -47,13 +59,27 @@ export interface SessionState {
   work_item_id: string | null
 }
 
+/** A retrospective's latest plan: what Owner agreed, and whether Owner approved it and it was applied. */
+export interface RetroPlan {
+  n: number
+  agreed: string
+  changes: PlanChange[]
+  experiment: PlanExperiment
+  experiment_problem?: string
+  dropped: { change: string; error: string }[]
+  decided: 'approved' | 'declined' | null
+  applied: boolean
+}
+
 export interface RetroState {
   retro_id: string
   at: string
+  /** Before retrospectives made one plan: each proposal decided and applied on its own. */
   proposals: Proposal[]
   approved: number[]
   declined: number[]
   applied: number[]
+  plan: RetroPlan | null
 }
 
 export interface ProjectState {
@@ -64,9 +90,16 @@ export interface ProjectState {
   versions: WorkflowDocument[]
   sessions: Record<string, SessionState>
   workItems: Record<string, WorkItemState>
+  /** Drillmaster's own AskUserQuestion calls, by tool use id: from events before 0.7, which no longer asks. */
   ownerAsked: Record<string, string[]>
-  /** Owner's last words on a question Owner left undecided, by the question's key. */
+  /** The AskUserQuestion calls, by tool use id, whose input Agent filled in with answers itself. */
+  agentFilledIn: Record<string, true>
+  /** Owner's last words on a question Owner left undecided, by the question's key: from events before 0.7. */
   ownerComments: Record<string, string>
+  /** For each question Drillmaster's judge read Owner's words for: the latest of those words it read. */
+  ownerWordsJudged: Record<string, string>
+  /** For each question Drillmaster's judge read and left waiting: why, in its words. */
+  ownerWordsUndecided: Record<string, string>
   traceCount: number
   eventCount: number
 }
@@ -80,7 +113,10 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
     sessions: {},
     workItems: {},
     ownerAsked: {},
+    agentFilledIn: {},
     ownerComments: {},
+    ownerWordsJudged: {},
+    ownerWordsUndecided: {},
     traceCount: 0,
     eventCount: 0,
   }
@@ -99,10 +135,14 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         state.workflow = workflow
         state.versions.push(workflow)
         if (event.retro_id && event.proposal !== undefined) state.retros[event.retro_id]?.applied.push(event.proposal)
+        if (event.retro_id && event.plan !== undefined) {
+          const plan = state.retros[event.retro_id]?.plan
+          if (plan?.n === event.plan) plan.applied = true
+        }
         break
       }
       case 'retrospective_ran':
-        state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [] }
+        state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null }
         state.latestRetroId = event.retro_id
         break
       case 'owner_decided': {
@@ -113,8 +153,39 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         }
         break
       }
+      case 'retrospective_planned': {
+        const retro = state.retros[event.retro_id]
+        if (retro) {
+          retro.plan = {
+            n: (retro.plan?.n ?? 0) + 1,
+            agreed: event.agreed,
+            changes: event.changes,
+            experiment: event.experiment,
+            ...(event.experiment_problem ? { experiment_problem: event.experiment_problem } : {}),
+            dropped: event.dropped,
+            decided: null,
+            applied: false,
+          }
+        }
+        break
+      }
+      case 'plan_decided': {
+        const plan = state.retros[event.retro_id]?.plan
+        if (plan?.n === event.plan) plan.decided = event.approved ? 'approved' : 'declined'
+        break
+      }
       case 'owner_commented':
         state.ownerComments[event.question] = event.comment
+        break
+      case 'owner_words_judged':
+        // A reading that failed read nothing: the same words are read again.
+        if (!event.error) {
+          for (const judged of event.judged) {
+            state.ownerWordsJudged[judged.question] = judged.last_words
+            if (judged.undecided_why) state.ownerWordsUndecided[judged.question] = judged.undecided_why
+            else delete state.ownerWordsUndecided[judged.question]
+          }
+        }
         break
       case 'owner_asked':
         state.ownerAsked[event.tool_use_id] = event.questions
@@ -151,6 +222,8 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
           stage_guids: event.stage_guids ?? null,
           resumed: 0,
           last_update: null,
+          owner_approved_step_guids: [],
+          owner_gates_for_drillmaster: [],
           post_mortems: [],
         }
         break
@@ -158,7 +231,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         const item = state.workItems[event.work_item_id]
         if (item) {
           item.reports++
-          if (event.kind === 'assumption') item.assumptions.push(event.text)
+          if (event.kind === 'assumption') item.assumptions.push({ text: event.text, stage: event.stage, step: event.step })
         }
         break
       }
@@ -179,8 +252,11 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
           item.step = event.next.step
           item.gates_done = event.done
           if (!event.accepted) item.rejections++
+          // What Agent assumed at the step belongs to the version Owner sent back: Agent reports again what still holds.
+          if (!event.accepted && event.by === 'owner') item.assumptions = item.assumptions.filter((assumption) => assumption.stage !== event.stage || assumption.step !== event.step)
           const guid = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step)
           if (event.accepted && guid) item.passed_step_guids.push(guid)
+          if (event.accepted && guid && event.by === 'owner' && !item.owner_approved_step_guids.includes(guid)) item.owner_approved_step_guids.push(guid)
         }
         break
       }
@@ -208,8 +284,10 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         const item = state.workItems[event.work_item_id]
         if (item) {
           const kept = new Set(event.kept)
+          const sentBack = item.owner_approved_step_guids.filter((guid) => !kept.has(guid) && !item.owner_gates_for_drillmaster.includes(guid))
           Object.assign(item, {
             workflow_version: event.to_version,
+            owner_gates_for_drillmaster: [...item.owner_gates_for_drillmaster, ...sentBack],
             stage: event.resumes_at.stage,
             step: event.resumes_at.step,
             pending_gate: null,
@@ -274,6 +352,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
       }
       case 'work_trace':
         state.traceCount++
+        if (event.hook === 'PreToolUse' && event.agent_answers?.length && event.tool_use_id) state.agentFilledIn[event.tool_use_id] = true
         if (event.work_item_id) {
           const item = state.workItems[event.work_item_id]
           if (item) item.traces++

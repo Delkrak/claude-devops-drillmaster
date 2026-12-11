@@ -33,7 +33,8 @@ experiment and measured.
   retrospectives over the coming months.
 - Owner works with Agent in Claude Code. A work item moves through work stages and steps, each
   ending in a gate that Agent, Drillmaster or Owner judges.
-- Owner decides gates and proposals in AskUserQuestion, inside Claude Code. The viewer is for
+- Owner decides gates and proposals in Owner's own words, inside Claude Code; Drillmaster reads
+  them and only informs and reminds. The viewer is for
   looking, for now; deciding in the viewer comes later, once the process works.
 - Solving a problem from the viewer means one of three things:
   - finding the cause: the step, rule or moment where it went wrong, and why;

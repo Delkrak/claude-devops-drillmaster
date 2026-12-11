@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
-import { ownerAnswers, seedWorkflow, testPorts, OBJECTIVE } from '../helpers.js'
+import { FINDINGS, OBJECTIVE, ownerDecides, planOf, seedWorkflow, testPorts } from '../helpers.js'
 
 const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
 const option = (value: string) => ({ value, description: `a ${value}` })
@@ -104,12 +104,12 @@ describe('steps and stages that apply by the work item inputs', () => {
     })
     const { app, start, gate } = await project('/projects/if-owner', withRisk)
     const { started, token, item } = await start()
-    expect(started.structuredContent).toMatchObject({ ask_owner: { questions: [expect.objectContaining({ question: 'Input "risk" for wi_1 (#1): How risky is it?' })] } })
+    expect(started.structuredContent).toMatchObject({ waiting_for_owner: [expect.objectContaining({ question: 'Input "risk" for wi_1 (#1): How risky is it?' })] })
     const captured = await gate(token, '1.1')
     expect(captured.structuredContent).toMatchObject({ next: { stage: 1, step: 2 }, waiting_for_inputs: ['risk'] })
     expect(textOf(captured)).toContain('**Step 1.2 waits for input risk**')
     expect(textOf(await gate(token, '1.2'))).toMatch(/Whether step 1\.2 applies depends on risk, which isn't set yet: "risk" is Owner's to set/)
-    expect(await ownerAnswers(app, '/projects/if-owner', () => 'low')).toContain('Owner set input "risk": low.')
+    expect(await ownerDecides(app, '/projects/if-owner', () => 'low')).toMatch(/Owner set input "risk" in chat \(".*"\): low\./)
     expect(await item()).toMatchObject({ stage: 1, step: 3, inputs: { risk: { value: 'low', by: 'owner' } } })
   })
 
@@ -118,9 +118,11 @@ describe('steps and stages that apply by the work item inputs', () => {
     const { token, item } = await start([{ name: 'kind', value: 'feature' }])
     await gate(token, '1.1', [{ name: 'user_visible', value: 'no' }])
     await gate(token, '2.1')
-    ports.reviewer.enqueue('retrospective', { findings: { should: 's', did: 'd', why: 'w', keep: [], improve: [] }, proposals: [{ change: 'features too', purpose: 'p', measure: 'gate_rejections_per_item', ops: [{ op: 'change_step', step: '3.1', if: '' }] }] })
+    ports.reviewer.enqueue('retrospective', FINDINGS)
+    ports.reviewer.enqueue('retrospective_plan', planOf([{ change: 'features too', ops: [{ op: 'change_step', step: '3.1', if: '' }] }]))
     await app.callTool('/projects/if-update', 'workflow_retrospective', { action: 'run' })
-    await ownerAnswers(app, '/projects/if-update', () => 'Approve')
+    await app.callTool('/projects/if-update', 'workflow_retrospective', { action: 'propose', agreed: 'features too' })
+    await ownerDecides(app, '/projects/if-update', () => 'Approve')
     expect((await app.callTool('/projects/if-update', 'workflow_retrospective', { action: 'apply' })).structuredContent).toMatchObject({ workflow_version: '2.0.0' })
     const built = await gate(token, '3.2')
     expect(built.structuredContent).toMatchObject({ next: { stage: 3, step: 1 }, update: { from_version: '1.0.0', to_version: '2.0.0', kept: ['1.1', '2.1'] } })
@@ -157,7 +159,7 @@ describe('inputs set at a step that is skipped, and where a work item starts', (
     ports.reviewer.enqueue('inputs', { inputs: [{ name: 'risk', value: 'low', explanation: 'one file' }] })
     const { token, item } = await start()
     await gate(token, '1.1')
-    await ownerAnswers(app, '/projects/if-owner-gate-input', () => 'Approve')
+    await ownerDecides(app, '/projects/if-owner-gate-input', () => 'Approve')
     await app.idle()
     expect(await item()).toMatchObject({ stage: 1, step: 3, inputs: { risk: { value: 'low', by: 'drillmaster' } } })
   })
