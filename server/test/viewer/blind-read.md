@@ -26,3 +26,23 @@ Compare its answers with the truth below, and with the same read of the accepted
 - 4 work items delivered.
 - Owner stepped in 2 times, both after delivery; no friction inside a stage.
 - Splits: 2.1 (bugs) or 2.2 (features, Owner approves); 4.2 (features) or 4.3 (bugs).
+
+## The after view (`staged-0-band.png`, `staged-1-step-opened.png`)
+
+The same agent reads the two screens of the demo project with a change staged, with this prompt:
+
+> The page now shows a change to the pipeline that is planned but not made. Answer briefly, SURE or
+> GUESS: 1. What the planned change is, and why. 2. Which steps it adds, changes or moves. 3. Whether
+> it is approved, and what has to happen before it is. 4. In the second screen, what the opened step
+> asks the agent to do, and what changes in it.
+
+The truth:
+
+- Two changes staged on workflow 1.0.0, making 2.0.0 (major), outside a retrospective: "lint first"
+  (open work items go through) and "test twice" (open work items redo it).
+- Step 1.1 "lint" is new; "run the tests" moved from 1.1 to 1.2 and changed; "describe the PR" moved
+  from 1.2 to 1.3.
+- Not handed in yet, so Owner has not been asked: Agent hands it in, and Owner approves it by naming
+  the hand-in.
+- The opened step runs npm test twice; before, it wrote a test and ran npm test until green (struck
+  through).

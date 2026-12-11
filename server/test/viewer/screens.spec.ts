@@ -107,3 +107,26 @@ test('the measures @screens', async ({ page }) => {
   await page.getByTestId('item-row').first().waitFor()
   await page.screenshot({ path: path.join(SCREENS, 'measures-4-list.png') })
 })
+
+// The workflow page with a staged change and a step opened, on the demo project, for the blind read
+// of the after view (blind-read.md).
+test('the Workflow page with a staged change @screens', async ({ page, request }) => {
+  mkdirSync(SCREENS, { recursive: true })
+  const { DEMO_DIR } = await import('./global-setup.js')
+  const { VIEWER_PORT } = await import('./port.js')
+  const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
+  await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'go_through' })
+  await stage({ action: 'add', change: 'test twice', purpose: 'a flaky test slipped through', ops: [{ op: 'change_step', step: '1.2', instruction: 'Run npm test twice.' }], open_items: 'redo' })
+  try {
+    await page.goto(`http://127.0.0.1:${VIEWER_PORT}/`)
+    await page.getByTestId('staged-band').waitFor()
+    await page.evaluate(() => document.fonts.ready)
+    await page.screenshot({ path: path.join(SCREENS, 'staged-0-band.png') })
+    await page.getByTestId('step-line').filter({ hasText: 'run the tests' }).locator('summary').click()
+    await page.getByTestId('step-line').filter({ hasText: 'run the tests' }).scrollIntoViewIfNeeded()
+    await page.screenshot({ path: path.join(SCREENS, 'staged-1-step-opened.png') })
+  } finally {
+    await stage({ action: 'remove', n: 2 })
+    await stage({ action: 'remove', n: 1 })
+  }
+})

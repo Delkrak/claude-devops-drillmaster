@@ -207,14 +207,15 @@ Owner's answers, against the code.
 - 🟩 `server/viewer/src/api.ts`: `usePolled` reloads on a pushed event, and falls back to the timer.
 - 🟩 Tests: `test/api/viewer-api.test.ts` (a stored event reaches the stream; stop ends it).
 
-### 6. 🟥 The workflow page in the viewer
-- 🟥 `server/viewer/src/types.ts`; `views/workflow/StepProcess.tsx`, `StagedBand.tsx`;
+### 6. 🟩 The workflow page in the viewer
+- 🟩 `server/viewer/src/types.ts`; `views/workflow/StepProcess.tsx`, `StagedBand.tsx`;
   `StageWalk.tsx` shows them and opens a step from its stop; marks in `ui/workflow/marks.tsx`;
   removed steps listed; "open every step" and now/after switches.
-- 🟥 Tests: `test/viewer/viewer.spec.ts` (a step opens to its process and rules; a staged change
+- 🟩 Tests: `test/viewer/viewer.spec.ts` (a step opens to its process and rules; a staged change
   shows marked; an edit staged while the page is open shows without reloading, waited for, not
   slept for; the switch shows now), a fixture with a staged change; `test/viewer/screens.spec.ts`,
-  `test/viewer/blind-read.md`, `docs/design/workflow.html`.
+  `test/viewer/blind-read.md` (a staged screen and its truth). `docs/design/workflow.html` is the
+  mock Owner accepted and stays as it is: Owner sees the after view in the sandbox first.
 
 ### 7. 🟥 Docs, version, bundle
 - 🟥 `skills/retrospective/SKILL.md` rewritten (run, talk, stage, hand in, "yes to hand-in N",

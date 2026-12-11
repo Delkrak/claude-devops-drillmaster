@@ -224,3 +224,41 @@ test('explains a mark reached with the keyboard', async ({ page }) => {
   await expect(page.getByTestId('tip')).toHaveText('1 work item here now: #5')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Workflow')
 })
+
+test("opens a step to its process and rules, from its line or its stop, and opens every step at once", async ({ page }) => {
+  await page.goto('/')
+  const describePr = page.getByTestId('step-line').filter({ hasText: 'describe the PR' })
+  await expect(describePr.getByTestId('step-process')).toBeHidden()
+  await walkStep(page, 'describe the PR').getByRole('button', { name: 'open step describe the PR' }).click()
+  await expect(describePr.getByTestId('step-process')).toBeVisible()
+  await expect(describePr.getByTestId('step-process')).toContainText('Write the PR description: what changed and why.')
+  await expect(describePr.getByTestId('step-process')).toContainText('pr 1.1: the PR says what it changes (verified by reading the PR description)')
+  await expect(describePr.getByTestId('step-process')).toContainText('Drillmaster reviews it')
+  const runTests = page.getByTestId('step-line').filter({ hasText: 'run the tests' })
+  await runTests.locator('summary').click()
+  await expect(runTests.getByTestId('step-process')).toContainText('size, set by Agent: How big is the change?')
+  await page.getByRole('button', { name: 'Open every step' }).click()
+  await expect(page.getByTestId('step-process')).toHaveCount(3)
+})
+
+test('shows a change staged while the page is open, marked, with its band; the switch shows the workflow now', async ({ page, request }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('staged-band')).toHaveCount(0)
+  const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
+  await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'go_through' })
+  try {
+    const band = page.getByTestId('staged-band')
+    await expect(band).toContainText('Staged: 1 change to workflow 1.0.0, making 2.0.0 (major)')
+    await expect(band.getByTestId('staged-change')).toHaveText('lint first: Owner fixed lint by hand (major; open work items go through)')
+    await expect(band.getByTestId('staged-approval')).toHaveText('Not handed in yet: Owner decides once Agent hands it in.')
+    await expect(walkStep(page, 'lint')).toHaveAttribute('data-mark', 'new')
+    await expect(walkStep(page, 'run the tests')).toHaveAttribute('data-mark', 'moved from 1.1')
+    await expect(page.getByTestId('workflow-overview').getByTestId('item-box')).toHaveCount(0)
+    await band.getByRole('button', { name: 'now' }).click()
+    await expect(walkStep(page, 'lint')).toHaveCount(0)
+    await expect(page.getByTestId('workflow-overview').getByTestId('item-box').first()).toBeVisible()
+  } finally {
+    await stage({ action: 'remove', n: 1 })
+  }
+  await expect(page.getByTestId('staged-band')).toHaveCount(0)
+})
