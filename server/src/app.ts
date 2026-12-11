@@ -972,10 +972,12 @@ export class Drillmaster {
     const questions = pendingOwnerQuestions(state).filter(ofWorkItem)
     const askOwner = questions.length ? askUserQuestionInput(questions) : undefined
     const item = state.workItems[workItemId]!
-    // The gate or skip this call left waiting for Owner, which Owner had already accepted in chat.
+    // The gate or skip this call left waiting for Owner, which Owner had already decided in chat.
     const settledInChat = decidedInChat.length > 0 && ((answer.verdict === 'pending' && !item.pending_gate) || (answer.skip === 'pending' && !item.pending_skip))
+    const settlement = settledInChat ? (await this.events(projectDir)).findLast((event) => (event.type === 'gate_verdict' || event.type === 'step_skip_decided') && event.work_item_id === workItemId) : undefined
+    const outcome = settlement && 'accepted' in settlement && settlement.accepted ? 'accepted' : 'rejected'
     const shownAnswer = settledInChat
-      ? { ...answer, ...(answer.verdict ? { verdict: 'accepted' } : { skip: 'accepted' }), by: 'owner', via: 'chat', note: undefined, next: { stage: item.stage, step: item.step }, done: item.status !== 'active' || item.stage === null }
+      ? { ...answer, ...(answer.verdict ? { verdict: outcome } : { skip: outcome }), by: 'owner', via: 'chat', note: undefined, next: { stage: item.stage, step: item.step }, done: item.status !== 'active' || item.stage === null }
       : answer
     const text = [...(settledInChat ? [] : [markdown]), ...(decidedInChat.length ? [render.renderDecidedInChat(decidedInChat)] : []), ...(askOwner ? [render.renderAskOwner(askOwner)] : [])].join('\n\n')
     return workResult(text, { ...shownAnswer, ...(decidedInChat.length ? { decided_in_chat: decidedInChat } : {}), ...(askOwner ? { ask_owner: askOwner } : {}) })
@@ -983,8 +985,8 @@ export class Drillmaster {
 
   /**
    * Drillmaster's judge reads what Owner said since each pending question's window opened, when Owner
-   * said something it hasn't read yet, and decides each question Owner already accepted, as Owner's
-   * decision in chat. If the judge fails, nothing is decided: Owner is asked.
+   * said something it hasn't read yet, and decides each question Owner already accepted or rejected,
+   * as Owner's decision in chat. If the judge fails, nothing is decided: the question keeps waiting.
    */
   private async decideFromOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean): Promise<string[]> {
     const events = await this.events(projectDir)
@@ -998,21 +1000,21 @@ export class Drillmaster {
         return lastOwnerWords && state.ownerWordsJudged[key] !== lastOwnerWords.event_id ? [{ key, question, words, lastOwnerWords: lastOwnerWords.event_id }] : []
       })
     if (toRead.length === 0) return []
-    let accepted: ReturnType<typeof readOwnerWordsAnswer> = []
+    let decisions: ReturnType<typeof readOwnerWordsAnswer> = []
     let error: string | undefined
     try {
       const { answer } = await this.ports.reviewer.review({ kind: OWNER_WORDS_REVIEW_KIND, prompt: buildOwnerWordsPrompt(toRead) })
-      accepted = readOwnerWordsAnswer(toRead, answer)
+      decisions = readOwnerWordsAnswer(toRead, answer)
     } catch (failure) {
       error = failure instanceof Error ? failure.message : String(failure)
     }
     return this.withProjectLock(projectDir, async (projectId, project) => {
       const lines: string[] = []
-      for (const acceptance of accepted) {
+      for (const decision of decisions) {
         const current = foldState(await this.ports.store.read(projectId))
-        const question = pendingOwnerQuestions(current).find((candidate) => wordsKeyOf(candidate) === acceptance.key)
+        const question = pendingOwnerQuestions(current).find((candidate) => wordsKeyOf(candidate) === decision.key)
         if (!question) continue
-        const decided = decideOwnerQuestion(current, question, { answer: '' }, acceptance)
+        const decided = decideOwnerQuestion(current, question, { answer: '' }, decision)
         for (const newEvent of decided.events) await this.appendEvent(project, newEvent)
         lines.push(...decided.lines)
       }

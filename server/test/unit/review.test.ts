@@ -114,10 +114,23 @@ describe("Drillmaster reading Owner's words", () => {
           { question: 'nope', event: 'w1' },
         ],
       }),
-    ).toEqual([{ key: 'gate', owner_words: 'w1', quote: 'good to go' }])
+    ).toEqual([{ key: 'gate', decision: 'accepted', owner_words: 'w1', quote: 'good to go' }])
     expect(readOwnerWordsAnswer(questions, '{"accepted": [{"question": "input", "event": "w2", "value": "high", "quote": "made up"}]}')).toEqual([
-      { key: 'input', owner_words: 'w2', quote: 'high, a customer waits', value: 'high' },
+      { key: 'input', decision: 'accepted', owner_words: 'w2', quote: 'high, a customer waits', value: 'high' },
     ])
     expect(() => readOwnerWordsAnswer(questions, 'no idea')).toThrow(InvalidAnswer)
+  })
+
+  it('reads rejections as well as acceptances; an input is never rejected', () => {
+    expect(buildOwnerWordsPrompt(questions)).toContain('- Rejected: Owner said no to it, or asked for a change to it')
+    expect(
+      readOwnerWordsAnswer(questions, {
+        decided: [
+          { question: 'gate', decision: 'rejected', event: 'w1', quote: 'A is good' },
+          { question: 'input', decision: 'rejected', event: 'w2' },
+          { question: 'input', decision: 'maybe', event: 'w2', value: 'high' },
+        ],
+      }),
+    ).toEqual([{ key: 'gate', decision: 'rejected', owner_words: 'w1', quote: 'A is good' }])
   })
 })

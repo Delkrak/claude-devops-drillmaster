@@ -201,8 +201,9 @@ export interface OwnerAnswer {
   notes?: string
 }
 
-/** Owner's acceptance that Drillmaster's judge read in Owner's own words, outside the question. */
-export interface ChatAcceptance {
+/** Owner's decision that Drillmaster's judge read in Owner's own words: an acceptance or a rejection. */
+export interface ChatDecision {
+  decision: 'accepted' | 'rejected'
   /** The event of Owner's words. */
   owner_words: string
   /** Owner's words, short. */
@@ -252,18 +253,22 @@ function leftUndecided(question: Exclude<OwnerQuestion, { kind: 'owner_input' }>
   }
 }
 
-const decidedVia = (chat: ChatAcceptance | undefined) => (chat ? { via: 'chat' as const, owner_words: chat.owner_words } : { via: 'question' as const })
-const chatWhy = (chat: ChatAcceptance) => `Owner accepted in chat: "${quote(chat.quote)}"`
-const inChat = (chat: ChatAcceptance) => ` in chat ("${quote(chat.quote)}")`
+const decidedVia = (chat: ChatDecision | undefined) => (chat ? { via: 'chat' as const, owner_words: chat.owner_words } : { via: 'question' as const })
+const chatWhy = (chat: ChatDecision) => `Owner ${chat.decision} in chat: "${quote(chat.quote)}"`
+
+/** A decision read in chat, as an approval: an acceptance approves, a rejection's reason is Owner's words. */
+const chatApproval = (chat: ChatDecision): Approval => (chat.decision === 'accepted' ? { decision: 'approved', note: '' } : { decision: 'rejected', reason: chat.quote })
+const inChat = (chat: ChatDecision) => ` in chat ("${quote(chat.quote)}")`
 
 /**
- * Decides a question by Owner's answer to it, or, with `chat`, by an acceptance Drillmaster's judge
- * read in Owner's own words: that approves, or sets the input to the option Owner chose.
+ * Decides a question by Owner's answer to it, or, with `chat`, by a decision Drillmaster's judge
+ * read in Owner's own words: an acceptance approves, or sets the input to the option Owner chose; a
+ * rejection sends a gate back, refuses a skip, or declines a plan.
  */
-export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion, ownerAnswer: OwnerAnswer, chat?: ChatAcceptance): AnswerOutcome {
+export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion, ownerAnswer: OwnerAnswer, chat?: ChatDecision): AnswerOutcome {
   switch (question.kind) {
     case 'owner_gate': {
-      const approval = chat ? ({ decision: 'approved', note: '' } as const) : readApproval(ownerAnswer)
+      const approval = chat ? chatApproval(chat) : readApproval(ownerAnswer)
       if (approval.decision === 'undecided') return leftUndecided(question, approval.comment)
       const accepted = approval.decision === 'approved'
       const reason = approval.decision === 'rejected' ? approval.reason : ''
@@ -292,12 +297,12 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
         lines: [
           moved
             ? `Owner approved the Owner gate of ${stepLabel}${chat ? inChat(chat) : ''}.${noteLine(note)} ${moved.update ? `${updateLine(describeUpdate(moved.update))} ` : ''}${nextLine(describeMove(moved))}`
-            : `Owner rejected the Owner gate of ${stepLabel}${reason ? `: "${quote(reason)}"` : ''}. Do what Owner asks, report the impediment, and hand the gate in again.`,
+            : `Owner rejected the Owner gate of ${stepLabel}${chat ? ' in chat' : ''}${reason ? `: "${quote(reason)}"` : ''}. Do what Owner asks, and hand the gate in again.`,
         ],
       }
     }
     case 'retro_plan': {
-      const approval = chat ? ({ decision: 'approved', note: '' } as const) : readApproval(ownerAnswer)
+      const approval = chat ? chatApproval(chat) : readApproval(ownerAnswer)
       if (approval.decision === 'undecided') return leftUndecided(question, approval.comment)
       const approved = approval.decision === 'approved'
       const comment = approval.decision === 'rejected' ? approval.reason : approval.decision === 'approved' ? approval.note : ''
@@ -309,12 +314,12 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
             ? chat
               ? `Owner approved plan ${question.plan}${inChat(chat)}.`
               : `Owner approved plan ${question.plan}. Apply it with workflow_retrospective({action: "apply"}).${noteLine(comment)}`
-            : `Owner declined plan ${question.plan}${reason ? ` ("${quote(reason)}")` : ''}. The workflow stays as it is; talk it through with Owner, and plan again with workflow_retrospective({action: "propose"}) if Owner wants another plan.`,
+            : `Owner declined plan ${question.plan}${chat ? ' in chat' : ''}${reason ? ` ("${quote(reason)}")` : ''}. The workflow stays as it is; talk it through with Owner, and plan again with workflow_retrospective({action: "propose"}) if Owner wants another plan.`,
         ],
       }
     }
     case 'step_skip': {
-      const approval = chat ? ({ decision: 'approved', note: '' } as const) : readApproval(ownerAnswer)
+      const approval = chat ? chatApproval(chat) : readApproval(ownerAnswer)
       if (approval.decision === 'undecided') return leftUndecided(question, approval.comment)
       const accepted = approval.decision === 'approved'
       const reason = approval.decision === 'rejected' ? approval.reason : ''
@@ -327,7 +332,7 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
         lines: [
           accepted
             ? `Owner approved skipping step ${question.stage}.${question.step}${chat ? inChat(chat) : ''}.${noteLine(note)} ${move.update ? `${updateLine(move.update)} ` : ''}${nextLine(move)}`
-            : `Owner rejected skipping step ${question.stage}.${question.step}${reason ? `: "${quote(reason)}"` : ''}. Do the step.`,
+            : `Owner rejected skipping step ${question.stage}.${question.step}${chat ? ' in chat' : ''}${reason ? `: "${quote(reason)}"` : ''}. Do the step.`,
         ],
       }
     }

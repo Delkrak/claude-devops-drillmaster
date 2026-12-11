@@ -50,21 +50,25 @@ const WORKFLOW: WorkflowDocument = {
 } as WorkflowDocument
 
 /**
- * Drillmaster's reading of Owner's words, as a judge would: a question whose key matches is accepted
- * with the first of Owner's words that holds the phrase. `fail` makes the reading fail.
+ * Drillmaster's reading of Owner's words, as a judge would: a question is decided by the first rule
+ * whose key matches it and whose phrase is in one of Owner's words (accepted, unless the rule
+ * rejects). `fail` makes the reading fail.
  */
-const accepting: { key: RegExp; phrase: string; value?: string }[] = []
+const accepting: { key: RegExp; phrase: string; value?: string; decision?: 'rejected' }[] = []
 let fail = false
 function judgeOwnerWords(prompt: string) {
   if (fail) throw new Error('the judge is down')
   const sections = prompt.split(/^## Question /m).slice(1)
-  const accepted = sections.flatMap((section) => {
+  const decided = sections.flatMap((section) => {
     const key = section.split('\n')[0]!
-    const rule = accepting.find((candidate) => candidate.key.test(key))
-    const words = [...section.matchAll(/^- (\S+) \S+ Owner: (.*)$/gm)].find((line) => rule && (JSON.parse(line[2]!) as string).includes(rule.phrase))
-    return rule && words ? [{ question: key, event: words[1], quote: rule.phrase, ...(rule.value ? { value: rule.value } : {}), why: 'Owner said so.' }] : []
+    const lines = [...section.matchAll(/^- (\S+) \S+ Owner: (.*)$/gm)]
+    for (const rule of accepting.filter((candidate) => candidate.key.test(key))) {
+      const words = lines.find((line) => (JSON.parse(line[2]!) as string).includes(rule.phrase))
+      if (words) return [{ question: key, decision: rule.decision ?? 'accepted', event: words[1], quote: rule.phrase, ...(rule.value ? { value: rule.value } : {}), why: 'Owner said so.' }]
+    }
+    return []
   })
-  return { accepted }
+  return { decided }
 }
 
 let app: Drillmaster
@@ -184,6 +188,32 @@ describe("Owner's acceptance in Owner's own words", () => {
 
     const context = await ownerAnswers(app, PROJECT, () => ({ answer: 'Approve', notes: 'tag the release too' }), SESSION)
     expect(context).toMatch(/Owner approved the Owner gate of step 2\.2\. Owner's note, to carry on with: "tag the release too"\./)
+  })
+})
+
+describe("Owner's rejection in Owner's own words", () => {
+  it('sends the Owner gate back when Owner said no in chat, and the revised hand-in passes on yes', async () => {
+    const started = await tool('work_report', { action: 'start', issue: '#10' })
+    const token = started.value.agent_token
+    await hook('PostToolUse', { tool_name: 'mcp__x__work_start', tool_input: { issue: '#10' }, tool_response: { work_item_id: started.value.work_item_id } })
+    await ownerSays('low value, nice to have')
+    accepting.unshift({ key: /^owner_input /, phrase: 'nice to have', value: 'low' })
+    expect((await tool('work_gate', { token, step: '1.1', text: 'options laid out', self_check: [] })).value).toMatchObject({ verdict: 'accepted' })
+
+    expect((await tool('work_gate', { token, step: '1.2', text: 'spec: the path, then the count' })).value).toMatchObject({ verdict: 'pending' })
+    await hook('Stop', { last_assistant_message: 'Do you approve the spec: the path, then the count?' })
+    await ownerSays('no, also print the file path on the count line')
+    accepting.unshift({ key: /^owner_gate .* 1\.2$/, phrase: 'also print the file path', decision: 'rejected' })
+    const rejected = (await tool('work_status', { token })).value
+    expect(rejected.decided_in_chat).toEqual([expect.stringMatching(/^Owner rejected the Owner gate of step 1\.2 in chat: "also print the file path"\. Do what Owner asks, and hand the gate in again\.$/)])
+    expect(rejected).toMatchObject({ stage: 1, step: 2, pending_gate: null })
+    expect((await events()).findLast((event) => event.type === 'gate_verdict')).toMatchObject({ accepted: false, by: 'owner', via: 'chat', why: 'Owner rejected in chat: "also print the file path"' })
+
+    expect((await tool('work_gate', { token, step: '1.2', text: 'spec: one line, the count and the path' })).value).toMatchObject({ verdict: 'pending' })
+    await hook('Stop', { last_assistant_message: 'Revised: one line with the count and the path. Approve?' })
+    await ownerSays('yes, approved')
+    accepting.unshift({ key: /^owner_gate .* 1\.2$/, phrase: 'yes, approved' })
+    expect((await tool('work_status', { token })).value).toMatchObject({ stage: 2, step: 1, pending_gate: null })
   })
 })
 

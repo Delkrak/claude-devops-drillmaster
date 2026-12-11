@@ -57,16 +57,16 @@ plan Owner has not accepted: that is a gate, not a message.
 - 🟩 Issue #16 "Drillmaster only informs; Owner decides in Owner's own words, both ways".
 - 🟩 `docs/plans/round-9.md` from this plan, row in `docs/plans/README.md`.
 
-### 1. 🟥 The reviewer reads acceptances and rejections
-- 🟥 `server/src/core/review.ts`: `buildOwnerWordsPrompt` asks for
+### 1. 🟩 The reviewer reads acceptances and rejections
+- 🟩 `server/src/core/review.ts`: `buildOwnerWordsPrompt` asks for
   `{"decided":[{question,event,quote,decision:"accepted"|"rejected",value?,why}]}` and explains
   rejection; `readOwnerWordsAnswer` validates `decision` (an input can't be rejected) and reads the
   old `accepted` list too.
-- 🟥 `server/src/core/questions.ts`: `ChatAcceptance` becomes `ChatDecision` with `decision`;
+- 🟩 `server/src/core/questions.ts`: `ChatAcceptance` becomes `ChatDecision` with `decision`;
   `decideOwnerQuestion` records rejections for gate, skip and plan with Owner's quote as why.
-- 🟥 `server/src/app.ts` `decideFromOwnerWords` / `withOwnerQuestions`: a chat rejection settles the
+- 🟩 `server/src/app.ts` `decideFromOwnerWords` / `withOwnerQuestions`: a chat rejection settles the
   pending gate or skip in the same answer (`verdict:'rejected', by:'owner', via:'chat'`).
-- 🟥 Tests: `test/unit/review.test.ts`, `test/api/owner-chat.test.ts` ("no, also print the file
+- 🟩 Tests: `test/unit/review.test.ts`, `test/api/owner-chat.test.ts` ("no, also print the file
   path" sends 1.2 back; a revised hand-in then passes on "yes"; a question back leaves it waiting).
 
 ### 2. 🟥 Questions become information
