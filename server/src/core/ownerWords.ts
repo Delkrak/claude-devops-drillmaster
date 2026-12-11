@@ -88,9 +88,9 @@ function planSession(events: readonly DrillmasterEvent[], retroId: string) {
  * in the session that proposed it.
  */
 export function ownerWordsIn(events: readonly DrillmasterEvent[], window: WordsWindow): OwnerWords[] {
+  // A plan's words are those in the session that proposed it; with no trace of that call, every session's.
   const session = window.since === 'plan' ? planSession(events, window.retro_id) : undefined
-  if (window.since === 'plan' && !session) return []
-  const ofWorkItem = (trace: WorkTrace) => (window.since === 'plan' ? trace.session_id === session : trace.work_item_id === window.work_item_id)
+  const ofWorkItem = (trace: WorkTrace) => (window.since === 'plan' ? !session || trace.session_id === session : trace.work_item_id === window.work_item_id)
   const turns: OwnerWords[][] = []
   let agentLines: OwnerWords[] = []
   for (const event of events.slice(windowStart(events, window))) {

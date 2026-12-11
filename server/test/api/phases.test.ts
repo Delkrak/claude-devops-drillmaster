@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
 import { migrateWorkflow } from '../../src/core/workflow.js'
-import { FINDINGS, ownerAnswers, planOf, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
+import { FINDINGS, ownerDecides, planOf, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
 const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
@@ -48,7 +48,7 @@ describe('a work item in phases, one session each', () => {
     expect((await app.state('/projects/phases')).workItems[workItemId]).toMatchObject({ sessions: ['monday', 'thursday'], resumed: 1 })
 
     expect((await tool('work_gate', { token: thursdayToken, step: '2.1', text: 'PR #4' })).structuredContent).toMatchObject({ verdict: 'pending', gate: 'owner' })
-    expect(await ownerAnswers(app, '/projects/phases', () => 'Approve', 'thursday')).toMatch(/Every work gate has passed/)
+    expect(await ownerDecides(app, '/projects/phases', () => 'Approve', 'thursday')).toMatch(/Every work gate has passed/)
   })
 
   it('updates on resuming at a step that allows it, and adds the stage of the step to redo to the session', async () => {
@@ -62,7 +62,7 @@ describe('a work item in phases, one session each', () => {
     ports.reviewer.enqueue('retrospective_plan', planOf([{ change: 'email the stakeholders', ops: [{ op: 'add_step', stage: '1', step: { name: 'send email', instruction: 'Email them.', gate: 'self', rules: [], report: [] } }] }]))
     await tool('workflow_retrospective', { action: 'run' })
     await tool('workflow_retrospective', { action: 'propose', agreed: 'email the stakeholders' })
-    await ownerAnswers(app, '/projects/phases-update', () => 'Approve', 'wednesday')
+    await ownerDecides(app, '/projects/phases-update', () => 'Approve', 'wednesday')
     await tool('workflow_retrospective', { action: 'apply' })
 
     const resumed = await takeUp('work_resume', { issue: '#5', stages: ['2'] }, 'thursday')

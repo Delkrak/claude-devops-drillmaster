@@ -5,7 +5,8 @@ import { steppingClock, sequentialIds } from '../src/adapters/clocks.js'
 import { ScriptedReviewer } from '../src/adapters/reviewers.js'
 import { MemoryArtifactStore } from '../src/adapters/artifacts.js'
 import { MemoryStore } from '../src/adapters/stores.js'
-import { askUserQuestionInput, pendingOwnerQuestions } from '../src/core/questions.js'
+import { pendingOwnerQuestions, wordsKeyOf, type OwnerQuestion } from '../src/core/questions.js'
+import { OWNER_WORDS_REVIEW_KIND } from '../src/core/review.js'
 import type { ProjectState } from '../src/core/state.js'
 import { migrateWorkflow, type WorkflowDocument } from '../src/core/workflow.js'
 import { FolderResolver, folderKey } from '../src/adapters/projects.js'
@@ -18,9 +19,47 @@ export function testPorts(script: Record<string, unknown[]> = {}): Ports & { rev
     artifacts: new MemoryArtifactStore(),
     clock: steppingClock('2026-11-09T10:00:00Z'),
     ids: sequentialIds(),
-    reviewer: new ScriptedReviewer(script),
+    reviewer: withOwnerWordsJudge(new ScriptedReviewer(script)),
     projects: new FolderResolver(),
   }
+}
+
+/** What Owner says in a test to decide a question: `decide <key>: accepted|rejected[ value=<option>][, because <words>]`. */
+const DECIDES = /^decide (.+?): (accepted|rejected)(?: value=(\S+))?(?:, because (.*))?$/
+
+/**
+ * The scripted reviewer, reading Owner's words as a judge would when no answer is scripted for it: a
+ * question is decided by the latest of Owner's lines that decides it in the test's words.
+ */
+function withOwnerWordsJudge(reviewer: ScriptedReviewer) {
+  const review = reviewer.review.bind(reviewer)
+  reviewer.review = async (request) => {
+    try {
+      return await review(request)
+    } catch (failure) {
+      if (request.kind !== OWNER_WORDS_REVIEW_KIND) throw failure
+      return { answer: judgeOwnerWordsInTests(request.prompt) }
+    }
+  }
+  return reviewer
+}
+
+function judgeOwnerWordsInTests(prompt: string) {
+  const decided = prompt
+    .split(/^## Question /m)
+    .slice(1)
+    .flatMap((section) => {
+      const key = section.split('\n')[0]!
+      const lines = [...section.matchAll(/^- (\S+) \S+ Owner: (.*)$/gm)].flatMap((line) =>
+        (JSON.parse(line[2]!) as string).split('\n').flatMap((words) => {
+          const match = DECIDES.exec(words)
+          return match && match[1] === key ? [{ event: line[1]!, decision: match[2]!, value: match[3], quote: match[4] ?? words }] : []
+        }),
+      )
+      const latest = lines.at(-1)
+      return latest ? [{ question: key, ...latest, why: 'Owner said so.' }] : []
+    })
+  return { decided }
 }
 
 export const TEST_REPOSITORY = 'git@example.com:owner/drillmaster.git'
@@ -137,29 +176,35 @@ export const WORKFLOW_2: WorkflowDocument = migrateWorkflow({
   experiments: [EXPERIMENT_1],
 })
 
-let askedOwnerCalls = 0
-
 /**
- * Owner answers in AskUserQuestion, as Claude Code reports it to the hooks. `answerFor` gives the
- * answer to each pending question it wants to answer: an option's label, or text Owner typed.
+ * Owner decides in chat, as Owner would in Owner's own words: `answerFor` gives, for each pending
+ * question it wants to answer, Approve or Reject (Decline), an input's option, or any other words.
+ * The session is bound to the questions' work item, Owner's words are recorded, and Drillmaster reads
+ * them: the result is what Drillmaster decided, one line each.
  */
-export async function ownerAnswers(
+export async function ownerDecides(
   app: { state(dir: string): Promise<ProjectState>; hook(dir: string, hookEvent: string, payload: unknown): Promise<{ output?: unknown }> },
   dir: string,
   answerFor: (question: string) => string | { answer: string; notes: string } | undefined,
   sessionId = 's1',
 ) {
   const asked = pendingOwnerQuestions(await app.state(dir)).filter((question) => answerFor(question.question) !== undefined)
-  const toolUseId = `ask_${++askedOwnerCalls}`
-  const input = askUserQuestionInput(asked)
-  await app.hook(dir, 'PreToolUse', { session_id: sessionId, tool_name: 'AskUserQuestion', tool_use_id: toolUseId, tool_input: input })
-  const answers: Record<string, string> = {}
-  const annotations: Record<string, { notes: string }> = {}
-  for (const question of asked) {
-    const answer = answerFor(question.question)!
-    answers[question.question] = typeof answer === 'string' ? answer : answer.answer
-    if (typeof answer !== 'string') annotations[question.question] = { notes: answer.notes }
+  for (const workItemId of new Set(asked.flatMap((question) => ('work_item_id' in question ? [question.work_item_id] : [])))) {
+    await app.hook(dir, 'PostToolUse', { session_id: sessionId, tool_name: 'mcp__drillmaster__work_resume', tool_input: {}, tool_response: { work_item_id: workItemId } })
   }
-  const outcome = await app.hook(dir, 'PostToolUse', { session_id: sessionId, tool_name: 'AskUserQuestion', tool_use_id: toolUseId, tool_input: input, tool_response: { answers, annotations } })
-  return (outcome.output as { hookSpecificOutput?: { additionalContext?: string } } | undefined)?.hookSpecificOutput?.additionalContext ?? ''
+  const prompt = asked.map((question) => ownerWordsFor(question, answerFor(question.question)!)).join('\n')
+  await app.hook(dir, 'UserPromptSubmit', { session_id: sessionId, prompt })
+  const lines: string[] = await (app as unknown as { decideFromOwnerWords(dir: string, isOfInterest: () => boolean): Promise<string[]> }).decideFromOwnerWords(dir, () => true)
+  return lines.join(' ')
+}
+
+/** Owner's words for a question in the test's form, or the words as they are when they decide nothing. */
+function ownerWordsFor(question: OwnerQuestion, answer: string | { answer: string; notes: string }) {
+  const { answer: chosen, notes } = typeof answer === 'string' ? { answer, notes: '' } : answer
+  const key = wordsKeyOf(question)
+  const because = notes ? `, because ${notes}` : ''
+  if (chosen === 'Approve') return `decide ${key}: accepted${because}`
+  if (chosen === 'Reject' || chosen === 'Decline') return `decide ${key}: rejected${because}`
+  if (question.kind === 'owner_input' && question.options.some((option) => option.label === chosen)) return `decide ${key}: accepted value=${chosen}${because}`
+  return chosen
 }

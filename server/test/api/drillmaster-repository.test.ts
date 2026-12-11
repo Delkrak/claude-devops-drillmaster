@@ -8,7 +8,7 @@ import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { Drillmaster } from '../../src/app.js'
 import { VERSION } from '../../src/version.js'
 import { workflowZero } from '../../src/core/workflow.js'
-import { FINDINGS, OBJECTIVE, ownerAnswers, planOf, tempDir, testPorts } from '../helpers.js'
+import { FINDINGS, OBJECTIVE, ownerDecides, planOf, tempDir, testPorts } from '../helpers.js'
 
 let root: Awaited<ReturnType<typeof tempDir>>
 let drillmasterRepository: string
@@ -115,7 +115,7 @@ describe('a project kept in its Drillmaster repository', () => {
   it('pushes each workflow change to main before it applies, so main has the workflow history', async () => {
     await app.callTool(work, 'workflow_retrospective', { action: 'run' })
     await app.callTool(work, 'workflow_retrospective', { action: 'propose', agreed: 'a build stage' })
-    await ownerAnswers(app, work, () => 'Approve')
+    await ownerDecides(app, work, () => 'Approve')
     const applied = await app.callTool(work, 'workflow_retrospective', { action: 'apply' })
     expect(applied.structuredContent).toMatchObject({ workflow_version: '1.0.0' })
     expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/workflow.json'))).toMatchObject({ version: '1.0.0', stages: [{ name: 'build' }, { name: 'ship' }] })
@@ -132,7 +132,7 @@ describe('a project kept in its Drillmaster repository', () => {
 
     await app.callTool(work, 'workflow_retrospective', { action: 'run' })
     await app.callTool(work, 'workflow_retrospective', { action: 'propose', agreed: 'time it' })
-    await ownerAnswers(app, work, () => 'Approve')
+    await ownerDecides(app, work, () => 'Approve')
     const refused = await app.callTool(work, 'workflow_retrospective', { action: 'apply' })
     expect(textOf(refused)).toMatch(/didn't take workflow 1.1.0, so it doesn't apply: The workflow on main is version 1.1.0, not 1.0.0/)
     expect((await app.state(work)).workflow?.version).toBe('1.0.0')

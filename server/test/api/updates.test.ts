@@ -4,7 +4,7 @@ import { pendingOwnerQuestions } from '../../src/core/questions.js'
 import type { UpdateLevel } from '../../src/core/updates.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
 import { VERSION } from '../../src/version.js'
-import { FINDINGS, ownerAnswers, planOf, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
+import { FINDINGS, ownerDecides, planOf, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
 const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
@@ -31,7 +31,7 @@ async function project(dir: string, workflow: WorkflowDocument, script: Record<s
     ports.reviewer.enqueue('retrospective_plan', planOf([{ change: 'the change', ops }]))
     await app.callTool(dir, 'workflow_retrospective', { action: 'run' })
     await app.callTool(dir, 'workflow_retrospective', { action: 'propose', agreed: 'the change' })
-    await ownerAnswers(app, dir, (question) => (question.startsWith('Plan ') ? 'Approve' : undefined))
+    await ownerDecides(app, dir, (question) => (question.startsWith('Plan ') ? 'Approve' : undefined))
     return (await app.callTool(dir, 'workflow_retrospective', { action: 'apply' })).structuredContent as { workflow_version: string; note?: string }
   }
   const status = async () => (await app.callTool(dir, 'work_status', { token })).structuredContent as Record<string, unknown>
@@ -122,7 +122,7 @@ describe('an Owner gate after a workflow update', () => {
     await app.callTool(dir, 'work_gate', { token, step: '2.1', text: 'PR #7' })
     await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test, and paste the summary line.' }])
     expect(await askedOwner(app, dir)).toEqual([expect.stringMatching(/^Owner gate of .* step 2\.1/)])
-    await ownerAnswers(app, dir, () => 'Approve')
+    await ownerDecides(app, dir, () => 'Approve')
     expect(await item()).toMatchObject({ workflow_version: '3.1.0', stage: 1, step: 1, owner_gates_for_drillmaster: [guid21] })
 
     await gate('1.1', ['test 1.1'])
@@ -188,7 +188,7 @@ describe('skipping a skippable step', () => {
     const pending = await app.callTool('/projects/skip-owner', 'work_skip', { token, step: '1.2', why: 'Owner writes the PR text' })
     expect(pending.structuredContent).toMatchObject({ skip: 'pending', decided_by: 'owner', ask_owner: { questions: [expect.objectContaining({ header: 'Skip step' })] } })
     expect(textOf(await gate('1.2', ['pr 1.1']))).toMatch(/waits for Owner's decision/)
-    expect(await ownerAnswers(app, '/projects/skip-owner', () => 'Approve')).toMatch(/Owner approved skipping step 1.2\. Next: step 2.1/)
+    expect(await ownerDecides(app, '/projects/skip-owner', () => 'Approve')).toMatch(/Owner approved skipping step 1\.2 in chat \(".*"\)\. Next: step 2\.1/)
     expect(await item()).toMatchObject({ stage: 2, step: 1, pending_skip: null })
   })
 })

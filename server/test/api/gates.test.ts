@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
 import { listen, type RunningServer } from '../../src/daemon/http.js'
 import type { ScriptedReviewer } from '../../src/adapters/reviewers.js'
-import { ownerAnswers, seedWorkflow, testPorts, WORKFLOW_DM, workToolCall } from '../helpers.js'
+import { ownerDecides, seedWorkflow, testPorts, WORKFLOW_DM, workToolCall } from '../helpers.js'
 
 let app: Drillmaster
 
@@ -73,12 +73,12 @@ describe('a work item through a Drillmaster gate and an Owner gate', () => {
     const chat = await hook('UserPromptSubmit', { prompt: 'looks good, ship it' })
     expect(chat.output.hookSpecificOutput.additionalContext).toMatch(/^Drillmaster: 1 question waits for Owner \(owner gate\)\. If Owner's message answers one, call work_status:/)
     expect(await tool('work_status', { token })).toMatchObject({ pending_gate: { gate: 'owner' } })
-    expect(await ownerAnswers(app, PROJECT, () => 'the header row is missing', SESSION)).toMatch(/did not decide the Owner gate of step 2\.1 and said: "the header row is missing"/)
+    expect(await ownerDecides(app, PROJECT, () => 'what about the header row?', SESSION)).toBe('')
     expect(await tool('work_status', { token })).toMatchObject({ pending_gate: { gate: 'owner' } })
-    expect(await ownerAnswers(app, PROJECT, () => ({ answer: 'Reject', notes: 'the header row is missing' }), SESSION)).toMatch(/rejected.*"the header row is missing"/)
+    expect(await ownerDecides(app, PROJECT, () => ({ answer: 'Reject', notes: 'the header row is missing' }), SESSION)).toMatch(/rejected the Owner gate of step 2\.1 in chat: "the header row is missing"/)
 
     expect(await r({ action: 'gate', step: '2.1', text: 'PR #40' })).toMatchObject({ verdict: 'pending' })
-    expect(await ownerAnswers(app, PROJECT, () => 'Approve', SESSION)).toMatch(/approved.*deliver/)
+    expect(await ownerDecides(app, PROJECT, () => 'Approve', SESSION)).toMatch(/approved the Owner gate of step 2\.1 in chat.*deliver/)
 
     const status = await tool('work_status', { token })
     expect(status).toMatchObject({ pending_gate: null, gates_done: true, rejections: 2, last_verdict: { by: 'owner', accepted: true } })

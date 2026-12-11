@@ -6,7 +6,7 @@ import { folderKey } from '../../src/adapters/projects.js'
 import { OWNER_WORDS_REVIEW_KIND } from '../../src/core/review.js'
 import type { WorkflowDocument } from '../../src/core/workflow.js'
 import type { ReviewRequest } from '../../src/ports.js'
-import { ownerAnswers, seedWorkflow, testPorts, WORKFLOW_3, workToolCall } from '../helpers.js'
+import { seedWorkflow, testPorts, WORKFLOW_3, workToolCall } from '../helpers.js'
 
 /** Refine (options, then Owner approves the spec), then build (docs Owner may skip, then Owner ships). */
 const WORKFLOW: WorkflowDocument = {
@@ -173,7 +173,7 @@ describe("Owner's acceptance in Owner's own words", () => {
     expect(status).toMatchObject({ stage: 2, step: 2, pending_skip: null })
   })
 
-  it("reads Owner's words with what Agent said; asks Owner when the reading fails, and Approve with a note approves", async () => {
+  it("reads Owner's words with what Agent said; asks Owner when the reading fails, and decides once it reads again", async () => {
     await hook('Stop', { last_assistant_message: 'The export is done. Shall I ship it?' })
     await ownerSays('ship it')
     fail = true
@@ -186,8 +186,10 @@ describe("Owner's acceptance in Owner's own words", () => {
     await tool('work_status', { token })
     expect(ownerWordsReadings()).toHaveLength(readings + 1)
 
-    const context = await ownerAnswers(app, PROJECT, () => ({ answer: 'Approve', notes: 'tag the release too' }), SESSION)
-    expect(context).toMatch(/Owner approved the Owner gate of step 2\.2\. Owner's note, to carry on with: "tag the release too"\./)
+    await ownerSays('ship it, and tag the release too')
+    accepting.unshift({ key: /^owner_gate .* 2\.2$/, phrase: 'ship it, and tag the release too' })
+    const status = (await tool('work_status', { token })).value
+    expect(status.decided_in_chat).toEqual([expect.stringMatching(/^Owner approved the Owner gate of step 2\.2 in chat \("ship it, and tag the release too"\)\./)])
   })
 })
 

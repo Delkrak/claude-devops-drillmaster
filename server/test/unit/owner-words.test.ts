@@ -77,7 +77,8 @@ describe("Owner's words in a question's window", () => {
     const propose = trace(null, null, { hook: 'PreToolUse', tool: 'mcp__x__workflow_retrospective' }, null)
     const elsewhere = { ...said(null, null, 'yes, apply that', 'wi_7'), session_id: 's2' }
     expect(words([said(null, null, 'add lint', null), propose, planned, elsewhere, said(null, null, 'yes, apply it', 'wi_1')], { since: 'plan', retro_id: 'retro_1' })).toEqual(['yes, apply it'])
-    expect(words([planned, said(null, null, 'yes', null)], { since: 'plan', retro_id: 'retro_1' })).toEqual([])
+    // With no trace of the call that proposed it, Owner's words since in any session count.
+    expect(words([planned, said(null, null, 'yes', null)], { since: 'plan', retro_id: 'retro_1' })).toEqual(['yes'])
   })
 
   it(`keeps the latest ${MAX_OWNER_WORDS} words`, () => {
