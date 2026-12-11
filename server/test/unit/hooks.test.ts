@@ -95,16 +95,19 @@ describe('handling hooks', () => {
     expect(trace.output).not.toContain('line 1\n')
   })
 
-  it("keeps Owner's prompt and Agent's message at the end of its turn, secrets redacted, and the questions Agent asks", () => {
+  it("keeps Owner's prompt and Agent's message at the end of its turn, secrets redacted, and the questions Owner was shown", () => {
     const traceOf = (hookEvent: string, payload: Record<string, unknown>) => handleHook(foldState([INIT]), hookEvent, { session_id: 's1', ...payload }, false).events.find((event) => event.type === 'work_trace') as any
     expect(traceOf('UserPromptSubmit', { prompt: 'use ghp_abcdefghijklmnopqrstuvwxyz0123 to push' }).prompt).toBe('use [redacted] to push')
     expect(traceOf('Stop', { last_assistant_message: '  Do you approve the spec? password=hunter2 ' }).agent_message).toBe('Do you approve the spec? password=[redacted]')
     expect(traceOf('Stop', {}).agent_message).toBeUndefined()
-    const asked = traceOf('PreToolUse', {
+    const asked = traceOf('PostToolUse', {
       tool_name: 'AskUserQuestion',
       tool_input: { questions: [{ question: 'Which spec?', header: 'Spec', options: [{ label: 'A', description: 'CSV' }, { label: 'B' }], multiSelect: false }] },
+      tool_response: { answers: { 'Which spec?': 'A' } },
     })
     expect(asked.asked).toEqual([{ question: 'Which spec?', options: ['A: CSV', 'B'] }])
+    // A question refused or denied before it was shown never reached Owner.
+    expect(traceOf('PreToolUse', { tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Which spec?', options: [] }] } }).asked).toBeUndefined()
   })
 })
 

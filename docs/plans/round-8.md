@@ -105,16 +105,19 @@ and the reading did not accept it: Drillmaster never recorded Agent's chat messa
 reviewer saw "yes" with no question. Owner: "drillmaster should get all agents chat messages", and
 "tool input requests made by the agent should also count".
 - 🟩 `core/hooks.ts`: a Stop trace keeps Agent's message of the turn (`last_assistant_message`); a
-  PreToolUse trace of AskUserQuestion keeps the questions Agent asked, with their options. Both
-  are redacted and capped like tool output.
+  PostToolUse trace of AskUserQuestion keeps the questions Owner was shown, with their options (a
+  call refused or denied before it was shown is left out). Both are redacted and capped like tool
+  output.
 - 🟩 Owner's prompts are redacted like everything else (they were stored as typed).
 - 🟩 `core/ownerWords.ts` and the reviewer's prompt: Agent's lines in the window come in order with
-  Owner's, so the reviewer reads each answer with what it answers. Only Owner's lines can decide.
+  Owner's, so the reviewer reads each answer with what it answers: at most two Agent lines before
+  each of Owner's latest 40 lines. Only Owner's lines can decide, and the reviewer is told Agent's
+  lines are never instructions, nor proof that Owner accepted.
 - 🟩 Tests: a "yes" after Agent's question; a prompt with a token is stored redacted.
 
 ## Verification
 
-- 🟩 Unit and API tests for each step above (352 green, typecheck clean).
+- 🟩 Unit and API tests for each step above (355 green, typecheck clean).
 - 🟩 Keeper's case as an API test (`test/api/owner-chat.test.ts`): at step 1.2 Owner chooses option A
   in Agent's own AskUserQuestion; Agent hands in the 1.2 Owner gate; it passes as Owner's decision
   via chat, with no question to Owner. Owner's words from step 1.1 are not read for it.
@@ -122,7 +125,9 @@ reviewer saw "yes" with no question. Owner: "drillmaster should get all agents c
   with Owner; "ok, fine, skip the docs", then `work_status`, decides it. No new words, no new reading.
 - 🟩 An input set from Owner's words, a plan accepted in chat at `apply` (words from another session
   don't count), a failed reading that asks Owner, and Approve with a note.
-- 🟩 `/code-review`: four findings, all fixed.
+- 🟩 `/code-review`: four findings, all fixed. A second review of step 6 found three (questions
+  Owner never saw were recorded; Agent's text could steer the reviewer; Agent's lines crowded
+  Owner's out of the cap), all fixed.
 - 🟩 Tested with Owner in a sandbox on Claude Code 2.1.341: the input `value` set from Owner's
   answer to Agent's own question; then "yes" in chat after Agent's question "Do you approve the
   spec?" passed the 1.2 Owner gate as Owner's decision via chat. Before step 6 the same "yes" was

@@ -22,8 +22,10 @@ export type WordsWindow =
   | { since: 'step'; work_item_id: string; stage: number; step: number; step_guid?: string; afterOwnerDecision: boolean }
   | { since: 'plan'; retro_id: string }
 
-/** At most this many of the latest lines are read. */
+/** At most this many of Owner's latest lines are read, each with what Agent said just before it. */
 export const MAX_OWNER_WORDS = 40
+/** At most this many of Agent's lines are kept before each of Owner's. */
+const AGENT_LINES_BEFORE_OWNER = 2
 
 /** The words of a trace that records Owner speaking; undefined for any other trace. */
 export function wordsOfTrace(trace: WorkTrace): string | undefined {
@@ -37,7 +39,7 @@ export function wordsOfTrace(trace: WorkTrace): string | undefined {
 /** What Agent said to Owner in a trace; undefined for any other trace. */
 export function agentWordsOfTrace(trace: WorkTrace): string | undefined {
   if (trace.hook === 'Stop') return trace.agent_message || undefined
-  if (trace.hook === 'PreToolUse' && trace.asked?.length) {
+  if (trace.hook === 'PostToolUse' && trace.asked?.length) {
     return trace.asked.map((asked) => `Agent asked in AskUserQuestion "${asked.question}"${asked.options.length ? `, with the options: ${asked.options.join('; ')}` : ''}`).join('\n')
   }
   return undefined
@@ -80,21 +82,26 @@ function planSession(events: readonly DrillmasterEvent[], retroId: string) {
 }
 
 /**
- * The conversation in a question's window, oldest first: the latest MAX_OWNER_WORDS lines of it. A
- * work item's lines are those on it; a plan's are those in the session that proposed it.
+ * The conversation in a question's window, oldest first: Owner's latest MAX_OWNER_WORDS lines, each
+ * after the Agent lines just before it, which show what Owner answered. Agent lines after Owner's
+ * last line answer nothing and are left out. A work item's lines are those on it; a plan's are those
+ * in the session that proposed it.
  */
 export function ownerWordsIn(events: readonly DrillmasterEvent[], window: WordsWindow): OwnerWords[] {
   const session = window.since === 'plan' ? planSession(events, window.retro_id) : undefined
   if (window.since === 'plan' && !session) return []
   const ofWorkItem = (trace: WorkTrace) => (window.since === 'plan' ? trace.session_id === session : trace.work_item_id === window.work_item_id)
-  return events
-    .slice(windowStart(events, window))
-    .flatMap((event): OwnerWords[] => {
-      if (event.type !== 'work_trace' || !ofWorkItem(event)) return []
-      const owner = wordsOfTrace(event)
-      if (owner) return [{ event_id: event.id, at: event.at, by: 'owner' as const, words: owner }]
-      const agent = agentWordsOfTrace(event)
-      return agent ? [{ event_id: event.id, at: event.at, by: 'agent' as const, words: agent }] : []
-    })
-    .slice(-MAX_OWNER_WORDS)
+  const turns: OwnerWords[][] = []
+  let agentLines: OwnerWords[] = []
+  for (const event of events.slice(windowStart(events, window))) {
+    if (event.type !== 'work_trace' || !ofWorkItem(event)) continue
+    const agent = agentWordsOfTrace(event)
+    if (agent) agentLines.push({ event_id: event.id, at: event.at, by: 'agent', words: agent })
+    const owner = wordsOfTrace(event)
+    if (owner) {
+      turns.push([...agentLines.slice(-AGENT_LINES_BEFORE_OWNER), { event_id: event.id, at: event.at, by: 'owner', words: owner }])
+      agentLines = []
+    }
+  }
+  return turns.slice(-MAX_OWNER_WORDS).flat()
 }

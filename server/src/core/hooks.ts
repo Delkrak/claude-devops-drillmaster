@@ -174,11 +174,10 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
   if (hookEvent === 'Stop' && typeof payload.last_assistant_message === 'string' && payload.last_assistant_message.trim()) {
     trace.agent_message = capped(redactSecretText(payload.last_assistant_message.trim()), MAX_AGENT_MESSAGE_LENGTH)
   }
-  if (hookEvent === 'PreToolUse' && payload.tool_name === ASK_USER_QUESTION) {
+  if (hookEvent === 'PostToolUse' && payload.tool_name === ASK_USER_QUESTION) {
+    // Recorded once the question was shown: a call refused or denied never reached Owner.
     const asked = questionsAskedOf(payload.tool_input)
     if (asked.length) trace.asked = asked
-  }
-  if (hookEvent === 'PostToolUse' && payload.tool_name === ASK_USER_QUESTION) {
     const answers = ownerAnswersOf(payload.tool_response)
     if (answers.length) trace.answers = answers
   }

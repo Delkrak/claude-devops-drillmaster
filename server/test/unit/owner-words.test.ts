@@ -40,17 +40,31 @@ describe("Owner's words in a question's window", () => {
 
   it("puts Agent's message at the end of a turn and Agent's own questions in order with Owner's words", () => {
     const events = [
-      trace(2, 6, { hook: 'PreToolUse', tool: 'AskUserQuestion', asked: [{ question: 'Which spec?', options: ['A: CSV', 'B: JSON'] }] }),
-      trace(2, 6, { hook: 'PostToolUse', tool: 'AskUserQuestion', answers: [{ question: 'Which spec?', answer: 'A' }] }),
+      trace(2, 6, { hook: 'Stop', agent_message: 'Spec A and B are laid out.' }),
+      trace(2, 6, {
+        hook: 'PostToolUse',
+        tool: 'AskUserQuestion',
+        asked: [{ question: 'Which spec?', options: ['A: CSV', 'B: JSON'] }],
+        answers: [{ question: 'Which spec?', answer: 'A' }],
+      }),
       trace(2, 6, { hook: 'Stop', agent_message: 'Do you approve spec A?' }),
       said(2, 6, 'yes'),
+      trace(2, 6, { hook: 'Stop', agent_message: 'Thanks, building it.' }),
     ]
     expect(ownerWordsIn(asEvents(events), gateWindow).map((line) => [line.by, line.words])).toEqual([
+      ['agent', 'Spec A and B are laid out.'],
       ['agent', 'Agent asked in AskUserQuestion "Which spec?", with the options: A: CSV; B: JSON'],
       ['owner', 'In AskUserQuestion "Which spec?", Owner answered "A"'],
       ['agent', 'Do you approve spec A?'],
       ['owner', 'yes'],
     ])
+  })
+
+  it("keeps Owner's latest lines, each with at most two of Agent's lines before it", () => {
+    const turn = (n: number) => [1, 2, 3].map((k) => trace(2, 6, { hook: 'Stop', agent_message: `turn ${n} message ${k}` })).concat([said(2, 6, `answer ${n}`)])
+    const lines = ownerWordsIn(asEvents(Array.from({ length: MAX_OWNER_WORDS + 5 }, (_, n) => turn(n)).flat()), gateWindow)
+    expect(lines.filter((line) => line.by === 'owner')).toHaveLength(MAX_OWNER_WORDS)
+    expect(lines.slice(0, 3).map((line) => line.words)).toEqual(['turn 5 message 2', 'turn 5 message 3', 'answer 5'])
   })
 
   it('has no words for a step the work item never reached', () => {
