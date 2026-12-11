@@ -165,6 +165,7 @@ sequenceDiagram
 |---|---|
 | `/devops-drillmaster:concept` | Explains the Drillmaster concept: the philosophy, the chain of command and the workflow. |
 | `/devops-drillmaster:setup` | Owner sets the objective, its measures and the Drillmaster repository, and Drillmaster creates workflow `0.0.0`, which holds only that objective. |
+| `/devops-drillmaster:open` | Opens this project's viewer in your browser and gives its address as a link, starting the project's server when it isn't running. Works from the Claude desktop app's Code tab, in the work folder or a worktree of it. |
 | `/devops-drillmaster:work` | How Agent runs a work item with the drillmaster tools: start it, do each step, report, hand in each gate, ask Owner, deliver, then write the post mortem. |
 | `/devops-drillmaster:retrospective` | Drillmaster's findings, discussed with Owner; then one plan of what Owner agreed, approved once in Owner's own words and applied as one workflow version with one workflow experiment. |
 
@@ -196,7 +197,8 @@ on different versions run side by side and know nothing of each other.
 - In a folder without `.drillmaster`, setup is all Drillmaster does. It runs on the plugin's own
   version, and writes `.drillmaster`.
 - The REST line between the plugin and the server stays the same across versions. Tool lists and
-  results come from the server, so the skills stay generic.
+  results come from the server, so the skills stay generic. Only `viewer_open` is answered by the
+  plugin's own MCP server, so it works whatever version the project pins.
 
 | MCP tool | What it does |
 |---|---|
@@ -211,6 +213,7 @@ on different versions run side by side and know nothing of each other.
 | `work_post_mortem` | Agent's workflow post mortem. |
 | `workflow_retrospective` | `setup` creates workflow `0.0.0`. `run` returns Drillmaster's findings. `propose` plans the changes Owner agreed. `apply` applies the plan Owner approved. |
 | `work_status` | Shows where a work item is, with its work reports, work traces, and what waits for Owner; reads Owner's words and records Owner's decisions. |
+| `viewer_open` | Opens the project's read-only viewer in Owner's browser and gives its address, starting the project's server when it isn't running. |
 
 Every work tool answers in markdown, for Agent, and with the same data as `structuredContent`.
 
@@ -325,7 +328,7 @@ claude --plugin-dir <path to this repo>
 The CLI:
 
 ```
-drillmaster open      # this project's viewer in your browser
+drillmaster open      # this project's viewer in your browser (in Claude: /devops-drillmaster:open)
 drillmaster upgrade [--to <version>]   # pin the project to a Drillmaster version
 drillmaster init --objective "<Owner's objective>" --measure gate_rejections_per_item --repository <git url> [--folder <name>]
 drillmaster inspect [--json]
@@ -333,8 +336,11 @@ drillmaster inspect [--json]
 
 ## The viewer
 
-Each project's server also serves a read-only web viewer of that project at its own address: run
-`drillmaster open` in the work folder. Each page answers one question for Owner:
+Each project's server also serves a read-only web viewer of that project at its own address,
+on a port that changes from run to run. To open it, type `/devops-drillmaster:open` in a Claude
+session in the work folder or a worktree of it, or run `drillmaster open` there. Both start the
+project's server when it isn't running, open your browser and give the address;
+`DRILLMASTER_BROWSER=none` gives only the address. Each page answers one question for Owner:
 - **Workflow** (it opens here): the pipeline, where the work items are, and where each measure the
   workflow shows happened, as a pill in its colour with its short name and count (`PF 2`). The
   overview comes first; scrolling brings in each stage's steps.

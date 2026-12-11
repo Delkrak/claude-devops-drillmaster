@@ -93,7 +93,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-SAOOQWNV.js";
+} from "./chunk-2UE5L4WJ.js";
 import {
   VERSION,
   __commonJS,
@@ -105,7 +105,7 @@ import {
   readProjectServerInfo,
   requestJson,
   runningProjectServer
-} from "./chunk-L2ERDLEH.js";
+} from "./chunk-PGDHIOWT.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -7330,7 +7330,6 @@ var require_dist = __commonJS({
 });
 
 // src/cli.ts
-import { spawn } from "node:child_process";
 import { parseArgs } from "node:util";
 
 // src/daemon/main.ts
@@ -14975,6 +14974,37 @@ var StdioServerTransport = class {
   }
 };
 
+// src/viewer.ts
+import { spawn } from "node:child_process";
+var VIEWER_OPEN_TOOL = {
+  name: "viewer_open",
+  description: "Opens this project's read-only Drillmaster viewer in Owner's default browser, and gives its address. Starts the project's server first when it isn't running. Show Owner the address as a link.",
+  inputSchema: { type: "object", properties: {} }
+};
+var NOT_A_PROJECT_TO_VIEW = "This folder is not a Drillmaster project: it has no .drillmaster file, so there is no viewer to open. Owner sets it up with /devops-drillmaster:setup.";
+async function openViewer(projectDir, env = process.env) {
+  const project = projectToServe(projectDir);
+  if (!project) return { text: NOT_A_PROJECT_TO_VIEW };
+  const wasRunning = await runningProjectServer(project.key, env);
+  const serverUrl = await findOrStartProjectServer(project, env);
+  const url = `${serverUrl}/`;
+  const opens = env.DRILLMASTER_BROWSER !== "none";
+  if (opens) openInBrowser(url);
+  const lines = [
+    `Drillmaster viewer of this project: ${url}`,
+    ...wasRunning === serverUrl ? [] : ["The project's server wasn't running, so Drillmaster started it."],
+    opens ? "Asked the default browser to open it." : "Not opened in a browser (DRILLMASTER_BROWSER=none): open the address."
+  ];
+  return { url, text: lines.join("\n") };
+}
+function openInBrowser(url) {
+  const [opener, openerArgs] = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
+  const browser = spawn(opener, openerArgs, { detached: true, stdio: "ignore", windowsHide: true });
+  browser.on("error", () => {
+  });
+  browser.unref();
+}
+
 // src/mcp/shim.ts
 var errorResult = (text) => ({ content: [{ type: "text", text }], isError: true });
 function setupPlaceOf(projectDir, toolName, toolArgs) {
@@ -14992,13 +15022,24 @@ async function runShim(env = process.env) {
     return url;
   };
   const mcp = new Server({ name: "drillmaster", version: VERSION }, { capabilities: { tools: {} } });
+  const viewerOpen = async () => {
+    try {
+      const { text } = await openViewer(projectDir, env);
+      const project = projectToServe(projectDir);
+      if (project) serverUrlByProject.delete(project.key);
+      return { content: [{ type: "text", text }] };
+    } catch (error) {
+      return errorResult(`Drillmaster could not open the viewer: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   mcp.setRequestHandler(ListToolsRequestSchema, async () => {
     const project = projectToServe(projectDir);
-    if (!project) return { tools: TOOLS };
+    if (!project) return { tools: [...TOOLS, VIEWER_OPEN_TOOL] };
     const { tools } = await requestJson(await serverUrlOf(project), "GET", "/tools");
-    return { tools };
+    return { tools: [...tools, VIEWER_OPEN_TOOL] };
   });
   mcp.setRequestHandler(CallToolRequestSchema, async (request) => {
+    if (request.params.name === VIEWER_OPEN_TOOL.name) return viewerOpen();
     const toolArgs = request.params.arguments ?? {};
     const project = projectToServe(projectDir, setupPlaceOf(projectDir, request.params.name, toolArgs));
     if (!project) return errorResult(NOT_A_PROJECT);
@@ -15028,7 +15069,8 @@ Usage:
                                         the folder of the Drillmaster repository, named in .drillmaster.
   drillmaster inspect [--project <dir>] [--json]
                                         Show the project's events and folded state.
-  drillmaster open [--project <dir>]    Open the project's read-only viewer in the browser.
+  drillmaster open [--project <dir>]    Open the project's read-only viewer in the browser, and give its address
+                                        (starts the project's server when it isn't running).
   drillmaster upgrade [--to <version>] [--project <dir>]
                                         Pin the project to a Drillmaster version (default: this one's,
                                         ${VERSION}): pushed to the Drillmaster repository's main first,
@@ -15041,6 +15083,7 @@ Environment:
   DRILLMASTER_REVIEW_MODEL, DRILLMASTER_REVIEW_TIMEOUT (seconds per attempt, default 90),
   DRILLMASTER_REVIEW_ATTEMPTS (default 2)
   DRILLMASTER_CLOCK     system | fixed:<iso time>
+  DRILLMASTER_BROWSER   none gives the viewer's address without opening a browser.
   DRILLMASTER_RECORD    1 keeps raw hook payloads in the work traces, for test fixtures.
 `;
 async function runCommand(argv) {
@@ -15094,9 +15137,10 @@ ${JSON.stringify(inspection.state, null, 2)}`);
     }
     case "open": {
       const { values } = parseArgs({ args: commandArgs, options: { project: { type: "string" } } });
-      const url = await findOrStartProjectServer(requireProject(values.project ?? process.cwd()));
-      console.log(`Drillmaster viewer: ${url}/`);
-      openInBrowser(`${url}/`);
+      const projectDir = values.project ?? process.cwd();
+      const { url, text } = await openViewer(projectDir);
+      if (!url) throw new Error(`${projectDir}: ${text}`);
+      console.log(text);
       return;
     }
     case "upgrade": {
@@ -15123,10 +15167,6 @@ function requireProject(projectDir) {
   const project = projectToServe(projectDir);
   if (!project) throw new Error(`${projectDir} is not a Drillmaster project: it has no .drillmaster file. Set it up with /devops-drillmaster:setup, or drillmaster init.`);
   return project;
-}
-function openInBrowser(url) {
-  const [opener, openerArgs] = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
-  spawn(opener, openerArgs, { detached: true, stdio: "ignore", windowsHide: true }).unref();
 }
 runCommand(process.argv.slice(2)).catch((error) => {
   console.error(error instanceof Error ? error.message : error);

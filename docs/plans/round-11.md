@@ -42,16 +42,16 @@ for the address in `daemon.json`.
   the address of the running server, which serves the viewer; after the server stopped it starts
   it and says so.
 
-### 2. 🟥 The `open` skill, docs, version, bundle
-- 🟥 `skills/open/SKILL.md`: call `viewer_open`, show the address as a link, relay what it said.
-- 🟥 `README.md`: the Skills table, "The viewer", the CLI section.
-- 🟥 0.8.0 in `.claude-plugin/{marketplace,plugin}.json`, `server/package.json`,
+### 2. 🟩 The `open` skill, docs, version, bundle
+- 🟩 `skills/open/SKILL.md`: call `viewer_open`, show the address as a link, relay what it said.
+- 🟩 `README.md`: the Skills table, "The viewer", the CLI section.
+- 🟩 0.8.0 in `.claude-plugin/{marketplace,plugin}.json`, `server/package.json`,
   `server/package-lock.json`, `server/src/version.ts`; the pin test moves on.
-- 🟥 `npm run bundle`.
+- 🟩 `npm run bundle`.
 
 ## Verification
 
-- 🟥 `npm run typecheck` and `npm test` in `server/` green; name any flaky test.
+- 🟩 `npm run typecheck` and `npm test` in `server/` green; name any flaky test (none seen).
 - 🟥 `/code-review` on the PR's diff; real findings fixed.
 - 🟥 PR against `main` with `Closes #18`; Owner's test guide: install from the branch, type
   `/devops-drillmaster:open` in a project, in a worktree, after stopping the server, and in a
