@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { ownerDecides, TEST_REPOSITORY, workToolCall } from '../helpers.js'
+import { ownerDecides, TEST_REPOSITORY, withOwnerWordsJudge, workToolCall } from '../helpers.js'
 import { RUN_VIEWER_PORT, VIEWER_PORT } from './port.js'
 
 const dist = (file: string) => import(pathToFileURL(path.resolve(import.meta.dirname, '../../dist', file)).href)
@@ -33,7 +33,8 @@ export default async function setup() {
   writeFileSync(path.join(home, 'projects', projectId(runDir), 'events.jsonl'), run.map((e) => JSON.stringify(e)).join('\n') + '\n')
 
   // A synthetic project through the real app.
-  const reviewer = new ScriptedReviewer({
+  // Owner decides in Owner's own words here too: the test judge reads them.
+  const reviewer = withOwnerWordsJudge(new ScriptedReviewer({
     gate: [{ accepted: false, rule: 'pr 1.1', why: 'The PR description does not say what changed.', back_to: { stage: 1, step: 1 } }],
     post_mortem: [
       {
@@ -44,7 +45,7 @@ export default async function setup() {
         free_text: '',
       },
     ],
-  })
+  }))
   const app = new Drillmaster({ store, artifacts: new FileArtifactStore(path.join(home, 'projects')), clock: systemClock, ids: sequentialIds(), reviewer, projects: new FolderResolver() })
   const missedDocs = { name: 'missed docs', short: 'MD', color: 'orange', definition: 'Owner had to ask for documentation Agent should have written.', show: true }
   await app.callTool(DEMO_DIR, 'workflow_retrospective', { action: 'setup', drillmaster_repository: TEST_REPOSITORY, objective: 'every change is documented', measures: ['missed docs'], define_measures: [missedDocs] })

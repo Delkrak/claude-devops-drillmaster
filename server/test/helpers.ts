@@ -31,7 +31,7 @@ const DECIDES = /^decide (.+?): (accepted|rejected)(?: value=(\S+))?(?:, because
  * The scripted reviewer, reading Owner's words as a judge would when no answer is scripted for it: a
  * question is decided by the latest of Owner's lines that decides it in the test's words.
  */
-function withOwnerWordsJudge(reviewer: ScriptedReviewer) {
+export function withOwnerWordsJudge<Reviewer extends Pick<ScriptedReviewer, "review">>(reviewer: Reviewer) {
   const review = reviewer.review.bind(reviewer)
   reviewer.review = async (request) => {
     try {
