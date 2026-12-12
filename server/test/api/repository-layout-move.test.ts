@@ -116,6 +116,53 @@ describe('an existing repository moves to the new layout on its own', () => {
   })
 })
 
+describe('a push another machine got in before', () => {
+  it("still moves this writer's files, and keeps what the other machine pushed", async () => {
+    const { ours, theirs } = await layoutOne()
+    const moving = publisher('w_a')
+    const gitOf = (moving as unknown as { git: { push: (...args: unknown[]) => Promise<void> } }).git
+    const push = gitOf.push.bind(gitOf)
+    let raced = false
+    gitOf.push = async (...args) => {
+      if (!raced) {
+        raced = true
+        await commitByHand({ 'shop/sessions/w_b.jsonl': jsonl(theirs) }, 'w_b moves first')
+      }
+      return push(...args)
+    }
+    await moving.publish([...ours, ...theirs])
+    expect(raced).toBe(true)
+    expect(filesOnMain()).toEqual(expect.arrayContaining(['shop/sessions/w_b.jsonl', 'shop/project/w_b.jsonl', 'shop/workflow/w_a.jsonl', 'shop/items/wi_1/events/w_a.jsonl']))
+    expect(filesOnMain()).not.toContain('shop/project/w_a.jsonl')
+    expect(filesOnMain()).not.toContain('shop/workflow.json')
+    expect(filesOnMain()).not.toContain('shop/items/wi_1/w_a.jsonl')
+  })
+
+  it("never lays an old copy of its file in another project's folder over a newer one", async () => {
+    await publisher('w_a').setUp(workflow('0.0.0'), '0.10.0')
+    await commitByHand({ 'other/sessions/w_a.jsonl': '{"id":"o1"}\n' }, 'project other, first')
+    const shop = publisher('w_a')
+    const started = event('w_a', { type: 'session_registered', session_id: 's1', source: 'startup' })
+    await shop.publish([started])
+    await commitByHand({ 'other/sessions/w_a.jsonl': '{"id":"o1"}\n{"id":"o2"}\n' }, 'project other, later')
+    await shop.publish([started, event('w_a', { type: 'session_registered', session_id: 's2', source: 'startup' })])
+    expect(git(remote, 'show', 'main:other/sessions/w_a.jsonl')).toBe('{"id":"o1"}\n{"id":"o2"}')
+    expect(show('shop/sessions/w_a.jsonl').split('\n')).toHaveLength(2)
+  })
+
+  it("puts later events of an item another machine merged on main, though this machine's main hasn't caught up", async () => {
+    await publisher('w_a').setUp(workflow('0.0.0'), '0.10.0')
+    const item = event('w_b', { type: 'work_item_started', work_item_id: 'wi_5', issue: '#5', description: 'd', workflow_version: '0.0.0' })
+    const late = publisher('w_a')
+    await late.publish([])
+    await commitByHand({ 'shop/items/wi_5/events/w_b.jsonl': jsonl([item]) }, 'wi_5 (#5): delivered')
+    await late.importEvents()
+    await late.publish([item, event('w_a', { type: 'owner_commented', work_item_id: 'wi_5', question: 'q', comment: 'late' })])
+    expect(show('shop/items/wi_5/events/w_a.jsonl')).toContain('"late"')
+    expect(git(remote, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/drillmaster')).toBe('')
+  })
+})
+
 describe('the workflow versions on main', () => {
   it('checks the next version against an old repository with only workflow.json, and compares versions as numbers', async () => {
     await layoutOne()

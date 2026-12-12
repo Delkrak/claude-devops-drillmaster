@@ -478,6 +478,8 @@ export class Drillmaster {
   private readonly knownVersionsByProject = new Map<string, KnownVersions>()
   private readonly publishChainByProject = new Map<string, Promise<void>>()
   private readonly repositoryProblemByProject = new Map<string, string>()
+  /** What the last import from the repository couldn't do; kept apart, so a publish doesn't clear it. */
+  private readonly importProblemByProject = new Map<string, string>()
   private readonly projectDirsSeen = new Set<string>()
   private readonly backgroundWork = new Set<Promise<unknown>>()
 
@@ -620,9 +622,11 @@ export class Drillmaster {
     let imported: DrillmasterEvent[]
     try {
       imported = await publisher.importEvents()
-      if (publisher.waitingFor.length) this.repositoryProblemByProject.set(project.key, `the import waits for ${publisher.waitingFor.join(', ')}, which main doesn't have yet, so events from the first workflow change that names one on wait`)
+      if (publisher.waitingFor.length) {
+        this.importProblemByProject.set(project.key, `main doesn't have ${publisher.waitingFor.join(', ')} yet, so the import holds back the events from the first workflow change that names one`)
+      } else this.importProblemByProject.delete(project.key)
     } catch (error) {
-      this.repositoryProblemByProject.set(project.key, error instanceof Error ? error.message : String(error))
+      this.importProblemByProject.set(project.key, error instanceof Error ? error.message : String(error))
       return
     }
     await this.withProjectLock(projectDir, async (projectId, project) => {
@@ -634,6 +638,11 @@ export class Drillmaster {
         this.tellStored(projectId)
       }
     })
+  }
+
+  private repositoryProblemOf(projectId: string) {
+    const problems = [this.repositoryProblemByProject.get(projectId), this.importProblemByProject.get(projectId)].filter((problem): problem is string => problem !== undefined)
+    return problems.length ? [...new Set(problems)].join('; ') : undefined
   }
 
   private runInBackground(task: Promise<unknown>) {
@@ -748,7 +757,7 @@ export class Drillmaster {
     return this.withProjectLock(projectDir, async (projectId, project) => {
       const events = await this.ports.store.read(projectId)
       const state = foldState(events)
-      const context = hookEvent === 'SessionStart' ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemByProject.get(projectId) } : {}
+      const context = hookEvent === 'SessionStart' ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemOf(projectId) } : {}
       if (hookEvent === 'SessionStart') this.runInBackground(this.importFromRepository(projectDir))
       this.projectDirsSeen.add(projectDir)
       const outcome = handleHook(state, hookEvent, payload as HookPayload, this.options.recordRawHookPayloads ?? false, context)

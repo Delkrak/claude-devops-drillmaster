@@ -211,6 +211,34 @@ describe('a project kept in its Drillmaster repository', () => {
     expect((await app.state(work)).staged?.changes.map((change) => change.change)).toEqual(['time it', 'tag the release by hand'])
   })
 
+  it("tells Agent while the import waits for a version file main doesn't have, and stops once it arrives", async () => {
+    const other = path.join(root.dir, 'waiting')
+    git(root.dir, 'clone', '--quiet', drillmasterRepository, other)
+    const current = (await app.state(work)).workflow!
+    const changed = { id: 'w_x_1', at: new Date().toISOString(), writer: 'w_x', type: 'workflow_changed', reason: 'from w_x', workflow_file: 'workflows/9.9.9.json' }
+    await mkdir(path.join(other, 'shop', 'workflow'), { recursive: true })
+    await writeFile(path.join(other, 'shop', 'workflow', 'w_x.jsonl'), JSON.stringify(changed) + '\n')
+    git(other, 'add', '.')
+    git(other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'w_x, before its version file')
+    git(other, 'push', '--quiet', 'origin', 'main')
+    await app.hook(work, 'SessionStart', { session_id: 'a20', source: 'startup' })
+    await app.idle()
+    const waiting = await app.hook(work, 'SessionStart', { session_id: 'a21', source: 'startup' })
+    await app.idle()
+    expect(JSON.stringify(waiting.output)).toMatch(/main doesn't have workflows\/9\.9\.9\.json yet, so the import holds back/)
+
+    await writeFile(path.join(other, 'shop', 'workflows', '9.9.9.json'), JSON.stringify({ ...current, version: '9.9.9' }, null, 2) + '\n')
+    git(other, 'add', '.')
+    git(other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'workflow 9.9.9')
+    git(other, 'push', '--quiet', 'origin', 'main')
+    await app.hook(work, 'SessionStart', { session_id: 'a22', source: 'startup' })
+    await app.idle()
+    const after = await app.hook(work, 'SessionStart', { session_id: 'a23', source: 'startup' })
+    await app.idle()
+    expect(JSON.stringify(after.output ?? '')).not.toMatch(/holds back/)
+    expect((await app.state(work)).workflow?.version).toBe('9.9.9')
+  })
+
   it('tells Agent when the repository is in a newer layout, and writes nothing there, keeping the events on the machine', async () => {
     const newer = path.join(root.dir, 'newer-layout')
     git(root.dir, 'clone', '--quiet', drillmasterRepository, newer)

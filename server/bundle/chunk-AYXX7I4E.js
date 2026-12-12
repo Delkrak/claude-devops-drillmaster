@@ -21391,9 +21391,11 @@ var GitRepository = class {
     }
     await this.git({ args: ["update-ref", `refs/heads/${branch}`, remoteTip] });
   }
+  /** Whether a branch (`main`) or a full ref (`refs/remotes/origin/main`) has the path. */
   async hasPath(ref, filePath) {
-    if (!await this.tip(`refs/heads/${ref}`)) return false;
-    const { stdout } = await this.git({ args: ["ls-tree", `refs/heads/${ref}`, "--", filePath] });
+    const fullRef = ref.startsWith("refs/") ? ref : `refs/heads/${ref}`;
+    if (!await this.tip(fullRef)) return false;
+    const { stdout } = await this.git({ args: ["ls-tree", fullRef, "--", filePath] });
     return stdout.trim() !== "";
   }
   async branches() {
@@ -21425,7 +21427,7 @@ var RepositoryPublisher = class _RepositoryPublisher {
     return new _RepositoryPublisher(path2.join(projectsRoot, projectKey, "repository.git"), place, writer);
   }
   /** The writer's own event files and the artifacts of the items it delivered, which a push lays on top of the remote. */
-  ownsEventFile = (filePath) => filePath.endsWith(`/${this.writer}.jsonl`) || filePath.includes("/artifacts/");
+  ownsEventFile = (filePath) => filePath.startsWith(`${this.place.folder}/`) && (filePath.endsWith(`/${this.writer}.jsonl`) || filePath.includes("/artifacts/"));
   /** Version files are shared by every writer: added where the remote lacks them, never replaced. */
   isVersionFile = (filePath) => versionOfFile(this.place.folder, filePath) !== void 0;
   async mainAsTheRemoteHasIt() {
@@ -21526,7 +21528,8 @@ var RepositoryPublisher = class _RepositoryPublisher {
   }
   /** Refuses a pin too old to know the repository's layout, or a repository this Drillmaster doesn't know, writing nothing. */
   async checkPin(drillmasterVersion) {
-    await this.mainAsTheRemoteHasIt();
+    await this.git.ensureClone();
+    await this.git.fetch();
     const layout = layoutOfPin(pinJson(await this.remotePin() ?? {}));
     this.refuseNewer(layout);
     if (layout >= LAYOUT && compareVersions(drillmasterVersion, FIRST_VERSION_OF_LAYOUT) < 0) {
@@ -21575,7 +21578,7 @@ var RepositoryPublisher = class _RepositoryPublisher {
       return itemFiles;
     };
     const merged = [];
-    for (const entry of files.items) if (await this.git.hasPath(MAIN2, entry.folder)) merged.push(entry);
+    for (const entry of files.items) if (await this.git.hasPath(MAIN2, entry.folder) || await this.git.hasPath(REMOTE_MAIN, entry.folder)) merged.push(entry);
     const onMain = { ...files.project, ...files.versions };
     for (const entry of merged) Object.assign(onMain, await itemFilesOf(entry));
     const staleOfItem = merged.map((entry) => isStaleInItem(entry.folder, this.writer, entry.files));

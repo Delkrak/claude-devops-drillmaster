@@ -110,7 +110,8 @@ function isPublished(version: string) {
 }
 
 /**
- * Pins a Drillmaster version for the project. The running server stops first, so nothing else writes
+ * Pins a Drillmaster version for the project. The pin is checked first, reading only, so a pin the
+ * repository refuses leaves the server running. Then the running server stops, so nothing else writes
  * to the project's clone; the pin applies once main has it, at the next session.
  */
 export async function upgradeProject(projectDir: string, version: string, env: NodeJS.ProcessEnv = process.env, published: (version: string) => Promise<boolean> = isPublished) {

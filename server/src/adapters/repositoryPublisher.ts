@@ -59,7 +59,7 @@ export class RepositoryPublisher {
   }
 
   /** The writer's own event files and the artifacts of the items it delivered, which a push lays on top of the remote. */
-  private readonly ownsEventFile = (filePath: string) => filePath.endsWith(`/${this.writer}.jsonl`) || filePath.includes('/artifacts/')
+  private readonly ownsEventFile = (filePath: string) => filePath.startsWith(`${this.place.folder}/`) && (filePath.endsWith(`/${this.writer}.jsonl`) || filePath.includes('/artifacts/'))
   /** Version files are shared by every writer: added where the remote lacks them, never replaced. */
   private readonly isVersionFile = (filePath: string) => versionOfFile(this.place.folder, filePath) !== undefined
 
@@ -173,7 +173,9 @@ export class RepositoryPublisher {
 
   /** Refuses a pin too old to know the repository's layout, or a repository this Drillmaster doesn't know, writing nothing. */
   async checkPin(drillmasterVersion: string) {
-    await this.mainAsTheRemoteHasIt()
+    // Only reads: the project's server may still be writing to the clone's main.
+    await this.git.ensureClone()
+    await this.git.fetch()
     const layout = layoutOfPin(pinJson((await this.remotePin()) ?? {}))!
     this.refuseNewer(layout)
     if (layout >= LAYOUT && compareVersions(drillmasterVersion, FIRST_VERSION_OF_LAYOUT) < 0) {
@@ -226,7 +228,8 @@ export class RepositoryPublisher {
     // Merged items are on main: what comes after (a fix-now added step, a late correction) goes on
     // main with the project's events, in one commit, so a move to this layout is one commit too.
     const merged: typeof files.items = []
-    for (const entry of files.items) if (await this.git.hasPath(MAIN, entry.folder)) merged.push(entry)
+    // Another machine may have merged it: the remote's main counts too, since publish doesn't adopt it.
+    for (const entry of files.items) if ((await this.git.hasPath(MAIN, entry.folder)) || (await this.git.hasPath(REMOTE_MAIN, entry.folder))) merged.push(entry)
     const onMain: Record<string, string | Buffer> = { ...files.project, ...files.versions }
     for (const entry of merged) Object.assign(onMain, await itemFilesOf(entry))
     const staleOfItem = merged.map((entry) => isStaleInItem(entry.folder, this.writer, entry.files))

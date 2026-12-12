@@ -62,6 +62,9 @@ describe("the server of a project, at the project's pinned version", () => {
     const exited = new Promise((resolve) => standIn.on('exit', resolve))
 
     await expect(upgradeProject(work, '0.2.0', env)).rejects.toBeInstanceOf(CannotServeProject)
+    // A version from before the repository's layout is refused before the server stops.
+    await expect(upgradeProject(work, '0.9.0', env, async () => true)).rejects.toThrow(/Drillmaster 0.9.0 doesn't know layout 2/)
+    expect(standIn.exitCode).toBeNull()
     await expect(upgradeProject(work, '0.99.0', env, async () => false)).rejects.toThrow(/npm has no claude-devops-drillmaster@0.99.0/)
     expect(await upgradeProject(work, '0.99.0', env, async () => true)).toMatchObject({ version: '0.99.0', stopped: true })
     expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toEqual({ drillmaster_version: '0.99.0', layout: 2 })

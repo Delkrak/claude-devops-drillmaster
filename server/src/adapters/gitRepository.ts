@@ -240,9 +240,11 @@ export class GitRepository {
     await this.git({ args: ['update-ref', `refs/heads/${branch}`, remoteTip] })
   }
 
+  /** Whether a branch (`main`) or a full ref (`refs/remotes/origin/main`) has the path. */
   async hasPath(ref: string, filePath: string) {
-    if (!(await this.tip(`refs/heads/${ref}`))) return false
-    const { stdout } = await this.git({ args: ['ls-tree', `refs/heads/${ref}`, '--', filePath] })
+    const fullRef = ref.startsWith('refs/') ? ref : `refs/heads/${ref}`
+    if (!(await this.tip(fullRef))) return false
+    const { stdout } = await this.git({ args: ['ls-tree', fullRef, '--', filePath] })
     return stdout.trim() !== ''
   }
 
