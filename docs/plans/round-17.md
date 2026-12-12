@@ -272,7 +272,7 @@ work_item_status({token, stage?, step?})
 
 Tests first in each phase; each phase leaves the suite green.
 
-1. 🟩 Fixtures and the key: a committed Keeper-shaped history (open items `KEE-n`, `#118`,
+1. 🟥 Fixtures and the key: a committed Keeper-shaped history (open items `KEE-n`, `#118`,
    `new: ...`, `#1 CSV export`, `KEE-53: fix login`; one delivered without a post mortem; two open
    with the same old issue; `ui`/`build` inputs and their conditions; old traces; an old staged
    change with input ops). `core/issueKey.ts`, `nameOf`, the old-issue split, state and measures
