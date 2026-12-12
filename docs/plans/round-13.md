@@ -170,5 +170,5 @@ bundle:
   counts (a bare `/upgrade` is Claude Code's own); the notice reaches Owner before the project is
   imported. The README no longer claims `.claude/settings.json` stays as it was (checked in the
   test guide instead).
-- 🟧 PR against `main` with `Closes #7`, and Owner's test guide: a sandbox on plugin 0.4.0, upgraded
+- 🟩 PR against `main` with `Closes #7` (Delkrak/claude-devops-drillmaster#29), and Owner's test guide: a sandbox on plugin 0.4.0, upgraded
   with the README's steps and the skill, from the desktop app, also from a session in a worktree.
