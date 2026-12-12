@@ -27,8 +27,8 @@ Line numbers are main's; round 17 will move some of them.
 
 A review agent read the first draft against the issue, main, round 17's branch and Claude Code's
 plugin docs; its findings that held are folded in below, and so are Owner's answers. A second
-review read that version, and a third and a fourth the next ones; their findings are folded in
-too.
+review read that version, and a third, fourth and fifth the next ones; their findings are folded
+in too.
 
 ## What changes for Owner
 
@@ -133,9 +133,12 @@ too.
       local `false` over a project `true` doesn't count.
     - *installed:* `installed_plugins.json` in the plugins folder (`CLAUDE_CODE_PLUGIN_CACHE_DIR`
       if set, else `<config>/plugins`) holds that id with scope `user`, or scope `project`/`local`
-      and a `projectPath` that is `projectDir` or the main checkout of `projectDir`'s repository
-      (the parent of `git rev-parse --git-common-dir`): the docs say a project install at the main
-      checkout also loads in its worktrees. Paths compare after `path.resolve`, case-insensitively
+      and a `projectPath` that is `projectDir`, or scope `project` and the main checkout of
+      `projectDir`'s repository: the docs say a project install at the main checkout also loads in
+      its worktrees (they say it of project scope only, so a local one there doesn't count). The
+      main checkout is the parent of `git -C <projectDir> rev-parse --path-format=absolute
+      --git-common-dir`; if git is missing, fails, or the folder is no repository, only
+      `projectDir` is compared. Paths compare after `path.resolve`, case-insensitively
       on Windows (`C:\repo\Keeper`, `c:/repo/Keeper/` are one). The docs say a plugin enabled only
       in project settings doesn't load until it is installed, so a key left in a committed
       `settings.json` on a machine or worktree without the install doesn't warn. The file's fields
@@ -170,13 +173,17 @@ too.
     appended after the server's context, as today.
   - **The check** is `oldPluginRuns(projectDir, env)` in `server/src/oldPlugin.ts`, exported from
     `projectLocator.ts`, which is already a bundle entry (`server/scripts/bundle.mjs:51`) that
-    `hook.mjs` loads, so no new entry is needed.
+    `hook.mjs` loads, so no new entry is needed. It returns the warning's whole text (built there
+    from `OLD_PLUGIN_NAME`, so `hook.mjs` holds no old name) or nothing, and it never throws: it
+    catches everything itself, and `hook.mjs` calls it in its own `try` as well, since any throw
+    reaching `forwardHook().catch` (`hook.mjs:77-79`) would drop the whole session-start output.
   - **Tests:** unit tests of `oldPluginRuns`; hook-level cases in `session-notice.test.ts` with a
     temporary `CLAUDE_CONFIG_DIR`, one of them with a behind pin on the fast path, asserting that
     `systemMessage` holds both the pin notice and the warning. Every test that runs the hook sets
     `CLAUDE_CONFIG_DIR` (and the home `oldPluginRuns` reads) to an empty temporary folder:
     `session-notice`, `worktrees`, `hook-client`, and `marketplace-install` (which runs it through
-    `hooks.json`, `marketplace-install.test.ts:95-97`).
+    `hooks.json`, `marketplace-install.test.ts:95-97`). The hook-level tests run `hook.mjs` on the
+    committed bundle (`session-notice.test.ts:11-14`), so `npm run bundle` runs before them.
 
 ### The one-time migration (README)
 
@@ -206,23 +213,30 @@ too.
        (repository `Delkrak/claude-drillmaster`), `enabledPlugins` holds
        `drillmaster@claude-drillmaster: true`, and no `devops-drillmaster@...` is left. Commit it
        on the main branch.
-  - **Then each other install noted in step 2,** in its `projectPath` (a worktree that got an
-    install of its own, made from a terminal or a CLI session there, and any install from another
-    marketplace, such as the four `devops-drillmaster@claude-coach` in Keeper's worktrees, which
-    step 4 doesn't touch): `claude plugin uninstall <its id> --scope <its scope>`; if
-    `.claude/settings.json` there shows a change, discard it; merge the main branch; install as
-    in step 6 there only if it had a `claude-devops-drillmaster` install before. A worktree
+  - **Then every worktree of the project merges the main branch before its next session** (if
+    `.claude/settings.json` there shows a change, discard it first). A CLI session in a worktree
+    reads that worktree's own settings, so one that hasn't merged has the new plugin disabled and
+    declares the old marketplace, which a session start clones again (documented). A worktree
     session the desktop app starts reads settings and hooks from the main checkout's root
-    (documented), so such a worktree needs nothing beyond merging main.
+    (documented).
+  - **And each other install noted in step 2,** in its `projectPath`:
+    - one from another marketplace, such as the four `devops-drillmaster@claude-coach` in Keeper's
+      worktrees, which step 4 doesn't touch: `claude plugin uninstall <its id> --scope <its
+      scope>`;
+    - one from `claude-devops-drillmaster` in a worktree (made from a terminal or a CLI session
+      there): step 4 already removed it (an `uninstall` now would fail, and that is expected);
+      after merging main, `claude plugin install drillmaster@claude-drillmaster --scope <its
+      scope>` there.
   - **Then every other machine:** close its sessions; pull the main branch; note its installs as in
     step 2; `claude plugin marketplace remove claude-devops-drillmaster` (its installs go with it);
     `claude plugin marketplace add Delkrak/claude-drillmaster` (the committed settings already
     declare it; this registers it on the machine); uninstall any `devops-drillmaster@<other>` it
     noted; install as in step 6 in each folder that had a `claude-devops-drillmaster` install.
     Discard any `settings.json` change these make, as main already has the right one.
-  - **Then:** search the project for `devops-drillmaster` (its CLAUDE.md, docs, scripts) and the
-    workflow's texts for `/devops-drillmaster:`; change them (the workflow's through a staged
-    workflow change). Start a session; Owner types `/drillmaster:upgrade`.
+  - **Then:** change `devops-drillmaster` in the project's own files (its CLAUDE.md, docs,
+    scripts) and commit. Start a session; Owner types `/drillmaster:upgrade`. Only then, with the
+    pin moved (while it is behind, workflow changes wait, `pins.ts:23`), change the workflow's
+    texts that name `/devops-drillmaster:` through a staged workflow change.
 - 🟧 **It also says:** Drillmaster's data lives in `~/.drillmaster`, which no `claude plugin` command
   touches, so events kept while the pin was behind survive; the old project server runs until the
   first new session replaces it; traces from before the rename carry the old prefix and read the
@@ -234,11 +248,13 @@ too.
   - **The marketplace** is a local git repository, so it is cloned and cached as a GitHub one is
     (a plain folder is read in place, which would hide what an update does). It is registered as
     Keeper registers its marketplace, at project scope:
-    `claude plugin marketplace add <file:// URL> --scope project` from the project's root, which
-    writes the `extraKnownMarketplaces` git entry. If Claude Code won't clone `file://`, the
-    repository is served over HTTP by `git http-backend` on localhost; if neither works, the
-    rehearsal uses a plain folder, and the README says which steps that leaves unproven until the
-    GitHub check. The rehearsal runs `claude plugin ...` commands only, which register and
+    `claude plugin marketplace add http://127.0.0.1:<port>/marketplace.git --scope project` from
+    the project's root, which writes the `extraKnownMarketplaces` git entry (`file://` is not a
+    documented source form). The bare repository is served by git's dumb HTTP: `git
+    update-server-info` and a static file server (Node's, in the scratchpad), with
+    `update-server-info` run again after the repository moves to this build. If that doesn't work,
+    the rehearsal uses a plain folder, and the README says which steps that leaves unproven until
+    the GitHub check. The rehearsal runs `claude plugin ...` commands only, which register and
     install directly, so no session, login or folder trust is needed.
   - **It starts** from round 17's build as `devops-drillmaster@claude-devops-drillmaster`,
     installed at project scope in the project and in its worktree; then the repository is moved
@@ -251,15 +267,18 @@ too.
     `enabledPlugins` and
     `extraKnownMarketplaces` hold after each step; and whether `claude plugin` works without a
     login there.
-  - **Left to sessions, in Owner's test guide** (they need a logged-in session): what a session
-    says for an `enabledPlugins` key without an install, and whether a worktree whose settings
-    still declare the old marketplace registers it again at session start. The guide says what to
-    look for when Owner moves Keeper.
+  - **Left to a session, in Owner's test guide** (it needs a logged-in session): what a session
+    says for an `enabledPlugins` key without an install. The guide says what to look for when
+    Owner moves Keeper.
   - The README says what the rehearsal showed.
-  - **A last check against GitHub:** right after Owner renames the repository, this session (or
-    one Owner names) runs the same steps against `Delkrak/claude-drillmaster` with an isolated
-    `CLAUDE_CONFIG_DIR` and a throwaway project. If the README differs from what happens, the fix
-    is a follow-up PR on main, and Keeper waits for it.
+  - **A last check against GitHub**, by this session (or one Owner names), with an isolated
+    `CLAUDE_CONFIG_DIR` and a throwaway project and worktree:
+    - *Before Owner merges* (the repository has no tags, so the old plugin can't be fetched once
+      main is renamed): register `Delkrak/claude-devops-drillmaster` at project scope and install
+      `devops-drillmaster@claude-devops-drillmaster` 0.14.0 from it, as Keeper has it.
+    - *Right after Owner renames the repository:* run the section's steps against it.
+    - If the README differs from what happens, the fix is a follow-up PR on main, and Keeper waits
+      for it.
 
 ### History
 
@@ -300,7 +319,8 @@ too.
 - 🟧 **1. Build** after Owner approves this plan and round 17 is built with its PR open: on a branch
   off `claude/issue-key-only-112464`, its PR stacked on round 17's with `gh stack link`. When round
   17 changes, it is merged up here (never rebased).
-- 🟧 **2. Owner tests** the sandbox and the rehearsal (test guide).
+- 🟧 **2. Owner tests** the sandbox and the rehearsal (test guide). Then the GitHub check's
+  starting state is made (above).
 - 🟧 **3. Owner merges** round 17's PR, then this one.
 - 🟧 **4. Right after, Owner renames the GitHub repository** to `claude-drillmaster` (Settings, or
   `gh repo rename`): until then main's README names a repository that doesn't exist yet. GitHub
@@ -344,9 +364,11 @@ too.
 Tests first, then the code.
 
 1. 🟧 Tests:
-   - 🟧 Manifests, in a new `server/test/plugin/manifests.test.ts`: `plugin.json` names `drillmaster`; `marketplace.json` names `claude-drillmaster`
-     and holds one plugin `drillmaster`; the versions in both manifests,
-     `server/package.json`, its lock and `VERSION` agree.
+   - 🟧 Manifests, in a new `server/test/plugin/manifests.test.ts`: `plugin.json` names
+     `drillmaster`; `marketplace.json` names `claude-drillmaster` and holds one plugin
+     `drillmaster`; the versions in both manifests, `server/package.json`, its lock and `VERSION`
+     agree; the README's Install names `Delkrak/claude-drillmaster` and
+     `drillmaster@claude-drillmaster`.
    - 🟧 `isUpgradeCommand`: `/drillmaster:upgrade` and `/drillmaster:upgrade please` pass;
      `/devops-drillmaster:upgrade`, `/upgrade`, `/drillmaster:upgrader` and
      `say /drillmaster:upgrade` don't. `UPGRADE_SKILL` is `/drillmaster:upgrade`.
@@ -364,15 +386,20 @@ Tests first, then the code.
      `false` in local, or enabled but not installed here; with no readable install record, shown
      with "if it is installed here"; names the key and file; changes no file; at hook level, on
      the fast path, with a behind pin both notices in `systemMessage`; not in a folder that is no
-     Drillmaster project.
+     Drillmaster project; a folder that is no git repository compares only itself; a failing git
+     or a throw inside leaves the session-start output whole. Its `installed_plugins.json`
+     fixtures are copies of what the rehearsal (step 2 below) produced.
    - 🟧 `sandbox.mjs start --plugin <dir>` passes that folder, absolute, to `--plugin-dir`, and
      refuses a folder without `.claude-plugin/plugin.json`.
-2. 🟧 Manifests, `server/package.json` and its lock.
+2. 🟧 Manifests, `server/package.json` and its lock; then the rehearsal (it needs only the renamed
+   manifests), whose `installed_plugins.json` and settings files become the warning's fixtures
+   before its tests are written.
 3. 🟧 `pins.ts`, `app.ts`, `cli.ts`, `viewer.ts`, `core/hooks.ts`, whatever round 17 added that names
    a command; `oldPlugin.ts`, its export from `projectLocator.ts`, and the warning in `hook.mjs`
-   with `withNotice` taking a list and appending to the server's own notice.
+   with `withNotice` taking a list and appending to the server's own notice; `npm run bundle`, so
+   the hook-level tests run on it.
 4. 🟧 Skills; the tests and files the grep lists; `sandbox.mjs --plugin`.
-5. 🟧 The rehearsal, then the README: title, Install, the pointer at the top of "Upgrading", the new
+5. 🟧 The README, as the rehearsal showed: title, Install, the pointer at the top of "Upgrading", the new
    section, the command table and every command line.
 6. 🟧 `docs/plans/README.md`: this round's row.
 7. 🟧 Version 0.16.0 (`version.ts`, `plugin.json`, `marketplace.json`, `server/package.json`, and
