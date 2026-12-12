@@ -1,5 +1,5 @@
 import type { DrillmasterEvent, GateSubmitted, InputAnswer, Position, StepSkipRequested, WorkTrace } from './events.js'
-import type { OwnerWords } from './ownerWords.js'
+import { namesStepInFull, type OwnerWords } from './ownerWords.js'
 import type { ChatDecision, OwnerQuestion } from './questions.js'
 import { parseRef, stepName, stepPosition } from './refs.js'
 import type { WorkItemState } from './state.js'
@@ -216,6 +216,10 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
     '  A yes stages one edit. A line marked as already used staged the change it names; it accepts another edit only',
     '  where it names that other change itself, in other words than the ones quoted for the earlier change, and you',
     '  quote those words, word for word. A bare yes on a used line accepts nothing more: leave the edit undecided.',
+    '  A skip reads Owner\'s words since the work item started. A line marked as said in advance was said before the work',
+    '  item reached the step. A line said in advance counts only to skip the step, and only when Owner names it by its number',
+    '  and its whole name and says to skip it ("skip step 2.2 README"): "skip 2.2" or "skip the README step" said in advance',
+    '  decide nothing. A line said in advance never rejects a skip, and Owner\'s later words on it still win.',
     '- Rejected: Owner said no to it, or asked for a change to it ("no, also print the file path", "don\'t skip it", "change',
     '  the lint step first"). A gate then goes back to Agent, a skip is refused, a hand-in goes back to Agent. An input',
     '  cannot be rejected; a drop Owner did not ask for is rejected.',
@@ -235,6 +239,7 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
         line.by === 'owner'
           ? [
               `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}`,
+              ...(line.in_advance ? [`  (said in advance, ${line.at_step ? `at step ${line.at_step}` : 'before any step'}, before the work item reached this step)`] : []),
               ...(line.used
                 ? [line.used.length ? `  (already used: it staged ${line.used.map((used) => `"${used.change}", quoting ${JSON.stringify(used.quote)}`).join('; ')})` : '  (already used: read for an earlier staged edit; a yes in it is spent)']
                 : []),
@@ -250,6 +255,25 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
     'Answer with JSON only:',
     '{"decided": [{"question": "<the question\'s key>", "decision": "accepted" or "rejected", "event": "<the event id of Owner\'s words that decide>", "quote": "<those words, short>", "value": "<for an accepted input: the option Owner chose>", "why": "<one sentence>"}], "undecided": [{"question": "<the question\'s key>", "why": "<one sentence>"}]}',
   ].join('\n')
+}
+
+/**
+ * Why a decision that cites an Owner line said before its step does not count (issue #15): such a
+ * line only accepts a skip, and only when Owner's own words in it name the step by its number and its
+ * whole name. Undefined when it counts, or the line was said at the step.
+ */
+export function whyInAdvanceDoesNotCount(asked: QuestionWithWords, decision: Pick<ChatDecision, 'decision' | 'owner_words' | 'quote'>): string | undefined {
+  const line = asked.words.find((candidate) => candidate.by === 'owner' && candidate.event_id === decision.owner_words)
+  if (!line?.in_advance) return undefined
+  const { question } = asked
+  if (question.kind !== 'step_skip') return `Owner's words "${decision.quote}" were said before the step began, and only count for a skip.`
+  const step = `step ${question.stage}.${question.step}`
+  const said = (line.own_words ?? line.words).slice(0, MAX_QUOTE_LENGTH)
+  if (decision.decision !== 'accepted') return `Owner's words before ${step} began ("${said}") only count to skip it, never to refuse the skip: Owner decides at the step.`
+  if (!namesStepInFull(line.own_words ?? '', question.stage, question.step, question.step_name)) {
+    return `Owner's words before ${step} began ("${said}") don't name ${step} "${question.step_name}" in full: words said before a step count only when Owner names its number and its whole name and says to skip it.`
+  }
+  return undefined
 }
 
 /**

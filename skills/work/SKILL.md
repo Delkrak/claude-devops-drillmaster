@@ -98,6 +98,12 @@ waits for Owner, each with `decides_on`, what Owner decides on.
 - **When Owner has answered, call `work_status`** (for a hand-in, `workflow_stage` show or apply).
   Drillmaster reads what Owner said since the step began, chat and answers to your questions, next
   to what you said, and records Owner's decision; the result lists it under `decided_in_chat`.
+  - For a skip Owner decides, Owner's words since the work item started count too, when Owner named
+    the step by its number and its whole name and said to skip it ("skip step 2.2 README"). So when
+    you reach a skippable step Owner told you earlier to skip, ask with `work_skip`: Drillmaster
+    reads the earlier words and may decide it at once. "skip 2.2" or "skip the README step" said
+    before the step don't count: ask Owner at the step. Words said in the prompt that starts or
+    resumes a work item aren't read for it.
   - An acceptance ("yes", "A is good to go", option A in your question) passes the gate, skips the
     step, or sets the input to the option Owner chose. A hand-in is approved only by a yes that
     names it ("yes to hand-in 3").

@@ -27,7 +27,7 @@ export type OwnerQuestion = {
   | { kind: 'staged_drop'; edit: string }
   | { kind: 'staged_edit'; edit: string; staging: StagedEdit; on_version: string }
   | { kind: 'owner_input'; work_item_id: string; stage: number | null; step: number | null; input: string; options: QuestionOption[] }
-  | { kind: 'step_skip'; work_item_id: string; stage: number; step: number }
+  | { kind: 'step_skip'; work_item_id: string; stage: number; step: number; step_name: string }
 )
 
 /** One edit of the staged change, as Agent asks for it: a change added, amended or taken out. */
@@ -144,6 +144,7 @@ function stepSkipQuestion(state: ProjectState, item: WorkItemState): OwnerQuesti
     work_item_id: item.work_item_id,
     stage: skip.stage,
     step: skip.step,
+    step_name: step?.name ?? '',
     question: `Skip step ${skip.stage}.${skip.step} "${step?.name ?? ''}" of ${item.work_item_id} (${item.issue})? Agent says: ${quote(skip.why, MAX_QUOTED_JUSTIFICATION_LENGTH)}`,
     header: 'Skip step',
     decides_on: decidesOn,
@@ -377,8 +378,9 @@ const updateLine = (update: { from_version: string; to_version: string; kept: st
 export const wordsKeyOf = (question: OwnerQuestion) => (question.kind === 'owner_input' ? `${questionKeyOf(question)} ${question.input}` : questionKeyOf(question))
 
 /**
- * Where Owner's words for a question start counting: since its step began, and for an Owner gate or
- * a skip since Owner last decided there; for an input set at the start, since the work item started;
+ * Where Owner's words for a question start counting: since its step began, and for an Owner gate
+ * since Owner last decided there; for a skip since the work item started, after Owner last decided
+ * at the step, with the words from before the step marked in advance (issue #15); for an input set at the start, since the work item started;
  * for a hand-in, since it was handed in; for a drop, since the staged change's last edit; for an
  * edit of the staged change, since the workflow last changed or the staged change was last dropped.
  */
@@ -396,5 +398,6 @@ export function wordsWindowOf(state: ProjectState, question: OwnerQuestion): Wor
     step: question.step,
     ...(guid ? { step_guid: guid } : {}),
     afterOwnerDecision: question.kind !== 'owner_input',
+    ...(question.kind === 'step_skip' ? { inAdvance: true } : {}),
   }
 }
