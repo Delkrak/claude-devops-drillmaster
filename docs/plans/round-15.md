@@ -107,7 +107,9 @@ experiment reflections today.
   `dangerouslySetInnerHTML`.
 - 🟥 **`<Markdown>` learns two things Agent writes often**: a nested list (one level deeper,
   indented two or more spaces under an item, which flattens today) and a quote (`> ...`), which
-  Owner's words use. An ordered list keeps the number it starts at. 🟧 It also learns GitHub-style
+  Owner's words use. 🟧 A quote holds any markdown (paragraphs, lists, code, a table) and is
+  drawn as an indented block with a rule on its left; the item page shows Owner's words that way
+  instead of in curly quotes. (Owner: "quote as well".) An ordered list keeps the number it starts at. 🟧 It also learns GitHub-style
   tables, for when Agent writes one (Owner: "also tables if he wants to"): a header row, a `---`
   row, then rows, with inline markdown in the cells and the `:---:` alignment; a table wider than
   the column scrolls sideways inside its own box. `<InlineMarkdown>` is not affected, except that
@@ -150,7 +152,8 @@ experiment reflections today.
 
 ## Build order (tests first; each phase is one commit, with the bundle rebuilt)
 
-1. 🟧 Renderer: unit tests for nested lists, quotes, ordered start, tables (alignment, inline
+1. 🟧 Renderer: unit tests for nested lists, quotes (one holding a list and a code block),
+   ordered start, tables (alignment, inline
    markdown in cells, a row with too few or too many cells, a pipe inside a code span), `<InlineMarkdown>` (first
    sentence, dropped markers, a cut never inside a mark, with a leading quote or nested list),
    plain-text stripping, images, and every unsafe link and HTML case above; then the React-free
