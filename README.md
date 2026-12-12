@@ -412,12 +412,21 @@ Under `<folder>/` in the Drillmaster repository:
 
 | Path | What it is |
 |---|---|
-| `drillmaster.json` | The pin: the Drillmaster version the project runs on. |
-| `workflow.json` | The complete current workflow. Each change is a commit, so its log is the workflow's history. |
-| `project/<writer>.jsonl` | The project's events from each Drillmaster server (setup, retrospectives, decisions). |
-| `staged/<writer>.jsonl` | The staged change's events from each Drillmaster server, apart from the workflow and the project's events, so staging never clashes with what applies. |
-| `items/<work_item_id>/<writer>.jsonl` | Each work item's events. |
+| `drillmaster.json` | The pin: the Drillmaster version the project runs on, and the repository's layout (`"layout": 2`). |
+| `workflows/<version>.json` | Every version of the workflow, in full. The highest is the current one. |
+| `workflow/<writer>.jsonl` | The project's start and every workflow change, each naming its version's file. |
+| `retrospectives/<retro_id>/<writer>.jsonl` | A retrospective: its findings, its plan, Owner's decision. |
+| `owner/<writer>.jsonl` | Drillmaster's questions to Owner, Owner's comments, and Drillmaster's reading of Owner's words. |
+| `sessions/<writer>.jsonl` | Every session that started. |
+| `traces/<yyyy-mm-dd>/<writer>.jsonl` | Work traces with no work item, by the day (UTC) they happened. |
+| `staged/<writer>.jsonl` | The staged change's events, apart from the workflow, so staging never clashes with what applies. |
+| `drillmaster/<writer>.jsonl` | Drillmaster's own judgements with no work item (complaint groupings). |
+| `items/<work_item_id>/events/<writer>.jsonl` | A work item's events. |
+| `items/<work_item_id>/traces/<writer>.jsonl` | A work item's work traces. |
 | `items/<work_item_id>/artifacts/` | What a delivery showed, such as screenshots. |
+
+An event with a work item always goes to its item. In the repository, a workflow event names its
+version's file (`workflow_file`) instead of holding the workflow; the import puts it back.
 
 - A workflow change is pushed to main first, and applies only once the push succeeded. When another
   machine changed the workflow first, nothing applies: Agent rebases the staged change onto it, and
@@ -427,8 +436,17 @@ Under `<folder>/` in the Drillmaster repository:
   the end of each work stage.
 - Once the work item is complete (delivered, and both post mortems written), its branch is
   squash-merged into main as one commit, and deleted.
-- Each Drillmaster server writes its own files (`items/<work_item_id>/<writer>.jsonl` and
-  `project/<writer>.jsonl`), so pushes from several machines never conflict.
+- Each Drillmaster server writes its own event files (`<writer>.jsonl`), so pushes from several
+  machines never conflict. Version files are shared: they are only ever added, never rewritten.
+- A server writes only to a repository whose layout it knows. One in a newer layout gets nothing
+  from it (no publish, workflow push or pin) and isn't read; the events stay on the machine and the
+  SessionStart brief says the repository needs a newer Drillmaster. A pin can't go back before
+  0.10.0, the first version that knows layout 2.
+- A repository in the layout before 0.10.0 (`workflow.json`, `project/<writer>.jsonl`,
+  `items/<work_item_id>/<writer>.jsonl`) moves on its own: the first publish marks it
+  `"layout": 2`, and each server's next publish writes its events in the new layout and deletes its
+  own old files in the same commit. Start a new Claude Code session on every machine after
+  upgrading, so no older server keeps writing.
 - The server writes through its own bare clone with git plumbing, so it never checks anything out,
   and pushes in the background. A failing push shows in the SessionStart brief.
 - Another machine with the same `.drillmaster` picks the project up from the repository.

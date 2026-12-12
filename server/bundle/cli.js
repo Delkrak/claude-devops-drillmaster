@@ -94,7 +94,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-JF46B7YB.js";
+} from "./chunk-AYXX7I4E.js";
 import {
   VERSION,
   __commonJS,
@@ -107,7 +107,7 @@ import {
   requestJson,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-AGM43G4D.js";
+} from "./chunk-UWLKRL2Q.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -10775,6 +10775,8 @@ var Drillmaster = class {
   knownVersionsByProject = /* @__PURE__ */ new Map();
   publishChainByProject = /* @__PURE__ */ new Map();
   repositoryProblemByProject = /* @__PURE__ */ new Map();
+  /** What the last import from the repository couldn't do; kept apart, so a publish doesn't clear it. */
+  importProblemByProject = /* @__PURE__ */ new Map();
   projectDirsSeen = /* @__PURE__ */ new Set();
   backgroundWork = /* @__PURE__ */ new Set();
   ports;
@@ -10896,8 +10898,11 @@ var Drillmaster = class {
     let imported;
     try {
       imported = await publisher.importEvents();
+      if (publisher.waitingFor.length) {
+        this.importProblemByProject.set(project.key, `main doesn't have ${publisher.waitingFor.join(", ")} yet, so the import holds back the events from the first workflow change that names one`);
+      } else this.importProblemByProject.delete(project.key);
     } catch (error) {
-      this.repositoryProblemByProject.set(project.key, error instanceof Error ? error.message : String(error));
+      this.importProblemByProject.set(project.key, error instanceof Error ? error.message : String(error));
       return;
     }
     await this.withProjectLock(projectDir, async (projectId, project2) => {
@@ -10909,6 +10914,10 @@ var Drillmaster = class {
         this.tellStored(projectId);
       }
     });
+  }
+  repositoryProblemOf(projectId) {
+    const problems = [this.repositoryProblemByProject.get(projectId), this.importProblemByProject.get(projectId)].filter((problem) => problem !== void 0);
+    return problems.length ? [...new Set(problems)].join("; ") : void 0;
   }
   runInBackground(task) {
     const tracked = task.catch((error) => console.error("Drillmaster background work failed:", error));
@@ -11006,7 +11015,7 @@ var Drillmaster = class {
     return this.withProjectLock(projectDir, async (projectId, project) => {
       const events = await this.ports.store.read(projectId);
       const state = foldState(events);
-      const context = hookEvent === "SessionStart" ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemByProject.get(projectId) } : {};
+      const context = hookEvent === "SessionStart" ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemOf(projectId) } : {};
       if (hookEvent === "SessionStart") this.runInBackground(this.importFromRepository(projectDir));
       this.projectDirsSeen.add(projectDir);
       const outcome = handleHook(state, hookEvent, payload, this.options.recordRawHookPayloads ?? false, context);

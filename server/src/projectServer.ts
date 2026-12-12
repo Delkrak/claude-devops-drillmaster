@@ -110,7 +110,8 @@ function isPublished(version: string) {
 }
 
 /**
- * Pins a Drillmaster version for the project. The running server stops first, so nothing else writes
+ * Pins a Drillmaster version for the project. The pin is checked first, reading only, so a pin the
+ * repository refuses leaves the server running. Then the running server stops, so nothing else writes
  * to the project's clone; the pin applies once main has it, at the next session.
  */
 export async function upgradeProject(projectDir: string, version: string, env: NodeJS.ProcessEnv = process.env, published: (version: string) => Promise<boolean> = isPublished) {
@@ -120,8 +121,11 @@ export async function upgradeProject(projectDir: string, version: string, env: N
   if (!ownBuildServes(version) && !(await published(version))) {
     throw new CannotServeProject(`npm has no ${NPM_PACKAGE}@${version}, so no machine could start it. Pin a published version, or this one (${VERSION}).`)
   }
-  const stopped = await stopProjectServer(project.key, env)
   const { writer, projectsRoot } = repositoryOptionsFromEnv(env)
-  await RepositoryPublisher.forProject(projectsRoot, project.key, project.place, writer).pushPin(version)
+  const publisher = RepositoryPublisher.forProject(projectsRoot, project.key, project.place, writer)
+  // Refused before the server stops, so a pin the repository can't take leaves the project running.
+  await publisher.checkPin(version)
+  const stopped = await stopProjectServer(project.key, env)
+  await publisher.pushPin(version)
   return { project, version, stopped }
 }
