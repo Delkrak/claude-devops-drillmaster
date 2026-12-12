@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex'
 import { colors, font, shape, space } from '../styles/tokens.stylex'
-import { renderMarkdown, type MarkdownRenderProps } from './markdownParse'
+import { renderInlineMarkdown, renderMarkdown, type MarkdownRenderProps } from './markdownParse'
 
 export { firstSentencePlain } from './markdownParse'
 
@@ -11,9 +11,12 @@ const styles = stylex.create({
     fontFamily: font.sans,
     fontSize: '14px',
     fontWeight: font.weightMedium,
-    lineHeight: 1.5,
+    lineHeight: 1.55,
     color: colors.line,
     maxWidth: '65ch',
+  },
+  fullWidth: {
+    maxWidth: '100%',
   },
   dim: {
     color: colors.dim,
@@ -44,9 +47,9 @@ const styles = stylex.create({
     margin: 0,
   },
   code: {
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    fontFamily: font.mono,
     fontSize: '13px',
-    backgroundColor: 'rgb(217 222 214 / 0.08)',
+    backgroundColor: colors.codeGround,
     borderRadius: '4px',
     paddingInline: '4px',
     paddingBlock: '1px',
@@ -56,14 +59,14 @@ const styles = stylex.create({
     paddingBlock: space.sm,
     paddingInline: space.md,
     borderRadius: shape.radiusSm,
-    backgroundColor: 'rgb(217 222 214 / 0.06)',
+    backgroundColor: colors.surface,
     borderWidth: shape.borderWidth,
     borderStyle: 'solid',
     borderColor: colors.panelRule,
     overflowX: 'auto',
   },
   preCode: {
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    fontFamily: font.mono,
     fontSize: '13px',
     lineHeight: 1.45,
     color: colors.line,
@@ -90,14 +93,16 @@ export function Markdown({
   emphasizeFirstSentence = false,
   dim = false,
   struck = false,
+  fullWidth = false,
 }: {
   text: string
   emphasizeFirstSentence?: boolean
   dim?: boolean
   struck?: boolean
+  fullWidth?: boolean
 }) {
   const props: MarkdownRenderProps = {
-    root: stylex.props(styles.root, dim && styles.dim, struck && styles.struck),
+    root: stylex.props(styles.root, fullWidth && styles.fullWidth, dim && styles.dim, struck && styles.struck),
     paragraph: stylex.props(styles.paragraph),
     heading: stylex.props(styles.heading),
     list: stylex.props(styles.list),
@@ -111,4 +116,15 @@ export function Markdown({
     firstSentence: stylex.props(styles.firstSentence),
   }
   return <>{renderMarkdown(text, { emphasizeFirstSentence, props })}</>
+}
+
+/** Renders inline markdown (`code`, **bold**, *italic*, optional links) inside single-line summaries and headings. */
+export function InlineMarkdown({ text, allowLinks = false }: { text: string; allowLinks?: boolean }) {
+  const props: MarkdownRenderProps = {
+    code: stylex.props(styles.code),
+    strong: stylex.props(styles.strong),
+    em: stylex.props(styles.em),
+    link: stylex.props(styles.link),
+  }
+  return <>{renderInlineMarkdown(text, { props, allowLinks })}</>
 }

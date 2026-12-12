@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { gitBlobId } from '../core/repositoryLayout.js'
 
 const GIT_TIMEOUT_MS = 60_000
 const PUSH_ATTEMPTS = 3
@@ -73,12 +74,17 @@ export class GitRepository {
     return (await this.git({ args: ['rev-parse', `${commit}^{tree}`] })).stdout.trim()
   }
 
-  private async buildTree(base: string | null, entries: { path: string; blob: string }[]) {
+  /**
+   * The tree of `base` with `entries` written and `removed` taken out: one git call for the whole
+   * index, however many files.
+   */
+  private async buildTree(base: string | null, entries: { path: string; blob: string }[], removed: readonly string[] = []) {
     const indexFile = path.join(os.tmpdir(), `drillmaster-index-${process.pid}-${Math.random().toString(36).slice(2)}`)
     const env = { GIT_INDEX_FILE: indexFile }
     try {
       await this.git({ args: base ? ['read-tree', base] : ['read-tree', '--empty'], env })
-      for (const entry of entries) await this.git({ args: ['update-index', '--add', '--cacheinfo', `100644,${entry.blob},${entry.path}`], env })
+      const lines = [...removed.map((filePath) => `0 ${MISSING_REF}\t${filePath}`), ...entries.map((entry) => `100644 ${entry.blob}\t${entry.path}`)]
+      if (lines.length) await this.git({ args: ['update-index', '--index-info'], input: lines.join('\n') + '\n', env })
       return (await this.git({ args: ['write-tree'], env })).stdout.trim()
     } finally {
       await rm(indexFile, { force: true })
@@ -93,22 +99,53 @@ export class GitRepository {
     return commit
   }
 
-  private async blobOf(content: string | Buffer) {
-    return (await this.git({ args: ['hash-object', '-w', '--stdin'], input: content })).stdout.trim()
+  /**
+   * The blobs of these contents, with ids computed here: only contents git doesn't have yet are
+   * handed to it, all in one call.
+   */
+  private async blobsOf(contents: (string | Buffer)[]): Promise<string[]> {
+    const ids = contents.map((content) => gitBlobId(content))
+    const unique = [...new Set(ids)]
+    if (unique.length === 0) return ids
+    const { stdout } = await this.git({ args: ['cat-file', '--batch-check'], input: unique.join('\n') + '\n' })
+    const missing = new Set(stdout.split('\n').filter((line) => line.endsWith(' missing')).map((line) => line.split(' ')[0]!))
+    if (missing.size === 0) return ids
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'drillmaster-blobs-'))
+    try {
+      const files: string[] = []
+      for (const [index, id] of ids.entries()) {
+        if (!missing.has(id)) continue
+        missing.delete(id)
+        const file = path.join(folder, id)
+        await writeFile(file, contents[index]!)
+        files.push(file)
+      }
+      await this.git({ args: ['hash-object', '-w', '--no-filters', '--stdin-paths'], input: files.join('\n') + '\n' })
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
+    return ids
   }
 
-  /** Writes files on a branch (new branches start from main). Returns false when nothing changed. */
-  async writeFiles(branch: string, files: Record<string, string | Buffer>, message: string): Promise<boolean> {
-    const parent = (await this.tip(`refs/heads/${branch}`)) ?? (await this.tip(`refs/heads/${MAIN}`))
-    const entries = await Promise.all(Object.entries(files).map(async ([filePath, content]) => ({ path: filePath, blob: await this.blobOf(content) })))
-    const tree = await this.buildTree(parent, entries)
-    const branchExists = (await this.tip(`refs/heads/${branch}`)) !== null
-    if (parent && branchExists && tree === (await this.treeOf(parent))) return false
+  /**
+   * Writes files on a branch (new branches start from main), and deletes the branch's files under
+   * `under` that `stale` matches and that aren't written. Returns false when nothing changed.
+   */
+  async writeFiles(branch: string, files: Record<string, string | Buffer>, message: string, deleting?: { under: string; stale: (filePath: string) => boolean }): Promise<boolean> {
+    const branchTip = await this.tip(`refs/heads/${branch}`)
+    const parent = branchTip ?? (await this.tip(`refs/heads/${MAIN}`))
+    const paths = Object.keys(files)
+    const blobs = await this.blobsOf(Object.values(files))
+    const entries = paths.map((filePath, index) => ({ path: filePath, blob: blobs[index]! }))
+    const removed = deleting && parent ? (await this.filesUnder(parent, deleting.under)).map((file) => file.path).filter((filePath) => deleting.stale(filePath) && !(filePath in files)) : []
+    const tree = await this.buildTree(parent, entries, removed)
+    if (parent && branchTip && tree === (await this.treeOf(parent))) return false
     await this.commit(branch, tree, parent, message)
     return true
   }
 
-  private async filesUnder(ref: string, folder?: string) {
+  /** The files under `folder` on a ref (all of them without a folder), with their blob ids. */
+  async filesUnder(ref: string, folder?: string): Promise<{ path: string; blob: string }[]> {
     const { stdout } = await this.git({ args: ['ls-tree', '-r', ref, ...(folder ? ['--', folder] : [])] })
     return stdout
       .split('\n')
@@ -129,12 +166,20 @@ export class GitRepository {
     await this.commit(MAIN, tree, mainTip, message)
   }
 
+  /** Pushes a branch as it is: false when the remote refused it, because it moved on. */
+  async tryPush(branch: string) {
+    const pushed = await this.git({ args: ['push', '--quiet', 'origin', `refs/heads/${branch}:refs/heads/${branch}`], allowFailure: true })
+    return pushed.ok
+  }
+
   /**
    * Pushes a branch. When the remote moved on (another machine pushed), the files this writer owns
-   * are laid on top of the remote's branch and pushed again: writers never share a file, so this
-   * never conflicts.
+   * are laid on top of the remote's branch and pushed again: writers never share an event file, so
+   * this never conflicts. Files `addOnly` matches (version files, which writers share) are added
+   * only where the remote lacks them; the remote's files that `stale` matches and this branch no
+   * longer has are deleted.
    */
-  async push(branch: string, ownsFile: (filePath: string) => boolean) {
+  async push(branch: string, ownsFile: (filePath: string) => boolean, { addOnly, stale }: { addOnly?: (filePath: string) => boolean; stale?: (filePath: string) => boolean } = {}) {
     for (let attempt = 1; attempt <= PUSH_ATTEMPTS; attempt++) {
       const pushed = await this.git({ args: ['push', '--quiet', 'origin', `refs/heads/${branch}:refs/heads/${branch}`], allowFailure: true })
       if (pushed.ok) return
@@ -142,8 +187,12 @@ export class GitRepository {
       const remoteTip = fetched.ok ? await this.tip(`refs/remotes/origin/${branch}`) : null
       const localTip = await this.tip(`refs/heads/${branch}`)
       if (!remoteTip || !localTip) throw new GitError(`Could not push ${branch}: ${pushed.stderr.trim()}`)
-      const ours = (await this.filesUnder(localTip)).filter((file) => ownsFile(file.path))
-      const tree = await this.buildTree(remoteTip, ours)
+      const local = await this.filesUnder(localTip)
+      const localPaths = new Set(local.map((file) => file.path))
+      const remotePaths = new Set((await this.filesUnder(remoteTip)).map((file) => file.path))
+      const ours = local.filter((file) => ownsFile(file.path) || (addOnly?.(file.path) && !remotePaths.has(file.path)))
+      const removed = stale ? [...remotePaths].filter((filePath) => stale(filePath) && !localPaths.has(filePath)) : []
+      const tree = await this.buildTree(remoteTip, ours, removed)
       const commit = (await this.git({ args: ['commit-tree', tree, '-p', remoteTip, '-m', `Drillmaster: ${branch} on top of the remote`] })).stdout.trim()
       await this.git({ args: ['update-ref', `refs/heads/${branch}`, commit] })
     }
@@ -191,9 +240,11 @@ export class GitRepository {
     await this.git({ args: ['update-ref', `refs/heads/${branch}`, remoteTip] })
   }
 
+  /** Whether a branch (`main`) or a full ref (`refs/remotes/origin/main`) has the path. */
   async hasPath(ref: string, filePath: string) {
-    if (!(await this.tip(`refs/heads/${ref}`))) return false
-    const { stdout } = await this.git({ args: ['ls-tree', `refs/heads/${ref}`, '--', filePath] })
+    const fullRef = ref.startsWith('refs/') ? ref : `refs/heads/${ref}`
+    if (!(await this.tip(fullRef))) return false
+    const { stdout } = await this.git({ args: ['ls-tree', fullRef, '--', filePath] })
     return stdout.trim() !== ''
   }
 

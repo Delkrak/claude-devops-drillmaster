@@ -2,15 +2,22 @@ import * as stylex from '@stylexjs/stylex'
 import { useState } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { StagedBand as Band } from '../../types'
+import { InlineMarkdown, Markdown } from '../../ui/Markdown'
 
 const COMPACT = '@media (max-width: 900px)'
+const TOP_BAR = '@media (max-width: 960px)'
 
 const styles = stylex.create({
   bar: {
+    position: 'sticky',
+    top: { default: space.sm, [TOP_BAR]: `calc(${shape.headerHeight} + 8px)` },
+    zIndex: 6,
+    backgroundColor: colors.surface,
     borderWidth: shape.borderWidth,
     borderStyle: 'solid',
-    borderColor: colors.panelRule,
+    borderColor: colors.rule,
     borderRadius: shape.radiusLg,
+    boxShadow: '0 8px 24px rgba(23, 26, 24, 0.11)',
     paddingBlock: space.sm,
     paddingInline: { default: space.lg, [COMPACT]: space.md },
     fontFamily: font.sans,
@@ -19,6 +26,9 @@ const styles = stylex.create({
     rowGap: space.md,
   },
   waiting: {
+    // Opaque surface beneath sandSoft so scrolled stage cards never bleed through while floating.
+    backgroundColor: colors.surface,
+    backgroundImage: `linear-gradient(${colors.sandSoft}, ${colors.sandSoft})`,
     borderColor: colors.sand,
   },
   line: {
@@ -120,7 +130,7 @@ const styles = stylex.create({
     outlineOffset: '-2px',
   },
   switchOn: {
-    color: { default: colors.ground, ':hover': colors.ground },
+    color: { default: colors.surface, ':hover': colors.surface },
     backgroundColor: colors.line,
   },
   details: {
@@ -129,6 +139,8 @@ const styles = stylex.create({
     borderTopColor: colors.panelRule,
     paddingTop: space.md,
     paddingBottom: space.xs,
+    maxHeight: '60vh',
+    overflowY: 'auto',
     display: 'grid',
     rowGap: space.sm,
   },
@@ -237,7 +249,7 @@ export function StagedBand({ band, showing, show }: { band: Band; showing: 'now'
           <ol {...stylex.props(styles.changes)}>
             {band.changes.map((change) => (
               <li key={change.n} data-testid="staged-change">
-                {change.change}: {change.purpose}{' '}
+                <InlineMarkdown text={change.change} allowLinks />: <InlineMarkdown text={change.purpose} allowLinks />{' '}
                 <span {...stylex.props(styles.dim)}>
                   ({change.level}; {OPEN_ITEMS_WORDS[change.open_items]})
                 </span>
@@ -248,7 +260,11 @@ export function StagedBand({ band, showing, show }: { band: Band; showing: 'now'
           {approval.note && <p {...stylex.props(styles.dim)}>{approval.note}</p>}
           {hasWarnings && (
             <>
-              {band.does_not_apply && <p {...stylex.props(styles.warning)}>It doesn't apply: {band.does_not_apply}</p>}
+              {band.does_not_apply && (
+                <div {...stylex.props(styles.warning)}>
+                  <Markdown text={`It doesn't apply: ${band.does_not_apply}`} />
+                </div>
+              )}
               {band.workflow_moved && (
                 <p {...stylex.props(styles.warning)}>
                   The workflow moved from {band.workflow_moved.from} to {band.workflow_moved.to} under it: Agent rebases it before it is handed in.
@@ -262,13 +278,18 @@ export function StagedBand({ band, showing, show }: { band: Band; showing: 'now'
                 Drillmaster's review of hand-in {band.hand_in.n}
                 {experiment ? ', and how it is measured' : ''}
               </p>
-              <p {...stylex.props(styles.reviewText)}>{band.hand_in.review}</p>
+              <Markdown text={band.hand_in.review} />
               {experiment && (
-                <p {...stylex.props(styles.reviewText)}>
+                <div {...stylex.props(styles.reviewText)}>
                   <span {...stylex.props(styles.dim)}>Measured: </span>
-                  {band.hand_in.experiment_problem ??
-                    `on ${experiment.measure}${experiment.target !== undefined && experiment.target !== null ? `, aiming for ${experiment.target}` : ''}${experiment.judge_after ? `, after ${experiment.judge_after} delivered work items` : ''}: ${experiment.purpose}`}
-                </p>
+                  <InlineMarkdown
+                    allowLinks
+                    text={
+                      band.hand_in.experiment_problem ??
+                      `on ${experiment.measure}${experiment.target !== undefined && experiment.target !== null ? `, aiming for ${experiment.target}` : ''}${experiment.judge_after ? `, after ${experiment.judge_after} delivered work items` : ''}: ${experiment.purpose}`
+                    }
+                  />
+                </div>
               )}
             </div>
           )}

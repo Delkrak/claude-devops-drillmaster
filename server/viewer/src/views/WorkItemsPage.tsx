@@ -1,8 +1,9 @@
+import { useState } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
 import { dayAndTime } from '../time'
 import { Empty } from '../ui/Empty'
-import { ItemList, ItemRow } from '../ui/item/List'
+import { ItemList, ItemRow, type StatusFilter } from '../ui/item/List'
 import { Loading } from '../ui/Loading'
 import { Shell } from '../ui/Shell'
 import { Tip } from '../ui/workflow/Tip'
@@ -11,15 +12,36 @@ import { ProjectNav } from './ProjectNav'
 
 export function WorkItemsPage({ projectId, at }: { projectId: string; at: string | null }) {
   const loaded = usePolled(() => api.workItems(projectId, at), `${projectId}@${at ?? 'now'}`, at ? null : undefined, projectId)
+  const [filter, setFilter] = useState<StatusFilter>('all')
+  const [query, setQuery] = useState('')
+  const needle = query.trim().toLowerCase()
+
   return (
     <Shell title="Work items" aside={<ProjectNav projectId={projectId} at={at} nowHref={href.workItems(projectId)} currentPage="workItems" />}>
       <Loading loaded={loaded}>
-        {({ measures, items }) =>
-          items.length === 0 ? (
-            <Empty>No work items yet.</Empty>
-          ) : (
-            <ItemList label="work items">
-              {items.map((item) => (
+        {({ measures, items }) => {
+          if (items.length === 0) return <Empty>No work items yet.</Empty>
+          const counts = {
+            all: items.length,
+            active: items.filter((item) => item.status === 'active').length,
+            delivered: items.filter((item) => item.status === 'delivered').length,
+          }
+          const visible = items.filter((item) => {
+            if (filter !== 'all' && item.status !== filter) return false
+            if (!needle) return true
+            return [item.issue, item.kind ?? '', item.summary, item.at_step ?? ''].some((field) => field.toLowerCase().includes(needle))
+          })
+          return (
+            <ItemList
+              label="work items"
+              filter={filter}
+              onFilter={setFilter}
+              query={query}
+              onQuery={setQuery}
+              counts={counts}
+              emptyText={visible.length === 0 ? 'No matching work items.' : undefined}
+            >
+              {visible.map((item) => (
                 <ItemRow
                   key={item.work_item_id}
                   itemHref={href.workItem(projectId, item.work_item_id, at)}
@@ -39,7 +61,7 @@ export function WorkItemsPage({ projectId, at }: { projectId: string; at: string
               ))}
             </ItemList>
           )
-        }
+        }}
       </Loading>
       <Tip />
     </Shell>

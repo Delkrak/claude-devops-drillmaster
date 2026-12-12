@@ -27,6 +27,23 @@ const daemon = () => {
   return JSON.parse(readFileSync(path.join(projects, key!, 'daemon.json'), 'utf8')) as { url: string; pid: number }
 }
 const answers = (url: string) => fetch(`${url}/health`).then(() => true, () => false)
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+/** Done stopping: its daemon.json no longer names it (its last act on a SIGTERM), or it is gone (Windows ends it at once). */
+const doneStopping = (pid: number) => daemonFileOrNone()?.pid !== pid || !isAlive(pid)
+const daemonFileOrNone = () => {
+  try {
+    return daemon()
+  } catch {
+    return undefined
+  }
+}
 
 beforeAll(async () => {
   root = await tempDir('sandbox-script')
@@ -61,6 +78,18 @@ describe('server/scripts/sandbox.mjs', () => {
     expect(await answers(daemon().url)).toBe(true)
   })
 
+  it('starts Claude with the real reviewer unless --reviewer says otherwise', async () => {
+    // A stand-in for claude on the PATH, which says which reviewer it was given.
+    const bin = path.join(root.dir, 'bin')
+    await mkdir(bin, { recursive: true })
+    await writeFile(path.join(bin, 'claude.cmd'), '@echo reviewer=%DRILLMASTER_REVIEWER%\r\n')
+    await writeFile(path.join(bin, 'claude'), '#!/bin/sh\necho "reviewer=$DRILLMASTER_REVIEWER"\n', { mode: 0o755 })
+    const start = (...args: string[]) =>
+      execFileSync(process.execPath, [SCRIPT, 'start', sandbox, ...args], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, DRILLMASTER_REVIEWER: '' } })
+    expect(start()).toContain('reviewer=claude')
+    expect(start('--reviewer', 'none')).toContain('reviewer=none')
+  })
+
   it("won't make a sandbox in a folder that holds something", () => {
     const again = run('create', sandbox)
     expect(again.failed).toBe(true)
@@ -68,8 +97,10 @@ describe('server/scripts/sandbox.mjs', () => {
   })
 
   it("stops the sandbox's server, and says so when it isn't running", async () => {
-    const { url } = daemon()
+    const { url, pid } = daemon()
     expect(run('stop', sandbox).out).toMatch(/Stopped the sandbox's Drillmaster server \(pid \d+\)/)
+    // Stopped means done, not only no longer answering: it deletes its daemon.json on the way out.
+    expect(doneStopping(pid)).toBe(true)
     expect(await answers(url)).toBe(false)
     expect(run('stop', sandbox).out).toContain("The sandbox's Drillmaster server isn't running.")
   })

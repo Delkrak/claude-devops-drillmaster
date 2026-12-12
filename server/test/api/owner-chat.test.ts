@@ -266,6 +266,99 @@ describe("Owner's rejection in Owner's own words", () => {
   })
 })
 
+describe('a skip Owner asked for before its step, naming it in full (issue #15)', () => {
+  /** A work item at step 2.1 "write docs", the step Owner decides to skip; `atOneOne` is what happens at step 1.1. */
+  async function atWriteDocs(issue: string, atOneOne: () => Promise<unknown>) {
+    accepting.push({ key: /^owner_input /, phrase: 'nice to have', value: 'low' }, { key: /^owner_gate .* 1\.2$/, phrase: 'yes, approved' })
+    const started = await tool('work_report', { action: 'start', issue })
+    const token = started.value.agent_token as string
+    await hook('PostToolUse', { tool_name: 'mcp__x__work_start', tool_input: { issue }, tool_response: { work_item_id: started.value.work_item_id } })
+    await ownerSays('low value, nice to have')
+    await atOneOne()
+    expect((await tool('work_gate', { token, step: '1.1', text: 'options laid out', self_check: [] })).value).toMatchObject({ verdict: 'accepted' })
+    expect((await tool('work_gate', { token, step: '1.2', text: 'spec: one line' })).value).toMatchObject({ verdict: 'pending' })
+    await ownerSays('yes, approved')
+    expect((await tool('work_status', { token })).value).toMatchObject({ stage: 2, step: 1, pending_gate: null })
+    return token
+  }
+  const skipDocs = (token: string) => tool('work_skip', { token, step: '2.1', why: 'nothing user-facing changed' })
+
+  it('passes the skip as Owner\'s decision in chat when Owner said at 1.1 to skip step 2.1 "write docs", without asking Owner', async () => {
+    accepting.unshift({ key: /^step_skip /, phrase: 'skip step 2.1 write docs' })
+    const token = await atWriteDocs('#20', () => ownerSays('and skip step 2.1 write docs, nobody reads them'))
+    const skipped = await skipDocs(token)
+    expect(skipped.value).toMatchObject({ skip: 'accepted', by: 'owner', via: 'chat', decided_in_chat: [expect.stringMatching(/^Owner approved skipping step 2\.1 in chat \("skip step 2\.1 write docs"\)\./)] })
+    expect(skipped.value.waiting_for_owner).toBeUndefined()
+    expect(ownerWordsReadings().at(-1)!.prompt).toContain('(said in advance, at step 1.1, before the work item reached this step)')
+    expect((await tool('work_status', { token })).value).toMatchObject({ stage: 2, step: 2, pending_skip: null })
+  })
+
+  it('also counts it without the word "step": "skip 2.1 write docs"', async () => {
+    accepting.unshift({ key: /^step_skip /, phrase: 'skip 2.1 write docs' })
+    const token = await atWriteDocs('#21', () => ownerSays('skip 2.1 write docs'))
+    expect((await skipDocs(token)).value).toMatchObject({ skip: 'accepted', by: 'owner', via: 'chat' })
+  })
+
+  for (const [issue, words] of [
+    ['#22', 'skip 2.1 later'],
+    ['#23', 'skip the write docs step later'],
+  ] as const) {
+    it(`asks Owner, saying why, when Owner said "${words}" before the step, and decides on Owner's words at the step`, async () => {
+      accepting.unshift({ key: /^step_skip /, phrase: words })
+      const token = await atWriteDocs(issue, () => ownerSays(words))
+      const asked = await skipDocs(token)
+      expect(asked.value).toMatchObject({ skip: 'pending', waiting_for_owner: [expect.objectContaining({ header: 'Skip step', still_waiting_because: expect.stringMatching(/before step 2\.1 began .* don't name step 2\.1 "write docs" in full/) })] })
+
+      accepting.unshift({ key: /^step_skip /, phrase: 'go ahead, skip it' })
+      await ownerSays('go ahead, skip it')
+      expect((await tool('work_status', { token })).value).toMatchObject({ stage: 2, step: 2, pending_skip: null })
+    })
+  }
+
+  it("doesn't count Owner's yes to Agent's question that named the step: only Owner's own words name it", async () => {
+    const question = { question: 'Skip step 2.1 write docs later?', header: 'Docs', options: [{ label: 'Yes', description: 'skip it' }, { label: 'No', description: 'write them' }], multiSelect: false }
+    accepting.unshift({ key: /^step_skip /, phrase: 'Skip step 2.1 write docs later?' })
+    const token = await atWriteDocs('#24', async () => {
+      await hook('PreToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'adv_1', tool_input: { questions: [question] } })
+      await hook('PostToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'adv_1', tool_input: { questions: [question] }, tool_response: { answers: { [question.question]: 'Yes' }, annotations: {} } })
+    })
+    expect((await skipDocs(token)).value).toMatchObject({ skip: 'pending', waiting_for_owner: [expect.objectContaining({ still_waiting_because: expect.stringMatching(/don't name step 2\.1 "write docs" in full/) })] })
+  })
+
+  it('never refuses a skip on words from before its step: Owner is asked at the step', async () => {
+    accepting.unshift({ key: /^step_skip /, phrase: "don't skip step 2.1 write docs", decision: 'rejected' })
+    const token = await atWriteDocs('#25', () => ownerSays("don't skip step 2.1 write docs"))
+    expect((await skipDocs(token)).value).toMatchObject({ skip: 'pending', waiting_for_owner: [expect.objectContaining({ still_waiting_because: expect.stringMatching(/only count to skip it/) })] })
+    expect((await tool('work_status', { token })).value).toMatchObject({ stage: 2, step: 1, pending_skip: { stage: 2, step: 1 } })
+  })
+
+  it("doesn't count a skip said before Owner refused that skip", async () => {
+    // The first reading leaves the skip undecided; then Owner refuses it at the step.
+    const unclear = { key: /^step_skip /, phrase: 'skip step 2.1 write docs', undecided: 'Owner said it long ago.' }
+    accepting.unshift(unclear)
+    const token = await atWriteDocs('#26', () => ownerSays('skip step 2.1 write docs'))
+    expect((await skipDocs(token)).value).toMatchObject({ skip: 'pending' })
+    accepting.splice(accepting.indexOf(unclear), 1)
+    const refusal = { key: /^step_skip /, phrase: 'no, write the docs after all', decision: 'rejected' as const }
+    accepting.unshift(refusal)
+    await ownerSays('no, write the docs after all')
+    expect((await tool('work_status', { token })).value.decided_in_chat).toEqual([expect.stringMatching(/^Owner rejected skipping step 2\.1 in chat/)])
+    accepting.splice(accepting.indexOf(refusal), 1)
+
+    // Asked again, the skip reads only words since Owner refused it: the earlier "skip step 2.1 write docs" no longer counts.
+    accepting.unshift({ key: /^step_skip /, phrase: 'skip step 2.1 write docs' })
+    const again = await skipDocs(token)
+    expect(again.value).toMatchObject({ skip: 'pending', waiting_for_owner: [expect.objectContaining({ header: 'Skip step' })] })
+  })
+
+  it("doesn't pass an Owner gate on words from before its step", async () => {
+    accepting.unshift({ key: /^owner_gate .* 2\.2$/, phrase: 'ship it when you get there' })
+    const token = await atWriteDocs('#27', () => ownerSays('ship it when you get there'))
+    await tool('work_gate', { token, step: '2.1', text: 'docs written', self_check: [] })
+    expect((await tool('work_gate', { token, step: '2.2', text: 'PR #50' })).value).toMatchObject({ verdict: 'pending', waiting_for_owner: [expect.objectContaining({ header: 'Owner gate' })] })
+  })
+})
+
 describe("Owner's approval of a hand-in of the staged change", () => {
   const LINT = { op: 'add_policy', name: 'lint', rules: [{ id: '1.1', rule: 'lint is clean', verified_by: 'the lint output' }] }
 

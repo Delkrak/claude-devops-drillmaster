@@ -5,7 +5,7 @@ import { stepGuidAt } from './refs.js'
 import { z } from 'zod'
 import { pendingOwnerQuestions } from './questions.js'
 import { levelOfOps, WorkflowOp } from './retro.js'
-import { applyStagedChanges } from './stage.js'
+import { applyStagedChanges, stagedAskEffect } from './stage.js'
 import { findVersion, foldState, type ProjectState } from './state.js'
 import { stepUnchanged } from './updates.js'
 import { firstApplyingPosition, inputValuesOf, workflowOfWorkItem } from './work.js'
@@ -91,6 +91,18 @@ export interface StagedBand {
   hand_in: { n: number; review: string; experiment: PlanExperiment; experiment_problem: string | null; decided: 'approved' | 'declined' | null; waiting_for_owner: boolean } | null
 }
 
+/** Agent's question that waits for Owner: an edit Agent wanted to stage, which Owner's yes stages. */
+export interface AskedBand {
+  ask: string
+  edit: 'add' | 'amend' | 'remove'
+  change: string | null
+  purpose: string | null
+  /** What it would do to the workflow, in words; does_not_apply when it doesn't apply. */
+  does: string[]
+  does_not_apply: string | null
+  asked_at: string
+}
+
 export interface WorkflowPageStage {
   n: number
   guid: string
@@ -116,6 +128,8 @@ export interface WorkflowPage {
   tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[]
   /** The staged change, when something is staged. */
   staged: StagedBand | null
+  /** Agent's question that waits for Owner, also when nothing is staged. */
+  asked: AskedBand | null
   /** The workflow after the staged change, marked; null when nothing is staged or it doesn't apply. */
   after: { workflow_version: string; stages: AfterStage[]; removed_stages: RemovedStage[]; tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[] } | null
 }
@@ -319,5 +333,22 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
     no_step: inKeyOrder(noStep),
     tool_captures: capturesOf(workflow),
     ...stagedViews(state),
+    asked: askedBand(state),
+  }
+}
+
+function askedBand(state: ProjectState): AskedBand | null {
+  const ask = state.stageAsk
+  if (!ask) return null
+  const does = stagedAskEffect(state)
+  const named = ask.staging.n ? state.staged?.changes[ask.staging.n - 1]?.change : undefined
+  return {
+    ask: ask.ask,
+    edit: ask.staging.action,
+    change: ask.staging.change ?? named ?? null,
+    purpose: ask.staging.purpose ?? null,
+    does: Array.isArray(does) ? does : [],
+    does_not_apply: Array.isArray(does) ? null : does.error,
+    asked_at: ask.at,
   }
 }

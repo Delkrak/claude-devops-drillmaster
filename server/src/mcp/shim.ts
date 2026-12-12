@@ -6,6 +6,7 @@ import { NOT_A_PROJECT, TOOLS, type ToolDefinition, type ToolResult } from '../a
 import { requestJson } from '../client.js'
 import { projectToServe } from '../projectLocator.js'
 import { findOrStartProjectServer } from '../projectServer.js'
+import { upgradeInSession, UPGRADE_TOOL } from '../upgrade.js'
 import { VERSION } from '../version.js'
 import { openViewer, VIEWER_OPEN_TOOL } from '../viewer.js'
 
@@ -47,15 +48,31 @@ export async function runShim(env: NodeJS.ProcessEnv = process.env) {
     }
   }
 
-  mcp.setRequestHandler(ListToolsRequestSchema, async () => {
+  /** Answered here too: it moves the pin whatever version runs, and says what stands in the way. */
+  const upgrade = async (): Promise<CallToolResult> => {
+    const { text, isError } = await upgradeInSession(projectDir, env, serverUrlOf)
     const project = projectToServe(projectDir)
-    if (!project) return { tools: [...TOOLS, VIEWER_OPEN_TOOL] }
-    const { tools } = await requestJson<{ tools: ToolDefinition[] }>(await serverUrlOf(project), 'GET', '/tools')
-    return { tools: [...tools, VIEWER_OPEN_TOOL] }
+    if (project) serverUrlByProject.delete(project.key)
+    return { content: [{ type: 'text', text }], ...(isError ? { isError } : {}) }
+  }
+
+  mcp.setRequestHandler(ListToolsRequestSchema, async () => {
+    const ownTools = [VIEWER_OPEN_TOOL, UPGRADE_TOOL]
+    const project = projectToServe(projectDir)
+    if (!project) return { tools: [...TOOLS, ...ownTools] }
+    try {
+      const { tools } = await requestJson<{ tools: ToolDefinition[] }>(await serverUrlOf(project), 'GET', '/tools')
+      return { tools: [...tools, ...ownTools] }
+    } catch {
+      // No server can serve the project (its pin, say): the tools are still listed, each says why
+      // when called, and the upgrade tool can run.
+      return { tools: [...TOOLS, ...ownTools] }
+    }
   })
 
   mcp.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
     if (request.params.name === VIEWER_OPEN_TOOL.name) return viewerOpen()
+    if (request.params.name === UPGRADE_TOOL.name) return upgrade()
     const toolArgs = request.params.arguments ?? {}
     const project = projectToServe(projectDir, setupPlaceOf(projectDir, request.params.name, toolArgs))
     if (!project) return errorResult(NOT_A_PROJECT)

@@ -29,6 +29,8 @@ describe('folding events', () => {
       eventCount: 0,
       staged: null,
       stagingWordsSince: null,
+      stagingWordsUsed: {},
+      stageAsk: null,
       latestStagingEvent: null,
       ignoredStaging: [],
       handIns: 0,
@@ -86,3 +88,29 @@ describe('workflow_get views', () => {
     expect(() => viewWorkflow(state, { version: '7.0.0' })).toThrow(/no workflow version 7.0.0/)
   })
 })
+
+describe("Agent's question that waits for Owner", () => {
+  const at = '2026-11-09T10:00:00Z'
+  const init = { id: 'i', at, type: 'project_initialized', dir: '/p', workflow: { version: '1.0.0', objective: { text: 'o', measures: [] }, stages: [], policies: [], inputs: [], tool_captures: [], measures: [], experiments: [] } } as any
+  const asked = { id: 'q', at, type: 'stage_asked', staging: { action: 'add', change: 'lint', purpose: 'p', ops: [], open_items: 'redo' }, key: 'add-1', ask: 'Do you want to change the Drillmaster workflow: lint?', on_version: '1.0.0' } as any
+  const staged = { id: 's', at, type: 'change_staged', base: null, edit: 'add', change: 'other', purpose: 'p', ops: [], open_items: 'redo', on_version: '1.0.0' } as any
+  const handedIn = { id: 'h', at, type: 'stage_handed_in', base: 's', hand_in: 1, review: 'fine', experiment: { measure: 'm', purpose: 'p' } } as any
+  const decided = { id: 'd', at, type: 'stage_decided', base: 'h', hand_in: 1, approved: false, by: 'owner', via: 'chat', quote: 'no' } as any
+  const askAfter = { ...asked, id: 'q2' }
+
+  it('waits until a staged edit, a rebase, a drop, a no or a workflow change ends it', () => {
+    expect(foldState([init, asked]).stageAsk).toMatchObject({ event: 'q', key: 'add-1' })
+    expect(foldState([init, asked, staged]).stageAsk).toBeNull()
+    expect(foldState([init, asked, { id: 'n', at, type: 'stage_ask_answered', ask: 'q', quote: 'no' } as any]).stageAsk).toBeNull()
+    expect(foldState([init, asked, { id: 'w', at, type: 'workflow_changed', workflow: { ...init.workflow, version: '1.1.0' }, reason: 'r' } as any]).stageAsk).toBeNull()
+    expect(foldState([init, staged, askAfter, { id: 'x', at, type: 'stage_dropped', base: 's', quote: 'drop it' } as any]).stageAsk).toBeNull()
+    expect(foldState([init, staged, askAfter, { id: 'r', at, type: 'stage_rebased', base: 's', version: '1.0.0' } as any]).stageAsk).toBeNull()
+  })
+
+  it('keeps waiting through a hand-in and Owner deciding it, and is not a staging event', () => {
+    const state = foldState([init, staged, askAfter, { ...handedIn }, decided])
+    expect(state.stageAsk).toMatchObject({ event: 'q2' })
+    expect(state.latestStagingEvent).toBe('d')
+  })
+})
+

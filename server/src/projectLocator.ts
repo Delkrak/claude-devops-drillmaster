@@ -35,7 +35,7 @@ export { VERSION } from './version.js'
 export async function runningProjectServerOf(projectKeyOfServer: string, env: NodeJS.ProcessEnv = process.env) {
   const info = await readProjectServerInfo(projectKeyOfServer, env)
   const health = info && (await drillmasterServerAt(info.url))
-  return health?.project === projectKeyOfServer && health.pid === info!.pid ? { url: info!.url, version: health.version } : undefined
+  return health?.project === projectKeyOfServer && health.pid === info!.pid ? { url: info!.url, version: health.version, pid: info!.pid } : undefined
 }
 
 /** The URL of the project's server, when the one its daemon.json names still runs and serves that project. */

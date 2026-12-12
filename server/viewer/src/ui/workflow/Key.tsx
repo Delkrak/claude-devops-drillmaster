@@ -3,19 +3,25 @@ import type { ReactNode } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { MeasureTone } from './marks'
 
+const INLINE_KEY = '@media (max-width: 1480px)'
+
 const styles = stylex.create({
   key: {
-    position: 'fixed',
-    right: space.xl,
-    bottom: space.lg,
+    position: { default: 'fixed', [INLINE_KEY]: 'static' },
+    right: { default: space.xl, [INLINE_KEY]: 'auto' },
+    bottom: { default: space.lg, [INLINE_KEY]: 'auto' },
+    marginBottom: { default: 0, [INLINE_KEY]: space.lg },
     zIndex: 4,
     display: 'flex',
-    flexDirection: 'column',
-    gap: '7px',
+    flexDirection: { default: 'column', [INLINE_KEY]: 'row' },
+    flexWrap: { default: 'nowrap', [INLINE_KEY]: 'wrap' },
+    columnGap: { default: space.sm, [INLINE_KEY]: space.lg },
+    rowGap: '7px',
     paddingBlock: space.md,
     paddingInline: space.lg,
     borderRadius: shape.radiusLg,
     backgroundColor: colors.keyGround,
+    boxShadow: shape.shadow,
     borderWidth: shape.borderWidth,
     borderStyle: 'solid',
     borderColor: colors.rule,

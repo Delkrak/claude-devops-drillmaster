@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
-import { MAX_OWNER_WORDS, ownerWordsIn } from '../../src/core/ownerWords.js'
+import { MAX_OWNER_WORDS, namesStepInFull, ownerWordsIn } from '../../src/core/ownerWords.js'
 
 const at = '2026-12-10T10:00:00Z'
 const asEvents = (events: object[]) => events.map((event, i) => ({ id: `e${i}`, at, ...event })) as DrillmasterEvent[]
@@ -84,5 +84,69 @@ describe("Owner's words in a question's window", () => {
     const read = words(many)
     expect(read).toHaveLength(MAX_OWNER_WORDS)
     expect(read.at(-1)).toBe(`w${MAX_OWNER_WORDS + 4}`)
+  })
+})
+
+describe("Owner's words for a skip, from the start of the work item (issue #15)", () => {
+  // A skip of step 2.6: its window runs from the work item's start, after Owner last decided there.
+  const skipWindow = { ...gateWindow, inAdvance: true }
+  const ownerLines = (events: object[]) => ownerWordsIn(asEvents(events), skipWindow).filter((line) => line.by === 'owner')
+  const refused = { type: 'step_skip_decided', work_item_id: 'wi_1', stage: 2, step: 6, step_guid: 'g26', accepted: false, by: 'owner', why: 'no' }
+
+  it('reads every word on the work item, each with the step it was said at, marking those from before the step as in advance', () => {
+    const lines = ownerLines([said(null, null, 'start #9'), said(1, 1, 'skip step 2.6 README'), tool(2, 6), said(2, 6, 'go on'), said(1, 1, 'other work item', 'wi_2')])
+    expect(lines.map((line) => [line.words, line.at_step, line.in_advance])).toEqual([
+      ['start #9', undefined, true],
+      ['skip step 2.6 README', '1.1', true],
+      ['go on', '2.6', undefined],
+    ])
+  })
+
+  it('marks words from an earlier visit to the step as in advance', () => {
+    const lines = ownerLines([tool(2, 6), said(2, 6, 'skip it'), tool(2, 5), tool(2, 6), said(2, 6, 'now')])
+    expect(lines.map((line) => [line.words, line.at_step, line.in_advance])).toEqual([
+      ['skip it', '2.6', true],
+      ['now', '2.6', undefined],
+    ])
+  })
+
+  it("never reads words from before Owner last decided at the step, so an earlier skip can't undo a later no", () => {
+    const lines = ownerLines([said(1, 1, 'skip step 2.6 README'), tool(2, 6), refused, tool(2, 6), said(2, 6, 'hm')])
+    expect(lines.map((line) => line.words)).toEqual(['hm'])
+  })
+
+  it("keeps Owner's own words apart from Agent's question in an AskUserQuestion answer", () => {
+    const asked = trace(1, 1, { hook: 'PostToolUse', tool: 'AskUserQuestion', answers: [{ question: 'Skip step 2.6 README later?', answer: 'Yes', notes: 'sure' }] })
+    const [line] = ownerLines([asked, tool(2, 6)])
+    expect(line).toMatchObject({ words: 'In AskUserQuestion "Skip step 2.6 README later?", Owner answered "Yes" with the note "sure"', own_words: 'Yes sure', in_advance: true })
+    expect(ownerLines([said(1, 1, 'skip step 2.6 README')])[0]!.own_words).toBe('skip step 2.6 README')
+  })
+
+  it('leaves the window of a gate as it was: words from before its step are not read', () => {
+    expect(words([said(1, 1, 'ship it'), tool(2, 6), said(2, 6, 'looks good')])).toEqual(['looks good'])
+  })
+})
+
+describe('Owner naming a step in full: its number and its whole name', () => {
+  const names = (text: string) => namesStepInFull(text, 2, 2, 'README')
+  it('takes the number as a number of its own, and the name as whole words, case and punctuation aside', () => {
+    expect(names('skip step 2.2 README')).toBe(true)
+    expect(names('Skip step 2.2 readme.')).toBe(true)
+    expect(names('skip 2.2 README, please')).toBe(true)
+    expect(names('README at 2.2: skip it')).toBe(true)
+    expect(names('skip 2.2')).toBe(false)
+    expect(names('skip the README step')).toBe(false)
+    expect(names('skip step 12.2 README')).toBe(false)
+    expect(names('skip step 2.21 README')).toBe(false)
+    expect(names('skip step 2.2.1 README')).toBe(false)
+    expect(names('skip step 2.2 READMEs')).toBe(false)
+  })
+
+  it('needs every word of a longer name, in order', () => {
+    expect(namesStepInFull('skip step 2.3 try it by hand', 2, 3, 'try it by hand')).toBe(true)
+    expect(namesStepInFull('Skip step 2.3 "Try it by hand"!', 2, 3, 'try it by hand')).toBe(true)
+    expect(namesStepInFull('skip 2.3 try it', 2, 3, 'try it by hand')).toBe(false)
+    expect(namesStepInFull('skip step 1.1 testing', 1, 1, 'test')).toBe(false)
+    expect(namesStepInFull('skip step 1.1', 1, 1, '')).toBe(false)
   })
 })

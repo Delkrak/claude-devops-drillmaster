@@ -39,6 +39,8 @@ const forwardHook = async () => {
   const body = { project: projectDir, payload }
 
   let serverAnswer
+  // A session start whose server can't start says why (a pin behind this version, the server says itself).
+  let pinNotice
   try {
     // The fast path: the server named in daemon.json, which refuses a folder of another project.
     const announced = await readProjectServerInfo(project.key)
@@ -50,9 +52,26 @@ const forwardHook = async () => {
     // Only the session's first hook starts the project's server; later hooks must stay fast.
     if (hookEvent !== 'SessionStart') return
     const { findOrStartProjectServer } = await buildModule('projectServer.js')
-    serverAnswer = await postHookEvent(await findOrStartProjectServer(project), hookEvent, body)
+    try {
+      serverAnswer = await postHookEvent(await findOrStartProjectServer(project), hookEvent, body)
+    } catch (error) {
+      // Not silent: a server that can't start says why, and what to do.
+      pinNotice = `Drillmaster can't serve this project: ${error instanceof Error ? error.message : String(error)}`
+    }
   }
-  if (serverAnswer?.output) process.stdout.write(JSON.stringify(serverAnswer.output))
+  const output = withNotice(serverAnswer?.output, pinNotice)
+  if (output) process.stdout.write(JSON.stringify(output))
+}
+
+/** The notice is shown to Owner, and added to what Agent is told at session start. */
+const withNotice = (output, notice) => {
+  if (!notice) return output
+  const context = output?.hookSpecificOutput?.additionalContext
+  return {
+    ...output,
+    systemMessage: notice,
+    hookSpecificOutput: { ...output?.hookSpecificOutput, hookEventName: 'SessionStart', additionalContext: context ? `${context}\n${notice}` : notice },
+  }
 }
 
 forwardHook().catch(() => {

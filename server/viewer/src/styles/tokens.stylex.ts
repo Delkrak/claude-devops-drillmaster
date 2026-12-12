@@ -4,23 +4,48 @@
 import * as stylex from '@stylexjs/stylex'
 
 export const colors = stylex.defineVars({
-  ground: '#0f1311',
-  rule: '#232a25',
-  line: '#d9ded6',
-  dim: '#8e998f',
-  notReached: '#3a443c',
-  panelRule: '#2c342e',
-  sand: '#e3c97e',
-  /** A change that helped, and nothing else. */
-  helped: '#a3c27a',
+  /** Warm archival daylight paper ground. */
+  ground: '#f5f2eb',
+  /** Crisp elevated paper card surface. */
+  surface: '#fdfcf9',
+  /** Soft archival stone for stage bands, hover lifts and quiet chips. */
+  surfaceBand: '#efece3',
+  /** Deeper warm stone for interactive hover states. */
+  surfaceHover: '#e7e3d7',
+  /** Subtle stone tint for inline code and code blocks. */
+  codeGround: '#ece8dc',
+  /** Hairline structural rules and table dividers. */
+  rule: '#ded8c8',
+  /** Stronger panel borders and inner section dividers. */
+  panelRule: '#cfc7b4',
+  /** Primary deep charcoal-forest ink. */
+  line: '#171a18',
+  /** Secondary muted slate-olive ink. */
+  dim: '#525954',
+  /** Unreached track and quiet metadata ink. */
+  notReached: '#b8b1a1',
+  /** Editorial forest accent for active nav and interactive links. */
+  accent: '#1e4d3b',
+  /** Soft forest wash for active highlights. */
+  accentSoft: 'rgb(30 77 59 / 0.09)',
+  /** Owner's approvals and what waits on Owner (Meaning-Only Colour Rule). */
+  sand: '#b45309',
+  /** Soft warm amber wash for Owner attention surfaces. */
+  sandSoft: 'rgb(180 83 9 / 0.1)',
+  /** A change that helped (statistically significant), and nothing else. */
+  helped: '#15803d',
+  /** Soft botanical green wash for positive verdicts and live status. */
+  helpedSoft: 'rgb(21 128 61 / 0.1)',
   /** The measures the pages show, in the key's order: what the workflow counts as going wrong, and nothing else. */
-  orange: '#ff7a1a',
-  rose: '#ff6f91',
-  violet: '#a993ff',
-  sky: '#6cc4f0',
-  keyGround: 'rgb(20 26 22 / 0.92)',
-  tipGround: '#e9ede6',
-  tipText: '#111111',
+  orange: '#c2410c',
+  rose: '#be185d',
+  violet: '#6d28d9',
+  sky: '#0369a1',
+  /** Translucent paper surface for the floating key and popovers. */
+  keyGround: 'rgb(253 252 249 / 0.95)',
+  /** High-contrast dark ink tooltip on daylight paper. */
+  tipGround: '#171a18',
+  tipText: '#fdfcf9',
 })
 
 export const space = stylex.defineVars({
@@ -35,11 +60,12 @@ export const space = stylex.defineVars({
 export const font = stylex.defineVars({
   sans: "'Barlow', ui-sans-serif, system-ui, sans-serif",
   brand: "'Big Shoulders Stencil Display', 'Barlow', sans-serif",
+  mono: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
   sizeXs: '12px',
   sizeSm: '13px',
   sizeMd: '15px',
   sizeLg: '17px',
-  sizeBrand: '20px',
+  sizeBrand: '22px',
   weightMedium: '500',
   weightBold: '600',
   weightHeavy: '700',
@@ -47,9 +73,11 @@ export const font = stylex.defineVars({
 
 export const shape = stylex.defineVars({
   radiusSm: '6px',
-  radiusLg: '12px',
+  radiusLg: '10px',
   borderWidth: '1px',
-  lineWidth: '3px',
+  lineWidth: '2.5px',
   headerHeight: '52px',
+  railWidth: '236px',
   pipelineWidth: '900px',
+  shadow: '0 1px 2px rgb(23 26 24 / 0.05), 0 6px 20px rgb(23 26 24 / 0.04)',
 })

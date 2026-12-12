@@ -9,6 +9,10 @@ The first workflow holds only Owner's objective: no work stages, work policies o
 experiments yet. Agent does its best, Owner steps in where needed, and the workflow grows from that
 at each workflow retrospective. Nothing is copied from another workflow.
 
+**Every Drillmaster text field is markdown.** What you write in a report, a hand-in, a reason, a
+summary, a post mortem or the workflow is read as markdown: use paragraphs, lists, `code` for
+paths, commands and names, and **bold** for what matters. Names, references and values stay plain.
+
 ## Steps
 
 1. **Ask Owner for the objective.** It's what Owner wants Drillmaster to achieve with the workflow,

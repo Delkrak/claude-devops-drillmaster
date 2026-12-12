@@ -1,9 +1,9 @@
-import { Fragment, useState } from 'react'
+import { useState } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
 import { dayAndTime } from '../time'
 import type { Complaint, DrillmasterPage } from '../types'
-import { ComplaintGroup, ComplaintLine, ComplaintList, ProblemHeading } from '../ui/complaint/List'
+import { ComplaintGroup, ComplaintLine, ComplaintList, ProblemSection } from '../ui/complaint/List'
 import { Empty } from '../ui/Empty'
 import { Loading } from '../ui/Loading'
 import { Shell } from '../ui/Shell'
@@ -68,17 +68,18 @@ export function ComplaintsPage({ projectId, at }: { projectId: string; at: strin
                     onToggle={() => toggleGroup(tool.tool)}
                   >
                     {tool.problems.map((problem) => (
-                      <Fragment key={problem.summary}>
-                        <ProblemHeading summary={problem.summary} complaintCount={problem.complaints.length} toolComplaintCount={tool.heard} />
+                      <ProblemSection key={problem.summary} summary={problem.summary} complaintCount={problem.complaints.length} toolComplaintCount={tool.heard}>
                         {complaintLines(problem.complaints)}
-                      </Fragment>
+                      </ProblemSection>
                     ))}
-                    {tool.ungrouped.length > 0 && (
-                      <>
-                        {tool.problems.length > 0 && <ProblemHeading summary={NOT_GROUPED_HEADING} complaintCount={tool.ungrouped.length} toolComplaintCount={tool.heard} />}
-                        {complaintLines(tool.ungrouped)}
-                      </>
-                    )}
+                    {tool.ungrouped.length > 0 &&
+                      (tool.problems.length > 0 ? (
+                        <ProblemSection summary={NOT_GROUPED_HEADING} complaintCount={tool.ungrouped.length} toolComplaintCount={tool.heard}>
+                          {complaintLines(tool.ungrouped)}
+                        </ProblemSection>
+                      ) : (
+                        complaintLines(tool.ungrouped)
+                      ))}
                   </ComplaintGroup>
                 )
               })}

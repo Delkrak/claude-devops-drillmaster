@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
 import { dayAndTime } from '../time'
-import type { WorkItemPage as Page } from '../types'
-import { RouteColumn } from '../ui/item/route'
+import type { StepProcess, WorkItemPage as Page } from '../types'
+import { RouteColumn, RouteSheet } from '../ui/item/route'
 import { ItemTitle, Strong } from '../ui/item/Title'
 import { Loading } from '../ui/Loading'
 import { Shell } from '../ui/Shell'
@@ -13,9 +13,9 @@ import { Tip } from '../ui/workflow/Tip'
 import { Route, type OpenedDepths } from './item/Route'
 import type { DetailDepth } from './item/StepDetail'
 import { keyMeasuresOf } from './measures'
-import { ProjectNav } from './ProjectNav'
+import { ProjectNav, stagedIndicatorOf } from './ProjectNav'
 
-function ItemState({ page }: { page: Page }) {
+export function ItemState({ page }: { page: Page }) {
   if (page.delivered) {
     return (
       <>
@@ -55,29 +55,51 @@ function keyMarksOf(page: Page): KeyMark[] {
 
 export function WorkItemPage({ projectId, workItemId, at }: { projectId: string; workItemId: string; at: string | null }) {
   const loaded = usePolled(() => api.workItemPage(projectId, workItemId, at), `${projectId}/${workItemId}@${at ?? 'now'}`, at ? null : undefined, projectId)
+  const loadedWorkflow = usePolled(() => api.workflowPage(projectId, at), `${projectId}@${at ?? 'now'}:wf`, at ? null : undefined, projectId)
+  const stepProcesses = useMemo(() => {
+    const map = new Map<string, StepProcess>()
+    if (loadedWorkflow.status === 'ready') {
+      for (const stage of loadedWorkflow.data.stages) {
+        for (const step of stage.steps) map.set(step.guid, step.process)
+      }
+    }
+    return map
+  }, [loadedWorkflow])
   const [opened, setOpened] = useState<OpenedDepths>(new Map())
   const onOpen = (key: string, depth: DetailDepth | null) =>
     setOpened((current) => {
-      const next = new Map(current)
-      if (depth === null) next.delete(key)
-      else next.set(key, depth)
-      return next
+      if (depth === null) {
+        const next = new Map(current)
+        next.delete(key)
+        return next
+      }
+      return new Map([[key, depth]])
     })
   const page = loaded.status === 'ready' ? loaded.data : null
+  const staged = loadedWorkflow.status === 'ready' ? stagedIndicatorOf(loadedWorkflow.data.staged) : null
   return (
     <Shell
       title={page ? `Work item ${page.issue}` : 'Work item'}
-      aside={<ProjectNav projectId={projectId} at={at} version={page?.workflow_version} nowHref={href.workItem(projectId, workItemId)} currentPage="workItem" />}
+      version={page?.workflow_version}
+      aside={<ProjectNav projectId={projectId} at={at} version={page?.workflow_version} nowHref={href.workItem(projectId, workItemId)} currentPage="workItem" staged={staged} />}
     >
       <Loading loaded={loaded}>
         {(loadedPage) => (
           <RouteColumn>
             <ItemTitle issue={loadedPage.issue} kind={loadedPage.kind} state={<ItemState page={loadedPage} />} description={loadedPage.description} />
-            <Route page={loadedPage} opened={opened} onOpen={onOpen} />
+            <Key
+              marks={keyMarksOf(loadedPage)}
+              measures={keyMeasuresOf(
+                loadedPage.measures,
+                new Set([...loadedPage.stages.flatMap((stage) => stage.steps.flatMap((step) => step.marks)), ...loadedPage.marks_no_step].map((mark) => mark.measure)),
+              )}
+            />
+            <RouteSheet>
+              <Route projectId={projectId} page={loadedPage} opened={opened} onOpen={onOpen} stepHref={(guid) => href.process(projectId, at, guid)} stepProcesses={stepProcesses} />
+            </RouteSheet>
           </RouteColumn>
         )}
       </Loading>
-      {page && <Key marks={keyMarksOf(page)} measures={keyMeasuresOf(page.measures, new Set([...page.stages.flatMap((stage) => stage.steps.flatMap((step) => step.marks)), ...page.marks_no_step].map((mark) => mark.measure)))} />}
       <Tip />
     </Shell>
   )

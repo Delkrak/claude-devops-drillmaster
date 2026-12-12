@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent, GateSubmitted } from '../../src/core/events.js'
-import { pendingOwnerQuestions } from '../../src/core/questions.js'
-import { buildGatePrompt, buildOwnerWordsPrompt, extractFirstJsonObject, InvalidAnswer, readGateAnswer, readOwnerWordsAnswer, readUndecidedReasons } from '../../src/core/review.js'
+import { pendingOwnerQuestions, type OwnerQuestion } from '../../src/core/questions.js'
+import { buildGatePrompt, buildOwnerWordsPrompt, extractFirstJsonObject, InvalidAnswer, readGateAnswer, readOwnerWordsAnswer, readUndecidedReasons, whyInAdvanceDoesNotCount } from '../../src/core/review.js'
 import { foldState } from '../../src/core/state.js'
 import { WORKFLOW_DM } from '../helpers.js'
 
@@ -103,6 +103,15 @@ describe("Drillmaster reading Owner's words", () => {
     expect(prompt).toContain('- (t) Agent: "Do you approve spec A?"\n- w1 t Owner: "A is good to go"')
   })
 
+  it('marks an Owner line an earlier staged edit used, with what it staged and the words that did', () => {
+    const used = [{ key: 'gate', question: gate!, words: [{ event_id: 'w9', at: 't', by: 'owner' as const, words: 'add a lint step and tighten the review', used: [{ change: 'lint', quote: 'add a lint step', at: 0 }] }] }]
+    const prompt = buildOwnerWordsPrompt(used)
+    expect(prompt).toContain('- w9 t Owner: "add a lint step and tighten the review"\n  (already used: it staged "lint", quoting "add a lint step")')
+    expect(prompt).toContain('A yes stages one edit. A line marked as already used staged the change it names')
+    const read = [{ key: 'gate', question: gate!, words: [{ event_id: 'w8', at: 't', by: 'owner' as const, words: 'sure', used: [] }] }]
+    expect(buildOwnerWordsPrompt(read)).toContain('- w8 t Owner: "sure"\n  (already used: read for an earlier staged edit; a yes in it is spent)')
+  })
+
   it("keeps an acceptance only when it cites Owner's words, and for an input one of its options", () => {
     expect(
       readOwnerWordsAnswer(questions, {
@@ -114,9 +123,9 @@ describe("Drillmaster reading Owner's words", () => {
           { question: 'nope', event: 'w1' },
         ],
       }),
-    ).toEqual([{ key: 'gate', decision: 'accepted', owner_words: 'w1', quote: 'good to go' }])
+    ).toEqual([{ key: 'gate', decision: 'accepted', owner_words: 'w1', quote: 'good to go', quote_verbatim: true }])
     expect(readOwnerWordsAnswer(questions, '{"accepted": [{"question": "input", "event": "w2", "value": "high", "quote": "made up"}]}')).toEqual([
-      { key: 'input', decision: 'accepted', owner_words: 'w2', quote: 'high, a customer waits', value: 'high' },
+      { key: 'input', decision: 'accepted', owner_words: 'w2', quote: 'high, a customer waits', quote_verbatim: false, value: 'high' },
     ])
     expect(() => readOwnerWordsAnswer(questions, 'no idea')).toThrow(InvalidAnswer)
   })
@@ -138,7 +147,7 @@ describe("Drillmaster reading Owner's words", () => {
           { question: 'input', decision: 'maybe', event: 'w2', value: 'high' },
         ],
       }),
-    ).toEqual([{ key: 'gate', decision: 'rejected', owner_words: 'w1', quote: 'A is good' }])
+    ).toEqual([{ key: 'gate', decision: 'rejected', owner_words: 'w1', quote: 'A is good', quote_verbatim: true }])
   })
 
   it('reads why a question it did not decide still waits, one sentence each, never for a question it decided', () => {
@@ -156,5 +165,37 @@ describe("Drillmaster reading Owner's words", () => {
     expect(readUndecidedReasons(questions, answer, readOwnerWordsAnswer(questions, answer))).toEqual({ gate: 'The report says one line, but an assumption says two.' })
     expect(readUndecidedReasons(questions, { decided: [] }, [])).toEqual({})
     expect(readUndecidedReasons(questions, { decided: [], undecided: [{ question: 'gate', why: 'x'.repeat(700) }] }, []).gate).toHaveLength(600)
+  })
+})
+
+describe('a skip Owner asked for before its step (issue #15)', () => {
+  const skip: OwnerQuestion = { kind: 'step_skip', work_item_id: 'wi_1', stage: 2, step: 2, step_name: 'README', question: 'Skip step 2.2 "README"?', header: 'Skip step', decides_on: 'skip step 2.2 "README"' }
+  const line = (event_id: string, words: string, extra: object = {}) => ({ event_id, at: 't', by: 'owner' as const, words, own_words: words, at_step: '1.1', in_advance: true as const, ...extra })
+  const asked = {
+    key: 'step_skip wi_1 2.2',
+    question: skip,
+    words: [
+      line('w1', 'skip step 2.2 README'),
+      line('w2', 'skip 2.2'),
+      line('w3', 'In AskUserQuestion "Skip step 2.2 README later?", Owner answered "Yes"', { own_words: 'Yes' }),
+      line('w4', "don't skip step 2.2 README"),
+      { event_id: 'w5', at: 't', by: 'owner' as const, words: 'ok skip it', own_words: 'ok skip it', at_step: '2.2' },
+    ],
+  }
+  const decision = (owner_words: string, accepted = true) => ({ decision: accepted ? ('accepted' as const) : ('rejected' as const), owner_words, quote: 'q' })
+
+  it('marks lines said before the step in the prompt, with the step they were said at, and says when they count', () => {
+    const prompt = buildOwnerWordsPrompt([asked])
+    expect(prompt).toContain('- w1 t Owner: "skip step 2.2 README"\n  (said in advance, at step 1.1, before the work item reached this step)')
+    expect(prompt).toMatch(/- w5 t Owner: "ok skip it"\n\n/)
+    expect(prompt).toContain('A line said in advance counts only to skip the step, and only when Owner names it by its number')
+  })
+
+  it('counts an in-advance line only to skip, and only when Owner named the step by number and whole name', () => {
+    expect(whyInAdvanceDoesNotCount(asked, decision('w1'))).toBeUndefined()
+    expect(whyInAdvanceDoesNotCount(asked, decision('w5'))).toBeUndefined()
+    expect(whyInAdvanceDoesNotCount(asked, decision('w2'))).toMatch(/^Owner's words before step 2\.2 began \("skip 2\.2"\) don't name step 2\.2 "README" in full/)
+    expect(whyInAdvanceDoesNotCount(asked, decision('w3'))).toMatch(/don't name step 2\.2 "README" in full/)
+    expect(whyInAdvanceDoesNotCount(asked, decision('w4', false))).toMatch(/^Owner's words before step 2\.2 began \("don't skip step 2\.2 README"\) only count to skip it/)
   })
 })

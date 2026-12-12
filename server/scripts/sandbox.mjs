@@ -14,7 +14,9 @@
 //   applied through the plugin's own tools and hooks; it asks the real reviewer (claude) unless
 //   --reviewer says otherwise, and takes a minute or two.
 // start: Claude in one of those folders, with this checkout as the plugin (--plugin-dir) and the
-//   sandbox's home as DRILLMASTER_HOME. The reviewer is off unless --reviewer says otherwise.
+//   sandbox's home as DRILLMASTER_HOME. It asks the real reviewer (claude), as Owner's own
+//   sessions do, unless --reviewer says otherwise (--reviewer none turns it off: then nothing
+//   can be staged, since only the reviewer reads Owner's words).
 // stop: stops the sandbox project's Drillmaster server, only when it answers as that server.
 // remove: stops the server and deletes <dir>, only when create made it.
 import { execFileSync, spawn } from 'node:child_process'
@@ -119,6 +121,16 @@ function serverInfo(dir) {
 
 const answers = (url) => fetch(`${url}/health`, { signal: AbortSignal.timeout(2000) }).then((response) => response.json(), () => undefined)
 
+/** Whether a process with this pid still runs (signal 0 only checks). */
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error.code === 'EPERM'
+  }
+}
+
 async function stop(dir, { quiet = false } = {}) {
   readSandbox(dir)
   const info = serverInfo(dir)
@@ -129,15 +141,23 @@ async function stop(dir, { quiet = false } = {}) {
     return
   }
   process.kill(info.pid)
+  // Until it is done, not only until it stops answering: after closing its port it still finishes
+  // its work and deletes its daemon.json, and a file vanishing under remove's rmSync makes Node 24's
+  // rmSync return early, leaving the sandbox in place. Done: its daemon.json no longer names it (its
+  // last act on a SIGTERM), or it is gone (Windows ends it at once, leaving the file).
+  const done = () => serverInfo(dir)?.pid !== info.pid || !isAlive(info.pid)
   const deadline = Date.now() + 10_000
-  while (Date.now() < deadline && (await answers(info.url))) await new Promise((resolve) => setTimeout(resolve, 100))
+  while (Date.now() < deadline && !done()) await new Promise((resolve) => setTimeout(resolve, 100))
+  if (!done()) throw new Error(`The sandbox's Drillmaster server (pid ${info.pid}) did not stop within 10s.`)
   if (!quiet) console.log(`Stopped the sandbox's Drillmaster server (pid ${info.pid}).`)
 }
 
 async function remove(dir) {
   readSandbox(dir)
   await stop(dir)
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  // rmSync can return without an error and leave the folder, when something in it vanishes meanwhile.
+  for (let attempt = 0; attempt < 3 && existsSync(dir); attempt++) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  if (existsSync(dir)) throw new Error(`Could not remove the sandbox ${dir}: something in it is still in use.`)
   console.log(`Removed the sandbox ${dir}.`)
 }
 
@@ -149,12 +169,12 @@ function start(dir, { where = 'project', continue: resume, reviewer }) {
   // On Windows claude is a .cmd, run through the shell: quote what has spaces.
   const quote = (arg) => (process.platform === 'win32' && /\s/.test(arg) ? `"${arg}"` : arg)
   const args = ['--plugin-dir', plugin, ...(resume ? ['--continue'] : [])].map(quote)
-  console.log(`Starting Claude in ${folder}, on the plugin build in ${plugin}...`)
+  console.log(`Starting Claude in ${folder}, on the plugin build in ${plugin}, with the reviewer ${reviewer ?? 'claude'}...`)
   const claude = spawn('claude', args, {
     cwd: folder,
     stdio: 'inherit',
     shell: process.platform === 'win32',
-    env: { ...process.env, DRILLMASTER_HOME: homeOf(dir), DRILLMASTER_REVIEWER: reviewer ?? 'none' },
+    env: { ...process.env, DRILLMASTER_HOME: homeOf(dir), DRILLMASTER_REVIEWER: reviewer ?? 'claude' },
   })
   claude.on('exit', (code) => (process.exitCode = code ?? 0))
 }

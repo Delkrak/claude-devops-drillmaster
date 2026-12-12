@@ -111,7 +111,10 @@ describe('the improvement loop', () => {
     await hook('UserPromptSubmit', { prompt: 'change the workflow so' })
     const build = await tool('workflow_stage', { action: 'add', change: 'add a build stage whose first step runs the tests', purpose: 'Owner corrected missing test runs', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }, BUILD_STAGE], open_items: 'redo' })
     expect(build.value).toMatchObject({ changes: [{ n: 1, level: 'major', open_items: 'redo' }], staged_on: '0.0.0', after_version: '1.0.0', retrospectives: [expect.any(String)] })
+    // A yes stages one change: Owner asks for each.
+    await hook('UserPromptSubmit', { prompt: 'change the workflow so' })
     await tool('workflow_stage', { action: 'add', change: 'measure time too', purpose: 'see speed', ops: [{ op: 'set_objective', measures: ['owner friction', 'minutes_per_item'] }], open_items: 'go_through' })
+    await hook('UserPromptSubmit', { prompt: 'change the workflow so' })
     expect((await tool('workflow_stage', { action: 'add', change: 'broken', purpose: 'x', ops: [{ op: 'remove_stage', stage: '9' }], open_items: 'redo' })).value).toMatch(/Change 3 \("broken"\) doesn't apply: There is no stage 9/)
     expect((await tool('workflow_stage', { action: 'show' })).value.changes.map((change: any) => change.change)).toEqual(['add a build stage whose first step runs the tests', 'measure time too'])
   })
@@ -125,6 +128,7 @@ describe('the improvement loop', () => {
     expect((await tool('workflow_stage', { action: 'apply' })).value).toMatch(/has not approved hand-in 1/)
     expect((await hook('UserPromptSubmit', { prompt: 'approve it' })).output.hookSpecificOutput.additionalContext).toMatch(/when workflow_stage show is called\.$/)
     expect(await ownerDecides(app, PROJECT, () => 'Reject', SESSION)).toMatch(/Owner sent hand-in 1 back in chat/)
+    await hook('UserPromptSubmit', { prompt: 'change the workflow so' })
     const removed = await tool('workflow_stage', { action: 'remove', n: 2 })
     expect(removed.value).toMatchObject({ changes: [{ change: 'add a build stage whose first step runs the tests' }], hand_in: null })
     expect((await tool('workflow_stage', { action: 'hand_in' })).value).toMatchObject({ hand_in: { n: 2 } })

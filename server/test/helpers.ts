@@ -154,8 +154,11 @@ export async function stageAndApply(
     if (result.isError) throw new Error(`workflow_stage ${String(args.action)}: ${result.content[0]?.text}`)
     return result
   }
-  await ownerAsksToStage(app, dir, options.sessionId)
-  for (const change of changes) await call({ action: 'add', change: change.change, purpose: change.purpose ?? 'p', ops: change.ops, open_items: change.open_items ?? 'redo' })
+  // A yes stages one change: Owner asks for each.
+  for (const change of changes) {
+    await ownerAsksToStage(app, dir, options.sessionId)
+    await call({ action: 'add', change: change.change, purpose: change.purpose ?? 'p', ops: change.ops, open_items: change.open_items ?? 'redo' })
+  }
   reviewer.enqueue('stage_review', reviewOf(options.measure))
   await call({ action: 'hand_in' })
   await ownerDecides(app, dir, (question) => (question.startsWith('Hand-in ') ? 'Approve' : undefined), options.sessionId)
@@ -240,4 +243,24 @@ function ownerWordsFor(question: OwnerQuestion, answer: string | { answer: strin
   if (chosen === 'Reject' || chosen === 'Decline') return `decide ${key}: rejected${because}`
   if (question.kind === 'owner_input' && question.options.some((option) => option.label === chosen)) return `decide ${key}: accepted value=${chosen}${because}`
   return chosen
+}
+
+let handPins = 0
+/**
+ * Pins a project by hand, as a Drillmaster of that version would: an older one without the layout
+ * it doesn't know. The publisher refuses a pin that moves back or below the layout, which tests of
+ * old and moved pins need.
+ */
+export async function pinByHand(repository: string, folder: string, version: string, scratch: string) {
+  const { execFileSync } = await import('node:child_process')
+  const { writeFile } = await import('node:fs/promises')
+  const { compareVersions } = await import('../src/core/versions.js')
+  const { FIRST_VERSION_OF_LAYOUT, LAYOUT } = await import('../src/core/repositoryLayout.js')
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' })
+  const clone = path.join(scratch, `hand-pin-${process.pid}-${++handPins}`)
+  git(scratch, 'clone', '--quiet', repository, clone)
+  const layout = compareVersions(version, FIRST_VERSION_OF_LAYOUT) < 0 ? {} : { layout: LAYOUT }
+  await writeFile(path.join(clone, folder, 'drillmaster.json'), JSON.stringify({ drillmaster_version: version, ...layout }, null, 2) + '\n')
+  git(clone, 'commit', '--quiet', '--allow-empty', '-am', `pin ${version}`)
+  git(clone, 'push', '--quiet', 'origin', 'main')
 }

@@ -109,6 +109,17 @@ export interface MarkCount {
   items: WorkItemRef[]
 }
 
+/** Agent's question that waits for Owner: an edit Agent wanted to stage, which Owner's yes stages. */
+export interface AskedBand {
+  ask: string
+  edit: 'add' | 'amend' | 'remove'
+  change: string | null
+  purpose: string | null
+  does: string[]
+  does_not_apply: string | null
+  asked_at: string
+}
+
 export interface WorkflowPage {
   at: string
   workflow_version: string
@@ -119,6 +130,7 @@ export interface WorkflowPage {
   no_step: MarkCount[]
   tool_captures: ToolCaptureLine[]
   staged: StagedBand | null
+  asked: AskedBand | null
   after: { workflow_version: string; stages: AfterStage[]; removed_stages: RemovedStage[]; tool_captures: ToolCaptureLine[] } | null
 }
 
@@ -230,4 +242,104 @@ export interface Problem {
 export interface DrillmasterPage {
   tools: { tool: string; heard: number; problems: Problem[]; ungrouped: Complaint[] }[]
   uncovered: Complaint[]
+}
+
+export interface ProjectMeasureTrend {
+  name: string
+  last_5: number | null
+  all: number | null
+  per_item: { work_item_id: string; issue: string; value: number | null }[]
+  by_input: { input: string; options: { option: string; items: number; mean: number | null }[] }[]
+}
+
+export interface RetroFindingItem {
+  text: string
+  refs: { ref: string; guid?: string | null }[]
+}
+
+export interface RetrospectiveView {
+  retro_id: string
+  at: string
+  work_items: string[]
+  findings: {
+    opening?: string
+    should?: string
+    did?: string
+    why?: string
+    keep?: (RetroFindingItem | string)[]
+    improve?: (RetroFindingItem | string)[]
+  }
+  proposals: {
+    id: number
+    change: string
+    purpose?: string
+    hypothesis?: string
+    status: 'applied' | 'approved' | 'declined' | 'open'
+  }[]
+  applied: {
+    version: string
+    at: string
+    hand_in: number
+    changes: { change: string; purpose: string }[]
+  }[]
+  decisions: {
+    at: string
+    prompt: string
+    comment?: string
+  }[]
+}
+
+export interface ProjectView {
+  summary: {
+    id: string
+    dir: string
+    objective: string
+    workflow_version: string
+    work_items: number
+    active: number
+    last_activity: string | null
+  }
+  measures: ProjectMeasureTrend[]
+  work_items: { work_item_id: string; issue: string; status: string }[]
+  retrospectives: RetrospectiveView[]
+}
+
+export interface WorkItemArtifact {
+  name: string
+  path?: string
+  media_type?: string
+  bytes?: number
+}
+
+export interface WorkItemDetailView {
+  item: {
+    work_item_id: string
+    issue: string
+    pr?: string | null
+    artifacts?: (WorkItemArtifact | string)[]
+  }
+}
+
+export interface ComponentHistoryEntry {
+  id: string
+  at: string
+  type: string
+  work_item_id: string | null
+  text: string
+}
+
+export interface ComponentHistory {
+  guid: string
+  kind: string
+  current: { kind: string; name: string; ref: string; guid: string; title?: string } | null
+  versions: {
+    version: string
+    at: string
+    reason: string
+    name: string | null
+    definition: Record<string, unknown> | null
+    change: 'added' | 'changed' | 'same' | 'removed'
+  }[]
+  feedback: ComponentHistoryEntry[]
+  activity: ComponentHistoryEntry[]
 }

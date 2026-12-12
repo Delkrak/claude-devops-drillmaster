@@ -40,10 +40,20 @@ describe('handling hooks', () => {
   it("tells Agent at SessionStart where the retrospective's findings and the staged change stand", () => {
     const briefOf = (events: DrillmasterEvent[]) => (handleHook(foldState(events), 'SessionStart', { session_id: 's1', source: 'startup' }, false).output as any).hookSpecificOutput.additionalContext as string
     const retro = { id: 'r', at, type: 'retrospective_ran', retro_id: 'retro_1', work_items: [], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] } as DrillmasterEvent
-    expect(briefOf([INIT, retro])).toContain('The findings of retro_1 are open: stage each change Owner agrees with workflow_stage add')
+    expect(briefOf([INIT, retro])).toContain('The findings of retro_1 are open: stage each change to the Drillmaster workflow that Owner asked for or said yes to with workflow_stage add')
     const staged = { id: 's', at, type: 'change_staged', base: null, edit: 'add', change: 'lint', purpose: 'p', ops: [], open_items: 'redo', on_version: '0.0.0' } as DrillmasterEvent
     const handedIn = { id: 'h', at, type: 'stage_handed_in', base: 's', hand_in: 1, review: 'fine', experiment: { measure: 'm', purpose: 'p' } } as DrillmasterEvent
     expect(briefOf([INIT, retro, staged, handedIn])).toContain("A staged change of 1 change to workflow 0.0.0 is open (staged in retro_1), hand-in 1 waits for Owner. workflow_stage show shows it; Owner sees the workflow after it on the viewer's process page.")
+  })
+
+  it("counts Agent's question to stage an edit among Owner's decisions, read by workflow_stage show", () => {
+    const asked = { id: 'q', at, type: 'stage_asked', staging: { action: 'add', change: 'lint', purpose: 'p', ops: [], open_items: 'redo' }, key: 'add-1', ask: 'Do you want to change the Drillmaster workflow: lint?', on_version: '0.0.0' } as DrillmasterEvent
+    const reminder = (handleHook(foldState([INIT, asked]), 'UserPromptSubmit', { session_id: 's1', prompt: 'yes' }, false).output as any).hookSpecificOutput.additionalContext as string
+    expect(reminder).toContain('1 decision waits for Owner (agent asks to stage)')
+    expect(reminder).toMatch(/when workflow_stage show is called\.$/)
+    const brief = (handleHook(foldState([INIT, asked]), 'SessionStart', { session_id: 's1', source: 'startup' }, false).output as any).hookSpecificOutput.additionalContext as string
+    expect(brief).toContain('1 decision waits for Owner (agent asks to stage); workflow_stage show shows what Owner decides on.')
+    expect(brief).not.toContain('work_status shows')
   })
 
   it('registers a session it sees first in a later hook as implicit', () => {

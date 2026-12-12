@@ -15,6 +15,10 @@ Every work tool answers with the next thing to do, in full: the work step's inst
 the rules the gate checks and how each is verified, what to report, the work item inputs to set,
 and the `work_gate` call to fill in. Follow that answer. You rarely need `workflow_get`.
 
+**Every Drillmaster text field is markdown.** What you write in a report, a hand-in, a reason, a
+summary, a post mortem or the workflow is read as markdown: use paragraphs, lists, `code` for
+paths, commands and names, and **bold** for what matters. Names, references and values stay plain.
+
 ## 1. Start
 
 Call `work_start({issue, description, stages, inputs})` before you touch anything.
@@ -98,6 +102,12 @@ waits for Owner, each with `decides_on`, what Owner decides on.
 - **When Owner has answered, call `work_status`** (for a hand-in, `workflow_stage` show or apply).
   Drillmaster reads what Owner said since the step began, chat and answers to your questions, next
   to what you said, and records Owner's decision; the result lists it under `decided_in_chat`.
+  - For a skip Owner decides, Owner's words since the work item started count too, when Owner named
+    the step by its number and its whole name and said to skip it ("skip step 2.2 README"). So when
+    you reach a skippable step Owner told you earlier to skip, ask with `work_skip`: Drillmaster
+    reads the earlier words and may decide it at once. "skip 2.2" or "skip the README step" said
+    before the step don't count: ask Owner at the step. Words said in the prompt that starts or
+    resumes a work item aren't read for it.
   - An acceptance ("yes", "A is good to go", option A in your question) passes the gate, skips the
     step, or sets the input to the option Owner chose. A hand-in is approved only by a yes that
     names it ("yes to hand-in 3").

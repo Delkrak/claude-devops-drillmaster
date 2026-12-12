@@ -25,16 +25,37 @@ interface Alternative {
   alternative: { input: string; value: string } | null
 }
 
-export function splitAlternatives<Step extends Alternative>(steps: readonly Step[]): (Step | [Step, Step])[] {
-  const rows: (Step | [Step, Step])[] = []
-  for (let index = 0; index < steps.length; index++) {
+export function branchOffsets(count: number): number[] {
+  if (count === 2) return [-BRANCH_OFFSET, BRANCH_OFFSET]
+  const spread = count === 3 ? 190 : Math.min(220, 75 * (count - 1))
+  return Array.from({ length: count }, (_, i) => Math.round(-spread + (2 * spread * i) / (count - 1)))
+}
+
+export function splitAlternatives<Step extends Alternative>(steps: readonly Step[]): (Step | Step[])[] {
+  const rows: (Step | Step[])[] = []
+  let index = 0
+  while (index < steps.length) {
     const step = steps[index]!
-    const nextStep = steps[index + 1]
-    const isSplit = step.alternative && nextStep?.alternative && step.alternative.input === nextStep.alternative.input && step.alternative.value !== nextStep.alternative.value
-    if (isSplit) {
-      rows.push([step, nextStep!])
-      index++
-    } else rows.push(step)
+    const alt = step.alternative
+    if (alt) {
+      const group: Step[] = [step]
+      const seen = new Set([alt.value])
+      while (index + 1 < steps.length) {
+        const nextStep = steps[index + 1]!
+        if (nextStep.alternative && nextStep.alternative.input === alt.input && !seen.has(nextStep.alternative.value)) {
+          group.push(nextStep)
+          seen.add(nextStep.alternative.value)
+          index++
+        } else break
+      }
+      if (group.length > 1) {
+        rows.push(group)
+        index++
+        continue
+      }
+    }
+    rows.push(step)
+    index++
   }
   return rows
 }

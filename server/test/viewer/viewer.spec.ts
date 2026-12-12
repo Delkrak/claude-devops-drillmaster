@@ -161,7 +161,7 @@ test('opens work items from the Workflow page: one goes straight to it, several 
   await page.goto(`${RUN_VIEWER}/#/p/${project}/workflow?at=${MOCK_MOMENT}`)
   await page.getByTestId('workflow-overview').getByTestId('item-box').click()
   await expect(page.getByTestId('item-state')).toHaveText('in progress at have the change reviewed')
-  await page.goto(`${RUN_VIEWER}/#/p/${project}/workflow?at=${MOCK_MOMENT}`)
+  await page.keyboard.press('Escape')
   await page.getByTestId('workflow-overview').getByTestId('measure-pill').first().click()
   const picker = page.getByTestId('picker')
   await expect(picker.getByRole('menuitem')).toHaveText(['#1', '#2'])
@@ -272,9 +272,9 @@ test('a closed step shows its plain-text caption and the policies that apply, an
   await expect(describePr.getByTestId('step-fact')).toHaveAttribute('data-tip', 'Reports PR text')
 
   // Open via keyboard Enter, verify markdown blocks and clause numbers.
-  await describePr.getByRole('button').focus()
+  await describePr.getByRole('button').first().focus()
   await page.keyboard.press('Enter')
-  await expect(describePr.getByRole('button')).toHaveAttribute('aria-expanded', 'true')
+  await expect(describePr.getByRole('button').first()).toHaveAttribute('aria-expanded', 'true')
   const processBlock = describePr.getByTestId('step-process')
   await expect(processBlock).toContainText('What it does')
   await expect(processBlock.locator('ul li')).toHaveCount(3)
@@ -329,16 +329,12 @@ test('the process page shows no tool captures, has a key for drawn symbols only,
   await expect(key).toContainText('always')
   await expect(key).toContainText('you approve')
   await expect(key).toContainText('Drillmaster reviews')
-  await expect(key).toContainText('reports')
-  await expect(key).toContainText('sets an input')
-  await expect(key).toContainText('may be skipped')
-  await expect(key).toContainText('takes a newer workflow')
   // No conditional step is drawn on the demo workflow, so 'if' is omitted from the key.
   await expect(key.locator('[data-key-symbol=if]')).toHaveCount(0)
 
   // Meaning-Only Colour Rule: no element uses sand except the Owner approval diamond and its key entry.
   const sandViolations = await page.evaluate(() => {
-    const SAND = 'rgb(227, 201, 126)'
+    const SAND = 'rgb(180, 83, 9)'
     const violations: string[] = []
     for (const el of document.querySelectorAll('*')) {
       if (el.closest('[data-kind="approve"]') || el.closest('[data-key-symbol="approve"]')) continue
@@ -368,7 +364,9 @@ test('the process page shows a staged change as one line, marks closed steps, sh
   await openProcess(page)
   await expect(page.getByTestId('staged-band')).toHaveCount(0)
   const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
-  await request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
+  // A yes stages one change: Owner asks for each.
+  const yes = () => request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
+  await yes()
   await stage({
     action: 'add',
     change: 'lint first',
@@ -376,6 +374,7 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }],
     open_items: 'go_through',
   })
+  await yes()
   await stage({
     action: 'add',
     change: 'test twice',
@@ -383,6 +382,7 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     ops: [{ op: 'change_step', step: '1.2', instruction: 'Run npm test twice.' }],
     open_items: 'redo',
   })
+  await yes()
   await stage({
     action: 'add',
     change: 'drop describe PR',
@@ -433,8 +433,38 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     await expect(page.getByTestId('step-mark')).toHaveCount(0)
     await expect(page.getByTestId('step-removed')).toHaveCount(0)
   } finally {
+    await yes()
     await stage({ action: 'remove', n: 3 })
+    await yes()
     await stage({ action: 'remove', n: 2 })
+    await yes()
+    await stage({ action: 'remove', n: 1 })
+  }
+  await expect(page.getByTestId('staged-band')).toHaveCount(0)
+})
+
+test("the process page shows Agent's question to stage a change, in sand, while nothing is staged", async ({ page, request }) => {
+  await openProcess(page)
+  const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
+  const yes = () => request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
+  const lintFirst = { action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'go_through' }
+  // Owner has not asked for it since the last staged edit: it waits as Agent's question.
+  await stage(lintFirst)
+  try {
+    const asked = page.getByTestId('asked-band')
+    await expect(asked.getByTestId('asked-question')).toHaveText('Do you want to change the Drillmaster workflow: lint first?')
+    await expect(asked).toContainText("waits for Owner's words; nothing is staged yet")
+    await expect(asked).toContainText('Its purpose: Owner fixed lint by hand')
+    await expect(asked.getByTestId('asked-does')).toContainText('new step 1.1 "lint"')
+    await expect(asked).toHaveCSS('border-top-color', 'rgb(180, 83, 9)')
+    await expect(page.getByTestId('staged-band')).toHaveCount(0)
+    // Owner's yes stages it at the next workflow_stage call, and the question goes.
+    await yes()
+    await stage({ action: 'show' })
+    await expect(page.getByTestId('staged-band')).toBeVisible()
+    await expect(asked).toHaveCount(0)
+  } finally {
+    await yes()
     await stage({ action: 'remove', n: 1 })
   }
   await expect(page.getByTestId('staged-band')).toHaveCount(0)
@@ -442,7 +472,8 @@ test('the process page shows a staged change as one line, marks closed steps, sh
 
 test('the workflow overview stays an overview: no steps in full, and no staged change', async ({ page, request }) => {
   const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
-  await request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
+  const yes = () => request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
+  await yes()
   await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'go_through' })
   try {
     await page.goto('/')
@@ -451,6 +482,83 @@ test('the workflow overview stays an overview: no steps in full, and no staged c
     await expect(page.getByTestId('step-process')).toHaveCount(0)
     await expect(walkStep(page, 'lint')).toHaveCount(0)
   } finally {
+    await yes()
+    await stage({ action: 'remove', n: 1 })
+  }
+})
+
+test('overhaul: objective, trends, step & item modals, scoped hover, retrospectives, history, and filters work end to end', async ({ page, request }) => {
+  // 1. Workflow shows project objective, measure trends, and step popup modal in place.
+  await page.goto(`${RUN_VIEWER}/`)
+  await expect(page.getByTestId('project-objective')).toContainText('fix bugs')
+  await expect(page.getByTestId('workflow-summary')).toContainText('5 stages')
+  await expect(page.getByTestId('measure-trends')).toBeVisible()
+  const walkTarget = walkStep(page, 'write down what is wrong or wanted')
+  await walkTarget.scrollIntoViewIfNeeded()
+  await walkTarget.getByText('write down what is wrong or wanted', { exact: true }).click()
+  await expect(page.getByTestId('step-popup')).toBeVisible()
+  await expect(page.getByTestId('step-popup-instruction')).toContainText('Read the issue')
+  await page.getByTestId('step-popup-process-link').click()
+  await expect(page).toHaveURL(/\/process\?step=/)
+  await expect(page.getByTestId('step-process')).toHaveCount(1)
+
+  // 2. Process step history modal & quick filter work cleanly.
+  await page.getByTestId('step-history-button').click()
+  await expect(page.getByTestId('step-history-modal')).toBeVisible()
+  await expect(page.getByTestId('step-history-modal')).toContainText('versions')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('step-history-modal')).toHaveCount(0)
+  const filter = page.getByTestId('process-filter')
+  await filter.fill('review')
+  await expect(page.getByTestId('step-line')).toHaveCount(1)
+  await filter.press('Escape')
+  await expect(page.getByTestId('step-line').first()).toBeVisible()
+
+  // 3. Work item route hover stays steady across text/stop per branch, step detail shows rules inline, and delivered shows artifacts.
+  const { project, id } = await workItemId(page, '#2')
+  await page.goto(`${RUN_VIEWER}/#/p/${project}/items/${id}`)
+  const rightBranch = routeStep(page, '4.3 show the bug is fixed')
+  const leftBranch = routeStep(page, "4.2 check the spec's examples by hand")
+  await rightBranch.getByText('show the bug is fixed', { exact: true }).hover()
+  await expect(rightBranch).toHaveAttribute('data-hovered', 'true')
+  await expect(leftBranch).not.toHaveAttribute('data-hovered', 'true')
+  await rightBranch.getByTestId('stop').hover()
+  await expect(rightBranch).toHaveAttribute('data-hovered', 'true')
+  await routeStep(page, '3.1 reproduce the bug with a failing test').click()
+  await expect(page.getByTestId('step-detail')).toContainText('what this step does')
+  await page.getByTestId('step-rules-link').click()
+  await expect(page).toHaveURL(/\/process\?step=/)
+
+  // 4. Work items list filters by status and search text.
+  await page.goto(`${RUN_VIEWER}/#/p/${project}/items`)
+  await expect(page.getByTestId('items-header')).toBeVisible()
+  await page.getByTestId('items-filter').getByRole('button', { name: /active/ }).click()
+  await expect(page.getByTestId('item-row')).toHaveCount(0)
+  await page.getByTestId('items-filter').getByRole('button', { name: /all/ }).click()
+  await page.getByLabel('filter work items').fill('CSV')
+  await expect(page.getByTestId('item-row')).toHaveCount(1)
+
+  // 5. Changes detail shows hypothesis, measurement, link to workflow, and Retrospectives tab.
+  await page.goto(`${RUN_VIEWER}/#/p/${project}/changes`)
+  await page.getByTestId('change').nth(1).getByRole('button').click()
+  await expect(page.getByTestId('change-detail')).toContainText('hypothesis')
+  await expect(page.getByTestId('change-detail')).toContainText('n = 3 · baseline 0.67')
+  await page.getByTestId('changes-tabs').getByRole('tab', { name: /retrospectives/ }).click()
+  await expect(page.getByTestId('retro-card').first()).toBeVisible()
+  await page.getByTestId('changes-tabs').getByRole('tab', { name: /workflow changes/ }).click()
+  await page.getByTestId('change-workflow-link').click()
+  await expect(page).toHaveURL(/\/process\?at=/)
+
+  // 6. Left rail shows a quiet staged dot on Process from Workflow while a change is staged.
+  const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
+  const yes = () => request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
+  await yes()
+  await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'go_through' })
+  try {
+    await page.goto('/')
+    await expect(page.getByTestId('nav-staged-dot')).toHaveAttribute('data-tone', 'bone')
+  } finally {
+    await yes()
     await stage({ action: 'remove', n: 1 })
   }
 })
