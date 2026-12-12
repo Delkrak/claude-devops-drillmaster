@@ -12,8 +12,16 @@ Round 10 made the Process page render step instructions and rules as markdown, w
 of its own (`server/viewer/src/ui/markdownParse.ts`: paragraphs, headings, lists, inline code,
 fenced code, bold, italic, https and mailto links; raw HTML stays text). Every other field is
 still shown as one flat paragraph, and nothing tells Agent or the reviewer that a field may be
-markdown, so they write walls of text (`(1) ...; (2) ...`, bare paths). Issue #31 asked for the
-descriptions half; this round does both halves and closes both issues.
+markdown, so they write walls of text (`(1) ...; (2) ...`, bare paths).
+
+Issue #31, filed from Owner's account just before #32, asks for the descriptions half: the MCP
+input schemas, the plugin's skills and the reviewer prompts should invite markdown (paragraphs,
+lists, `code` for paths, commands and symbols, **bold** for key points). It says the viewer
+already renders every prose field as markdown; on main only the Process page's instructions and
+rules are. Its field list, its reviewer outputs (gate why, measure occurrence why, placed_why,
+hand-in review, complaint group summary) and its notes (kept output and tool-call lines stay
+literal; an instruction and a rule start with a one-sentence summary for the caption) are all in
+this plan.
 
 Outcome: whatever Agent, the reviewer or Owner writes in a Drillmaster text field reads as
 markdown on every page that shows it, and every tool, schema, skill and the README says so.
@@ -80,7 +88,8 @@ findings go only to Agent, and Owner's questions show only as quoted words on a 
   field stays inline as today; a field with more than one line goes under its list item, indented,
   so its lists and code blocks stay part of it instead of breaking the list around them (the step
   instruction keeps its quote block). The hand-in to the reviewer stays JSON.
-- 🟧 **The reviewer is told.** One line in the gate, skip and post mortem prompts: "Every text
+- 🟧 **The reviewer is told.** One line in the gate, skip, staged hand-in and post mortem
+  prompts, and in the complaint grouping prompt (whose summary is one line): "Every text
   field is markdown. Write your why in markdown too, short: a sentence, or a short list." Its why
   shows on the item page as markdown.
 - 🟧 **Every description says it.** Each prose argument's schema description says "Markdown." (or
@@ -96,6 +105,10 @@ findings go only to Agent, and Owner's questions show only as quoted words on a 
   today; they stay markdown in the data and in what Agent gets, and a page for them is a later
   issue if Owner wants one.
   Alternative: add a retrospectives page and a questions page in this round.
+
+- 🟧 **Issue #31 is closed by the same PR** ("Closes #31, closes #32"), since its field list and
+  notes are part of this round. Neither issue is closed before Owner says which.
+  Alternative: close #31 now as a duplicate of #32.
 
 ## Build order (tests first; each phase is one commit)
 
