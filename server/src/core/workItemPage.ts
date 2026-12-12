@@ -1,4 +1,3 @@
-import { summaryOf } from './markdown.js'
 import { conditionInWords, describeInputsOf, parseCondition } from './conditions.js'
 import type { DrillmasterEvent, GateSubmitted, GateVerdict, StepSkipDecided, WorkItemDelivered, WorkReported, WorkTrace } from './events.js'
 import { countsByMeasure, marksOf, type Mark, type ShownMeasure } from './marks.js'
@@ -178,6 +177,15 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
   }
 }
 
+const SUMMARY_LENGTH = 90
+const oneLineSummaryOf = (description: string) =>
+  shortened(
+    description
+      .split(/(?<=\.)\s|\n/)[0]!
+      .replace(/^\w+:\s*/, '')
+      .replace(/\.$/, ''),
+    SUMMARY_LENGTH,
+  )
 
 export function workItemsListView(events: readonly DrillmasterEvent[], at?: string) {
   const eventsUntilAt = at ? events.filter((event) => event.at <= at) : events
@@ -195,7 +203,7 @@ export function workItemsListView(events: readonly DrillmasterEvent[], at?: stri
         work_item_id: item.work_item_id,
         issue: item.issue,
         kind: item.inputs.kind?.value ?? null,
-        summary: summaryOf(item.description),
+        summary: oneLineSummaryOf(item.description),
         status: item.status,
         started_at: item.started_at,
         at_step: currentStep ? currentStep.name : null,
