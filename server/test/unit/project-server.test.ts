@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { projectKey } from '../../src/adapters/projects.js'
 import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { workflowZero } from '../../src/core/workflow.js'
@@ -36,14 +36,8 @@ async function standInServer(version: string) {
   return { standIn, url: `http://127.0.0.1:${port}`, exited }
 }
 
-async function stopRealServer() {
-  try {
-    const { pid } = JSON.parse(await readFile(projectServerInfoFile(key, env), 'utf8')) as { pid: number }
-    process.kill(pid)
-  } catch {
-    // None runs.
-  }
-}
+/** Stops the project's server, if one answers, and waits until it no longer does. */
+const stopRealServer = () => stopProjectServer(key, env).then(() => undefined)
 
 const pin = (version: string) => pinByHand(place.url, 'shop', version, root.dir)
 
@@ -83,6 +77,9 @@ describe("which pins this plugin's build serves", () => {
 })
 
 describe("the server of a project, at the project's pinned version", () => {
+  // A test that fails mid-way leaves no server behind for the next one to find.
+  afterEach(stopRealServer)
+
   it("replaces a running server of an earlier version with this build's, when the pin is behind", async () => {
     await pin('0.3.0')
     const old = await standInServer('0.3.0')
@@ -96,7 +93,11 @@ describe("the server of a project, at the project's pinned version", () => {
   it("gives the session's hook and MCP server, starting at once, one new server, neither stopping the other's", async () => {
     await pin('0.3.0')
     const old = await standInServer('0.3.0')
-    const [first, second] = await Promise.all([findOrStartProjectServer({ key, place }, env, fromSources), findOrStartProjectServer({ key, place }, env, fromSources)])
+    // Both settle before anything is asserted, so a failing one leaves no start running on.
+    const [first, second] = (await Promise.allSettled([findOrStartProjectServer({ key, place }, env, fromSources), findOrStartProjectServer({ key, place }, env, fromSources)])).map((outcome) => {
+      if (outcome.status === 'rejected') throw outcome.reason
+      return outcome.value
+    })
     await old.exited
     expect(first).toBe(second)
     expect(await runningProjectServerOf(key, env)).toMatchObject({ url: first, version: VERSION })
@@ -135,6 +136,12 @@ describe("the server of a project, at the project's pinned version", () => {
     expect(await stopProjectServer(key, env)).toBe(false)
     expect(unrelated.exitCode).toBeNull()
     unrelated.kill()
+  })
+
+  it('stops the same server twice at once without failing, as the session\'s hook and MCP server may', async () => {
+    const old = await standInServer('0.3.0')
+    expect(await Promise.all([stopProjectServer(key, env, old.standIn.pid), stopProjectServer(key, env, old.standIn.pid)])).toContain(true)
+    await old.exited
   })
 
   it('stops only the server it was asked to, not one that replaced it since', async () => {

@@ -27,6 +27,23 @@ const daemon = () => {
   return JSON.parse(readFileSync(path.join(projects, key!, 'daemon.json'), 'utf8')) as { url: string; pid: number }
 }
 const answers = (url: string) => fetch(`${url}/health`).then(() => true, () => false)
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+/** Done stopping: its daemon.json no longer names it (its last act on a SIGTERM), or it is gone (Windows ends it at once). */
+const doneStopping = (pid: number) => daemonFileOrNone()?.pid !== pid || !isAlive(pid)
+const daemonFileOrNone = () => {
+  try {
+    return daemon()
+  } catch {
+    return undefined
+  }
+}
 
 beforeAll(async () => {
   root = await tempDir('sandbox-script')
@@ -80,8 +97,10 @@ describe('server/scripts/sandbox.mjs', () => {
   })
 
   it("stops the sandbox's server, and says so when it isn't running", async () => {
-    const { url } = daemon()
+    const { url, pid } = daemon()
     expect(run('stop', sandbox).out).toMatch(/Stopped the sandbox's Drillmaster server \(pid \d+\)/)
+    // Stopped means done, not only no longer answering: it deletes its daemon.json on the way out.
+    expect(doneStopping(pid)).toBe(true)
     expect(await answers(url)).toBe(false)
     expect(run('stop', sandbox).out).toContain("The sandbox's Drillmaster server isn't running.")
   })
