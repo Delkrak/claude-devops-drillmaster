@@ -388,7 +388,8 @@ Tests first, then the code.
      the fast path, with a behind pin both notices in `systemMessage`; not in a folder that is no
      Drillmaster project; a folder that is no git repository compares only itself; a failing git
      or a throw inside leaves the session-start output whole. Its `installed_plugins.json`
-     fixtures are copies of what the rehearsal (step 2 below) produced.
+     fixtures are copies of what the rehearsal (step 2 below) produced, so these tests are written
+     right after it, still before their code in step 3.
    - 🟧 `sandbox.mjs start --plugin <dir>` passes that folder, absolute, to `--plugin-dir`, and
      refuses a folder without `.claude-plugin/plugin.json`.
 2. 🟧 Manifests, `server/package.json` and its lock; then the rehearsal (it needs only the renamed
