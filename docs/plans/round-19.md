@@ -27,7 +27,8 @@ Line numbers are main's; round 17 will move some of them.
 
 A review agent read the first draft against the issue, main, round 17's branch and Claude Code's
 plugin docs; its findings that held are folded in below, and so are Owner's answers. A second
-review read that version, and a third the next; their findings are folded in too.
+review read that version, and a third and a fourth the next ones; their findings are folded in
+too.
 
 ## What changes for Owner
 
@@ -130,13 +131,24 @@ review read that version, and a third the next; their findings are folded in too
       (`<projectDir>/.claude/settings.json`) over user (`settings.json` in `CLAUDE_CONFIG_DIR`,
       else `<home>/.claude`, with `home` taken from `env` so tests never read the real one). A
       local `false` over a project `true` doesn't count.
-    - *installed:* `plugins/installed_plugins.json` in the same config folder holds that id with
-      scope `user`, or scope `project`/`local` and a `projectPath` equal to `projectDir`. The docs
-      say a plugin enabled only in project settings doesn't load until it is installed, so a key
-      left in a committed `settings.json` on a machine or worktree without the install doesn't
-      warn. The file's format is Claude Code's own and undocumented (version 2 here: `plugins`,
-      each id a list of `{scope, projectPath, version}`): if it is missing or not that shape, the
-      check falls back to *enabled* alone and the warning says "if it is installed here".
+    - *installed:* `installed_plugins.json` in the plugins folder (`CLAUDE_CODE_PLUGIN_CACHE_DIR`
+      if set, else `<config>/plugins`) holds that id with scope `user`, or scope `project`/`local`
+      and a `projectPath` that is `projectDir` or the main checkout of `projectDir`'s repository
+      (the parent of `git rev-parse --git-common-dir`): the docs say a project install at the main
+      checkout also loads in its worktrees. Paths compare after `path.resolve`, case-insensitively
+      on Windows (`C:\repo\Keeper`, `c:/repo/Keeper/` are one). The docs say a plugin enabled only
+      in project settings doesn't load until it is installed, so a key left in a committed
+      `settings.json` on a machine or worktree without the install doesn't warn. The file's fields
+      are partly documented (`plugin list --json` shows `scope` and `projectPath`); its shape here
+      is version 2, `plugins` mapping each id to a list of `{scope, projectPath, version}`. If it is
+      missing or not that shape, the check falls back to *enabled* alone and the warning says "if
+      it is installed here".
+    - *Folders:* `config` is `env.CLAUDE_CONFIG_DIR`, else `<home>/.claude` with `home` from
+      `env.USERPROFILE ?? env.HOME`; both come from the `env` passed in, and tests set
+      `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PLUGIN_CACHE_DIR`. A settings file that is missing,
+      unreadable or not JSON is skipped.
+    - *Not seen, accepted:* a plugin loaded for one session by `/reload-plugins` without an install
+      (the docs allow it for a relative-path plugin like this one); a comment in the code says so.
     - Not read: managed settings (Owner has none; no session can fix an admin's setting), the
       `--settings` flag and `--add-dir` folders. Not resolved: on macOS and Linux Claude Code keeps
       a worktree's local settings at the repository root; this reads `projectDir`'s own, which is
@@ -178,7 +190,8 @@ review read that version, and a third the next; their findings are folded in too
   - **First, on the machine that commits (Keeper's main checkout):**
     1. Close every session of the project, in every folder.
     2. Note every install: `claude plugin list --json`, each `devops-drillmaster@...` entry with
-       its `scope` and `projectPath`. Read this first: step 4 uninstalls them all.
+       its `scope` and `projectPath`. Read this first: step 4 uninstalls those from
+       `claude-devops-drillmaster`, and this list is the only record of where they were.
     3. In the main checkout: `claude plugin uninstall devops-drillmaster@claude-devops-drillmaster
        --scope project`.
     4. From the project's root: `claude plugin marketplace remove claude-devops-drillmaster`.
@@ -193,13 +206,19 @@ review read that version, and a third the next; their findings are folded in too
        (repository `Delkrak/claude-drillmaster`), `enabledPlugins` holds
        `drillmaster@claude-drillmaster: true`, and no `devops-drillmaster@...` is left. Commit it
        on the main branch.
-  - **Then each worktree noted in step 2:** if `.claude/settings.json` shows a change there (from
-    step 4), discard it; merge the main branch; then `claude plugin install
-    drillmaster@claude-drillmaster --scope project` in it.
+  - **Then each other install noted in step 2,** in its `projectPath` (a worktree that got an
+    install of its own, made from a terminal or a CLI session there, and any install from another
+    marketplace, such as the four `devops-drillmaster@claude-coach` in Keeper's worktrees, which
+    step 4 doesn't touch): `claude plugin uninstall <its id> --scope <its scope>`; if
+    `.claude/settings.json` there shows a change, discard it; merge the main branch; install as
+    in step 6 there only if it had a `claude-devops-drillmaster` install before. A worktree
+    session the desktop app starts reads settings and hooks from the main checkout's root
+    (documented), so such a worktree needs nothing beyond merging main.
   - **Then every other machine:** close its sessions; pull the main branch; note its installs as in
     step 2; `claude plugin marketplace remove claude-devops-drillmaster` (its installs go with it);
     `claude plugin marketplace add Delkrak/claude-drillmaster` (the committed settings already
-    declare it; this registers it on the machine); install as in step 6 in each folder it noted.
+    declare it; this registers it on the machine); uninstall any `devops-drillmaster@<other>` it
+    noted; install as in step 6 in each folder that had a `claude-devops-drillmaster` install.
     Discard any `settings.json` change these make, as main already has the right one.
   - **Then:** search the project for `devops-drillmaster` (its CLAUDE.md, docs, scripts) and the
     workflow's texts for `/devops-drillmaster:`; change them (the workflow's through a staged
@@ -219,19 +238,23 @@ review read that version, and a third the next; their findings are folded in too
     writes the `extraKnownMarketplaces` git entry. If Claude Code won't clone `file://`, the
     repository is served over HTTP by `git http-backend` on localhost; if neither works, the
     rehearsal uses a plain folder, and the README says which steps that leaves unproven until the
-    GitHub check. The project and worktree folders are trusted first: a project's
-    `extraKnownMarketplaces` waits for trust (documented).
+    GitHub check. The rehearsal runs `claude plugin ...` commands only, which register and
+    install directly, so no session, login or folder trust is needed.
   - **It starts** from round 17's build as `devops-drillmaster@claude-devops-drillmaster`,
     installed at project scope in the project and in its worktree; then the repository is moved
     in place to this build, and the section's steps run.
-  - **It settles:** what `marketplace update` of the old registration says after the move (the
-    README tells what to expect); that `marketplace remove` uninstalls and removes the project
-    declaration; whether a worktree whose settings still declare the old marketplace registers it
-    again; the worktree's and a second config folder's ("another machine") path after the
-    settings commit, as the steps give them; what an `enabledPlugins` key without an install
-    says; what `enabledPlugins` and
+  - **It settles, with `claude plugin ...` alone:** what `marketplace update` of the old
+    registration says after the move (the README tells what to expect); that `marketplace remove`
+    uninstalls and removes the project declaration; the worktree's and a second config folder's
+    ("another machine") path after the settings commit, as the steps give them; what
+    `installed_plugins.json` looks like after each step (its shape, for the warning); what
+    `enabledPlugins` and
     `extraKnownMarketplaces` hold after each step; and whether `claude plugin` works without a
     login there.
+  - **Left to sessions, in Owner's test guide** (they need a logged-in session): what a session
+    says for an `enabledPlugins` key without an install, and whether a worktree whose settings
+    still declare the old marketplace registers it again at session start. The guide says what to
+    look for when Owner moves Keeper.
   - The README says what the rehearsal showed.
   - **A last check against GitHub:** right after Owner renames the repository, this session (or
     one Owner names) runs the same steps against `Delkrak/claude-drillmaster` with an isolated
@@ -321,7 +344,7 @@ review read that version, and a third the next; their findings are folded in too
 Tests first, then the code.
 
 1. 🟧 Tests:
-   - 🟧 Manifests: `plugin.json` names `drillmaster`; `marketplace.json` names `claude-drillmaster`
+   - 🟧 Manifests, in a new `server/test/plugin/manifests.test.ts`: `plugin.json` names `drillmaster`; `marketplace.json` names `claude-drillmaster`
      and holds one plugin `drillmaster`; the versions in both manifests,
      `server/package.json`, its lock and `VERSION` agree.
    - 🟧 `isUpgradeCommand`: `/drillmaster:upgrade` and `/drillmaster:upgrade please` pass;
@@ -336,7 +359,8 @@ Tests first, then the code.
    - 🟧 The scan for `devops-drillmaster` outside the allow-list.
    - 🟧 The warning: shown when `devops-drillmaster@<any>` is effectively `true` from the
      project's settings, its local settings or the user's (`CLAUDE_CONFIG_DIR` honoured) and
-     installed for this folder or user scope; not when absent, `false`, `true` in project but
+     installed for this folder, for its repository's main checkout, or at user scope (paths
+     compared with a lower-case drive letter and forward slashes too); not when absent, `false`, `true` in project but
      `false` in local, or enabled but not installed here; with no readable install record, shown
      with "if it is installed here"; names the key and file; changes no file; at hook level, on
      the fast path, with a behind pin both notices in `systemMessage`; not in a folder that is no
@@ -351,7 +375,8 @@ Tests first, then the code.
 5. 🟧 The rehearsal, then the README: title, Install, the pointer at the top of "Upgrading", the new
    section, the command table and every command line.
 6. 🟧 `docs/plans/README.md`: this round's row.
-7. 🟧 Version 0.16.0 (all five places); typecheck, full suite, viewer tests, the plugin test with
+7. 🟧 Version 0.16.0 (`version.ts`, `plugin.json`, `marketplace.json`, `server/package.json`, and
+   both `name`/`version` pairs in `package-lock.json`); typecheck, full suite, viewer tests, the plugin test with
    `DRILLMASTER_PLUGIN_TESTS=1`, `npm run bundle` so `server/bundle/SOURCES.sha256` matches. PR
    stacked on round 17's with `gh stack link`, "Closes #43".
 8. 🟧 Sandbox (`--reviewer claude`) and a test guide for Owner:
@@ -362,7 +387,11 @@ Tests first, then the code.
      has no stages, `/drillmaster:work` starts a work item and delivers it, and its traces show
      the new prefix.
    - 🟧 The rehearsal's commands, for Owner to repeat.
-   - 🟧 With the old id enabled in the sandbox's settings, session start warns.
+   - 🟧 The warning in real Claude Code (optional, Owner's choice, as it touches Owner's real plugin
+     records): before the merge, Owner runs `claude plugin install
+     devops-drillmaster@claude-devops-drillmaster --scope local` in the sandbox's project, starts
+     it with this build, sees the warning, and runs `claude plugin uninstall ... --scope local`
+     after. The hook-level tests prove the warning without it.
 
 ## Done when
 
