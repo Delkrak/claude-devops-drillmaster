@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DotDrillmasterResolver, projectKey } from '../../src/adapters/projects.js'
+import { steppingClock } from '../../src/adapters/clocks.js'
 import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { Drillmaster } from '../../src/app.js'
 import { VERSION } from '../../src/version.js'
@@ -47,6 +48,8 @@ async function startItem(issue: string) {
 
 const machine = (writer: string, script: Record<string, unknown[]> = {}) => {
   const ports = { ...testPorts(script), projects: new DotDrillmasterResolver() }
+  // Machine B comes later in the day: its words are said after what machine A wrote.
+  if (writer === 'w_b') ports.clock = steppingClock('2026-11-10T10:00:00Z')
   // Sequential ids would repeat another machine's; real servers use random ones.
   const ids = ports.ids
   ports.ids = { next: (prefix) => `${writer}_${ids.next(prefix)}`, secret: () => ids.secret() }

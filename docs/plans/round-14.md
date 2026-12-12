@@ -24,32 +24,32 @@ by name. Owner chose the recommendation on each open point.
 ## Decisions
 
 ### One yes, one change, unless Owner names each
-- 🟧 **A yes is used up.** Owner's words for an add, amend or remove count from the last staged
+- 🟩 **A yes is used up.** Owner's words for an add, amend or remove count from the last staged
   edit (or the workflow's last change, or the last drop, whichever is latest). Rebase, hand-in and
   drop use up nothing.
-- 🟧 **A line that names each change stages each.** Owner (in the walk-through): a line that names
+- 🟩 **A line that names each change stages each.** Owner (in the walk-through): a line that names
   both A and B counts for both. The line that staged the last edit stays readable, but only for
   a change it names by name ("add a lint step and tighten the review rules"); a bare "yes", or a
   yes to Agent's question about A, stages A only, and Agent asks again for B.
-- 🟧 **Used lines are shown, marked.** Every Owner line the last staged edit used up (all of
+- 🟩 **Used lines are shown, marked.** Every Owner line the last staged edit used up (all of
   Owner's lines read for it, with up to two of Agent's lines before each, and the line it cited)
   is read again, marked "[used for: <change>, quoting "<quote>"]". The line an edit cites is
   carried forward, so a line naming A, B and C stages all three, one by one.
-- 🟧 **Code checks a used line, not only the reading.** A staged edit accepted on a used line
+- 🟩 **Code checks a used line, not only the reading.** A staged edit accepted on a used line
   counts only when its quote is word for word in the line (no falling back to the whole line),
   does not overlap, by its place in the line, any part of that line an earlier edit already
   quoted (every edit since the line was said, not only the last), and holds at least one word
   that is not a yes or filler ("yes please, go ahead" and "sounds good" are bare). A quote found
   more than once takes its first place that overlaps no earlier quote. Otherwise it stays
   undecided, and Agent asks.
-- 🟧 **A used line that can't be found counts for nothing** (it was on another machine): the
+- 🟩 **A used line that can't be found counts for nothing** (it was on another machine): the
   window then starts at the end, as today.
-- 🟧 **One reading stages at most one edit.** Drillmaster reads Owner's words on several questions
+- 🟩 **One reading stages at most one edit.** Drillmaster reads Owner's words on several questions
   at once; if more than one would stage something, it stages one and reads the others again
   after it, so the used-line rule applies to them: they are left out of the reading's record.
   `editStaged` reads again (at most twice, as `withOwnerQuestions` does), so with A waiting and B
   added on a line naming both, one call stages both and reports both.
-- 🟧 **A call says what it staged.** `add` of B reports "Staged" only when B was staged; if Owner's
+- 🟩 **A call says what it staged.** `add` of B reports "Staged" only when B was staged; if Owner's
   yes staged the waiting A instead, it says so, and B is still refused.
 
 ### The question waits
@@ -131,19 +131,19 @@ by name. Owner chose the recommendation on each open point.
 ### 0. 🟧 Plan
 - 🟧 `docs/plans/round-14.md`, row in `docs/plans/README.md`.
 
-### 1. 🟧 One yes, one change
-- 🟧 `core/events.ts`, `core/state.ts`: `change_staged` records `words_used` (the Owner lines read
+### 1. 🟩 One yes, one change
+- 🟩 `core/events.ts`, `core/state.ts`: `change_staged` records `words_used` (the Owner lines read
   for it and the line it cited, passed from `decideFromOwnerWords` through `decideOwnerQuestion`);
   `stagingWordsSince` moves to it; `stagingWordsUsed` keeps the used lines, each with every
   change staged on it and the place in the line of each quote.
-- 🟧 `core/ownerWords.ts`: a staged edit's words are the used lines, marked, with their Agent
+- 🟩 `core/ownerWords.ts`: a staged edit's words are the used lines, marked, with their Agent
   context, then Owner's lines since the last edit.
-- 🟧 `core/review.ts`: the marker on the line's own entry in `buildOwnerWordsPrompt`; the edit
+- 🟩 `core/review.ts`: the marker on the line's own entry in `buildOwnerWordsPrompt`; the edit
   bullet says a used line accepts another edit only where it names that change.
-- 🟧 `app.ts`: `decideFromOwnerWords` checks a decision citing a used line (word-for-word quote,
+- 🟩 `app.ts`: `decideFromOwnerWords` checks a decision citing a used line (word-for-word quote,
   no overlap with any quote already used on it, a word beyond yes and filler); `editStaged` reads
   up to twice.
-- 🟧 Tests first, `test/api/stage.test.ts` (scripted reviewer) and `test/unit/review.test.ts` (the
+- 🟩 Tests first, `test/api/stage.test.ts` (scripted reviewer) and `test/unit/review.test.ts` (the
   prompt): a scripted reviewer that wrongly accepts a bare yes on a used line stages nothing; a
   quote not in the line, or the earlier quote, stages nothing; a line naming A, B and C stages
   three; on "A, B and C", C quoting A's part, or A's part plus a word, stages nothing; "sounds

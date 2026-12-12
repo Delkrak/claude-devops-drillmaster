@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { folderKey } from '../../src/adapters/projects.js'
 import { Drillmaster } from '../../src/app.js'
+import { stagedEditKey, type StagedEdit } from '../../src/core/questions.js'
 import { applyWorkflowOps, WorkflowOp } from '../../src/core/retro.js'
 import { FINDINGS, OWNER_ASKS_TO_STAGE, OWNER_REFUSES_TO_STAGE, ownerAsksToStage, ownerDecides, reviewOf, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
 
@@ -134,7 +135,7 @@ describe("staging only on Owner's own words", () => {
 
   it("stages it on Owner's yes, and records Owner's words with it", async () => {
     await says(OWNER_ASKS_TO_STAGE)
-    expect(await stage({ action: 'add', ...TWICE })).toMatchObject({ changes: [{ n: 1, change: 'run the tests twice' }], decided_in_chat: [expect.stringMatching(/^Owner agreed to it in chat/)] })
+    expect(await stage({ action: 'add', ...TWICE })).toMatchObject({ changes: [{ n: 1, change: 'run the tests twice' }], decided_in_chat: [expect.stringMatching(/^Owner agreed to change the workflow: run the tests twice in chat/)] })
     expect((await events()).findLast((event) => event.type === 'change_staged')).toMatchObject({ edit: 'add', change: 'run the tests twice', quote: OWNER_ASKS_TO_STAGE, owner_words: expect.any(String) })
   })
 
@@ -143,5 +144,73 @@ describe("staging only on Owner's own words", () => {
     expect(await stage({ action: 'remove', n: 1 })).toMatch(/^Owner said no to it in chat/)
     expect((await staged())!.changes).toHaveLength(1)
     ownerIsSilent = false
+  })
+})
+
+describe('one yes, one change, unless Owner names each', () => {
+  const DIR = '/projects/one-yes'
+  let one: Drillmaster
+  let onePorts: ReturnType<typeof testPorts>
+  const says = async (prompt: string) => {
+    await one.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt })
+    return ((await onePorts.store.read(folderKey(DIR))) as any[]).findLast((event) => event.type === 'work_trace')!.id as string
+  }
+  const call = async (args: Record<string, unknown>) => {
+    const result = await one.callTool(DIR, 'workflow_stage', args)
+    return result.isError ? (result.content[0] as { text: string }).text : (result.structuredContent as any)
+  }
+  const staged = async () => ((await one.state(DIR)).staged?.changes ?? []).map((change) => change.change)
+  /** The reader's answer, scripted: it accepts the edit on these words of that line. */
+  const readerSays = (edit: Record<string, unknown>, event: string, quote: string) =>
+    onePorts.reviewer.enqueue('owner_words', { decided: [{ question: `staged_edit ${stagedEditKey(edit as StagedEdit)}`, decision: 'accepted', event, quote }] })
+  const add = (change: Record<string, unknown>) => ({ action: 'add', ...change })
+
+  beforeAll(async () => {
+    onePorts = testPorts()
+    await seedWorkflow(onePorts, DIR, WORKFLOW_3)
+    one = new Drillmaster(onePorts)
+  })
+
+  it('stages one change on a yes, and asks again for the next', async () => {
+    await says(OWNER_ASKS_TO_STAGE)
+    expect(await call(add(TWICE))).toMatchObject({ changes: [{ change: 'run the tests twice' }] })
+    // The test's reader accepts the same words again: the code refuses them for a second change.
+    expect(await call(add(LINT))).toMatch(/Not staged.*Owner's words "change the workflow so" already staged "run the tests twice"; they count for no other change/)
+    expect(await staged()).toEqual(['run the tests twice'])
+    await says(OWNER_ASKS_TO_STAGE)
+    expect(await call(add(LINT))).toMatchObject({ changes: [{ change: 'run the tests twice' }, { change: 'lint before the PR' }] })
+  })
+
+  it('stages each change a line names, and no change on words an earlier one used', async () => {
+    const lastEdit = (await one.state(DIR)).staged!.last_edit.event
+    const dropIt = await says('drop the staged change')
+    onePorts.reviewer.enqueue('owner_words', { decided: [{ question: `staged_drop ${lastEdit}`, decision: 'accepted', event: dropIt, quote: 'drop the staged change' }] })
+    expect(await call({ action: 'drop' })).toMatchObject({ dropped: true })
+    const line = await says('lint before the PR, and describe the PR better.')
+    readerSays(add(LINT), line, 'lint before the PR')
+    expect(await call(add(LINT))).toMatchObject({ changes: [{ change: 'lint before the PR' }] })
+    readerSays(add(DESCRIBE), line, 'describe the PR better')
+    expect(await call(add(DESCRIBE))).toMatchObject({ changes: [{ change: 'lint before the PR' }, { change: 'describe the PR better' }] })
+    readerSays(add(TWICE), line, 'lint before the PR')
+    expect(await call(add(TWICE))).toMatch(/Not staged.*already staged "lint before the PR"/)
+    // The same edit on the same words is read once: another edit is read anew.
+    const twiceAgain = { ...TWICE, purpose: 'flaky tests slip through, still' }
+    readerSays(add(twiceAgain), line, 'lint before the PR, and')
+    expect(await call(add(twiceAgain))).toMatch(/Not staged.*"lint before the PR, and" already staged/)
+    expect(await staged()).toEqual(['lint before the PR', 'describe the PR better'])
+  })
+
+  it('stages nothing more on a bare yes a reader wrongly accepts twice, or on words not in the line', async () => {
+    await says('yes, sounds good')
+    const yes = ((await onePorts.store.read(folderKey(DIR))) as any[]).findLast((event) => event.type === 'work_trace')!.id
+    readerSays(add(TWICE), yes, 'yes, sounds good')
+    expect(await call(add(TWICE))).toMatchObject({ changes: [{}, {}, { change: 'run the tests twice' }] })
+    const purpose = { action: 'amend', n: 3, purpose: 'Owner saw flaky tests' }
+    readerSays(purpose, yes, 'sounds good')
+    expect(await call(purpose)).toMatch(/Not staged.*a yes stages one change/)
+    const purposeAgain = { ...purpose, purpose: 'Owner saw flaky tests again' }
+    readerSays(purposeAgain, yes, 'make the purpose flaky tests')
+    expect(await call(purposeAgain)).toMatch(/Not staged.*not in it word for word/)
+    expect(await staged()).toEqual(['lint before the PR', 'describe the PR better', 'run the tests twice'])
   })
 })

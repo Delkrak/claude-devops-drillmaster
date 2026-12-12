@@ -10,6 +10,16 @@ export interface OwnerWords {
   at: string
   by: 'owner' | 'agent'
   words: string
+  /** An Owner line an earlier staged edit already used: what it staged on the line, and with which words. */
+  used?: readonly UsedQuote[]
+}
+
+/** A staged edit's quote in an Owner line it used: the change it staged, the words and where they start. */
+export interface UsedQuote {
+  change: string
+  quote: string
+  /** Where the quote starts in the line; -1 when unknown, which blocks the whole line. */
+  at: number
 }
 
 /**
@@ -20,8 +30,11 @@ export interface OwnerWords {
 export type WordsWindow =
   | { since: 'start'; work_item_id: string }
   | { since: 'step'; work_item_id: string; stage: number; step: number; step_guid?: string; afterOwnerDecision: boolean }
-  /** Since an event (a hand-in, or the staged change's last edit), in every session. */
-  | { since: 'event'; event: string | null }
+  /**
+   * Since an event (a hand-in, or the staged change's last edit), in every session; `used` adds the
+   * Owner lines an earlier staged edit used, marked, wherever they are.
+   */
+  | { since: 'event'; event: string | null; used?: Readonly<Record<string, readonly UsedQuote[]>> }
 
 /** At most this many of Owner's latest lines are read, each with what Agent said just before it. */
 export const MAX_OWNER_WORDS = 40
@@ -86,15 +99,20 @@ function windowStart(events: readonly DrillmasterEvent[], window: WordsWindow) {
  */
 export function ownerWordsIn(events: readonly DrillmasterEvent[], window: WordsWindow): OwnerWords[] {
   const ofWorkItem = (trace: WorkTrace) => window.since === 'event' || trace.work_item_id === window.work_item_id
+  const used = window.since === 'event' ? (window.used ?? {}) : {}
+  const start = windowStart(events, window)
+  // Used lines can be before the window: read from the start then, keeping only them before it.
+  const from = Object.keys(used).length ? 0 : start
   const turns: OwnerWords[][] = []
   let agentLines: OwnerWords[] = []
-  for (const event of events.slice(windowStart(events, window))) {
+  for (const [offset, event] of events.slice(from).entries()) {
     if (event.type !== 'work_trace' || !ofWorkItem(event)) continue
     const agent = agentWordsOfTrace(event)
     if (agent) agentLines.push({ event_id: event.id, at: event.at, by: 'agent', words: agent })
     const owner = wordsOfTrace(event)
     if (owner) {
-      turns.push([...agentLines.slice(-AGENT_LINES_BEFORE_OWNER), { event_id: event.id, at: event.at, by: 'owner', words: owner }])
+      const usedHere = used[event.id]
+      if (from + offset >= start || usedHere) turns.push([...agentLines.slice(-AGENT_LINES_BEFORE_OWNER), { event_id: event.id, at: event.at, by: 'owner', words: owner, ...(usedHere ? { used: usedHere } : {}) }])
       agentLines = []
     }
   }

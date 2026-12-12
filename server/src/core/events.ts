@@ -157,6 +157,12 @@ export interface ChangeStaged extends StagingEvent {
   /** Owner's words that asked for the edit, or said yes to it: the event of them, and the words, short. */
   owner_words?: string
   quote?: string
+  /** Where the quote starts in Owner's line. */
+  quote_at?: number
+  /** The edit's key, as its question names it. */
+  key?: string
+  /** Owner's lines read for the edit, which it used up: Owner's yes there counts for no other edit. */
+  words_used?: string[]
 }
 
 /** Agent moved the staged change onto the workflow as it is now, after fixing its references. */

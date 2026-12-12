@@ -227,6 +227,9 @@ export interface ChatDecision {
   quote: string
   /** For an input: the option Owner chose. */
   value?: string
+  /** For a staged edit: where the quote starts in Owner's line, and Owner's lines read for it, which it uses up. */
+  quote_at?: number
+  words_used?: string[]
 }
 
 export interface AnswerOutcome {
@@ -292,8 +295,21 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
       const { action, ...edit } = question.staging
       return accepted
         ? {
-            events: [{ type: 'change_staged', base: state.latestStagingEvent, edit: action, ...edit, on_version: question.on_version, owner_words: chat.owner_words, quote: chat.quote }],
-            lines: [`Owner agreed to it${inChat(chat)}. ${action === 'remove' ? 'The change is taken out.' : 'It is staged.'}`],
+            events: [
+              {
+                type: 'change_staged',
+                base: state.latestStagingEvent,
+                edit: action,
+                ...edit,
+                on_version: question.on_version,
+                owner_words: chat.owner_words,
+                quote: chat.quote,
+                key: question.edit,
+                ...(chat.quote_at !== undefined ? { quote_at: chat.quote_at } : {}),
+                ...(chat.words_used ? { words_used: chat.words_used } : {}),
+              },
+            ],
+            lines: [`Owner agreed to ${stagedEditWords(state, question.staging)}${inChat(chat)}. ${action === 'remove' ? 'The change is taken out.' : 'It is staged.'}`],
           }
         : { events: [], lines: [`Owner said no to it in chat: "${quote(chat.quote)}". It is not staged.`] }
     }
@@ -346,7 +362,7 @@ export const wordsKeyOf = (question: OwnerQuestion) => (question.kind === 'owner
 export function wordsWindowOf(state: ProjectState, question: OwnerQuestion): WordsWindow {
   if (question.kind === 'staged_change') return { since: 'event', event: state.staged!.hand_in!.event }
   if (question.kind === 'staged_drop') return { since: 'event', event: question.edit }
-  if (question.kind === 'staged_edit') return { since: 'event', event: state.stagingWordsSince }
+  if (question.kind === 'staged_edit') return { since: 'event', event: state.stagingWordsSince, used: state.stagingWordsUsed }
   if (question.stage === null || question.step === null) return { since: 'start', work_item_id: question.work_item_id }
   const workflow = workflowOfWorkItem(state, state.workItems[question.work_item_id]!)
   const guid = stepGuidAt(workflow, question.stage, question.step)

@@ -154,8 +154,11 @@ export async function stageAndApply(
     if (result.isError) throw new Error(`workflow_stage ${String(args.action)}: ${result.content[0]?.text}`)
     return result
   }
-  await ownerAsksToStage(app, dir, options.sessionId)
-  for (const change of changes) await call({ action: 'add', change: change.change, purpose: change.purpose ?? 'p', ops: change.ops, open_items: change.open_items ?? 'redo' })
+  // A yes stages one change: Owner asks for each.
+  for (const change of changes) {
+    await ownerAsksToStage(app, dir, options.sessionId)
+    await call({ action: 'add', change: change.change, purpose: change.purpose ?? 'p', ops: change.ops, open_items: change.open_items ?? 'redo' })
+  }
   reviewer.enqueue('stage_review', reviewOf(options.measure))
   await call({ action: 'hand_in' })
   await ownerDecides(app, dir, (question) => (question.startsWith('Hand-in ') ? 'Approve' : undefined), options.sessionId)

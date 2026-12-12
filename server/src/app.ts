@@ -33,7 +33,8 @@ import {
 } from './core/retro.js'
 import { applyStagedChanges, checkEdit, goThroughSteps } from './core/stage.js'
 import { ownerWordsIn } from './core/ownerWords.js'
-import { decideOwnerQuestion, pendingOwnerQuestions, stagedDropQuestion, stagedEditKey, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
+import { placeOfQuote } from './core/stagingWords.js'
+import { decideOwnerQuestion, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
 import { InvalidReference, parseRef, refOfGuid, resolveRef, stepPosition } from './core/refs.js'
 import * as render from './core/render.js'
 import {
@@ -1070,7 +1071,17 @@ export class Drillmaster {
    * as Owner's decision in chat. If the judge fails, nothing is decided: the question keeps waiting.
    */
   private async decideFromOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean, extraQuestions: (state: ProjectState) => OwnerQuestion[] = () => []): Promise<string[]> {
-    const questionsOf = (state: ProjectState) => [...pendingOwnerQuestions(state), ...extraQuestions(state)]
+    return (await this.readOwnerWords(projectDir, isOfInterest, extraQuestions)).lines
+  }
+
+  /**
+   * decideFromOwnerWords, with the reading's error, if it failed. One reading stages at most one edit
+   * of the staged change: another it would stage is left unread, so it is read again on words the
+   * first did not use up. A staged edit on an Owner line an earlier edit used counts only where its
+   * quote names something else in that line (placeOfQuote).
+   */
+  private async readOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean, extraQuestions: (state: ProjectState) => OwnerQuestion[] = () => []): Promise<{ lines: string[]; rejected: string[]; error?: string }> {
+    const questionsOf = (state: ProjectState) => [...new Map([...pendingOwnerQuestions(state), ...extraQuestions(state)].map((question) => [wordsKeyOf(question), question])).values()]
     const events = await this.events(projectDir)
     const state = foldState(events)
     const toRead = questionsOf(state)
@@ -1081,7 +1092,7 @@ export class Drillmaster {
         const lastOwnerWords = words.findLast((line) => line.by === 'owner')
         return lastOwnerWords && state.ownerWordsJudged[key] !== lastOwnerWords.event_id ? [{ key, question, words, lastOwnerWords: lastOwnerWords.event_id }] : []
       })
-    if (toRead.length === 0) return []
+    if (toRead.length === 0) return { lines: [], rejected: [] }
     let decisions: ReturnType<typeof readOwnerWordsAnswer> = []
     let undecided: Record<string, string> = {}
     let error: string | undefined
@@ -1094,6 +1105,9 @@ export class Drillmaster {
     }
     return this.withProjectLock(projectDir, async (projectId, project) => {
       const lines: string[] = []
+      const rejected: string[] = []
+      const unread = new Set<string>()
+      let stagedOne = false
       for (const decision of decisions) {
         const current = foldState(await this.ports.store.read(projectId))
         const question = questionsOf(current).find((candidate) => wordsKeyOf(candidate) === decision.key)
@@ -1103,12 +1117,31 @@ export class Drillmaster {
           undecided[decision.key] = `Owner's yes ("${decision.quote}") did not name hand-in ${question.hand_in}; it counts only when it does ("yes to hand-in ${question.hand_in}").`
           continue
         }
-        const decided = decideOwnerQuestion(current, question, decision)
+        let chat: ChatDecision = decision
+        if (question.kind === 'staged_edit' && decision.decision === 'accepted') {
+          if (stagedOne) {
+            unread.add(decision.key)
+            continue
+          }
+          const words = toRead.find((read) => read.key === decision.key)!.words
+          const line = words.find((candidate) => candidate.by === 'owner' && candidate.event_id === decision.owner_words)!
+          const place = placeOfQuote(line, decision.quote, decision.quote_verbatim)
+          if ('why' in place) {
+            undecided[decision.key] = place.why
+            continue
+          }
+          const usedUp = words.filter((candidate) => candidate.by === 'owner' && !candidate.used).map((candidate) => candidate.event_id)
+          chat = { ...decision, quote_at: place.at, words_used: [...new Set([...usedUp, line.event_id])] }
+          stagedOne = true
+        }
+        const decided = decideOwnerQuestion(current, question, chat)
         for (const newEvent of decided.events) await this.appendEvent(project, newEvent)
         lines.push(...decided.lines)
+        if (decision.decision === 'rejected') rejected.push(decision.key)
       }
-      await this.appendEvent(project, { type: 'owner_words_judged', judged: toRead.map(({ key, lastOwnerWords }) => ({ question: key, last_words: lastOwnerWords, ...(undecided[key] ? { undecided_why: undecided[key] } : {}) })), ...(error ? { error } : {}) })
-      return lines
+      const judged = toRead.filter(({ key }) => !unread.has(key))
+      if (judged.length) await this.appendEvent(project, { type: 'owner_words_judged', judged: judged.map(({ key, lastOwnerWords }) => ({ question: key, last_words: lastOwnerWords, ...(undecided[key] ? { undecided_why: undecided[key] } : {}) })), ...(error ? { error } : {}) })
+      return { lines, rejected, ...(error ? { error } : {}) }
     })
   }
 
@@ -1337,16 +1370,29 @@ export class Drillmaster {
                   : change,
               )
       checkEdit(base, changes, after, args.action === 'add' ? after.length : args.action === 'remove' ? args.n - 1 : args.n)
-      return { latestStagingEvent: state.latestStagingEvent, handIn: staged?.hand_in?.n, ask: `Do you want to ${stagedEditWords(state, edit)}?` }
+      return { eventCount: state.eventCount, handIn: staged?.hand_in?.n, ask: `Do you want to ${stagedEditWords(state, edit)}?` }
     })
-    const decided = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_edit' && question.edit === stagedEditKey(edit), (state) => [stagedEditQuestion(state, edit)].filter((question) => question !== undefined))
+    const editKey = stagedEditKey(edit)
+    const stagedHere = (events: readonly DrillmasterEvent[]) => events.slice(before.eventCount).some((event) => event.type === 'change_staged' && event.key === editKey)
+    const decided: string[] = []
+    let saidNo = false
+    let error: string | undefined
+    // A reading stages one edit: when it staged another, this one is read again on what is left.
+    for (let reading = 0; reading < 2; reading++) {
+      const read = await this.readOwnerWords(projectDir, (question) => question.kind === 'staged_edit' && question.edit === editKey, (state) => [stagedEditQuestion(state, edit)].filter((question) => question !== undefined))
+      decided.push(...read.lines)
+      saidNo ||= read.rejected.includes(key)
+      error = read.error
+      if (saidNo || !read.lines.length || stagedHere(await this.events(projectDir))) break
+    }
     const events = await this.events(projectDir)
     const state = foldState(events)
-    if (state.latestStagingEvent === before.latestStagingEvent) {
-      if (decided.length) throw new UserError(decided.join(' '), 403)
+    if (!stagedHere(events)) {
+      if (saidNo) throw new UserError(decided.join(' '), 403)
+      const others = decided.length ? `${decided.join(' ')} ` : ''
       const why = state.ownerWordsUndecided[key]
       throw new UserError(
-        `Not staged: Drillmaster did not find Owner asking for this change to the workflow, or saying yes to it.${why ? ` ${why}` : ''} Ask Owner: "${before.ask}" Stage it again once Owner has answered in Owner's own words; Owner's words about files, commits or code are about git, not about the workflow.`,
+        `${others}Not staged: Drillmaster did not find Owner asking for this change to the workflow, or saying yes to it.${why ? ` ${why}` : ''} Ask Owner: "${before.ask}" Stage it again once Owner has answered in Owner's own words; Owner's words about files, commits or code are about git, not about the workflow.`,
         403,
       )
     }
