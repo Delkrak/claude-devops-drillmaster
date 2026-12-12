@@ -208,8 +208,8 @@ experiment reflections today.
    literal, checking every prose path's description says markdown and no literal one's does, and
    that the op reference names each prose op field; then the descriptions, the op reference, the
    skills and the README.
-5. 🟧 Version: the next after the stack below it (0.13.0 if #33 lands as 0.12.0; the branch is
-   on main's 0.9.0 until it merges the stack), `npm run bundle`, the plans README row.
+5. 🟧 Version: the next after the stack below it (0.14.0, after #34's 0.13.0; the branch is on
+   main's 0.9.0 until it merges the stack), `npm run bundle`, the plans README row.
 
 ## Verification
 
@@ -221,5 +221,7 @@ experiment reflections today.
 
 ## Stacking
 
-🟧 The PR stacks on the open stack (#28 <- #29 <- #33): the branch merges the top of the stack,
+🟧 The PR stacks on the open stack (#28 <- #29 <- #33 <- #34): the branch merges the top of the
+stack (#34's branch, `claude/issue-15-advance-skip-18703d`), which also touches `review.ts`,
+`app.ts`, the work skill and the README,
 its base is that branch, and `gh stack link` adds it. Owner merges bottom-up.
