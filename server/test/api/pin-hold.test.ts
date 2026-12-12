@@ -112,3 +112,48 @@ describe('a server whose pin is behind its build', () => {
     expect(applied.isError).toBeUndefined()
   })
 })
+
+describe("moving the pin on Owner's words", () => {
+  const prompt = (app: Drillmaster, sessionId: string, words: string) => app.hook(work, 'UserPromptSubmit', { session_id: sessionId, prompt: words })
+
+  it("moves nothing unless Owner's latest message is the upgrade command", async () => {
+    await newProject('words')
+    await pin('0.4.0')
+    const behind = machine('w_f')
+    await behind.hook(work, 'SessionStart', { session_id: 's_f', source: 'startup' })
+    await behind.idle()
+    await expect(behind.movePin(work)).rejects.toThrow(/only when Owner's latest message is the command \/devops-drillmaster:upgrade\. Nothing moved/)
+    await prompt(behind, 's_f', '/devops-drillmaster:upgrade')
+    await prompt(behind, 's_f', 'and fix the tests')
+    await expect(behind.movePin(work)).rejects.toThrow(/Owner's latest message is "and fix the tests"/)
+    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:words/drillmaster.json'))).toEqual({ drillmaster_version: '0.4.0' })
+  })
+
+  it('moves the pin to its version, publishes what it held at once, and serves on', async () => {
+    await newProject('upgrade')
+    await pin('0.4.0')
+    const behind = machine('w_g')
+    await behind.hook(work, 'SessionStart', { session_id: 's_g', source: 'startup' })
+    await behind.idle()
+    const held = await stageAndApply(behind, scripted, work, timeIt(5), { sessionId: 's_g' })
+    expect(held.isError).toBe(true)
+    expect(filesOnMain().filter((file) => file.includes('w_g'))).toEqual([])
+    await prompt(behind, 's_g', '/devops-drillmaster:upgrade')
+    expect(await behind.movePin(work)).toEqual({ from: '0.4.0', to: VERSION, moved: true, published: true })
+    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:upgrade/drillmaster.json'))).toEqual({ drillmaster_version: VERSION })
+    expect(filesOnMain().some((file) => file.includes('w_g'))).toBe(true)
+    // The approval stands: the held workflow change applies now.
+    const applied = await behind.callTool(work, 'workflow_stage', { action: 'apply' })
+    expect(applied.isError).toBeUndefined()
+  })
+
+  it('never moves a pin back', async () => {
+    await newProject('back')
+    await pin(`${MAJOR}.${MINOR + 1}.0`)
+    const older = machine('w_h')
+    await older.hook(work, 'SessionStart', { session_id: 's_h', source: 'startup' })
+    await older.idle()
+    await prompt(older, 's_h', '/devops-drillmaster:upgrade')
+    await expect(older.movePin(work)).rejects.toThrow(/never moves back/)
+  })
+})

@@ -32,7 +32,7 @@ import {
   WorkflowOp,
 } from './core/retro.js'
 import { applyStagedChanges, checkEdit, goThroughSteps } from './core/stage.js'
-import { ownerWordsIn } from './core/ownerWords.js'
+import { ownerWordsIn, wordsOfTrace } from './core/ownerWords.js'
 import { decideOwnerQuestion, pendingOwnerQuestions, stagedDropQuestion, stagedEditKey, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
 import { InvalidReference, parseRef, refOfGuid, resolveRef, stepPosition } from './core/refs.js'
 import * as render from './core/render.js'
@@ -70,7 +70,7 @@ import { workItemPageView, workItemsListView } from './core/workItemPage.js'
 import { workflowPageView } from './core/workflowPage.js'
 import * as work from './core/work.js'
 import { AT_START, MEASURE_COLORS, parseWorkflowZero, toSemver, type WorkflowDocument } from './core/workflow.js'
-import { heldBecause, pinNotice } from './pins.js'
+import { heldBecause, isUpgradeCommand, pinNotice, refusesPinMove, UPGRADE_SKILL } from './pins.js'
 import type { Ports, ProjectRef } from './ports.js'
 import { VERSION } from './version.js'
 
@@ -645,6 +645,40 @@ export class Drillmaster {
         }
       }),
     )
+  }
+
+  /**
+   * Moves the project's pin to this build's version, on Owner's own words: Owner's latest message
+   * is the upgrade command, as typed (Agent calling the skill by itself is no message of Owner's).
+   * Never back. What the hold kept is published at once, and this server serves on.
+   */
+  async movePin(projectDir: string) {
+    const project = this.projectOf(projectDir)
+    const publisher = this.publisherFor(project)
+    if (!publisher) throw new UserError('This project has no Drillmaster repository to pin a version in.', 409)
+    const events = await this.ports.store.read(project.key)
+    const latest = events.findLast((event) => event.type === 'work_trace' && event.hook === 'UserPromptSubmit')
+    const words = latest?.type === 'work_trace' ? wordsOfTrace(latest) : undefined
+    if (!words || !isUpgradeCommand(words)) {
+      const said = words ? `; Owner's latest message is "${words.length > 80 ? `${words.slice(0, 80)}...` : words}"` : ''
+      throw new UserError(`Drillmaster moves the pin only when Owner's latest message is the command ${UPGRADE_SKILL}${said}. Nothing moved. Ask Owner to type it (again, if Owner just did: a message can be missed).`, 403)
+    }
+    return this.inRepositoryChain(project, async () => {
+      const from = (await publisher.readPin()) ?? null
+      const backwards = refusesPinMove(from ?? undefined, VERSION)
+      if (backwards) throw new UserError(`${backwards} Update the plugin as the Drillmaster README says ("Upgrading").`, 409)
+      if (from !== VERSION) await publisher.pushPin(VERSION)
+      this.pinByProject.set(project.key, VERSION)
+      let published = true
+      try {
+        await publisher.publish(await this.ports.store.read(project.key), (workItemId, name) => this.ports.artifacts.read(project.key, workItemId, name))
+        this.repositoryProblemByProject.delete(project.key)
+      } catch (error) {
+        published = false
+        this.repositoryProblemByProject.set(project.key, error instanceof Error ? error.message : String(error))
+      }
+      return { from, to: VERSION, moved: from !== VERSION, published }
+    })
   }
 
   /** Fetches what other machines pushed, for every project this server has seen, every `intervalMs`. */

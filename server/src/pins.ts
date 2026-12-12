@@ -1,4 +1,4 @@
-import { compareVersions } from './core/workflow.js'
+import { compareVersions, SEMVER } from './core/workflow.js'
 import { VERSION } from './version.js'
 
 /** What Owner types to move a project's pin to the plugin's version. */
@@ -32,3 +32,12 @@ export function heldBecause(pinnedVersion: string) {
   if (standing === 'newer') return `the project is pinned to Drillmaster ${pinnedVersion}, newer than this ${VERSION}: update the plugin as the Drillmaster README says ("Upgrading")`
   return `the project is pinned to Drillmaster ${pinnedVersion}, and this server is ${VERSION}: Owner moves the pin by typing ${UPGRADE_SKILL}`
 }
+
+/** A pin moves only forwards: never to a version older than the one pinned. */
+export function refusesPinMove(from: string | undefined, to: string) {
+  if (from && SEMVER.test(from) && compareVersions(to, from) < 0) return `The project is pinned to Drillmaster ${from}; a pin never moves back, so not to ${to}.`
+  return undefined
+}
+
+/** Whether Owner's words are the upgrade command, as Claude Code passes a typed skill command on: the command first, maybe words after it. */
+export const isUpgradeCommand = (words: string) => /^\/(devops-drillmaster:)?upgrade(\s|$)/.test(words.trim())

@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { projectKey } from '../../src/adapters/projects.js'
+import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { VERSION } from '../../src/version.js'
 import { OBJECTIVE, tempDir } from '../helpers.js'
 
@@ -50,7 +51,7 @@ afterAll(async () => {
 describe('stdio MCP shim', () => {
   it('lists the tools in a folder that is no project yet, where only setup works', async () => {
     const { tools } = await client.listTools()
-    expect(tools.map((t) => t.name)).toEqual(['workflow_get', 'work_start', 'work_resume', 'work_skip', 'work_input', 'work_report', 'work_gate', 'work_deliver', 'work_post_mortem', 'workflow_retrospective', 'workflow_stage', 'work_status', 'viewer_open'])
+    expect(tools.map((t) => t.name)).toEqual(['workflow_get', 'work_start', 'work_resume', 'work_skip', 'work_input', 'work_report', 'work_gate', 'work_deliver', 'work_post_mortem', 'workflow_retrospective', 'workflow_stage', 'work_status', 'viewer_open', 'drillmaster_upgrade'])
     const before = await client.callTool({ name: 'workflow_get', arguments: {} })
     expect(before.isError).toBe(true)
     expect(text(before)).toMatch(/not a Drillmaster project/)
@@ -110,6 +111,55 @@ describe('stdio MCP shim', () => {
     expect(text(result)).toContain(`Drillmaster viewer of this project: ${after.url}/\nThe project's server wasn't running, so Drillmaster started it.`)
     const workflow = await client.callTool({ name: 'workflow_get', arguments: {} })
     expect(JSON.parse(text(workflow))).toMatchObject({ kind: 'overview', version: '0.0.0' })
+  })
+})
+
+describe("the upgrade tool, answered by the plugin's own shim", () => {
+  const place = () => ({ url: drillmasterRepository, folder: 'shim' })
+  const pin = (version: string) => RepositoryPublisher.forProject(path.join(home.dir, 'pin-clones'), projectKey(place()), place(), 'w_pin').pushPin(version)
+  const pinOnMain = () => JSON.parse(execFileSync('git', ['show', 'main:shim/drillmaster.json'], { cwd: drillmasterRepository, encoding: 'utf8' })) as { drillmaster_version: string }
+  const ownerTypes = async (prompt: string) => {
+    const { url } = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string }
+    await fetch(`${url}/hooks/UserPromptSubmit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project: project.dir, payload: { session_id: 'shim-s1', prompt } }) })
+  }
+  const [MAJOR, MINOR] = VERSION.split('.').map(Number) as [number, number]
+
+  it('says there is nothing to move when the pin is this version', async () => {
+    const result = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
+    expect(text(result)).toMatch(/already pinned to Drillmaster .*Nothing to move/)
+  })
+
+  it("moves a pin behind this version only when Owner's latest message is the command, and serves on", async () => {
+    await pin('0.4.0')
+    await ownerTypes('what does upgrade do?')
+    const refused = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
+    expect(refused.isError).toBe(true)
+    expect(text(refused)).toMatch(/only when Owner's latest message is the command \/devops-drillmaster:upgrade/)
+    expect(pinOnMain().drillmaster_version).toBe('0.4.0')
+    await ownerTypes('/devops-drillmaster:upgrade')
+    const moved = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
+    expect(moved.isError).toBeFalsy()
+    expect(text(moved)).toMatch(new RegExp(`Moved this project's pin from Drillmaster 0\\.4\\.0 to ${VERSION.replace(/\./g, '\\.')}.*no restart is needed`))
+    expect(pinOnMain().drillmaster_version).toBe(VERSION)
+    expect(JSON.parse(text(await client.callTool({ name: 'workflow_get', arguments: {} })))).toMatchObject({ kind: 'overview' })
+  })
+
+  it("lists the tools and says at once what to do when no server here can serve the pin", async () => {
+    await pin(`${MAJOR}.${MINOR + 1}.0`)
+    // Killed as Windows does: its daemon.json stays behind, naming a dead server.
+    const { pid, url } = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { pid: number; url: string }
+    process.kill(pid)
+    await waitUntil(async () => !(await fetch(`${url}/health`).then(() => true, () => false)))
+    const started = Date.now()
+    const upgrade = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
+    expect(upgrade.isError).toBe(true)
+    expect(text(upgrade)).toMatch(/Nothing moved\. This project is pinned to Drillmaster .*newer than this plugin's .*Update the plugin/)
+    const tool = await client.callTool({ name: 'workflow_get', arguments: {} })
+    expect(tool.isError).toBe(true)
+    expect(text(tool)).toMatch(/newer than this plugin's/)
+    expect(Date.now() - started).toBeLessThan(10_000)
+    expect((await client.listTools()).tools.map((t) => t.name)).toContain('drillmaster_upgrade')
+    await pin(VERSION)
   })
 })
 

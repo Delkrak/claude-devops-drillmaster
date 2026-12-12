@@ -128,19 +128,22 @@ bundle:
   pin behind comes from the server's own session-start brief (it knows its pin; a first read gets
   1.5 s), so no session start waits on a git fetch of its own.
 
-### 4. 🟧 `drillmaster_upgrade` and `/devops-drillmaster:upgrade`
-- 🟧 First, in a sandbox: whether `UserPromptSubmit` fires for a typed plugin skill command, and
-  what `prompt` it carries for `/devops-drillmaster:upgrade`; the check is written to that.
-- 🟧 Tests first, `test/mcp/shim.test.ts` and `test/api/`: the tool is listed and reports from the
+### 4. 🟩 `drillmaster_upgrade` and `/devops-drillmaster:upgrade`
+- 🟩 First, in a sandbox: whether `UserPromptSubmit` fires for a typed plugin skill command, and
+  what `prompt` it carries for `/devops-drillmaster:upgrade`; the check is written to that. It
+  fires, and `prompt` is the text as typed (`/probe:upgrade`, `/probe:upgrade please`).
+- 🟩 Tests first, `test/mcp/shim.test.ts` and `test/api/`: the tool is listed and reports from the
   shim, also when the pin is refused; when Owner's latest prompt for the work folder is the skill
   command, the server moves the pin to its version, publishes the held events at once, and keeps
   serving; with any other latest prompt, or none, nothing moves;
   never backwards; with a refused pin the report starts no server and answers at once; the
   fallback tool list (with `viewer_open` and `drillmaster_upgrade`) when the
   server can't start.
-- 🟧 `server/src/mcp/shim.ts`: the tool, the fallback list. `server/src/app.ts` (or
-  `daemon/http.ts`): the move, with the Owner's-words check. Never backwards in `pushPin`.
-- 🟧 `skills/upgrade/SKILL.md`: call the tool, tell Owner what moved.
+- 🟩 `server/src/mcp/shim.ts`: the tool, the fallback list. `server/src/app.ts` (or
+  `daemon/http.ts`): the move (`movePin`, `POST /projects/pin`), with the Owner's-words check.
+  Never backwards in `movePin` and `drillmaster upgrade` (`refusesPinMove`); with round 12 merged
+  it joins `pushPin`'s refusal.
+- 🟩 `skills/upgrade/SKILL.md`: call the tool, tell Owner what moved.
 
 ### 5. 🟧 Docs, version, bundle
 - 🟧 `README.md`: an "Upgrading" section (the plugin commands, every worktree and machine first,

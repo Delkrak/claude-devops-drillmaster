@@ -7,7 +7,7 @@ import { compareVersions, SEMVER } from './core/workflow.js'
 import { repositoryOptionsFromEnv } from './env.js'
 import type { DrillmasterRepositoryPlace } from './ports.js'
 import { projectServerInfoFile, projectToServe, readProjectServerInfo, runningProjectServer, runningProjectServerOf, type ProjectToServe } from './projectLocator.js'
-import { pinStanding, UPGRADE_SKILL } from './pins.js'
+import { pinStanding, refusesPinMove, UPGRADE_SKILL } from './pins.js'
 import { VERSION } from './version.js'
 
 export class CannotServeProject extends Error {}
@@ -17,7 +17,7 @@ const START_TIMEOUT_MS = 15_000
 const STOP_TIMEOUT_MS = 10_000
 /** The first Drillmaster that runs one server per project, which every pin must be at least. */
 export const FIRST_PROJECT_SERVER_VERSION = '0.3.0'
-export { pinStanding, UPGRADE_SKILL } from './pins.js'
+export { pinStanding, refusesPinMove, UPGRADE_SKILL } from './pins.js'
 
 const majorOf = (version: string) => version.split('.')[0]
 
@@ -107,12 +107,6 @@ export async function stopProjectServer(projectKeyOfServer: string, env: NodeJS.
   }
   await rm(projectServerInfoFile(projectKeyOfServer, env), { force: true })
   return running !== undefined
-}
-
-/** A pin moves only forwards: never to a version older than the one pinned. */
-export function refusesPinMove(from: string | undefined, to: string) {
-  if (from && SEMVER.test(from) && compareVersions(to, from) < 0) return `The project is pinned to Drillmaster ${from}; a pin never moves back, so not to ${to}.`
-  return undefined
 }
 
 /**
