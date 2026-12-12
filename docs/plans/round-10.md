@@ -164,19 +164,23 @@ Decisions, each with where it comes from:
   contents list names what it is and lists the page's sections). No steps in it, no tool captures
   anywhere on the page. Answers 2.
 - 🟧 **A stage is its band and an outline of its steps.** The band: number, name, what it does.
-  Under it one closed line per step: the gate's symbol, "2.2", the name, the first sentence of
-  what it does cut to one line, then its icons and "tests: 6 rules" (or "no policy", in words).
-  The outline is the stage's "how", and a stage stays about a screen tall however long its steps
-  are (GOV.UK step by step: numbered, top to bottom). Answers 1 and 5.
+  Under it one closed entry per step, which says what the step is about and which policies apply
+  without opening it (Owner: "i would like to know the captions so i know what it is about and
+  what policies must apply"): first line, the gate's symbol, "2.2", the name and its icons;
+  second line, the caption, the first sentence of what it does; third line, each policy that
+  applies by name with its number of rules ("tests, 6 rules; review, 2 rules"), or "no policy" in
+  words. The outline is the stage's "how", and a stage stays about a screen tall however long its
+  steps are (GOV.UK step by step: numbered, top to bottom). Answers 1, 4 at a glance, and 5.
 - 🟧 **A step opens under its line, one level at a time** (DESIGN.md; Nielsen Norman Group on
   accordions: right when the reader needs a few sections of many). Opened, two labelled blocks,
   one under the other: "What it does", the instruction in full; "Policies its work must meet",
   its rules in full under their policy's name. All rules show at once; no second level to open. A
   stage has "open all steps". A link to a step opens it. Answers 3 and 4.
 - 🟧 **Rules are numbered like clauses, not ticked.** "tests 1", "tests 2" hang in the margin left
-  of the rule's text, so a rule can be pointed at. A tick already means "Drillmaster passed" in
-  the overview's key. How a rule is checked is one dim line under it, not a tip (Nielsen Norman
-  Group: a tip is not for what the reader needs).
+  of the rule's text, so a rule can be pointed at. A rule's first sentence is its caption, set
+  heavier than the rest, so the rules of an opened step can be skimmed before they are read. A
+  tick already means "Drillmaster passed" in the overview's key. How a rule is checked is one dim
+  line under it, not a tip (Nielsen Norman Group: a tip is not for what the reader needs).
 - 🟧 **A line of text is at most about 65 characters** (Baymard: 50 to 75; DESIGN.md: about 60).
 - 🟧 **While an open step is read, one line stays in view**: "2 build > 2.2 run the tests", under
   the page header. Not the whole band.
@@ -198,9 +202,10 @@ Decisions, each with where it comes from:
 Not taken from the reviewer: nothing; where it and the earlier research differed (pinning the whole
 band), its measurement decided.
 
-Owner decides: steps closed by default (above), or every step open with the outline only as a list
-to jump from. Closed keeps a stage on one screen and costs a click per step; open costs none and
-makes the page as long as its text.
+Owner decided: steps are closed by default, with their caption and the policies that apply showing.
+
+Later, not in this round: a caption of its own for a step and for a rule in the workflow (today the
+first sentence stands in for it), so the caption does not depend on how the text happens to start.
 
 Sources: pages.nist.gov/OSCAL (SP 800-53 catalogue example); nngroup.com/articles/table-of-contents;
 nngroup.com/articles/accordions-on-desktop; nngroup.com/articles/icon-usability;
@@ -326,8 +331,8 @@ list); nngroup.com/articles/gestalt-proximity.
   test for lists, code, emphasis, a heading and an HTML tag shown as text.
 - 🟧 `views/ProcessPage.tsx`: one 900px column; the "Stages" list at the top; the key; no left
   column, no tool captures, no padding of half a screen.
-- 🟧 `views/workflow/StepProcess.tsx`: the band, the outline of closed step lines (symbol, number,
-  name, first sentence, icons, rule count), the opened step (two blocks, clause numbers, "checked
+- 🟧 `views/workflow/StepProcess.tsx`: the band, the outline of closed steps (symbol, number, name,
+  icons; the caption; the policies that apply with their rule counts), the opened step (two blocks, clause numbers, "checked
   by" under a rule), "open all steps", the line that stays in view; `ToolCaptures` removed.
 - 🟧 `views/workflow/StagedBand.tsx`: one line with a disclosure; "now | after"; no sand but for
   what waits on Owner.
@@ -337,7 +342,7 @@ list); nngroup.com/articles/gestalt-proximity.
 - 🟧 `README.md` (the Process bullet), `test/viewer/blind-read.md` and "The process page" above
   say the page as built.
 - 🟧 Tests, `test/viewer/viewer.spec.ts`: the "Stages" list holds the stages with what each does
-  and no steps; a stage shows a line per step with its rule count; a step opens to both blocks,
+  and no steps; a closed step shows its caption and the policies that apply with their rule counts; a step opens to both blocks,
   markdown rendered, rules numbered; "open all steps"; the line in view names the open step; no
   tool captures; the key; a staged change marks the closed line, a removed step shows no live
   number, the old text only when opened; no element is sand but an approval. `screens.spec.ts`
