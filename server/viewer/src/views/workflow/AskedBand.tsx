@@ -1,15 +1,19 @@
 import * as stylex from '@stylexjs/stylex'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { AskedBand as Band } from '../../types'
+import { InlineMarkdown } from '../../ui/Markdown'
 
 const COMPACT = '@media (max-width: 900px)'
 
 const styles = stylex.create({
   bar: {
+    backgroundColor: colors.surface,
+    backgroundImage: `linear-gradient(${colors.sandSoft}, ${colors.sandSoft})`,
     borderWidth: shape.borderWidth,
     borderStyle: 'solid',
     borderColor: colors.sand,
     borderRadius: shape.radiusLg,
+    boxShadow: shape.shadow,
     paddingBlock: space.sm,
     paddingInline: { default: space.lg, [COMPACT]: space.md },
     fontFamily: font.sans,
@@ -62,11 +66,15 @@ export function AskedBand({ band }: { band: Band }) {
       <div {...stylex.props(styles.line)}>
         <span {...stylex.props(styles.who)}>Agent asks</span>
         <p {...stylex.props(styles.ask)} data-testid="asked-question">
-          {band.ask}
+          <InlineMarkdown text={band.ask} allowLinks />
         </p>
         <span {...stylex.props(styles.waiting)}>waits for Owner's words; nothing is staged yet</span>
       </div>
-      {band.purpose && <p {...stylex.props(styles.detail)}>Its purpose: {band.purpose}</p>}
+      {band.purpose && (
+        <p {...stylex.props(styles.detail)}>
+          Its purpose: <InlineMarkdown text={band.purpose} allowLinks />
+        </p>
+      )}
       {band.does_not_apply ? (
         <p {...stylex.props(styles.detail)}>It would not apply: {band.does_not_apply}</p>
       ) : (

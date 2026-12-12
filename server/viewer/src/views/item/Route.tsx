@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
-import type { ItemMark, WorkItemPage, WorkItemPageStep } from '../../types'
+import type { ItemMark, StepProcess, WorkItemPage, WorkItemPageStep } from '../../types'
 import { UnderRow } from '../../ui/item/route'
-import { AXIS, BRANCH_OFFSET, MEASURE_COLUMN, ITEM_COLUMN, ROUTE_ROW, ROUTE_SPLIT, splitAlternatives } from '../../ui/workflow/geometry'
+import { AXIS, branchOffsets, MEASURE_COLUMN, ITEM_COLUMN, ROUTE_ROW, ROUTE_SPLIT, splitAlternatives, WIDTH } from '../../ui/workflow/geometry'
 import { Drawing } from '../../ui/workflow/layout'
 import { AfterDeliveryLine, Branch, DeliveryBar, ItemBox, Line, LineWord, MeasurePills, Opener, RowName, ReviewMarks, StageLabel, StageRule, Stop, StepLabel, stopKindOf, type LineTone, type MeasurePill, type Reached } from '../../ui/workflow/marks'
 import { estimatedLabelWidth, NO_STEP_ROW_NAME } from '../workflow/describe'
@@ -30,36 +30,81 @@ function pillsOfMarks(page: WorkItemPage, marks: readonly ItemMark[], where: str
 }
 
 interface RouteProps {
+  projectId?: string
   page: WorkItemPage
   opened: OpenedDepths
   onOpen: (key: string, depth: DetailDepth | null) => void
+  stepHref?: (guid: string) => string
+  stepProcesses?: ReadonlyMap<string, StepProcess>
 }
 
-function RouteStep({ step, stageNumber, x, y, side, onBranch, page, opened, onOpen }: { step: WorkItemPageStep; stageNumber: number; x: number; y: number; side: 'left' | 'right'; onBranch: boolean } & RouteProps) {
+function RouteStep({
+  step,
+  stageNumber,
+  x,
+  y,
+  side,
+  onBranch,
+  hitX,
+  hitWidth,
+  page,
+  opened,
+  onOpen,
+}: {
+  step: WorkItemPageStep
+  stageNumber: number
+  x: number
+  y: number
+  side: 'left' | 'right'
+  onBranch: boolean
+  hitX?: number
+  hitWidth?: number
+} & RouteProps) {
   const nameWidth = estimatedLabelWidth(step.name, STEP_NAME_FONT_SIZE)
+  const compactNameWidth = Math.ceil(step.name.length * STEP_NAME_FONT_SIZE * 0.48)
   const passedCount = step.happened.verdicts.filter((verdict) => verdict.by === 'drillmaster' && verdict.accepted).length
   const sentBackCount = step.happened.verdicts.filter((verdict) => !verdict.accepted && verdict.by !== 'agent').length
   const itemX = !onBranch ? ITEM_COLUMN : side === 'left' ? x - 30 - nameWidth - 20 : x - 22
   const note = stepNoteOf(step)
   const isOpen = opened.has(step.guid)
+  const resolvedHitX = hitX ?? (onBranch ? 30 : 210)
+  const resolvedHitWidth = hitWidth ?? (onBranch ? WIDTH - 60 : WIDTH - 14 - 210)
+  const pillsX = side === 'right' ? Math.min(WIDTH - 96, x + 30 + compactNameWidth + (sentBackCount > 0 ? 64 : 18)) : x + 30
   return (
-    <Opener y={y + (note ? 4 : 0)} height={ROUTE_ROW} label={`${stageNumber}.${step.n} ${step.name}`} open={isOpen} onToggle={() => onOpen(step.guid, isOpen ? null : 1)} testId="route-step">
+    <Opener
+      x={resolvedHitX}
+      y={y + (note ? 6 : 0)}
+      width={resolvedHitWidth}
+      height={note ? ROUTE_ROW + 8 : ROUTE_ROW - 6}
+      label={`${stageNumber}.${step.n} ${step.name}`}
+      open={isOpen}
+      onToggle={() => onOpen(step.guid, isOpen ? null : 1)}
+      testId="route-step"
+    >
       <Stop x={x} y={y} kind={stopKindOf(step)} condition={step.when && `only when ${step.when}`} reached={reachedOf(step)} />
       <StepLabel x={x} y={y} side={side} name={step.name} note={note} reached={reachedOf(step)} noteTone={step.status === 'here' ? 'sand' : 'dim'} />
       {step.status === 'here' && <ItemBox dotX={itemX} y={y} boxText={page.issue} tip={`${page.issue} is here now`} testId="here" />}
-      <ReviewMarks passedX={side === 'left' ? x - 30 - nameWidth - 16 : x - 24} sentBackX={side === 'right' ? x + 30 + nameWidth + 16 : AXIS + 40} y={y} passedCount={passedCount} sentBackCount={sentBackCount} showsPassedCount={false} />
-      <MeasurePills x={side === 'right' ? x + 30 + nameWidth + (sentBackCount > 0 ? 70 : 24) : x + 30} y={y} pills={pillsOfMarks(page, step.marks, '; this step should have caught it')} />
+      <ReviewMarks passedX={side === 'left' ? x - 30 - nameWidth - 16 : x - 24} sentBackX={side === 'right' ? x + 30 + compactNameWidth + 14 : AXIS + 40} y={y} passedCount={passedCount} sentBackCount={sentBackCount} showsPassedCount={false} />
+      <MeasurePills x={pillsX} y={y} pills={pillsOfMarks(page, step.marks, '; this step should have caught it')} />
     </Opener>
   )
 }
 
-function OpenedUnderRow({ steps, tone, page, opened, onOpen }: { steps: readonly WorkItemPageStep[]; tone: LineTone } & RouteProps) {
+function OpenedUnderRow({ steps, tone, page, opened, onOpen, stepHref, stepProcesses }: { steps: readonly WorkItemPageStep[]; tone: LineTone } & RouteProps) {
   const openSteps = steps.filter((step) => opened.has(step.guid))
   if (openSteps.length === 0) return null
   return (
     <UnderRow tone={tone}>
       {openSteps.map((step) => (
-        <StepDetail key={step.guid} step={step} measures={page.measures} depth={opened.get(step.guid)!} onOpenDeeper={(depth) => onOpen(step.guid, depth)} />
+        <StepDetail
+          key={step.guid}
+          step={step}
+          measures={page.measures}
+          depth={opened.get(step.guid)!}
+          onOpenDeeper={(depth) => onOpen(step.guid, depth)}
+          processHref={stepHref?.(step.guid)}
+          stepProcess={stepProcesses?.get(step.guid)}
+        />
       ))}
     </UnderRow>
   )
@@ -76,32 +121,55 @@ function StageRows({ stage, ...props }: { stage: WorkItemPage['stages'][number] 
       </>
     )
     if (Array.isArray(stepOrAlternatives)) {
-      const [left, right] = stepOrAlternatives
       const top = isFirstRow ? STAGE_HEAD_ROOM : 4
       const bottom = top + ROUTE_SPLIT * 2 + ROUTE_ROW
       const height = bottom + 14
       const middle = top + ROUTE_SPLIT + ROUTE_ROW / 2
+      const offsets = branchOffsets(stepOrAlternatives.length)
       const toneBelowRow: LineTone = stepOrAlternatives.some((step) => lineToneBelow(step) === 'ahead' && step.status !== 'skipped') ? 'ahead' : 'lit'
-      // the branch it took is drawn over the one it did not
-      const branches = left.status === 'skipped' ? ([[left, AXIS - BRANCH_OFFSET], [right, AXIS + BRANCH_OFFSET]] as const) : ([[right, AXIS + BRANCH_OFFSET], [left, AXIS - BRANCH_OFFSET]] as const)
+      // draw skipped branches first so the taken branch sits cleanly on top
+      const positioned = stepOrAlternatives.map((step, idx) => {
+        const x = AXIS + offsets[idx]!
+        const side: 'left' | 'right' = idx === 0 ? 'left' : 'right'
+        let hitX = 30
+        let hitWidth = WIDTH - 60
+        if (stepOrAlternatives.length === 2) {
+          hitX = idx === 0 ? 30 : AXIS + 8
+          hitWidth = idx === 0 ? AXIS - 38 : WIDTH - 30 - (AXIS + 8)
+        } else if (idx === 0) {
+          hitX = 30
+          hitWidth = x + 28 - 30
+        } else if (idx === stepOrAlternatives.length - 1) {
+          hitX = x - 24
+          hitWidth = WIDTH - 30 - hitX
+        } else {
+          const nextX = AXIS + offsets[idx + 1]!
+          hitX = x - 24
+          hitWidth = nextX - 28 - hitX
+        }
+        return { step, x, offset: offsets[idx]!, side, hitX, hitWidth }
+      })
+      const ordered = [...positioned].sort((a, b) => (a.step.status === 'skipped' ? 0 : 1) - (b.step.status === 'skipped' ? 0 : 1))
       rows.push(
-        <Drawing key={left.guid} height={height} testId="route-row">
+        <Drawing key={stepOrAlternatives[0]!.guid} height={height} testId="route-row">
           {stageHead}
           <Line from={0} to={top} tone={stepOrAlternatives.every((step) => step.status === 'ahead') ? 'ahead' : 'lit'} />
-          {branches.map(([step, x]) => (
-            <Branch key={step.guid} from={top} to={bottom} x={x} tone={branchToneOf(step)} />
-          ))}
+          {ordered.map(({ step, x, offset }) =>
+            offset === 0 ? <Line key={step.guid} from={top} to={bottom} tone={branchToneOf(step)} /> : <Branch key={step.guid} from={top} to={bottom} x={x} tone={branchToneOf(step)} />,
+          )}
           <Line from={bottom} to={height} tone={toneBelowRow} />
-          <RouteStep step={left} stageNumber={stage.n} x={AXIS - BRANCH_OFFSET} y={middle} side="left" onBranch {...props} />
-          <RouteStep step={right} stageNumber={stage.n} x={AXIS + BRANCH_OFFSET} y={middle} side="right" onBranch {...props} />
+          {positioned.map(({ step, x, side, hitX, hitWidth }) => (
+            <RouteStep key={step.guid} step={step} stageNumber={stage.n} x={x} y={middle} side={side} onBranch hitX={hitX} hitWidth={hitWidth} {...props} />
+          ))}
         </Drawing>,
-        <OpenedUnderRow key={`${left.guid}-opened`} steps={stepOrAlternatives} tone={toneBelowRow} {...props} />,
+        <OpenedUnderRow key={`${stepOrAlternatives[0]!.guid}-opened`} steps={stepOrAlternatives} tone={toneBelowRow} {...props} />,
       )
       return
     }
     const step = stepOrAlternatives
+    const hasNote = Boolean(stepNoteOf(step))
     const top = isFirstRow ? STAGE_HEAD_ROOM : 0
-    const height = top + ROUTE_ROW + (stepNoteOf(step) ? 8 : 0)
+    const height = top + ROUTE_ROW + (hasNote ? 14 : 0)
     const middle = top + ROUTE_ROW / 2
     rows.push(
       <Drawing key={step.guid} height={height} testId="route-row">
@@ -120,7 +188,7 @@ const NO_STEP_ROW = 56
 const NO_STEP_PILL_Y = 26
 const DELIVERY_BAR_Y = 20
 
-function RouteEnd({ page, opened, onOpen }: RouteProps) {
+function RouteEnd({ projectId, page, opened, onOpen }: RouteProps) {
   const delivered = page.delivered
   const noStepMarks = page.marks_no_step
   const top = noStepMarks.length > 0 ? NO_STEP_ROW : 0
@@ -151,8 +219,8 @@ function RouteEnd({ page, opened, onOpen }: RouteProps) {
         {delivered && <AfterDeliveryLine from={top + DELIVERY_BAR_Y + 2} to={height} />}
       </Drawing>
       {(deliveryOpen || noStepOpen) && (
-        <UnderRow tone={delivered ? 'lit' : 'ahead'}>
-          {deliveryOpen && delivered && <DeliveryDetail delivered={delivered} />}
+        <UnderRow tone="none">
+          {deliveryOpen && delivered && <DeliveryDetail delivered={delivered} projectId={projectId} workItemId={page.work_item_id} />}
           {noStepOpen && <NoStepMarksDetail marks={noStepMarks} measures={page.measures} />}
         </UnderRow>
       )}

@@ -6,6 +6,7 @@ export type InlineNode =
   | { type: 'strong'; children: InlineNode[] }
   | { type: 'em'; children: InlineNode[] }
   | { type: 'link'; href: string; children: InlineNode[] }
+  | { type: 'break' }
 
 export type BlockNode =
   | { type: 'paragraph'; children: InlineNode[] }
@@ -21,6 +22,7 @@ const isOrderedItem = (line: string) => /^\s*\d+\.\s+/.test(line)
 const isUnorderedItem = (line: string) => /^\s*[-*+]\s+/.test(line)
 const isHeadingLine = (line: string) => /^#{1,6}\s+/.test(line)
 const isFenceLine = (line: string) => /^\s*```/.test(line)
+const isTestOutputLine = (line: string) => /^\s*[✖✔ℹ✗✓]\s+/.test(line)
 
 /** Parse inline markdown: code spans, links, strong, emphasis. Raw HTML is kept as plain text. */
 export function parseInlines(source: string): InlineNode[] {
@@ -185,15 +187,31 @@ export function parseMarkdown(source: string): BlockNode[] {
       continue
     }
 
-    // Paragraph
+    // Test runner output lines (✖ / ✔ / ℹ / ✗ / ✓) kept aligned in a monospace code block
+    if (isTestOutputLine(line)) {
+      const outLines: string[] = []
+      while (i < lines.length && isTestOutputLine(lines[i]!)) {
+        outLines.push(lines[i]!)
+        i += 1
+      }
+      blocks.push({ type: 'code', text: outLines.join('\n') })
+      continue
+    }
+
+    // Paragraph (preserve intentional single line breaks with <br /> so multi-line reports stay legible)
     const parts: string[] = []
     while (i < lines.length) {
       const next = lines[i]!
-      if (!next.trim() || isFenceLine(next) || isHeadingLine(next) || isOrderedItem(next) || isUnorderedItem(next)) break
+      if (!next.trim() || isFenceLine(next) || isHeadingLine(next) || isOrderedItem(next) || isUnorderedItem(next) || isTestOutputLine(next)) break
       parts.push(next.trim())
       i += 1
     }
-    blocks.push({ type: 'paragraph', children: parseInlines(parts.join(' ')) })
+    const children: InlineNode[] = []
+    parts.forEach((part, idx) => {
+      if (idx > 0) children.push({ type: 'break' })
+      children.push(...parseInlines(part))
+    })
+    blocks.push({ type: 'paragraph', children })
   }
 
   return blocks
@@ -202,7 +220,7 @@ export function parseMarkdown(source: string): BlockNode[] {
 /** Flatten inline nodes to plain text with all markdown syntax removed. */
 export function inlinesToPlainText(nodes: readonly InlineNode[]): string {
   return nodes
-    .map((node) => (node.type === 'text' || node.type === 'code' ? node.text : inlinesToPlainText(node.children)))
+    .map((node) => (node.type === 'break' ? ' ' : node.type === 'text' || node.type === 'code' ? node.text : inlinesToPlainText(node.children)))
     .join('')
 }
 
@@ -239,6 +257,11 @@ export function splitFirstSentenceInlines(nodes: readonly InlineNode[]): [Inline
   const walk = (list: readonly InlineNode[], intoFirst: InlineNode[], intoRest: InlineNode[]) => {
     for (const node of list) {
       if (found) {
+        intoRest.push(node)
+        continue
+      }
+      if (node.type === 'break') {
+        found = true
         intoRest.push(node)
         continue
       }
@@ -293,6 +316,8 @@ function renderInlines(nodes: readonly InlineNode[], props: MarkdownRenderProps,
   return nodes.map((node, index) => {
     const key = `${keyPrefix}-${index}`
     switch (node.type) {
+      case 'break':
+        return createElement('br', { key })
       case 'text':
         return createElement(Fragment, { key }, node.text)
       case 'code':
@@ -346,4 +371,35 @@ export function renderMarkdown(
   })
 
   return createElement('div', { ...props.root }, children)
+}
+
+/** Render inline markdown only (code spans, strong, emphasis, optional links) for single-line text. */
+export function renderInlineMarkdown(
+  source: string,
+  options: { props?: MarkdownRenderProps; allowLinks?: boolean } = {},
+): ReactNode {
+  const nodes = parseInlines(source)
+  const props = options.props ?? {}
+  const allowLinks = options.allowLinks ?? true
+  const walk = (items: InlineNode[], prefix: string): ReactNode[] =>
+    items.map((node, index) => {
+      const key = `${prefix}-${index}`
+      switch (node.type) {
+        case 'break':
+          return createElement(Fragment, { key }, ' ')
+        case 'text':
+          return createElement(Fragment, { key }, node.text)
+        case 'code':
+          return createElement('code', { key, ...props.code }, node.text)
+        case 'strong':
+          return createElement('strong', { key, ...props.strong }, walk(node.children, key))
+        case 'em':
+          return createElement('em', { key, ...props.em }, walk(node.children, key))
+        case 'link':
+          return allowLinks
+            ? createElement('a', { key, href: node.href, target: '_blank', rel: 'noreferrer', ...props.link }, walk(node.children, key))
+            : createElement('span', { key, ...props.link }, walk(node.children, key))
+      }
+    })
+  return createElement(Fragment, null, walk(nodes, 'in'))
 }

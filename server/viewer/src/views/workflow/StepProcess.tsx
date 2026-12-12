@@ -2,35 +2,51 @@ import * as stylex from '@stylexjs/stylex'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { AfterStep, RemovedStage, StepProcess } from '../../types'
-import { firstSentencePlain, Markdown } from '../../ui/Markdown'
+import { firstSentencePlain, InlineMarkdown, Markdown } from '../../ui/Markdown'
 
-// One stage as a box: a filled band on top (its number, name, purpose, and "open all steps"),
-// then an outline of its steps, closed by default (three short lines each). A step opens in place
-// into two stacked blocks: "What it does" and "Policies its work must meet", with clause numbers
-// hanging in the left margin and a pinned reading line while scrolled through.
+// One stage as an archival timetable card: a filled stone band on top (its number, name, purpose,
+// and "open all steps"), then its steps along a continuous vertical train track down the left
+// margin. Conditional and alternative steps branch smoothly onto a parallel siding rail at their
+// own y-level and merge back cleanly below, while opened steps keep the track running beside their
+// markdown prose and hanging clause numbers.
 
+const TOP_BAR = '@media (max-width: 960px)'
 const anchored = `calc(${shape.headerHeight} + 16px)`
-const hairline = { borderTopWidth: shape.borderWidth, borderTopStyle: 'solid', borderTopColor: colors.panelRule } as const
+const hairline = { borderTopWidth: shape.borderWidth, borderTopStyle: 'solid', borderTopColor: colors.rule } as const
+
+const RAIL_WIDTH = 72
+const CENTER_X = 36
+const LEFT_X = 22
+const RIGHT_X = 50
+const WIDE_LEFT_X = 18
+const WIDE_RIGHT_X = 54
+const STOP_Y = 22
+const FORK_STOP_Y = 30
 
 const styles = stylex.create({
   stage: {
     fontFamily: font.sans,
     color: colors.line,
     scrollMarginTop: anchored,
+    backgroundColor: colors.surface,
     borderWidth: shape.borderWidth,
     borderStyle: 'solid',
-    borderColor: colors.panelRule,
+    borderColor: colors.rule,
     borderRadius: shape.radiusLg,
+    boxShadow: shape.shadow,
   },
-  // The band: the only filled surface on the page, so a stage is never taken for a step.
   stageTop: {
     display: 'grid',
-    gridTemplateColumns: 'max-content minmax(0, 1fr) auto',
-    columnGap: space.lg,
+    gridTemplateColumns: `${RAIL_WIDTH}px minmax(0, 1fr) auto`,
+    columnGap: 0,
     alignItems: 'start',
     paddingBlock: space.lg,
-    paddingInline: space.xl,
-    backgroundColor: 'rgb(217 222 214 / 0.07)',
+    paddingLeft: 0,
+    paddingRight: space.xl,
+    backgroundColor: colors.surfaceBand,
+    borderBottomWidth: shape.borderWidth,
+    borderBottomStyle: 'solid',
+    borderBottomColor: colors.rule,
     borderTopLeftRadius: shape.radiusLg,
     borderTopRightRadius: shape.radiusLg,
   },
@@ -40,11 +56,14 @@ const styles = stylex.create({
     lineHeight: 1,
     color: colors.dim,
     fontVariantNumeric: 'tabular-nums',
+    textAlign: 'center',
   },
   stageText: {
     display: 'grid',
     rowGap: '4px',
     minWidth: 0,
+    paddingLeft: space.sm,
+    paddingRight: space.lg,
   },
   stageHead: {
     display: 'flex',
@@ -73,7 +92,7 @@ const styles = stylex.create({
     fontSize: font.sizeXs,
     fontWeight: font.weightBold,
     color: { default: colors.dim, ':hover': colors.line },
-    backgroundColor: 'transparent',
+    backgroundColor: colors.surface,
     borderWidth: shape.borderWidth,
     borderStyle: 'solid',
     borderColor: { default: colors.panelRule, ':hover': colors.dim },
@@ -82,7 +101,7 @@ const styles = stylex.create({
     paddingInline: space.md,
     whiteSpace: 'nowrap',
     cursor: 'pointer',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` },
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
     outlineOffset: '2px',
   },
   steps: {
@@ -91,34 +110,106 @@ const styles = stylex.create({
     listStyle: 'none',
   },
   step: {
-    ...hairline,
     scrollMarginTop: anchored,
+    display: 'grid',
+    gridTemplateColumns: `${RAIL_WIDTH}px minmax(0, 1fr)`,
+  },
+  stepContentDivider: {
+    borderTopWidth: '2px',
+    borderTopStyle: 'solid',
+    borderTopColor: colors.panelRule,
+  },
+  trackLeaderSvg: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: `${RAIL_WIDTH}px`,
+    height: '44px',
+    pointerEvents: 'none',
+    overflow: 'visible',
+  },
+  trackLeader: {
+    stroke: colors.notReached,
+    strokeWidth: '1.2px',
+    strokeDasharray: '2 3',
+  },
+  trackCell: {
+    position: 'relative',
+    width: `${RAIL_WIDTH}px`,
+    minHeight: '78px',
+    flexShrink: 0,
+  },
+  trackTopSvg: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: `${RAIL_WIDTH}px`,
+    height: '40px',
+    pointerEvents: 'none',
+    overflow: 'visible',
+  },
+  trackBottomSvg: {
+    position: 'absolute',
+    left: 0,
+    width: `${RAIL_WIDTH}px`,
+    height: '28px',
+    pointerEvents: 'none',
+    overflow: 'visible',
+  },
+  railSegment: {
+    position: 'absolute',
+    width: '2.5px',
+    transform: 'translateX(-50%)',
+    pointerEvents: 'none',
+  },
+  railLit: { backgroundColor: colors.line },
+  railMuted: { backgroundColor: colors.notReached },
+  railDashed: {
+    width: 0,
+    borderLeftWidth: '2px',
+    borderLeftStyle: 'dashed',
+    borderLeftColor: colors.notReached,
+  },
+  stopAnchor: {
+    position: 'absolute',
+    transform: 'translate(-50%, -50%)',
+    zIndex: 2,
+    display: 'inline-flex',
+  },
+  trackLine: { fill: 'none', stroke: colors.line, strokeWidth: '2.5px', strokeLinecap: 'round' },
+  trackLineMuted: { fill: 'none', stroke: colors.notReached, strokeWidth: '2px', strokeLinecap: 'round' },
+  stepContent: {
+    minWidth: 0,
   },
   stepHeadButton: {
     display: 'grid',
-    gridTemplateColumns: '22px minmax(0, 1fr)',
-    columnGap: space.md,
     rowGap: '3px',
-    alignItems: 'start',
     paddingBlock: space.md,
-    paddingInline: space.xl,
+    paddingLeft: space.sm,
+    paddingRight: space.xl,
     cursor: 'pointer',
-    backgroundColor: { default: 'transparent', ':hover': 'rgb(217 222 214 / 0.03)' },
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` },
+    backgroundColor: { default: 'transparent', ':hover': colors.surfaceBand },
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
     outlineOffset: '-2px',
   },
-  removedRow: {
-    display: 'grid',
-    gridTemplateColumns: '22px minmax(0, 1fr)',
-    columnGap: space.md,
-    alignItems: 'center',
-    paddingBlock: space.md,
-    paddingInline: space.xl,
+  stepHeadForked: {
+    paddingTop: '20px',
   },
-  stopCell: {
+  stepHeadOpen: {
+    backgroundColor: colors.ground,
+    borderBottomWidth: shape.borderWidth,
+    borderBottomStyle: 'solid',
+    borderBottomColor: colors.rule,
+  },
+  removedRow: {
     display: 'flex',
-    justifyContent: 'center',
-    paddingTop: '2px',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingBlock: space.md,
+    paddingLeft: space.sm,
+    paddingRight: space.xl,
+    minHeight: '56px',
   },
   line1: {
     display: 'flex',
@@ -143,9 +234,17 @@ const styles = stylex.create({
     flexShrink: 0,
   },
   stepNumber: {
-    color: colors.dim,
-    fontSize: font.sizeSm,
-    fontWeight: font.weightBold,
+    fontFamily: font.mono,
+    color: colors.line,
+    backgroundColor: colors.surfaceBand,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.rule,
+    borderRadius: '4px',
+    paddingInline: '5px',
+    paddingBlock: '1px',
+    fontSize: font.sizeXs,
+    fontWeight: font.weightHeavy,
     fontVariantNumeric: 'tabular-nums',
     whiteSpace: 'nowrap',
   },
@@ -155,6 +254,20 @@ const styles = stylex.create({
     fontWeight: font.weightHeavy,
     lineHeight: 1.35,
     color: colors.line,
+  },
+  branchBadge: {
+    color: colors.dim,
+    backgroundColor: colors.surfaceBand,
+    fontFamily: font.mono,
+    fontSize: '11px',
+    fontWeight: font.weightBold,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.rule,
+    borderRadius: '4px',
+    paddingInline: '6px',
+    paddingBlock: '1px',
+    whiteSpace: 'nowrap',
   },
   mark: {
     color: colors.line,
@@ -171,7 +284,6 @@ const styles = stylex.create({
     whiteSpace: 'nowrap',
   },
   caption: {
-    gridColumnStart: 2,
     margin: 0,
     fontSize: '14px',
     fontWeight: font.weightMedium,
@@ -183,7 +295,6 @@ const styles = stylex.create({
     minWidth: 0,
   },
   applies: {
-    gridColumnStart: 2,
     margin: 0,
     fontSize: font.sizeSm,
     fontWeight: font.weightMedium,
@@ -205,19 +316,18 @@ const styles = stylex.create({
   chevronOpen: {
     transform: 'rotate(90deg)',
   },
-  // Pinned reading line: takes 0 flow height (36px + -36px) so it never shifts scroll position,
-  // and sticks under the 52px page header until this step's <li> ends.
   readingLine: {
     position: 'sticky',
-    top: shape.headerHeight,
+    top: { default: 0, [TOP_BAR]: shape.headerHeight },
     zIndex: 3,
-    height: '36px',
-    marginBottom: '-36px',
+    height: '38px',
+    marginBottom: '-38px',
     display: 'flex',
     alignItems: 'center',
     gap: space.sm,
-    paddingInline: space.xl,
-    backgroundColor: colors.ground,
+    paddingLeft: space.sm,
+    paddingRight: space.xl,
+    backgroundColor: colors.surface,
     borderBottomWidth: shape.borderWidth,
     borderBottomStyle: 'solid',
     borderBottomColor: colors.panelRule,
@@ -227,6 +337,9 @@ const styles = stylex.create({
     whiteSpace: 'nowrap',
     overflow: 'hidden',
     textOverflow: 'ellipsis',
+  },
+  readingLineBelowStaged: {
+    top: { default: '68px', [TOP_BAR]: `calc(${shape.headerHeight} + 68px)` },
   },
   readingStage: {
     color: colors.dim,
@@ -241,15 +354,10 @@ const styles = stylex.create({
     overflow: 'hidden',
     textOverflow: 'ellipsis',
   },
-  stepHeadOpen: {
-    borderBottomWidth: shape.borderWidth,
-    borderBottomStyle: 'solid',
-    borderBottomColor: colors.rule,
-  },
   openedBody: {
     paddingTop: space.lg,
     paddingBottom: space.xl,
-    paddingLeft: '58px',
+    paddingLeft: space.sm,
     paddingRight: space.xl,
     display: 'grid',
     rowGap: space.xl,
@@ -264,6 +372,11 @@ const styles = stylex.create({
     display: 'grid',
     rowGap: space.lg,
   },
+  blockHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.md,
+  },
   blockLabel: {
     margin: 0,
     color: colors.dim,
@@ -271,6 +384,29 @@ const styles = stylex.create({
     fontWeight: font.weightHeavy,
     letterSpacing: '0.08em',
     textTransform: 'uppercase',
+  },
+  blockActions: {
+    marginLeft: 'auto',
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: space.xs,
+  },
+  copyLink: {
+    fontFamily: font.sans,
+    fontSize: font.sizeXs,
+    fontWeight: font.weightBold,
+    color: { default: colors.dim, ':hover': colors.line },
+    backgroundColor: 'transparent',
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: { default: colors.rule, ':hover': colors.dim },
+    borderRadius: '14px',
+    paddingBlock: '2px',
+    paddingInline: space.sm,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+    outlineOffset: '2px',
   },
   wasBlock: {
     display: 'grid',
@@ -348,32 +484,38 @@ const styles = stylex.create({
   },
   facts: {
     display: 'inline-flex',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: space.sm,
+    gap: '6px',
   },
   fact: {
     display: 'inline-flex',
+    alignItems: 'center',
+    fontFamily: font.mono,
+    fontSize: '11px',
+    fontWeight: font.weightBold,
     color: colors.dim,
+    backgroundColor: colors.surfaceBand,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.rule,
+    borderRadius: '4px',
+    paddingInline: '6px',
+    paddingBlock: '1px',
+    whiteSpace: 'nowrap',
     cursor: 'help',
-    borderRadius: '3px',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` },
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
     outlineOffset: '2px',
   },
   factChanged: {
     color: colors.line,
-  },
-  factGlyph: {
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: '1.4px',
-    strokeLinecap: 'round',
-    strokeLinejoin: 'round',
+    borderColor: colors.dim,
   },
   stopButton: {
     display: 'inline-flex',
     cursor: 'help',
     borderRadius: '3px',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` },
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
     outlineOffset: '2px',
   },
   faded: {
@@ -382,13 +524,12 @@ const styles = stylex.create({
   struck: {
     textDecoration: 'line-through',
   },
-  // The overview's symbols (matching ui/workflow/marks.tsx and ui/workflow/Key.tsx).
   stopAlways: { fill: colors.line },
-  stopIf: { fill: colors.ground, stroke: colors.line, strokeWidth: '2px' },
-  stopApprove: { fill: colors.ground, stroke: colors.sand, strokeWidth: '2.2px', strokeLinejoin: 'round' },
-  reviewRing: { fill: colors.ground, stroke: colors.line, strokeWidth: '1.6px' },
+  stopIf: { fill: colors.surface, stroke: colors.line, strokeWidth: '2px' },
+  stopApprove: { fill: colors.surface, stroke: colors.sand, strokeWidth: '2.2px', strokeLinejoin: 'round' },
+  reviewRing: { fill: colors.surface, stroke: colors.line, strokeWidth: '1.6px' },
   reviewCore: { fill: colors.line },
-  stopRemoved: { fill: colors.ground, stroke: colors.dim, strokeWidth: '1.6px', strokeDasharray: '3 3' },
+  stopRemoved: { fill: colors.surface, stroke: colors.dim, strokeWidth: '1.6px', strokeDasharray: '3 3' },
 })
 
 export const stepAnchorId = (guid: string) => `step-${guid}`
@@ -435,27 +576,11 @@ export function GateStop({ kind, size = 18, tip }: { kind: StopKind; size?: numb
 
 type FactKind = 'report' | 'skip' | 'update' | 'input'
 
-/** The small glyph of a fact about a step; its words are in its tip. */
-function Fact({ kind, tip, changed }: { kind: FactKind; tip: string; changed: boolean }) {
+/** Plain-word micro-tag for a fact about a step; full detail shows in its tip on hover or focus. */
+function Fact({ kind, label, tip, changed }: { kind: FactKind; label: string; tip: string; changed: boolean }) {
   return (
-    <span data-tip={tip} aria-label={tip} role="img" tabIndex={0} data-testid="step-fact" data-fact={kind} {...stylex.props(styles.fact, changed && styles.factChanged)}>
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden {...stylex.props(styles.factGlyph)}>
-        {kind === 'report' && (
-          <>
-            <rect x="3" y="1.5" width="10" height="13" rx="1.5" />
-            <path d="M5.5 5.5 H10.5 M5.5 8 H10.5 M5.5 10.5 H8.5" />
-          </>
-        )}
-        {kind === 'skip' && <path d="M2 11 C3 5 9 4 12 8 M12 8 L12.5 4.5 M12 8 L8.6 8.4 M13.5 13 H2" />}
-        {kind === 'update' && <path d="M12.5 6 A5 5 0 1 0 13 9.5 M12.8 2.5 V6 H9.3" />}
-        {kind === 'input' && (
-          <>
-            <path d="M2.5 4.5 H13.5 M2.5 11.5 H13.5" />
-            <circle cx="6" cy="4.5" r="1.8" />
-            <circle cx="10.5" cy="11.5" r="1.8" />
-          </>
-        )}
-      </svg>
+    <span data-tip={tip} aria-label={tip} tabIndex={0} data-testid="step-fact" data-fact={kind} {...stylex.props(styles.fact, changed && styles.factChanged)}>
+      {label}
     </span>
   )
 }
@@ -465,13 +590,13 @@ export interface ShownStep {
   guid: string
   name: string
   gate: StepProcess['gate']
+  alternative?: { input: string; value: string } | null
   process: StepProcess
   mark?: AfterStep['mark']
   was_at?: string | null
   was?: AfterStep['was']
 }
 
-/** Staged change marks for a step; a step that changed and moved carries both as two marks. */
 export function stepMarksOf(step: ShownStep): string[] {
   const marks: string[] = []
   if (step.mark === 'new') marks.push('new')
@@ -487,21 +612,27 @@ export function stepMarksOf(step: ShownStep): string[] {
 const setsOf = (process: StepProcess) =>
   process.inputs.map((input) => `Sets ${input.name} (${input.options.map((option) => option.value).join(' or ')}), by ${BY_WORDS[input.by] ?? input.by}: ${input.instruction}`).join(' ')
 
-/** Everything about a step but what it does and its policies: glyphs, with their words in tips. */
-function factsOf(process: StepProcess): { kind: FactKind; tip: string }[] {
-  const facts: { kind: FactKind; tip: string }[] = []
-  if (process.report.length) facts.push({ kind: 'report', tip: `Reports ${process.report.join(', ')}` })
-  if (process.inputs.length) facts.push({ kind: 'input', tip: setsOf(process) })
-  if (process.skippable) facts.push({ kind: 'skip', tip: process.skippable === 'owner' ? 'Skippable: you decide' : `Skippable: ${BY_WORDS[process.skippable]} decides` })
-  if (process.update) facts.push({ kind: 'update', tip: `Updates: ${UPDATE_WORDS[process.update]}` })
+function factsOf(process: StepProcess): { kind: FactKind; label: string; tip: string }[] {
+  const facts: { kind: FactKind; label: string; tip: string }[] = []
+  if (process.report.length) facts.push({ kind: 'report', label: 'reports', tip: `Reports ${process.report.join(', ')}` })
+  if (process.inputs.length) {
+    const names = process.inputs.map((input) => input.name).join(', ')
+    facts.push({ kind: 'input', label: `sets ${names}`, tip: setsOf(process) })
+  }
+  if (process.skippable) facts.push({ kind: 'skip', label: 'skippable', tip: process.skippable === 'owner' ? 'Skippable: you decide' : `Skippable: ${BY_WORDS[process.skippable]} decides` })
+  if (process.update) facts.push({ kind: 'update', label: 'updates', tip: `Updates: ${UPDATE_WORDS[process.update]}` })
   return facts
 }
 
-/** A step's facts, each marked when the staged change changed it, with what it was in its tip. */
-function Facts({ process, before }: { process: StepProcess; before: StepProcess | null }) {
+export function Facts({ process, before }: { process: StepProcess; before: StepProcess | null }) {
   const now = factsOf(process)
   const was = before ? factsOf(before) : null
-  const shown = [...now, ...(was ?? []).filter((old) => !now.some((fact) => fact.kind === old.kind)).map((old) => ({ kind: old.kind, tip: `No longer: ${old.tip}`, gone: true }))]
+  const shown = [
+    ...now,
+    ...(was ?? [])
+      .filter((old) => !now.some((fact) => fact.kind === old.kind))
+      .map((old) => ({ kind: old.kind, label: `no longer ${old.label}`, tip: `No longer: ${old.tip}`, gone: true })),
+  ]
   if (shown.length === 0) return null
   return (
     <span {...stylex.props(styles.facts)}>
@@ -509,7 +640,7 @@ function Facts({ process, before }: { process: StepProcess; before: StepProcess 
         const old = was?.find((candidate) => candidate.kind === fact.kind)
         const changed = was !== null && (!old || old.tip !== fact.tip)
         const tip = !changed || 'gone' in fact ? fact.tip : old ? `${fact.tip} (was: ${old.tip})` : `${fact.tip} (new in the staged change)`
-        return <Fact key={fact.kind} kind={fact.kind} tip={tip} changed={changed} />
+        return <Fact key={fact.kind} kind={fact.kind} label={fact.label} tip={tip} changed={changed} />
       })}
     </span>
   )
@@ -526,8 +657,7 @@ type RuleEntry =
   | { kind: 'live'; rule: StepProcess['rules'][number]; mark: 'new' | 'changed' | null; was: StepProcess['rules'][number] | null }
   | { kind: 'removed'; rule: StepProcess['rules'][number] }
 
-/** The policies a step's work must meet: numbered clauses under each policy's name, with "Checked by" under each rule. */
-function Policies({ process, before }: { process: StepProcess; before: StepProcess | null }) {
+export function Policies({ process, before }: { process: StepProcess; before: StepProcess | null }) {
   const beforeByRef = new Map((before?.rules ?? []).map((rule) => [rule.ref, rule]))
   const currentRefs = new Set(process.rules.map((rule) => rule.ref))
   const entries: RuleEntry[] = process.rules.map((rule) => {
@@ -611,12 +741,187 @@ function Policies({ process, before }: { process: StepProcess; before: StepProce
   )
 }
 
-/** The steps after the change, with each removed step where it was on the workflow now. */
-function inPlace(steps: ShownStep[], removed: { ref: string; name: string }[]) {
+type StageRow = { kind: 'step'; step: ShownStep } | { kind: 'removed'; ref: string; name: string }
+
+/** Describes how the left vertical train track enters, branches, and exits each step row. */
+interface TrackSpec {
+  mode: 'main' | 'alt-first' | 'alt-mid' | 'alt-last' | 'siding' | 'removed'
+  groupSize?: number
+  isFirst: boolean
+  isLast: boolean
+  branchLabel: string | null
+}
+
+function trackSpecsOf(rows: readonly StageRow[]): TrackSpec[] {
+  const specs: TrackSpec[] = []
+  let i = 0
+  while (i < rows.length) {
+    const row = rows[i]!
+    if (row.kind === 'removed') {
+      specs.push({ mode: 'removed', isFirst: i === 0, isLast: i === rows.length - 1, branchLabel: null })
+      i += 1
+      continue
+    }
+    const alt = row.step.alternative
+    if (alt) {
+      // Group consecutive steps branching on the same input so the track splits ABOVE them and merges BELOW them.
+      let end = i
+      while (end + 1 < rows.length) {
+        const next = rows[end + 1]!
+        if (next.kind === 'step' && next.step.alternative?.input === alt.input) end += 1
+        else break
+      }
+      if (end > i) {
+        const groupSize = end - i + 1
+        for (let j = i; j <= end; j++) {
+          const item = rows[j]!
+          const value = item.kind === 'step' ? item.step.alternative?.value ?? null : null
+          const mode = j === i ? 'alt-first' : j === end ? 'alt-last' : 'alt-mid'
+          specs.push({ mode, groupSize, isFirst: j === 0, isLast: j === rows.length - 1, branchLabel: value })
+        }
+        i = end + 1
+        continue
+      }
+    }
+    if (row.step.process.when) {
+      specs.push({ mode: 'siding', isFirst: i === 0, isLast: i === rows.length - 1, branchLabel: `if ${row.step.process.when}` })
+    } else {
+      specs.push({ mode: 'main', isFirst: i === 0, isLast: i === rows.length - 1, branchLabel: null })
+    }
+    i += 1
+  }
+  return specs
+}
+
+/**
+ * Continuous Swiss railway track running down the left margin.
+ * Every fork, siding, and middle-lane switch keeps the exact same compact geometry whether a step
+ * is folded in or opened out; only the continuing rails stretch down alongside the opened prose.
+ */
+function TrackRail({ spec, stop }: { spec: TrackSpec; stop: React.ReactNode }) {
+  const { mode, groupSize = 2 } = spec
+  const isMulti = groupSize >= 3
+  const leftX = isMulti ? WIDE_LEFT_X : LEFT_X
+  const rightX = isMulti ? WIDE_RIGHT_X : RIGHT_X
+  const isForkTop = mode === 'alt-first' || mode === 'siding'
+  const isForkBottom = mode === 'alt-last' || mode === 'siding'
+  const isMid = mode === 'alt-mid'
+
+  const stopX = mode === 'alt-first' ? leftX : isMid ? CENTER_X : mode === 'alt-last' || mode === 'siding' ? rightX : CENTER_X
+  const stopY = isForkTop || isMid ? FORK_STOP_Y : STOP_Y
+  const mergeTop = mode === 'alt-last' ? 36 : 42
+
+  return (
+    <div {...stylex.props(styles.trackCell)} data-testid="process-track" data-track-mode={mode}>
+      {/* Single centered rail for normal & removed steps */}
+      {mode === 'main' && (
+        <span aria-hidden style={{ left: `${CENTER_X}px`, top: '0px', bottom: '0px' }} {...stylex.props(styles.railSegment, styles.railLit)} />
+      )}
+      {mode === 'removed' && (
+        <span aria-hidden style={{ left: `${CENTER_X}px`, top: '0px', bottom: '0px' }} {...stylex.props(styles.railSegment, styles.railDashed)} />
+      )}
+
+      {/* Continuing outer rails for alt-first & alt-mid (stretch cleanly to the next alternative row) */}
+      {(mode === 'alt-first' || isMid) && (
+        <>
+          <span
+            aria-hidden
+            style={{ left: `${leftX}px`, top: mode === 'alt-first' ? '22px' : '0px', bottom: '0px' }}
+            {...stylex.props(styles.railSegment, styles.railLit)}
+          />
+          <span
+            aria-hidden
+            style={{ left: `${rightX}px`, top: mode === 'alt-first' ? '22px' : '0px', bottom: '0px' }}
+            {...stylex.props(styles.railSegment, styles.railLit)}
+          />
+        </>
+      )}
+
+      {/* Compact fixed-height center platform for alt-mid (identical size folded in or out) */}
+      {isMid && (
+        <span
+          aria-hidden
+          style={{ left: `${CENTER_X}px`, top: '22px', height: `${mergeTop - 20}px` }}
+          {...stylex.props(styles.railSegment, styles.railLit)}
+        />
+      )}
+
+      {/* Compact fixed-height parallel section for alt-last & siding, plus stretched center exit rail */}
+      {isForkBottom && (
+        <>
+          <span
+            aria-hidden
+            style={{
+              left: `${leftX}px`,
+              top: mode === 'siding' ? '22px' : '0px',
+              height: mode === 'siding' ? `${mergeTop - 20}px` : `${mergeTop + 2}px`,
+            }}
+            {...stylex.props(styles.railSegment, mode === 'siding' ? styles.railMuted : styles.railLit)}
+          />
+          <span
+            aria-hidden
+            style={{
+              left: `${rightX}px`,
+              top: mode === 'siding' ? '22px' : '0px',
+              height: mode === 'siding' ? `${mergeTop - 20}px` : `${mergeTop + 2}px`,
+            }}
+            {...stylex.props(styles.railSegment, styles.railLit)}
+          />
+          <span
+            aria-hidden
+            style={{ left: `${CENTER_X}px`, top: `${mergeTop + 24}px`, bottom: '0px' }}
+            {...stylex.props(styles.railSegment, styles.railLit)}
+          />
+        </>
+      )}
+
+      {/* Fixed-height symmetric top fork ABOVE the first alternative / conditional step */}
+      {isForkTop && (
+        <svg viewBox={`0 0 ${RAIL_WIDTH} 40`} aria-hidden {...stylex.props(styles.trackTopSvg)}>
+          <path d={`M ${CENTER_X} 0 V 6 C ${CENTER_X} 14, ${leftX} 12, ${leftX} 22`} {...stylex.props(mode === 'siding' ? styles.trackLineMuted : styles.trackLine)} />
+          <path d={`M ${CENTER_X} 0 V 6 C ${CENTER_X} 14, ${rightX} 12, ${rightX} 22`} {...stylex.props(styles.trackLine)} />
+        </svg>
+      )}
+
+      {/* Middle alternative switches from right entry rail onto center platform ABOVE its stop */}
+      {isMid && (
+        <svg viewBox={`0 0 ${RAIL_WIDTH} 40`} aria-hidden {...stylex.props(styles.trackTopSvg)}>
+          <path d={`M ${rightX} 2 C ${rightX} 12, ${CENTER_X} 10, ${CENTER_X} 22`} {...stylex.props(styles.trackLine)} />
+        </svg>
+      )}
+
+      {/* Middle alternative merges immediately below its stop into left exit collector (fixed y) */}
+      {isMid && (
+        <svg viewBox={`0 0 ${RAIL_WIDTH} 28`} aria-hidden style={{ top: `${mergeTop}px` }} {...stylex.props(styles.trackBottomSvg)}>
+          <path d={`M ${CENTER_X} 0 C ${CENTER_X} 14, ${leftX} 12, ${leftX} 26`} {...stylex.props(styles.trackLine)} />
+        </svg>
+      )}
+
+      {/* Compact bottom merge right below alt-last / siding stop (fixed y, identical folded in or out) */}
+      {isForkBottom && (
+        <svg viewBox={`0 0 ${RAIL_WIDTH} 28`} aria-hidden style={{ top: `${mergeTop}px` }} {...stylex.props(styles.trackBottomSvg)}>
+          <path d={`M ${leftX} 0 C ${leftX} 10, ${CENTER_X} 8, ${CENTER_X} 20 V 28`} {...stylex.props(mode === 'siding' ? styles.trackLineMuted : styles.trackLine)} />
+          <path d={`M ${rightX} 0 C ${rightX} 10, ${CENTER_X} 8, ${CENTER_X} 20 V 28`} {...stylex.props(styles.trackLine)} />
+        </svg>
+      )}
+
+      {/* Subtle dotted leader connecting the station stop directly to its step header */}
+      <svg viewBox={`0 0 ${RAIL_WIDTH} 44`} aria-hidden {...stylex.props(styles.trackLeaderSvg)}>
+        <line x1={stopX + 10} y1={stopY} x2={RAIL_WIDTH - 2} y2={stopY} {...stylex.props(styles.trackLeader)} />
+      </svg>
+
+      {/* Station stop anchored squarely on its lane */}
+      <span style={{ left: `${stopX}px`, top: `${stopY}px` }} {...stylex.props(styles.stopAnchor)}>
+        {stop}
+      </span>
+    </div>
+  )
+}
+
+function inPlace(steps: ShownStep[], removed: { ref: string; name: string }[]): StageRow[] {
   const nOf = (ref: string) => Number(ref.split('.')[1])
   const oldNumberOf = (step: ShownStep) => (step.mark === 'new' ? null : step.was_at ? nOf(step.was_at) : step.n)
-  type Row = { kind: 'step'; step: ShownStep } | { kind: 'removed'; ref: string; name: string }
-  const rows: Row[] = steps.map((step) => ({ kind: 'step', step }))
+  const rows: StageRow[] = steps.map((step) => ({ kind: 'step', step }))
   for (const gone of [...removed].sort((a, b) => nOf(a.ref) - nOf(b.ref))) {
     const next = rows.findIndex((row) => row.kind === 'step' && (oldNumberOf(row.step) ?? 0) > nOf(gone.ref))
     rows.splice(next === -1 ? rows.length : next, 0, { kind: 'removed', ...gone })
@@ -624,7 +929,7 @@ function inPlace(steps: ShownStep[], removed: { ref: string; name: string }[]) {
   return rows
 }
 
-/** A stage: the band with its name and what it does, then an outline of its steps. */
+/** A stage: the band with its name and what it does, then its steps along a continuous left train track. */
 export function StageSteps({
   stage,
   steps,
@@ -632,6 +937,9 @@ export function StageSteps({
   openSteps,
   onToggleStep,
   onToggleStage,
+  stepHref,
+  onOpenHistory,
+  hasStaged = false,
   isRemovedStage = false,
 }: {
   stage: { n: number; name: string; purpose: string; when: string | null; mark?: 'new' | 'changed' | null }
@@ -640,9 +948,13 @@ export function StageSteps({
   openSteps: ReadonlySet<string>
   onToggleStep: (guid: string) => void
   onToggleStage: (guids: string[], open: boolean) => void
+  stepHref?: (guid: string) => string
+  onOpenHistory?: (guid: string, label: string) => void
+  hasStaged?: boolean
   isRemovedStage?: boolean
 }) {
   const rows = inPlace(steps, removed)
+  const trackSpecs = trackSpecsOf(rows)
   const stageGuids = steps.map((step) => step.guid)
   const allOpen = stageGuids.length > 0 && stageGuids.every((guid) => openSteps.has(guid))
 
@@ -668,7 +980,7 @@ export function StageSteps({
           </h2>
           {(stage.purpose || stage.when) && (
             <p {...stylex.props(styles.stagePurpose)} data-testid="stage-purpose">
-              {stage.purpose}
+              {stage.purpose && <InlineMarkdown text={stage.purpose} allowLinks />}
               {stage.when && <span {...stylex.props(styles.stageWhen)}> Only when {stage.when}.</span>}
             </p>
           )}
@@ -680,31 +992,35 @@ export function StageSteps({
         )}
       </header>
       <ol {...stylex.props(styles.steps)}>
-        {rows.map((row) =>
-          row.kind === 'removed' ? (
-            <li key={`removed-${row.ref}`} {...stylex.props(styles.step, styles.faded)} data-testid="step-removed">
-              <div {...stylex.props(styles.removedRow)}>
-                <span {...stylex.props(styles.stopCell)}>
-                  <GateStop kind="removed" size={18} />
-                </span>
-                <div {...stylex.props(styles.line1Left)}>
+        {rows.map((row, index) => {
+          const spec = trackSpecs[index]!
+          if (row.kind === 'removed') {
+            return (
+              <li key={`removed-${row.ref}`} {...stylex.props(styles.step, styles.faded)} data-testid="step-removed">
+                <TrackRail spec={spec} stop={<GateStop kind="removed" size={18} />} />
+                <div {...stylex.props(styles.removedRow, !spec.isFirst && styles.stepContentDivider)}>
                   <span {...stylex.props(styles.stepNumber)}>was {row.ref}</span>
                   <span {...stylex.props(styles.stepName, styles.struck)}>{row.name}</span>
                   <span {...stylex.props(styles.mark)}>removed</span>
                 </div>
-              </div>
-            </li>
-          ) : (
+              </li>
+            )
+          }
+          return (
             <StepRow
               key={row.step.guid}
               stageN={stage.n}
               stageName={stage.name}
               step={row.step}
+              trackSpec={spec}
               open={openSteps.has(row.step.guid)}
               onToggle={() => onToggleStep(row.step.guid)}
+              linkHash={stepHref?.(row.step.guid)}
+              onOpenHistory={onOpenHistory ? () => onOpenHistory(row.step.guid, `${stage.n}.${row.step.n} ${row.step.name}`) : undefined}
+              hasStaged={hasStaged}
             />
-          ),
-        )}
+          )
+        })}
       </ol>
     </section>
   )
@@ -714,17 +1030,26 @@ function StepRow({
   stageN,
   stageName,
   step,
+  trackSpec,
   open,
   onToggle,
+  linkHash,
+  onOpenHistory,
+  hasStaged,
 }: {
   stageN: number
   stageName: string
   step: ShownStep
+  trackSpec: TrackSpec
   open: boolean
   onToggle: () => void
+  linkHash?: string
+  onOpenHistory?: () => void
+  hasStaged: boolean
 }) {
   const headRef = useRef<HTMLDivElement>(null)
   const [headOutOfView, setHeadOutOfView] = useState(false)
+  const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     if (!open) {
@@ -733,13 +1058,14 @@ function StepRow({
     }
     const element = headRef.current
     if (!element) return
+    const headerOffset = window.innerWidth <= 960 ? 52 : 0
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[0]
         if (!entry) return
-        setHeadOutOfView(!entry.isIntersecting && entry.boundingClientRect.bottom <= 52)
+        setHeadOutOfView(!entry.isIntersecting && entry.boundingClientRect.bottom <= headerOffset)
       },
-      { rootMargin: '-52px 0px 0px 0px', threshold: 0 },
+      { rootMargin: `-${headerOffset}px 0px 0px 0px`, threshold: 0 },
     )
     observer.observe(element)
     return () => observer.disconnect()
@@ -762,69 +1088,105 @@ function StepRow({
 
   return (
     <li id={stepAnchorId(step.guid)} {...stylex.props(styles.step)} data-testid="step-line" aria-label={`step ${stageN}.${step.n}, ${step.name}`}>
-      <div ref={headRef} role="button" tabIndex={0} aria-expanded={open} onClick={onToggle} onKeyDown={onKeyDown} {...stylex.props(styles.stepHeadButton, open && styles.stepHeadOpen)}>
-        <span {...stylex.props(styles.stopCell)}>
-          <GateStop kind={kind} size={18} tip={`${STOP_TIPS[kind]}${step.process.when ? `: only when ${step.process.when}` : ''}${gateBefore}`} />
-        </span>
-        <div {...stylex.props(styles.line1)}>
-          <div {...stylex.props(styles.line1Left)}>
-            <span {...stylex.props(styles.stepNumber)}>
-              {stageN}.{step.n}
-            </span>
-            <h3 {...stylex.props(styles.stepName)}>{step.name}</h3>
-            {marks.map((label) => (
-              <span key={label} {...stylex.props(styles.mark)} data-testid="step-mark">
-                {label}
+      <TrackRail
+        spec={trackSpec}
+        stop={<GateStop kind={kind} size={18} tip={`${STOP_TIPS[kind]}${step.process.when ? `: only when ${step.process.when}` : ''}${gateBefore}`} />}
+      />
+      <div {...stylex.props(styles.stepContent, !trackSpec.isFirst && styles.stepContentDivider)}>
+        <div
+          ref={headRef}
+          role="button"
+          tabIndex={0}
+          aria-expanded={open}
+          onClick={onToggle}
+          onKeyDown={onKeyDown}
+          {...stylex.props(styles.stepHeadButton, (trackSpec.mode === 'alt-first' || trackSpec.mode === 'alt-mid' || trackSpec.mode === 'siding') && styles.stepHeadForked, open && styles.stepHeadOpen)}
+        >
+          <div {...stylex.props(styles.line1)}>
+            <div {...stylex.props(styles.line1Left)}>
+              <span {...stylex.props(styles.stepNumber)}>
+                {stageN}.{step.n}
               </span>
-            ))}
+              <h3 {...stylex.props(styles.stepName)}>{step.name}</h3>
+              {trackSpec.branchLabel && <span {...stylex.props(styles.branchBadge)}>{trackSpec.branchLabel}</span>}
+              {marks.map((label) => (
+                <span key={label} {...stylex.props(styles.mark)} data-testid="step-mark">
+                  {label}
+                </span>
+              ))}
+            </div>
+            <div {...stylex.props(styles.line1Right)}>
+              <Facts process={step.process} before={before} />
+              <span {...stylex.props(styles.chevron)} aria-hidden>
+                <svg width="14" height="14" viewBox="0 0 14 14" {...stylex.props(styles.chevronSvg, open && styles.chevronOpen)}>
+                  <path d="M5 3.5 L9 7 L5 10.5" />
+                </svg>
+              </span>
+            </div>
           </div>
-          <div {...stylex.props(styles.line1Right)}>
-            <Facts process={step.process} before={before} />
-            <span {...stylex.props(styles.chevron)} aria-hidden>
-              <svg width="14" height="14" viewBox="0 0 14 14" {...stylex.props(styles.chevronSvg, open && styles.chevronOpen)}>
-                <path d="M5 3.5 L9 7 L5 10.5" />
-              </svg>
-            </span>
-          </div>
+          <p {...stylex.props(styles.caption)} data-testid="step-caption">
+            {caption}
+          </p>
+          <p {...stylex.props(styles.applies)} data-testid="step-applies">
+            {applies}
+          </p>
         </div>
-        <p {...stylex.props(styles.caption)} data-testid="step-caption">
-          {caption}
-        </p>
-        <p {...stylex.props(styles.applies)} data-testid="step-applies">
-          {applies}
-        </p>
-      </div>
-      {open && (
-        <>
-          {headOutOfView && (
-            <div {...stylex.props(styles.readingLine)} data-testid="reading-line">
-              <span {...stylex.props(styles.readingStage)}>
-                {stageN} {stageName}
-              </span>
-              <span {...stylex.props(styles.readingSep)} aria-hidden>
-                &gt;
-              </span>
-              <span {...stylex.props(styles.readingStep)}>
-                {stageN}.{step.n} {step.name}
-              </span>
-            </div>
-          )}
-          <div {...stylex.props(styles.openedBody)}>
-            <div {...stylex.props(styles.block)} data-testid="step-process">
-              <p {...stylex.props(styles.blockLabel)}>What it does</p>
-              <Markdown text={step.process.instruction} />
-              {(nameBefore || instructionBefore) && (
-                <div {...stylex.props(styles.wasBlock)}>
-                  <p {...stylex.props(styles.wasLabel)}>Was</p>
-                  {nameBefore && <p {...stylex.props(styles.wasName)}>{nameBefore}</p>}
-                  {instructionBefore && <Markdown text={instructionBefore} dim struck />}
+        {open && (
+          <>
+            {headOutOfView && (
+              <div {...stylex.props(styles.readingLine, hasStaged && styles.readingLineBelowStaged)} data-testid="reading-line">
+                <span {...stylex.props(styles.readingStage)}>
+                  {stageN} {stageName}
+                </span>
+                <span {...stylex.props(styles.readingSep)} aria-hidden>
+                  &gt;
+                </span>
+                <span {...stylex.props(styles.readingStep)}>
+                  {stageN}.{step.n} {step.name}
+                </span>
+              </div>
+            )}
+            <div {...stylex.props(styles.openedBody)}>
+              <div {...stylex.props(styles.block)} data-testid="step-process">
+                <div {...stylex.props(styles.blockHeader)}>
+                  <p {...stylex.props(styles.blockLabel)}>What it does</p>
+                  <div {...stylex.props(styles.blockActions)}>
+                    {onOpenHistory && (
+                      <button type="button" data-testid="step-history-button" onClick={onOpenHistory} {...stylex.props(styles.copyLink)}>
+                        history ›
+                      </button>
+                    )}
+                    {linkHash && (
+                      <button
+                        type="button"
+                        data-testid="copy-step-link"
+                        onClick={() => {
+                          const url = `${window.location.origin}${window.location.pathname}${linkHash}`
+                          void navigator.clipboard?.writeText(url).catch(() => undefined)
+                          setCopied(true)
+                          setTimeout(() => setCopied(false), 1800)
+                        }}
+                        {...stylex.props(styles.copyLink)}
+                      >
+                        {copied ? 'copied' : 'copy link'}
+                      </button>
+                    )}
+                  </div>
                 </div>
-              )}
+                <Markdown text={step.process.instruction} />
+                {(nameBefore || instructionBefore) && (
+                  <div {...stylex.props(styles.wasBlock)}>
+                    <p {...stylex.props(styles.wasLabel)}>Was</p>
+                    {nameBefore && <p {...stylex.props(styles.wasName)}>{nameBefore}</p>}
+                    {instructionBefore && <Markdown text={instructionBefore} dim struck />}
+                  </div>
+                )}
+              </div>
+              <Policies process={step.process} before={before} />
             </div>
-            <Policies process={step.process} before={before} />
-          </div>
-        </>
-      )}
+          </>
+        )}
+      </div>
     </li>
   )
 }

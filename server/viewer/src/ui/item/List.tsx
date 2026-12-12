@@ -1,15 +1,118 @@
 import * as stylex from '@stylexjs/stylex'
 import type { ReactNode } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
+import { InlineMarkdown } from '../Markdown'
 import type { MeasureTone } from '../workflow/marks'
 
+const COLUMNS = '14px 56px 68px minmax(0, 1fr) minmax(88px, auto) 112px'
+
 const styles = stylex.create({
-  list: { width: '100%', maxWidth: '900px', marginInline: 'auto', marginBlock: space.xxl, padding: 0, listStyle: 'none', fontFamily: font.sans },
+  wrap: {
+    width: '100%',
+    maxWidth: shape.pipelineWidth,
+    marginInline: 'auto',
+    paddingInline: space.xxl,
+    paddingBlock: space.xl,
+    display: 'grid',
+    rowGap: space.lg,
+    fontFamily: font.sans,
+    color: colors.line,
+  },
+  toolbar: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: space.md,
+  },
+  tabs: {
+    display: 'inline-flex',
+    backgroundColor: colors.surface,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.rule,
+    borderRadius: shape.radiusSm,
+    boxShadow: shape.shadow,
+    overflow: 'hidden',
+  },
+  tab: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px',
+    fontFamily: font.sans,
+    fontSize: font.sizeXs,
+    fontWeight: font.weightBold,
+    color: { default: colors.dim, ':hover': colors.line },
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    borderStyle: 'none',
+    paddingBlock: '6px',
+    paddingInline: space.md,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+    outlineOffset: '-2px',
+  },
+  tabOn: {
+    color: { default: colors.surface, ':hover': colors.surface },
+    backgroundColor: colors.line,
+  },
+  tabCount: {
+    fontVariantNumeric: 'tabular-nums',
+    opacity: 0.7,
+  },
+  filter: {
+    marginLeft: 'auto',
+    width: '210px',
+    height: '32px',
+    paddingInline: space.md,
+    borderRadius: shape.radiusSm,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: { default: colors.rule, ':hover': colors.panelRule, ':focus-visible': colors.accent },
+    outline: 'none',
+    backgroundColor: colors.surface,
+    color: colors.line,
+    fontFamily: font.sans,
+    fontSize: font.sizeSm,
+    fontWeight: font.weightMedium,
+    '::placeholder': { color: colors.dim },
+  },
+  list: {
+    width: '100%',
+    margin: 0,
+    padding: 0,
+    listStyle: 'none',
+    backgroundColor: colors.surface,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.rule,
+    borderRadius: shape.radiusLg,
+    boxShadow: shape.shadow,
+    overflow: 'hidden',
+  },
+  head: {
+    display: 'grid',
+    gridTemplateColumns: COLUMNS,
+    columnGap: space.md,
+    alignItems: 'center',
+    paddingInline: space.lg,
+    paddingBlock: space.sm,
+    backgroundColor: colors.surfaceBand,
+    borderBottomWidth: shape.borderWidth,
+    borderBottomStyle: 'solid',
+    borderBottomColor: colors.rule,
+    color: colors.dim,
+    fontSize: '11.5px',
+    fontWeight: font.weightHeavy,
+    letterSpacing: '0.08em',
+    textTransform: 'uppercase',
+  },
+  headEnd: { textAlign: 'end' },
   row: {
     display: 'grid',
-    gridTemplateColumns: '18px 56px 72px 1fr 200px 150px',
+    gridTemplateColumns: COLUMNS,
     alignItems: 'center',
-    minHeight: '46px',
+    minHeight: '52px',
     columnGap: space.md,
     paddingBlock: space.md,
     paddingInline: space.lg,
@@ -18,15 +121,17 @@ const styles = stylex.create({
     borderBottomColor: colors.rule,
     color: colors.line,
     textDecoration: 'none',
-    outline: 'none',
-    backgroundColor: { default: 'transparent', ':hover': 'rgb(217 222 214 / 0.04)', ':focus-visible': 'rgb(217 222 214 / 0.08)' },
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` },
+    outlineOffset: '-2px',
+    backgroundColor: { default: 'transparent', ':hover': colors.surfaceBand },
   },
-  dot: { width: '10px', height: '10px', borderRadius: '50%', backgroundColor: colors.line },
-  dotDelivered: { backgroundColor: colors.dim },
-  issue: { fontSize: '17px', fontWeight: font.weightHeavy },
-  kind: { color: colors.dim, fontSize: font.sizeMd, fontWeight: font.weightBold },
-  summary: { color: colors.line, fontSize: '14px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
-  where: { color: colors.dim, fontSize: '14px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+  dot: { width: '9px', height: '9px', borderRadius: '50%', backgroundColor: colors.line },
+  dotDelivered: { backgroundColor: colors.notReached },
+  issue: { fontSize: font.sizeLg, fontWeight: font.weightHeavy, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' },
+  kind: { color: colors.dim, fontSize: font.sizeSm, fontWeight: font.weightBold, whiteSpace: 'nowrap' },
+  summary: { color: colors.line, fontSize: '14px', lineHeight: 1.4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
+  where: { color: colors.line, fontSize: font.sizeSm, fontWeight: font.weightBold, whiteSpace: 'nowrap', textAlign: 'end' },
+  whereDelivered: { color: colors.dim, fontWeight: font.weightMedium },
   pills: { display: 'flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center' },
   pill: {
     boxSizing: 'border-box',
@@ -46,6 +151,7 @@ const styles = stylex.create({
   violet: { borderColor: colors.violet, color: colors.violet },
   sky: { borderColor: colors.sky, color: colors.sky },
   old: { borderColor: colors.dim, borderStyle: 'dashed', color: colors.dim },
+  emptyMatch: { margin: 0, paddingBlock: space.xl, paddingInline: space.lg, color: colors.dim, fontSize: '14px' },
 })
 
 export interface RowPill {
@@ -56,11 +162,73 @@ export interface RowPill {
   tip: string
 }
 
-export const ItemList = ({ label, children }: { label: string; children: ReactNode }) => (
-  <ul aria-label={label} {...stylex.props(styles.list)}>
-    {children}
-  </ul>
-)
+export type StatusFilter = 'all' | 'active' | 'delivered'
+
+export function ItemList({
+  label,
+  filter,
+  onFilter,
+  query,
+  onQuery,
+  counts,
+  emptyText,
+  children,
+}: {
+  label: string
+  filter: StatusFilter
+  onFilter: (next: StatusFilter) => void
+  query: string
+  onQuery: (next: string) => void
+  counts: { all: number; active: number; delivered: number }
+  emptyText?: string
+  children: ReactNode
+}) {
+  return (
+    <div {...stylex.props(styles.wrap)}>
+      <div {...stylex.props(styles.toolbar)}>
+        <div role="group" aria-label="filter by status" data-testid="items-filter" {...stylex.props(styles.tabs)}>
+          {(['all', 'active', 'delivered'] as const).map((status) => (
+            <button
+              key={status}
+              type="button"
+              aria-pressed={filter === status}
+              onClick={() => onFilter(status)}
+              {...stylex.props(styles.tab, filter === status && styles.tabOn)}
+            >
+              <span>{status}</span>
+              <span {...stylex.props(styles.tabCount)}>{counts[status]}</span>
+            </button>
+          ))}
+        </div>
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => onQuery(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              onQuery('')
+              event.currentTarget.blur()
+            }
+          }}
+          placeholder="filter issues…"
+          aria-label="filter work items"
+          {...stylex.props(styles.filter)}
+        />
+      </div>
+      <ul aria-label={label} {...stylex.props(styles.list)}>
+        <li aria-hidden data-testid="items-header" {...stylex.props(styles.head)}>
+          <span />
+          <span>#</span>
+          <span>kind</span>
+          <span>issue</span>
+          <span {...stylex.props(styles.headEnd)}>status</span>
+          <span {...stylex.props(styles.headEnd)}>measures</span>
+        </li>
+        {emptyText ? <li {...stylex.props(styles.emptyMatch)}>{emptyText}</li> : children}
+      </ul>
+    </div>
+  )
+}
 
 export function ItemRow({ itemHref, issue, kind, summary, where, delivered, pills }: { itemHref: string; issue: string; kind: string | null; summary: string; where: ReactNode; delivered: boolean; pills: readonly RowPill[] }) {
   return (
@@ -70,9 +238,9 @@ export function ItemRow({ itemHref, issue, kind, summary, where, delivered, pill
         <span {...stylex.props(styles.issue)}>{issue}</span>
         <span {...stylex.props(styles.kind)}>{kind}</span>
         <span title={summary} {...stylex.props(styles.summary)}>
-          {summary}
+          <InlineMarkdown text={summary} />
         </span>
-        <span {...stylex.props(styles.where)}>{where}</span>
+        <span {...stylex.props(styles.where, delivered && styles.whereDelivered)}>{where}</span>
         <span {...stylex.props(styles.pills)}>
           {pills.map((pill) => (
             <span key={pill.measure} data-testid="measure-pill" data-measure={pill.measure} data-tip={pill.tip} aria-label={pill.tip} {...stylex.props(styles.pill, styles[pill.tone])}>

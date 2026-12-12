@@ -18,6 +18,8 @@
     "build": "tsc -p tsconfig.build.json && vite build --config viewer/vite.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p viewer/tsconfig.json",
     "viewer:dev": "vite --config viewer/vite.config.ts",
+    "viewer:demo": "node scripts/viewer-dev.mjs",
+    "viewer:dev:seeded": "node scripts/viewer-dev.mjs --hmr",
     "test:viewer": "playwright test",
     "test": "vitest run",
     "test:unit": "vitest run test/unit",

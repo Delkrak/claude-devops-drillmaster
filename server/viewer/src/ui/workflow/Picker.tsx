@@ -36,7 +36,13 @@ const styles = stylex.create({
 const PICKER_WIDTH = 220
 const CLOSING_SCROLL_DISTANCE = 40
 
-export function Picker({ title, items, point, onClose }: { title: string; items: readonly { label: string; to: string }[]; point: { x: number; y: number }; onClose: () => void }) {
+export interface PickerItem {
+  label: string
+  to: string
+  onSelect?: () => void
+}
+
+export function Picker({ title, items, point, onClose }: { title: string; items: readonly PickerItem[]; point: { x: number; y: number }; onClose: () => void }) {
   const listRef = useRef<HTMLUListElement>(null)
   useEffect(() => {
     listRef.current?.querySelector('a')?.focus({ preventScroll: true })
@@ -63,7 +69,18 @@ export function Picker({ title, items, point, onClose }: { title: string; items:
       </li>
       {items.map((item) => (
         <li key={item.to} role="presentation">
-          <a role="menuitem" href={item.to} onClick={onClose} {...stylex.props(styles.link)}>
+          <a
+            role="menuitem"
+            href={item.to}
+            onClick={(event) => {
+              if (item.onSelect) {
+                event.preventDefault()
+                item.onSelect()
+              }
+              onClose()
+            }}
+            {...stylex.props(styles.link)}
+          >
             {item.label}
           </a>
         </li>

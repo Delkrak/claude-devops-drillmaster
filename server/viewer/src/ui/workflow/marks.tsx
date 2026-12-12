@@ -4,7 +4,7 @@
 // Enter or Space.
 
 import * as stylex from '@stylexjs/stylex'
-import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
+import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { colors, font, shape } from '../../styles/tokens.stylex'
 import { AXIS, branchPath, itemBoxWidth, WIDTH } from './geometry'
 
@@ -19,17 +19,17 @@ const styles = stylex.create({
   deliveryBar: { fill: colors.dim },
   deliveryBarAhead: { fill: colors.notReached },
   stopAlways: { fill: colors.line, stroke: colors.line, strokeWidth: '2.5px' },
-  stopIf: { fill: colors.ground, stroke: colors.line, strokeWidth: '2.5px' },
-  stopApprove: { fill: colors.ground, stroke: colors.sand, strokeWidth: '2.5px', strokeLinejoin: 'round' },
-  reviewRing: { fill: colors.ground, stroke: colors.line, strokeWidth: '2px' },
+  stopIf: { fill: colors.surface, stroke: colors.line, strokeWidth: '2.5px' },
+  stopApprove: { fill: colors.surface, stroke: colors.sand, strokeWidth: '2.5px', strokeLinejoin: 'round' },
+  reviewRing: { fill: colors.surface, stroke: colors.line, strokeWidth: '2px' },
   reviewCore: { fill: colors.line },
-  skipped: { opacity: 0.28 },
+  skipped: { opacity: 0.34 },
   ahead: { opacity: 0.5 },
   // Filled, though see-through, so a click anywhere in the box opens it.
-  boxOutline: { fill: 'transparent', stroke: colors.line, strokeWidth: '1.5px' },
+  boxOutline: { fill: colors.surface, stroke: colors.line, strokeWidth: '1.5px' },
   dot: { fill: colors.line },
   count: { fill: colors.line, fontFamily: font.sans, fontSize: font.sizeSm, fontWeight: font.weightHeavy },
-  measureRing: { fill: colors.ground, strokeWidth: '2.5px' },
+  measureRing: { fill: colors.surface, strokeWidth: '2.2px' },
   measureCount: { fontFamily: font.sans, fontSize: font.sizeSm, fontWeight: font.weightHeavy },
   orangeRing: { stroke: colors.orange },
   orangeText: { fill: colors.orange },
@@ -44,6 +44,7 @@ const styles = stylex.create({
   sentBack: { fill: colors.sand, fontFamily: font.sans, fontSize: font.sizeSm, fontWeight: font.weightHeavy },
   stageNumber: { fill: colors.dim, fontFamily: font.sans, fontSize: font.sizeSm, fontWeight: font.weightBold, letterSpacing: '2px' },
   stageName: { fill: colors.dim, fontFamily: font.sans, fontSize: font.sizeMd, fontWeight: font.weightMedium },
+  stageSub: { fill: colors.notReached, fontFamily: font.sans, fontSize: font.sizeXs, fontWeight: font.weightMedium },
   stepName: { fill: colors.line, fontFamily: font.sans, fontSize: font.sizeLg, fontWeight: font.weightBold },
   stepNameDim: { fill: colors.dim },
   stepNameFaded: { fill: colors.dim, opacity: 0.55 },
@@ -53,8 +54,11 @@ const styles = stylex.create({
   plainLabel: { fill: colors.dim, fontFamily: font.sans, fontSize: font.sizeMd, fontWeight: font.weightBold },
   explained: { cursor: 'help', outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` }, outlineOffset: '3px' },
   door: { cursor: 'pointer', outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` }, outlineOffset: '3px' },
-  jump: { cursor: 'pointer', outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` }, outlineOffset: '-2px' },
-  jumpArea: { fill: { default: 'transparent', ':hover': 'rgb(217 222 214 / 0.04)' } },
+  stepLink: { cursor: 'pointer', textDecoration: { default: 'none', ':hover': 'underline' }, outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` }, outlineOffset: '3px' },
+  jump: { cursor: 'pointer', userSelect: 'none', outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` }, outlineOffset: '-2px' },
+  jumpArea: { fill: 'transparent', stroke: 'transparent', strokeWidth: '1px' },
+  jumpAreaHover: { fill: 'rgba(23, 26, 24, 0.065)', stroke: colors.rule },
+  jumpAreaOpen: { fill: 'rgba(30, 77, 59, 0.065)', stroke: colors.panelRule },
 })
 
 const explainedMarkProps = (tip: string, ...markStyles: stylex.StyleXStyles[]) => ({ ...stylex.props(...markStyles, styles.explained), 'data-tip': tip, 'aria-label': tip, role: 'img', tabIndex: 0 })
@@ -99,7 +103,7 @@ export const DeliveryBar = ({ y, reached = true }: { y: number; reached?: boolea
   <rect x={AXIS - 14} y={y - 2} width={28} height={4} rx={2} {...explainedMarkProps(reached ? 'delivered' : 'not delivered yet', reached ? styles.deliveryBar : styles.deliveryBarAhead)} />
 )
 
-export function StageLabel({ x, y, n, name }: { x: number; y: number; n: number; name: string }) {
+export function StageLabel({ x, y, n, name, sub }: { x: number; y: number; n: number; name: string; sub?: string }) {
   return (
     <g data-testid="stage-label">
       <text x={x} y={y} {...stylex.props(styles.stageNumber)}>
@@ -107,6 +111,11 @@ export function StageLabel({ x, y, n, name }: { x: number; y: number; n: number;
       </text>
       <text x={x + 30} y={y} {...stylex.props(styles.stageName)}>
         {name}
+        {sub && (
+          <tspan dx="10" {...stylex.props(styles.stageSub)}>
+            {sub}
+          </tspan>
+        )}
       </text>
     </g>
   )
@@ -126,18 +135,68 @@ export const LineWord = ({ x, y, children }: { x: number; y: number; children: s
 )
 
 export function Jump({ y, height, label, onJump, children }: { y: number; height: number; label: string; onJump: () => void; children: ReactNode }) {
+  const [hovered, setHovered] = useState(false)
   return (
-    <g role="link" tabIndex={0} aria-label={label} onClick={onJump} onKeyDown={onEnterOrSpace(onJump)} {...stylex.props(styles.jump)}>
-      <rect x={30} y={y + 1} width={WIDTH - 60} height={height - 1} {...stylex.props(styles.jumpArea)} />
+    <g
+      role="link"
+      tabIndex={0}
+      aria-label={label}
+      onClick={onJump}
+      onKeyDown={onEnterOrSpace(onJump)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      {...stylex.props(styles.jump)}
+    >
+      <rect x={30} y={y + 1} width={WIDTH - 60} height={height - 1} rx={6} {...stylex.props(styles.jumpArea, hovered && styles.jumpAreaHover)} />
       {children}
     </g>
   )
 }
 
-export function Opener({ y, height, label, open, onToggle, testId, children }: { y: number; height: number; label: string; open: boolean; onToggle: () => void; testId?: string; children: ReactNode }) {
+export function Opener({
+  x = 30,
+  y,
+  width = WIDTH - 60,
+  height,
+  label,
+  open,
+  onToggle,
+  testId,
+  children,
+}: {
+  x?: number
+  y: number
+  width?: number
+  height: number
+  label: string
+  open: boolean
+  onToggle: () => void
+  testId?: string
+  children: ReactNode
+}) {
+  const [hovered, setHovered] = useState(false)
   return (
-    <g role="button" tabIndex={0} aria-label={label} aria-expanded={open} data-testid={testId} onClick={onToggle} onKeyDown={onEnterOrSpace(onToggle)} {...stylex.props(styles.jump)}>
-      <rect x={30} y={y - height / 2} width={WIDTH - 60} height={height} rx={8} {...stylex.props(styles.jumpArea)} />
+    <g
+      role="button"
+      tabIndex={0}
+      aria-label={label}
+      aria-expanded={open}
+      data-testid={testId}
+      data-hovered={hovered ? 'true' : undefined}
+      onClick={onToggle}
+      onKeyDown={onEnterOrSpace(onToggle)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      {...stylex.props(styles.jump)}
+    >
+      <rect
+        x={x}
+        y={y - height / 2}
+        width={width}
+        height={height}
+        rx={8}
+        {...stylex.props(styles.jumpArea, open && styles.jumpAreaOpen, hovered && styles.jumpAreaHover)}
+      />
       {children}
     </g>
   )
@@ -171,14 +230,47 @@ export function Stop({ x, y, kind, condition, reached = 'yes' }: { x: number; y:
   return <rect x={x - 9} y={y - 9} width={18} height={18} rx={4} {...explainedMarkProps(tip, kind === 'if' ? styles.stopIf : styles.stopAlways, fadeStyle)} {...testAttributes} />
 }
 
-export function StepLabel({ x, y, side, name, note, reached = 'yes', noteTone = 'dim' }: { x: number; y: number; side: 'left' | 'right'; name: string; note: string | null; reached?: Reached; noteTone?: 'dim' | 'sand' }) {
+export function StepLabel({
+  x,
+  y,
+  side,
+  name,
+  note,
+  reached = 'yes',
+  noteTone = 'dim',
+  to,
+  onOpen,
+}: {
+  x: number
+  y: number
+  side: 'left' | 'right'
+  name: string
+  note: string | null
+  reached?: Reached
+  noteTone?: 'dim' | 'sand'
+  to?: string
+  onOpen?: () => void
+}) {
   const labelX = side === 'left' ? x - 30 : x + 30
   const textAnchor = side === 'left' ? 'end' : 'start'
+  const title = (
+    <text x={labelX} y={y + 6} textAnchor={textAnchor} {...stylex.props(styles.stepName, reached === 'ahead' && styles.stepNameDim, reached === 'skipped' && styles.stepNameFaded)}>
+      {name}
+    </text>
+  )
   return (
     <g>
-      <text x={labelX} y={y + 6} textAnchor={textAnchor} {...stylex.props(styles.stepName, reached === 'ahead' && styles.stepNameDim, reached === 'skipped' && styles.stepNameFaded)}>
-        {name}
-      </text>
+      {onOpen ? (
+        <g role="button" tabIndex={0} aria-label={name} data-tip="Show this step's process and rules" onClick={onOpen} onKeyDown={onEnterOrSpace(onOpen)} {...stylex.props(styles.stepLink)}>
+          {title}
+        </g>
+      ) : to ? (
+        <a href={to} data-tip="Read this step's process and rules" {...stylex.props(styles.stepLink)}>
+          {title}
+        </a>
+      ) : (
+        title
+      )}
       {note && (
         <text x={labelX} y={y + 26} textAnchor={textAnchor} data-testid="step-note" {...stylex.props(styles.note, noteTone === 'sand' && styles.noteSand, reached === 'skipped' && styles.noteFaded)}>
           {note}
