@@ -19,6 +19,7 @@ import {
   RepositoryPublisher,
   SkipDecider,
   ToolCapture,
+  UPGRADE_SKILL,
   UpdateLevel,
   WorkItemInput,
   WorkflowDocument,
@@ -29,6 +30,7 @@ import {
   averageMeasure,
   boolean,
   bumpVersion,
+  cannotServeReason,
   compareVersions,
   conditionInWords,
   currentMeasureName,
@@ -46,11 +48,13 @@ import {
   frictionJudgementsOf,
   frictionPlacementsOf,
   guidFromSeed,
+  heldBecause,
   intersection,
   isCountedMeasure,
   isFriction,
   isMeasureOf,
   isPublishMoment,
+  isUpgradeCommand,
   iso_exports,
   itemsWithMeasure,
   judgedMeasuresOf,
@@ -69,6 +73,9 @@ import {
   parsePipeline,
   parseRef,
   parseWorkflowZero,
+  pinNotice,
+  pinStanding,
+  pinnedVersion,
   portsFromEnv,
   preprocess,
   questionKeyOf,
@@ -94,7 +101,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-AYXX7I4E.js";
+} from "./chunk-I2TCOVMA.js";
 import {
   VERSION,
   __commonJS,
@@ -107,7 +114,7 @@ import {
   requestJson,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-UWLKRL2Q.js";
+} from "./chunk-PCMABIPN.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -8403,7 +8410,8 @@ function briefSession(state, item, context) {
   if (workflow.stages.length === 0) {
     lines.push("The workflow has no work stages yet: do your best, and Owner will step in where needed. The workflow grows from that.");
   }
-  return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join("\n") } };
+  if (context.pinNotice) lines.push(`${context.pinNotice} Tell Owner.`);
+  return { ...context.pinNotice ? { systemMessage: context.pinNotice } : {}, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join("\n") } };
 }
 
 // src/core/review.ts
@@ -10765,6 +10773,7 @@ var waitingForOwner = (state, questions) => questions.map((waiting) => {
   const why = state.ownerWordsUndecided[wordsKeyOf(waiting)];
   return { header: waiting.header, question: waiting.question, decides_on: waiting.decides_on, ...why ? { still_waiting_because: why } : {} };
 });
+var PIN_READ_AT_SESSION_START_MS = 1500;
 var Drillmaster = class {
   constructor(ports, options = {}) {
     this.options = options;
@@ -10775,6 +10784,8 @@ var Drillmaster = class {
   knownVersionsByProject = /* @__PURE__ */ new Map();
   publishChainByProject = /* @__PURE__ */ new Map();
   repositoryProblemByProject = /* @__PURE__ */ new Map();
+  /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
+  pinByProject = /* @__PURE__ */ new Map();
   /** What the last import from the repository couldn't do; kept apart, so a publish doesn't clear it. */
   importProblemByProject = /* @__PURE__ */ new Map();
   projectDirsSeen = /* @__PURE__ */ new Set();
@@ -10867,12 +10878,50 @@ var Drillmaster = class {
     );
     return thisChange;
   }
-  /** A failure is kept to tell Agent, and the next publish retries it. */
+  /**
+   * Why this server writes nothing to the project's Drillmaster repository now: a pin behind this
+   * build (older builds can't read what it writes, and the pin invites them), newer than it, or not
+   * known. Undefined when it may write. Read on first use and again after each sync.
+   */
+  async repositoryHoldOf(project, publisher) {
+    if (!this.pinByProject.has(project.key)) {
+      try {
+        this.pinByProject.set(project.key, await publisher.readPin() ?? null);
+      } catch (error) {
+        return { reason: `its pin could not be read (${error instanceof Error ? error.message : String(error)})`, problem: true };
+      }
+    }
+    const pin = this.pinByProject.get(project.key);
+    const reason = pin ? heldBecause(pin) : void 0;
+    return reason ? { reason, problem: false } : void 0;
+  }
+  /**
+   * What session start tells Owner about the project's pin, when it holds this server's writes. The
+   * read of the pin (a fetch) gets a moment; one that takes longer is told at the next session.
+   */
+  async pinNoticeOf(project) {
+    const publisher = this.publisherFor(project);
+    if (!publisher) return void 0;
+    const read = this.inRepositoryChain(project, () => {
+      this.pinByProject.delete(project.key);
+      return this.repositoryHoldOf(project, publisher);
+    });
+    this.runInBackground(read);
+    await Promise.race([read, new Promise((resolve) => setTimeout(resolve, PIN_READ_AT_SESSION_START_MS).unref())]);
+    const pin = this.pinByProject.get(project.key);
+    return pin && heldBecause(pin) ? pinNotice(pin) : void 0;
+  }
+  /** A failure is kept to tell Agent, and the next publish retries it; a pin that holds writes skips it quietly. */
   publishInBackground(project) {
     const publisher = this.publisherFor(project);
     if (!publisher) return;
     this.runInBackground(
       this.inRepositoryChain(project, async () => {
+        const hold = await this.repositoryHoldOf(project, publisher);
+        if (hold) {
+          if (hold.problem) this.repositoryProblemByProject.set(project.key, hold.reason);
+          return;
+        }
         const events = await this.ports.store.read(project.key);
         try {
           await publisher.publish(events, (workItemId, name) => this.ports.artifacts.read(project.key, workItemId, name));
@@ -10882,6 +10931,40 @@ var Drillmaster = class {
         }
       })
     );
+  }
+  /**
+   * Moves the project's pin to this build's version, on Owner's own words: Owner's latest message
+   * is the upgrade command, as typed (Agent calling the skill by itself is no message of Owner's).
+   * Never back. What the hold kept is published at once, and this server serves on.
+   */
+  async movePin(projectDir) {
+    const project = this.projectOf(projectDir);
+    const publisher = this.publisherFor(project);
+    if (!publisher) throw new UserError("This project has no Drillmaster repository to pin a version in.", 409);
+    const events = await this.ports.store.read(project.key);
+    const latest = events.findLast((event) => event.type === "work_trace" && event.hook === "UserPromptSubmit");
+    const words = latest?.type === "work_trace" ? wordsOfTrace(latest) : void 0;
+    if (!words || !isUpgradeCommand(words)) {
+      const said = words ? `; Owner's latest message is "${words.length > 80 ? `${words.slice(0, 80)}...` : words}"` : "";
+      throw new UserError(`Drillmaster moves the pin only when Owner's latest message is the command ${UPGRADE_SKILL}${said}. Nothing moved. Ask Owner to type it (again, if Owner just did: a message can be missed).`, 403);
+    }
+    return this.inRepositoryChain(project, async () => {
+      const from = await publisher.readPin() ?? null;
+      await publisher.checkPin(VERSION).catch((error) => {
+        throw new UserError(`${error instanceof Error ? error.message : String(error)} Nothing moved. Update the plugin as the Drillmaster README says ("Upgrading").`, 409);
+      });
+      if (from !== VERSION) await publisher.pushPin(VERSION);
+      this.pinByProject.set(project.key, VERSION);
+      let published = true;
+      try {
+        await publisher.publish(await this.ports.store.read(project.key), (workItemId, name) => this.ports.artifacts.read(project.key, workItemId, name));
+        this.repositoryProblemByProject.delete(project.key);
+      } catch (error) {
+        published = false;
+        this.repositoryProblemByProject.set(project.key, error instanceof Error ? error.message : String(error));
+      }
+      return { from, to: VERSION, moved: from !== VERSION, published };
+    });
   }
   /** Fetches what other machines pushed, for every project this server has seen, every `intervalMs`. */
   syncRepositoriesEvery(intervalMs) {
@@ -10898,6 +10981,7 @@ var Drillmaster = class {
     let imported;
     try {
       imported = await publisher.importEvents();
+      this.pinByProject.delete(project.key);
       if (publisher.waitingFor.length) {
         this.importProblemByProject.set(project.key, `main doesn't have ${publisher.waitingFor.join(", ")} yet, so the import holds back the events from the first workflow change that names one`);
       } else this.importProblemByProject.delete(project.key);
@@ -11004,6 +11088,7 @@ var Drillmaster = class {
         throw new UserError(`The Drillmaster repository ${place.url} does not take a push from Drillmaster: ${error instanceof Error ? error.message : String(error)}`);
       });
     }
+    if (publisher) this.pinByProject.set(candidate.key, VERSION);
     const project = await this.ports.projects.link(projectDir, place);
     await this.withProjectLock(projectDir, () => this.appendEvent(project, { type: "project_initialized", dir: path.resolve(projectDir), workflow }));
     return { workflow, project };
@@ -11011,16 +11096,19 @@ var Drillmaster = class {
   async hook(projectDir, hookEvent, payload) {
     if (!HOOK_EVENTS.includes(hookEvent)) throw new UserError(`Unknown hook event: ${hookEvent}`, 404);
     if (typeof payload !== "object" || payload === null) throw new UserError("The hook payload must be a JSON object");
-    if (!this.ports.projects.resolve(projectDir)) return { stored: 0, output: void 0 };
+    const resolved = this.ports.projects.resolve(projectDir);
+    if (!resolved) return { stored: 0, output: void 0 };
+    const notice = hookEvent === "SessionStart" ? await this.pinNoticeOf(resolved) : void 0;
     return this.withProjectLock(projectDir, async (projectId, project) => {
       const events = await this.ports.store.read(projectId);
       const state = foldState(events);
-      const context = hookEvent === "SessionStart" ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemOf(projectId) } : {};
+      const context = hookEvent === "SessionStart" ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemOf(projectId), pinNotice: notice } : {};
       if (hookEvent === "SessionStart") this.runInBackground(this.importFromRepository(projectDir));
       this.projectDirsSeen.add(projectDir);
       const outcome = handleHook(state, hookEvent, payload, this.options.recordRawHookPayloads ?? false, context);
       for (const event of outcome.events) await this.appendEvent(project, event);
-      return { stored: outcome.events.length, output: outcome.output };
+      const output = notice && !outcome.output ? { systemMessage: notice, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: `${notice} Tell Owner.` } } : outcome.output;
+      return { stored: outcome.events.length, output };
     });
   }
   tools() {
@@ -11672,7 +11760,12 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaste
   async pushWorkflowFirst(project, current, next, message) {
     const publisher = this.publisherFor(project);
     if (!publisher) return;
-    await this.inRepositoryChain(project, () => publisher.pushWorkflow(current, next, message)).catch((error) => {
+    await this.inRepositoryChain(project, async () => {
+      const hold = await this.repositoryHoldOf(project, publisher);
+      if (hold) throw new UserError(`This server writes nothing to the Drillmaster repository while ${hold.reason}. Owner's approval stands: once that is done, apply again.`, 409);
+      await publisher.pushWorkflow(current, next, message);
+    }).catch((error) => {
+      if (error instanceof UserError) throw error;
       const reason = error instanceof Error ? error.message : String(error);
       throw new UserError(`The Drillmaster repository didn't take workflow ${next.version}, so it doesn't apply: ${reason}. Owner's approval stands: once the repository takes it, apply again.`, 409);
     });
@@ -11996,6 +12089,10 @@ function createRequestHandler(app, servedProject, streams = /* @__PURE__ */ new 
             ...typeof body.folder === "string" ? { folder: body.folder } : {}
           }, body.define_measures ?? []);
           return sendJson(response, 201, { workflow, project: project.key });
+        }
+        case "POST /projects/pin": {
+          const body = await readJsonBody(request);
+          return sendJson(response, 200, await app.movePin(requireServedProjectDir(body.project)));
         }
         case "GET /tools":
           return sendJson(response, 200, { tools: app.tools() });
@@ -15461,6 +15558,40 @@ var StdioServerTransport = class {
   }
 };
 
+// src/upgrade.ts
+var UPGRADE_TOOL = {
+  name: "drillmaster_upgrade",
+  description: `Moves this project's Drillmaster pin (drillmaster.json in its Drillmaster repository) to this plugin's version, ${VERSION}: only when Owner's latest message is the command ${UPGRADE_SKILL}, as only Owner moves it. Says what moved, or what stands in the way. Call it only from the ${UPGRADE_SKILL} skill.`,
+  inputSchema: { type: "object", properties: {} }
+};
+async function upgradeInSession(projectDir, env, serverUrlOf) {
+  const project = projectToServe(projectDir);
+  if (!project) return { text: NOT_A_PROJECT, isError: true };
+  let pin;
+  try {
+    pin = await pinnedVersion(project.key, project.place, env);
+  } catch (error) {
+    return { text: `Drillmaster could not read the pin in ${project.place.url}: ${error instanceof Error ? error.message : String(error)}. Nothing moved.`, isError: true };
+  }
+  const cannotServe = cannotServeReason(pin);
+  if (cannotServe) return { text: `Nothing moved. ${cannotServe}`, isError: true };
+  if (pinStanding(pin) === "current") return { text: `This project is already pinned to Drillmaster ${VERSION}, this plugin's version. Nothing to move.` };
+  try {
+    const move = await requestJson(await serverUrlOf(project), "POST", "/projects/pin", { project: projectDir });
+    const where = `${project.place.url} (${project.place.folder}/drillmaster.json)`;
+    if (!move.moved) return { text: `This project is already pinned to Drillmaster ${move.to} in ${where}. Nothing to move.` };
+    return {
+      text: [
+        `Moved this project's pin from Drillmaster ${move.from ?? "(none)"} to ${move.to}, in ${where}. Drillmaster ${move.to} serves it; no restart is needed.`,
+        move.published ? "What Drillmaster kept on this machine while the pin was behind is now in the Drillmaster repository." : "What Drillmaster kept on this machine while the pin was behind could not be pushed yet; it tries again at the next stage end.",
+        'Sessions and machines still on an older plugin can no longer serve this project: update the plugin there (Drillmaster README, "Upgrading").'
+      ].join(" ")
+    };
+  } catch (error) {
+    return { text: error instanceof Error ? error.message : String(error), isError: true };
+  }
+}
+
 // src/viewer.ts
 import { spawn } from "node:child_process";
 var VIEWER_OPEN_TOOL = {
@@ -15524,14 +15655,26 @@ async function runShim(env = process.env) {
       return errorResult(`Drillmaster could not open the viewer: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  mcp.setRequestHandler(ListToolsRequestSchema, async () => {
+  const upgrade = async () => {
+    const { text, isError } = await upgradeInSession(projectDir, env, serverUrlOf);
     const project = projectToServe(projectDir);
-    if (!project) return { tools: [...TOOLS, VIEWER_OPEN_TOOL] };
-    const { tools } = await requestJson(await serverUrlOf(project), "GET", "/tools");
-    return { tools: [...tools, VIEWER_OPEN_TOOL] };
+    if (project) serverUrlByProject.delete(project.key);
+    return { content: [{ type: "text", text }], ...isError ? { isError } : {} };
+  };
+  mcp.setRequestHandler(ListToolsRequestSchema, async () => {
+    const ownTools = [VIEWER_OPEN_TOOL, UPGRADE_TOOL];
+    const project = projectToServe(projectDir);
+    if (!project) return { tools: [...TOOLS, ...ownTools] };
+    try {
+      const { tools } = await requestJson(await serverUrlOf(project), "GET", "/tools");
+      return { tools: [...tools, ...ownTools] };
+    } catch {
+      return { tools: [...TOOLS, ...ownTools] };
+    }
   });
   mcp.setRequestHandler(CallToolRequestSchema, async (request) => {
     if (request.params.name === VIEWER_OPEN_TOOL.name) return viewerOpen();
+    if (request.params.name === UPGRADE_TOOL.name) return upgrade();
     const toolArgs = request.params.arguments ?? {};
     const project = projectToServe(projectDir, setupPlaceOf(projectDir, request.params.name, toolArgs));
     if (!project) return errorResult(NOT_A_PROJECT);
@@ -15563,10 +15706,11 @@ Usage:
                                         Show the project's events and folded state.
   drillmaster open [--project <dir>]    Open the project's read-only viewer in the browser, and give its address
                                         (starts the project's server when it isn't running).
-  drillmaster upgrade [--to <version>] [--project <dir>]
-                                        Pin the project to a Drillmaster version (default: this one's,
-                                        ${VERSION}): pushed to the Drillmaster repository's main first,
-                                        then the running server stops, so the next session starts it.
+  drillmaster upgrade [--project <dir>]
+                                        Pin the project to this Drillmaster, ${VERSION}, never back: the
+                                        running server stops, the pin is pushed to the Drillmaster
+                                        repository's main, and the next session or tool call starts
+                                        ${VERSION}. In a session, Owner types /devops-drillmaster:upgrade.
 
 Environment:
   DRILLMASTER_HOME      Where the server keeps its port file, events and repository clones (default ~/.drillmaster).
@@ -15635,9 +15779,9 @@ ${JSON.stringify(inspection.state, null, 2)}`);
       return;
     }
     case "upgrade": {
-      const { values } = parseArgs({ args: commandArgs, options: { to: { type: "string" }, project: { type: "string" } } });
-      const { project, version, stopped } = await upgradeProject(values.project ?? process.cwd(), values.to ?? VERSION);
-      console.log(`Pinned Drillmaster ${version} in ${project.place.url} (${project.place.folder}/drillmaster.json).${stopped ? " The running server stopped;" : ""} The next session starts ${version}.`);
+      const { values } = parseArgs({ args: commandArgs, options: { project: { type: "string" } } });
+      const { project, from, version, stopped } = await upgradeProject(values.project ?? process.cwd());
+      console.log(`Pinned Drillmaster ${version}${from ? ` (was ${from})` : ""} in ${project.place.url} (${project.place.folder}/drillmaster.json).${stopped ? " The running server stopped;" : ""} The next session or tool call starts ${version}.`);
       return;
     }
     case void 0:
