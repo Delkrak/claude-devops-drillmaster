@@ -1,8 +1,8 @@
 import * as stylex from '@stylexjs/stylex'
 import { colors, font, shape, space } from '../styles/tokens.stylex'
-import { renderMarkdown, type MarkdownRenderProps } from './markdown'
+import { renderMarkdown, type MarkdownRenderProps } from './markdownParse'
 
-export { firstSentencePlain } from './markdown'
+export { firstSentencePlain } from './markdownParse'
 
 const styles = stylex.create({
   root: {

@@ -15,7 +15,7 @@ export function App() {
     case 'workflow':
       return <WorkflowPage projectId={route.projectId} at={route.at} />
     case 'process':
-      return <ProcessPage projectId={route.projectId} at={route.at} />
+      return <ProcessPage projectId={route.projectId} at={route.at} step={route.step} />
     case 'changes':
       return <ChangesPage projectId={route.projectId} at={route.at} />
     case 'complaints':

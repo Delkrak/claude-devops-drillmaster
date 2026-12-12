@@ -238,16 +238,19 @@ test('the menu names every page and marks the one shown', async ({ page }) => {
   await expect(menu.getByRole('link', { name: 'workflow' })).toHaveAttribute('aria-current', 'page')
 })
 
-test('the process page shows every step in full with its rules, and its index scrolls to a step', async ({ page }) => {
+test('the process page shows closed steps with captions and policies, opens a step to markdown and numbered rules, and its stages list scrolls to a stage', async ({ page }) => {
   await openProcess(page)
-  await expect(page.getByTestId('step-process')).toHaveCount(3)
+  await expect(page.getByTestId('step-process')).toHaveCount(0)
   const describePr = page.getByTestId('step-line').filter({ hasText: 'describe the PR' })
+  await expect(describePr.getByTestId('step-caption')).toHaveText('Write the PR description: what changed and why.')
+  await expect(describePr.getByTestId('step-applies')).toHaveText('pr, 4 rules')
+  await describePr.getByRole('button').click()
   await expect(describePr.getByTestId('step-process')).toContainText('Write the PR description: what changed and why.')
-  // What the step does and its policies, in words; the rest as glyphs, in words in their tips.
   const rule = describePr.getByTestId('rule')
   await expect(rule).toHaveCount(4)
   await expect(rule.first()).toContainText('the PR says what it changes. The first sentence names the change')
-  await expect(rule.first()).toHaveAttribute('data-tip', 'pr 1.1. Checked by reading the PR description')
+  await expect(rule.first().getByTestId('rule-number')).toHaveText('pr 1.1')
+  await expect(rule.first().getByTestId('rule-checked-by')).toHaveText('Checked by reading the PR description')
   await expect(describePr.getByTestId('policy-name')).toHaveText('pr')
   await expect(describePr.getByRole('img', { name: 'Drillmaster reviews it' })).toBeVisible()
   await expect(describePr.getByTestId('step-fact')).toHaveAttribute('data-tip', 'Reports PR text')
@@ -261,7 +264,8 @@ test('the process page answers what a stage does and how, what the other stages 
   const build = page.getByRole('region', { name: 'stage 1, build' })
   await expect(build.getByTestId('stage-purpose')).toHaveText('the change works and says what it does')
   await expect(build.getByTestId('step-line')).toHaveCount(2)
-  await expect(build.getByTestId('step-line').first().getByTestId('step-policies')).toContainText('testthe tests run green before a PR. The whole suite counts')
+  await build.getByTestId('step-line').first().getByRole('button').click()
+  await expect(build.getByTestId('step-line').first().getByTestId('step-policies')).toContainText('the tests run green before a PR. The whole suite counts')
   await expect(page.getByTestId('stages-list')).toContainText('review')
   await expect(page.getByTestId('stages-list')).toContainText('Owner accepts the change')
 })

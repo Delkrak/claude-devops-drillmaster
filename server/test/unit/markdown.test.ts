@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { firstSentencePlain, renderMarkdown } from '../../viewer/src/ui/markdown.js'
+import { firstSentencePlain, renderMarkdown } from '../../viewer/src/ui/markdownParse.js'
 
 const render = (source: string, emphasizeFirstSentence = false) =>
   renderToStaticMarkup(renderMarkdown(source, { emphasizeFirstSentence, props: { firstSentence: { 'data-first-sentence': 'true' }, heading: { 'data-label-heading': 'true' } } }))

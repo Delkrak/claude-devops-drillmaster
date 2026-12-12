@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
 import { colors, font, shape, space } from '../styles/tokens.stylex'
@@ -8,7 +8,7 @@ import { Shell } from '../ui/Shell'
 import { Tip } from '../ui/workflow/Tip'
 import { ProjectNav } from './ProjectNav'
 import { StagedBand } from './workflow/StagedBand'
-import { RemovedStages, stageAnchorId, StageSteps, stopKindOf, type ShownStep } from './workflow/StepProcess'
+import { RemovedStages, stageAnchorId, StageSteps, stepAnchorId, stopKindOf, type ShownStep } from './workflow/StepProcess'
 
 const INLINE_KEY = '@media (max-width: 1320px)'
 
@@ -285,9 +285,48 @@ function ProcessKey({ symbols }: { symbols: readonly KeySymbol[] }) {
 }
 
 /** The process to read: one centred column with the stages list, each stage, and the key. */
-export function ProcessPage({ projectId, at }: { projectId: string; at: string | null }) {
+export function ProcessPage({ projectId, at, step = null }: { projectId: string; at: string | null; step?: string | null }) {
   const loaded = usePolled(() => api.workflowPage(projectId, at), `${projectId}@${at ?? 'now'}`, at ? null : undefined, projectId)
   const [chosenView, setChosenView] = useState<'now' | 'after'>('after')
+  const [openSteps, setOpenSteps] = useState<Set<string>>(() => (step ? new Set([step]) : new Set()))
+  const scrolledStep = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!step) return
+    setOpenSteps((current) => {
+      if (current.has(step)) return current
+      const next = new Set(current)
+      next.add(step)
+      return next
+    })
+  }, [step])
+
+  useEffect(() => {
+    if (!step || loaded.status !== 'ready' || scrolledStep.current === step) return
+    const target = document.getElementById(stepAnchorId(step))
+    if (!target) return
+    scrolledStep.current = step
+    target.scrollIntoView({ behavior: 'auto', block: 'start' })
+  }, [step, loaded.status])
+
+  const toggleStep = (guid: string) =>
+    setOpenSteps((current) => {
+      const next = new Set(current)
+      if (next.has(guid)) next.delete(guid)
+      else next.add(guid)
+      return next
+    })
+
+  const toggleStage = (guids: string[], open: boolean) =>
+    setOpenSteps((current) => {
+      const next = new Set(current)
+      for (const guid of guids) {
+        if (open) next.add(guid)
+        else next.delete(guid)
+      }
+      return next
+    })
+
   const version = loaded.status === 'ready' ? loaded.data.workflow_version : undefined
   return (
     <Shell title="Process" aside={<ProjectNav projectId={projectId} at={at} version={version} nowHref={href.process(projectId)} currentPage="process" />}>
@@ -334,7 +373,15 @@ export function ProcessPage({ projectId, at }: { projectId: string; at: string |
               {stages.length === 0 && removedStages.length === 0 && <p {...stylex.props(styles.version)}>The workflow has no stages yet.</p>}
               <div {...stylex.props(styles.stagesStack)}>
                 {stages.map((stage) => (
-                  <StageSteps key={stage.guid} stage={stage} steps={stage.steps} removed={stage.removed} />
+                  <StageSteps
+                    key={stage.guid}
+                    stage={stage}
+                    steps={stage.steps}
+                    removed={stage.removed}
+                    openSteps={openSteps}
+                    onToggleStep={toggleStep}
+                    onToggleStage={toggleStage}
+                  />
                 ))}
                 <RemovedStages stages={removedStages} />
               </div>
