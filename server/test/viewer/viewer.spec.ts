@@ -252,8 +252,8 @@ test('the process page shows every step in full with its rules, and its index sc
   await expect(describePr.getByRole('img', { name: 'Drillmaster reviews it' })).toBeVisible()
   await expect(describePr.getByTestId('step-fact')).toHaveAttribute('data-tip', 'Reports PR text')
   await expect(page.getByTestId('step-line').filter({ hasText: 'run the tests' }).locator('[data-fact=input]')).toHaveAttribute('data-tip', 'Sets size (small or large), by Agent: How big is the change?')
-  await page.getByTestId('process-index').getByRole('button', { name: /describe the PR/ }).click()
-  await expect(describePr).toBeInViewport()
+  await page.getByTestId('stages-list').getByRole('button', { name: /review/ }).click()
+  await expect(page.getByRole('region', { name: 'stage 2, review' })).toBeInViewport()
 })
 
 test('the process page answers what a stage does and how, what the other stages do, and what each step must meet', async ({ page }) => {
@@ -262,7 +262,8 @@ test('the process page answers what a stage does and how, what the other stages 
   await expect(build.getByTestId('stage-purpose')).toHaveText('the change works and says what it does')
   await expect(build.getByTestId('step-line')).toHaveCount(2)
   await expect(build.getByTestId('step-line').first().getByTestId('step-policies')).toContainText('testthe tests run green before a PR. The whole suite counts')
-  await expect(page.getByTestId('process-index')).toContainText('reviewOwner accepts the change')
+  await expect(page.getByTestId('stages-list')).toContainText('review')
+  await expect(page.getByTestId('stages-list')).toContainText('Owner accepts the change')
 })
 
 test('the process page shows a change staged while it is open, marked, with its band; the switch shows the workflow now', async ({ page, request }) => {
@@ -278,7 +279,7 @@ test('the process page shows a change staged while it is open, marked, with its 
     const step = (name: string) => page.getByTestId('step-line').filter({ hasText: name })
     await expect(step('lint').getByTestId('step-mark')).toHaveText('new')
     await expect(step('run the tests').getByTestId('step-mark')).toHaveText('moved from 1.1')
-    await expect(page.getByTestId('process-index')).toContainText('lint')
+    await expect(page.getByTestId('stages-list')).not.toContainText('lint')
     await band.getByRole('button', { name: 'now' }).click()
     await expect(step('lint')).toHaveCount(0)
     await expect(page.getByTestId('step-mark')).toHaveCount(0)
