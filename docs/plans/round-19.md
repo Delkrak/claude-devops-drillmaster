@@ -27,7 +27,7 @@ Line numbers are main's; round 17 will move some of them.
 
 A review agent read the first draft against the issue, main, round 17's branch and Claude Code's
 plugin docs; its findings that held are folded in below, and so are Owner's answers. A second
-review read that version, and a third to a sixth the next ones; their findings are folded
+review read that version, and a third to a seventh the next ones; their findings are folded
 in too.
 
 ## What changes for Owner
@@ -81,7 +81,8 @@ in too.
   - `server/bundle/**` (built from `src`, which is scanned);
   - the recorded hook fixtures (`server/test/hooks/fixtures/recorded-*.json`) and
     `server/test/viewer/fixtures/reviewed-run.json`;
-  - one source constant, `OLD_PLUGIN_NAME = 'devops-drillmaster'` in `server/src/oldPlugin.ts`
+  - exactly one occurrence in `server/src/oldPlugin.ts`: the constant
+    `OLD_PLUGIN_NAME = 'devops-drillmaster'`
     (the warning's only need; the readers need no old prefix), and one test helper
     `server/test/oldNames.ts` that every test needing the old strings imports (the refused
     `/devops-drillmaster:upgrade`, the old-prefix traces, the warning);
@@ -200,8 +201,10 @@ in too.
   - **First, on the machine that commits (Keeper's main checkout):**
     1. Close every session of the project, in every folder.
     2. Note every install: `claude plugin list --json`, each `devops-drillmaster@...` entry with
-       its `scope` and `projectPath`. Read this first: step 4 uninstalls those from
-       `claude-devops-drillmaster`, and this list is the only record of where they were.
+       its `scope` and `projectPath`, in every project on the machine, not only this one. Read
+       this first: step 4 uninstalls every install from `claude-devops-drillmaster` on the
+       machine (the plugin records are one per user), and this list is the only record of where
+       they were.
     3. In the main checkout: `claude plugin uninstall devops-drillmaster@claude-devops-drillmaster
        --scope project`.
     4. From the project's root: `claude plugin marketplace remove claude-devops-drillmaster`.
@@ -216,6 +219,9 @@ in too.
        (repository `Delkrak/claude-drillmaster`), `enabledPlugins` holds
        `drillmaster@claude-drillmaster: true`, and no `devops-drillmaster@...` is left. Commit it
        on the main branch.
+  - **Any other project on the machine** that had an install in step 2 lost it in step 4: in its
+    root, steps 5 to 7 (its committed settings still declare the old marketplace), and its
+    worktrees as below. Keeper is Owner's only project today.
   - **Then every worktree of the project merges the main branch before its next session** (if
     `.claude/settings.json` there shows a change, discard it first). A CLI session in a worktree
     reads that worktree's own settings, so one that hasn't merged has the new plugin disabled and
@@ -262,8 +268,13 @@ in too.
     until the GitHub check. The rehearsal runs `claude plugin ...` commands only, which register and
     install directly, so no session, login or folder trust is needed.
   - **It starts** from round 17's build as `devops-drillmaster@claude-devops-drillmaster`,
-    installed at project scope in the project and in its worktree; then the repository is moved
-    in place to this build, and the section's steps run.
+    installed at project scope in the project and in its worktree; under a second
+    `CLAUDE_CONFIG_DIR` ("another machine"), the same marketplace added and the old plugin
+    installed at project scope in the same project; and a second marketplace of another name
+    (standing in for `claude-coach`) with the old plugin installed from it in the worktree, then
+    its catalog emptied, as `claude-coach`'s no longer lists it. Then the first repository is moved
+    in place to this build, and the section's steps run, including the uninstall of the
+    delisted install.
   - **It settles, with `claude plugin ...` alone:** what `marketplace update` of the old
     registration says after the move (the README tells what to expect); that `marketplace remove`
     uninstalls and removes the project declaration; the worktree's and a second config folder's
@@ -376,7 +387,8 @@ Tests first, then the code.
    - 🟧 Manifests, in a new `server/test/plugin/manifests.test.ts`: `plugin.json` names
      `drillmaster`; `marketplace.json` names `claude-drillmaster` and holds one plugin
      `drillmaster`; the versions in both manifests, `server/package.json`, its lock and `VERSION`
-     agree; the README's Install names `Delkrak/claude-drillmaster` and
+     agree (both `name`/`version` pairs in the lock: `drillmaster`, the version); the README's
+     Install names `Delkrak/claude-drillmaster` and
      `drillmaster@claude-drillmaster`.
    - 🟧 `isUpgradeCommand`: `/drillmaster:upgrade` and `/drillmaster:upgrade please` pass;
      `/devops-drillmaster:upgrade`, `/upgrade`, `/drillmaster:upgrader` and
@@ -395,17 +407,21 @@ Tests first, then the code.
      `false` in local, or enabled but not installed here; with no readable install record, shown
      with "if it is installed here"; names the key and file; changes no file; at hook level, on
      the fast path, with a behind pin both notices in `systemMessage`; not in a folder that is no
-     Drillmaster project; a folder that is no git repository compares only itself; with `PATH`
-     holding no git, the hook's output is whole and the check compares only the folder; at unit
-     level, a settings path that is a folder and a forced throw inside both give "no warning",
-     never an error. Its `installed_plugins.json`
+     Drillmaster project; a folder that is no git repository compares only itself; with no git
+     on the path (every case variant of `PATH` removed from the child's environment, as Windows
+     also has `Path`, then a `PATH` of an empty temporary folder), the hook's output is whole and the check compares only the folder; at unit
+     level, a settings path that is a folder and a forced throw (through an optional third
+     parameter, `io = {readFile, runGit}`, that tests replace) both give "no warning", never an
+     error. Its `installed_plugins.json`
      fixtures are templates built in the test code in the shape the rehearsal (step 2 below)
      showed, with the old id from `oldNames.ts` and every path the test's temporary folder (no
      rehearsal file is committed: they name the old plugin and the scratchpad's user path), so
      these tests are written right after it, still before their code in step 3.
    - 🟧 `sandbox.mjs start --plugin <dir>` passes that folder, absolute, to `--plugin-dir`, and
      refuses a folder without `.claude-plugin/plugin.json`.
-2. 🟧 Manifests, `server/package.json` and its lock; then the rehearsal (it needs only the renamed
+2. 🟧 Manifests, `server/package.json` and its lock, with the version 0.16.0 in all of them and in
+   `version.ts` (so the rehearsal shows 0.15.0 to 0.16.0, as Keeper will see 0.14.0 to 0.16.0);
+   then the rehearsal (it needs only the renamed
    manifests), whose `installed_plugins.json` and settings files give the shape of the warning's
    fixtures (templates in the tests, not copies) before its tests are written.
 3. 🟧 `pins.ts`, `app.ts`, `cli.ts`, `viewer.ts`, `core/hooks.ts`, whatever round 17 added that names
@@ -416,8 +432,8 @@ Tests first, then the code.
 5. 🟧 The README, as the rehearsal showed: title, Install, the pointer at the top of "Upgrading", the new
    section, the command table and every command line.
 6. 🟧 `docs/plans/README.md`: this round's row.
-7. 🟧 Version 0.16.0 (`version.ts`, `plugin.json`, `marketplace.json`, `server/package.json`, and
-   both `name`/`version` pairs in `package-lock.json`); typecheck, full suite, viewer tests, the plugin test with
+7. 🟧 Check the version 0.16.0 from step 2 (`version.ts`, `plugin.json`, `marketplace.json`,
+   `server/package.json`, and both `name`/`version` pairs in `package-lock.json`); typecheck, full suite, viewer tests, the plugin test with
    `DRILLMASTER_PLUGIN_TESTS=1`, `npm run bundle` so `server/bundle/SOURCES.sha256` matches. PR
    stacked on round 17's with `gh stack link`, "Closes #43".
 8. 🟧 Sandbox (`--reviewer claude`) and a test guide for Owner:
