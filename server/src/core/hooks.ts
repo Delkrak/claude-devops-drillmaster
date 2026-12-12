@@ -290,7 +290,12 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
   }
   const ownerQuestions = pendingOwnerQuestions(state)
   if (ownerQuestions.length) {
-    lines.push(`${ownerQuestions.length} decision${ownerQuestions.length > 1 ? 's wait' : ' waits'} for Owner (${ownerQuestions.map((question) => question.header.toLowerCase()).join(', ')}); work_status shows what Owner decides on (for a hand-in, or your question to stage a change, workflow_stage show).`)
+    const ofStaging = ownerQuestions.filter((question) => question.kind === 'staged_change' || question.kind === 'staged_edit').length
+    const shows =
+      ofStaging === ownerQuestions.length
+        ? 'workflow_stage show shows what Owner decides on'
+        : `work_status shows what Owner decides on${ofStaging ? ' (for a hand-in, or your question to stage a change, workflow_stage show)' : ''}`
+    lines.push(`${ownerQuestions.length} decision${ownerQuestions.length > 1 ? 's wait' : ' waits'} for Owner (${ownerQuestions.map((question) => question.header.toLowerCase()).join(', ')}); ${shows}.`)
   }
   lines.push(OWNER_DECIDES)
   const staging = stagingLine(state)

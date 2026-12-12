@@ -52,7 +52,8 @@ describe('handling hooks', () => {
     expect(reminder).toContain('1 decision waits for Owner (agent asks to stage)')
     expect(reminder).toMatch(/when workflow_stage show is called\.$/)
     const brief = (handleHook(foldState([INIT, asked]), 'SessionStart', { session_id: 's1', source: 'startup' }, false).output as any).hookSpecificOutput.additionalContext as string
-    expect(brief).toContain('your question to stage a change, workflow_stage show')
+    expect(brief).toContain('1 decision waits for Owner (agent asks to stage); workflow_stage show shows what Owner decides on.')
+    expect(brief).not.toContain('work_status shows')
   })
 
   it('registers a session it sees first in a later hook as implicit', () => {
