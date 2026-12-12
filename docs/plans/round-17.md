@@ -18,7 +18,7 @@ step 1.1, after `work_start`. Today `issue` is not unique.
 Four reviews of the key-only plan were happy. Then Owner went through every tool with Agent, one
 question at a time ("we are going though the entire api, cleaning it up"). A fifth and a sixth
 review read it against the code; their findings and Owner's answers are folded in. A seventh
-review read the label check, and an eighth its revision. 🟧 marks everything changed since the
+review read the label check, an eighth and a ninth its revisions. 🟧 marks everything changed since the
 version Owner approved for building (after the fifth review).
 
 ## The API, as Owner agreed it
@@ -93,16 +93,16 @@ work_item_status({token, stage?, step?})
   `work_item_update` is a publish moment: its `work_item_edited` event is added to
   `isPublishMoment`.
 - 🟧 **A key Owner supplies in chat counts as Owner friction** (Owner's word), when Agent had to ask
-  for it, at start and at resume alike (Owner's word). The server only marks a candidate: Owner's
-  start-role input right before the take-up call, with Agent's preceding Stop message
-  (`agent_message`). Both event ids join the item through `OwnerInput.work_item_id`, for the post
-  mortem prompt and its reading of occurrences only (`eventsOfWorkItem` is unchanged). The prompt
-  says that this counts toward a measure that counts Owner's friction when Agent had asked Owner
-  for the key, and Drillmaster decides. Tested.
+  for it, at start and at resume alike (Owner's word). The server only marks candidates, for the
+  post mortem prompt and its reading of occurrences only (`eventsOfWorkItem` is unchanged). The
+  prompt says that this counts toward a measure that counts Owner's friction when Agent had asked
+  Owner for the key, and Drillmaster decides. Tested.
   - The candidates: Owner's start- or resume-role input right before the take-up call, and an
-    AskUserQuestion trace (question and Owner's answer) right before it (Owner's word: an answer
-    there counts the same). `ownerKeyCandidates(events, takeUp)` returns them, each with the Stop
-    trace it answers (`asked_in`); their ids join the `itemEventIds` the post mortem's reading of
+    AskUserQuestion answer right before it (Owner's word: an answer there counts the same), not one
+    whose answers Agent filled in itself (hooks.ts:182, state.ts:136).
+    `ownerKeyCandidates(events, takeUp)` returns them, each with where Agent asked (`asked_in`):
+    the Stop trace with Agent's message for a chat input, the AskUserQuestion PreToolUse trace (or
+    none) for an answer. Their ids join the `itemEventIds` the post mortem's reading of
     occurrences uses, and the candidate block quotes Agent's message itself.
 
 ### Session target
@@ -134,18 +134,20 @@ work_item_status({token, stage?, step?})
   same treatment as a drillmaster gate"):
   - It runs on the decisions Agent makes with `work_item_update` and with a gate's
     `append_labels`, after the call's other refusals and before anything is stored (no
-    `gate_submitted`, no label decision, no artifact files). Like a Drillmaster gate or skip, it
+    `gate_submitted`, no label decision, no artifact files). Every hand-in is checked, also one
+    with labels Drillmaster agreed with before (Owner's word). Like a Drillmaster gate or skip, it
     runs outside the project lock: read state, release, ask the reviewer, lock again, fold again,
     run the call's refusals again, and refuse with "changed while Drillmaster checked; call again"
     when the token, position, pending gate or skip, or the decisions moved.
-  - It is a review call of its own, kind `labels`, never part of the gate's review, so a gate's
-    review stays free of labels. Its prompt holds each label's description and `set_at`, the
+  - It is a review call of its own, kind `labels`: the gate's review is never asked about labels,
+    and the earlier hand-ins in its prompt leave out `labels` (decision reports stay in it, as
+    reports). Its prompt holds each label's description and `set_at`, the
     item's key, title and description, the hand-in text where there is one, the reports, recent
     traces, Agent's `why` and decision reports, and earlier disagreements; each checked label is a
-    `## Label <name>` section, so a scripted answer can list them. Its answer is
-    `{"accepted": bool, "labels": [{"label", "agrees", "why"}], "why"}`; accepted means every label
-    agrees. An answer that leaves a checked label out, names an unknown one, or whose `accepted`
-    doesn't match its labels is unreadable.
+    `## Label <name>` section. Its answer is only `{"accepted": bool, "why"}`: whether Drillmaster
+    agrees, and when it doesn't, which labels and why (Owner's word: "just that he did not agree and
+    why is enough"; what Drillmaster would want is not recorded). A disagreement with an empty
+    `why` is unreadable.
   - When it disagrees, a `labels_checked` event records it and the call is refused with its why.
     Agent corrects the labels, or sends them again with a `why`: with `work_item_update`'s `why`,
     and at a gate in a decision report (`work_item_report`), so the hand-in, the gate's review and
@@ -157,8 +159,10 @@ work_item_status({token, stage?, step?})
     `review_rounds_per_item` (Owner's word).
   - When the reviewer fails (off, a timeout, an unreadable answer), nothing is decided and the call
     is refused: Agent calls again, as a Drillmaster gate waits for its review (Owner's word). The
-    failure is recorded as a `labels_checked` with `error`, as `review_failed` records a gate's;
-    with the reviewer off, the refusal says to report the impediment and tell Owner.
+    failure is recorded as a `labels_checked` with `accepted: false`, `why` and `error` the error,
+    as `review_failed` records a gate's; the readers of earlier disagreements (the next check, the
+    post mortem, the retrospective) skip those or show them as failures. With the reviewer off,
+    the refusal says to report the impediment and tell Owner.
   - No call when nothing is due; none when a gate's self check fails (the gate is rejected anyway
     and its labels are not decided); an update checks only new or flipped decisions.
 - 🟥 **Conditions** read names joined by `and`, `or`, `not` and parentheses: `if: "ui and not
@@ -166,14 +170,23 @@ work_item_status({token, stage?, step?})
   waits, as today.
 - 🟧 **Deciding due labels.**
   - Agent's labels due at start are listed by the start result. Until they are decided with
-    `work_item_update({patch: {labels}})`, gates and skips are refused; reports are not.
+    `work_item_update({patch: {labels}})`, gates and skips are refused; reports are not. Only the
+    start's own labels block, before the first step: a start label a workflow update adds later
+    blocks only through a condition that names it (`waiting_for_labels`).
+  - An item can be delivered with a due label still undecided (Owner's word): every step is past,
+    so no condition needs it. The measure splits show such items as "not decided".
   - Agent's labels due at a step come with that step's hand-in: `append_labels` names the due
     labels that apply, and a due label left out doesn't apply. They are stored in
     `gate_submitted.labels` and take effect with the gate's accepted verdict: the fold keeps the
     last hand-in's labels until its verdict (self gates too), and every move that decides a
     verdict (`handInGate`, an Owner gate decided in chat, the Drillmaster verdict) reads them. A
-    rejected hand-in's labels never count as decided. A hand-in after a rejection decides that
-    step's due labels again, exactly.
+    rejected hand-in's labels never count as decided, and nothing else reads a pending hand-in's
+    labels (status, the pages, whether a step applies): only the verdict moves do. A workflow
+    update that clears the pending gate clears them too. A hand-in after a rejection decides that
+    step's due labels again, exactly; so does a re-pass of a step whose labels an earlier pass
+    decided (after a `back_to`, a `goes_back` or an update): the check is told which decisions
+    flip from the earlier pass, and Agent argues them in a decision report, as at a first pass.
+  - `append_labels` naming a label not due at that step is refused (`dueLabelDecisions`).
   - Any due label still undecided at a step already past (a skipped step, a converted Owner or
     Drillmaster input never answered, a label an update added) is set with `work_item_update`.
     Start, resume and status list the undecided due labels (`waiting_for_labels`).
@@ -263,9 +276,10 @@ work_item_status({token, stage?, step?})
     step_guid?, decided: [{label, label_guid, applies}], why?, goes_back?}`, stage and step null
     before the first step; `goes_back` is the move back a changed label causes (as
     `input_set.goes_back` today). It is a publish moment. Old `input_set` folds into the same state.
-  - `labels_checked` (new): `{work_item_id, stage, step, step_guid?, decided, agent_why?, accepted,
-    labels: [{label, label_guid, agrees, why}], why, error?}`, written by each check, `error` when
-    the reviewer failed; not a publish moment.
+  - `labels_checked` (new): `{work_item_id?, stage, step, step_guid?, decided, agent_why?,
+    accepted, why, error?}`, written by each check, `error` when the reviewer failed; no
+    `work_item_id` for a phase-2 `work_start`'s labels, checked before the item exists; not a
+    publish moment.
   - `work_reported`: `artifacts?` added; old fields kept for old events.
   - `gate_submitted`: `labels?` (the step's decisions, as `labels_decided.decided`) and
     `artifacts?` added; `self_check` kept.
@@ -302,9 +316,10 @@ work_item_status({token, stage?, step?})
   the plugin test's prompts, hooks.ts:203 ("Owner decides Owner gates, skips, inputs and
   hand-ins"), questions.ts `nextLine`, render.ts and workflowPage.ts (`by`), the viewer's
   StepProcess (`BY_WORDS`). A test scans the string literals of `src` and the skills for old tool
-  names and the old condition operators, with an allow-list: the old-name map, from which the trace
-  readers' patterns are built, and `oldConditions.ts` and `labels.ts`, which read the old
-  conditions. Refusals and hook texts are covered too. The recorded hook fixtures
+  names and the old condition operators (`==`, `!=`, `&&`, `||`, and `!` directly before a name
+  or `(`), with an allow-list: the old-name map, from which the trace readers' patterns are
+  built, `oldConditions.ts` and `labels.ts`, which read the old conditions, and `conditions.ts`,
+  whose refusal of the old form names them. Refusals and hook texts are covered too. The recorded hook fixtures
   (`test/hooks/fixtures/recorded-*-work_start.json`) stay as old-format regressions.
 - 🟧 **Owner- and Drillmaster-set inputs go**, not converted: the `owner_input` question kind and
   `ChatDecision.value` (questions.ts), the input review (`inputQuestionLines`, `INPUT_REVIEW_KIND`,
@@ -339,17 +354,18 @@ Tests first in each phase; each phase leaves the suite green.
    Drillmaster's label check, and every reader of inputs moved onto labels. The current tools keep
    their surface in this phase: app.ts translates `inputs [{name, value}]` into label decisions
    (a yes/no input's value to that label, an option to that option's label, a label of its own
-   name to yes or no). Transitional: `work_start`'s inputs act as an update straight after the
-   start (`labels_decided`, checked). Tests that rest on Owner- or Drillmaster-set inputs are rewritten as
+   name to yes or no). Transitional: `work_start`'s inputs are checked before the item is stored
+   (a disagreement or a failed check refuses the start, so no item exists without its token), and
+   stored as a `labels_decided` straight after the start. Tests that rest on Owner- or Drillmaster-set inputs are rewritten as
    Agent-label and check tests; `testPorts` and the viewer's global setup answer the label check
    "agrees" by default, as `withOwnerWordsJudge` does for Owner's words; the sim scenarios with
    inputs are updated.
 3. 🟧 Workflow: `key_pattern` and `set_key_pattern`; `workflow_setup` with the shim and the trace
    readers' retrospective tools; `workflow_retrospective({})`; `workflow_stage`'s `patch`.
-4. 🟥 Work tools in one go: the `work_item_*` tools, `target_stage`, artifacts on reports and
+4. 🟧 Work tools in one go: the `work_item_*` tools, `target_stage`, artifacts on reports and
    gates, delivery with the post mortem and the summary, the built-in step, status; refusals for
    old names and fields; hooks and trace readers with old and new names; publish moments;
-   friction of a start-role Owner input.
+   friction of a start- or resume-role Owner input, or an AskUserQuestion answer.
 5. 🟥 Viewer: key and title, labels, artifacts on reports and hand-ins, the key pattern on the
    workflow and changes pages, the find box (keys and `wi_` ids); the API types; fixtures and
    specs.
