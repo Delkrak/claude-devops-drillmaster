@@ -7,30 +7,22 @@ import { compareVersions, SEMVER } from './core/workflow.js'
 import { repositoryOptionsFromEnv } from './env.js'
 import type { DrillmasterRepositoryPlace } from './ports.js'
 import { projectServerInfoFile, projectToServe, readProjectServerInfo, runningProjectServer, runningProjectServerOf, type ProjectToServe } from './projectLocator.js'
+import { pinStanding, UPGRADE_SKILL } from './pins.js'
 import { VERSION } from './version.js'
+
+export class CannotServeProject extends Error {}
 
 const START_POLL_MS = 150
 const START_TIMEOUT_MS = 15_000
 const STOP_TIMEOUT_MS = 10_000
 /** The first Drillmaster that runs one server per project, which every pin must be at least. */
 export const FIRST_PROJECT_SERVER_VERSION = '0.3.0'
-/** What Owner types to move a project's pin to the plugin's version. */
-export const UPGRADE_SKILL = '/devops-drillmaster:upgrade'
-
-export class CannotServeProject extends Error {}
+export { pinStanding, UPGRADE_SKILL } from './pins.js'
 
 const majorOf = (version: string) => version.split('.')[0]
 
 /** This plugin's build serves every pin of its own major version that is not newer than it: 0.11.0 serves 0.4.0. */
 export const ownBuildServes = (pinnedVersion: string) => SEMVER.test(pinnedVersion) && majorOf(pinnedVersion) === majorOf(VERSION) && compareVersions(pinnedVersion, VERSION) <= 0
-
-/** Where a pin stands against this plugin's version. */
-export function pinStanding(pinnedVersion: string): 'current' | 'behind' | 'newer' | 'other major' {
-  const order = compareVersions(pinnedVersion, VERSION)
-  if (order === 0) return 'current'
-  if (order > 0) return 'newer'
-  return majorOf(pinnedVersion) === majorOf(VERSION) ? 'behind' : 'other major'
-}
 
 /** This build's own CLI, as a command Owner or Agent can run: no `drillmaster` is on PATH for a plugin install. */
 export function ownCliCommand() {
@@ -115,6 +107,24 @@ export async function stopProjectServer(projectKeyOfServer: string, env: NodeJS.
   }
   await rm(projectServerInfoFile(projectKeyOfServer, env), { force: true })
   return running !== undefined
+}
+
+/**
+ * What Owner and Agent are told at session start about the project's pin, when it isn't this
+ * build's version: behind (served, writes held until Owner moves it), or one this build can't serve.
+ */
+export async function pinNotice(project: ProjectToServe, env: NodeJS.ProcessEnv = process.env) {
+  let pin: string
+  try {
+    pin = await pinnedVersion(project.key, project.place, env)
+  } catch {
+    return undefined
+  }
+  if (pinStanding(pin) !== 'behind') return cannotServeReason(pin)
+  return [
+    `Drillmaster ${VERSION} serves this project, which is pinned to Drillmaster ${pin}. Until the pin moves, Drillmaster keeps its events on this machine and writes nothing to the Drillmaster repository, and workflow changes wait.`,
+    `To move it: first update the plugin in every worktree and on every machine that works on this project, and close sessions still on an older plugin (Drillmaster README, "Upgrading"). Then Owner types ${UPGRADE_SKILL}.`,
+  ].join(' ')
 }
 
 /** A pin moves only forwards: never to a version older than the one pinned. */

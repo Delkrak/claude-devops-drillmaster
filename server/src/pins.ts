@@ -1,0 +1,25 @@
+import { compareVersions } from './core/workflow.js'
+import { VERSION } from './version.js'
+
+/** What Owner types to move a project's pin to the plugin's version. */
+export const UPGRADE_SKILL = '/devops-drillmaster:upgrade'
+
+const majorOf = (version: string) => version.split('.')[0]
+
+export type PinStanding = 'current' | 'behind' | 'newer' | 'other major'
+
+/** Where a pin stands against this build's version. */
+export function pinStanding(pinnedVersion: string): PinStanding {
+  const order = compareVersions(pinnedVersion, VERSION)
+  if (order === 0) return 'current'
+  if (order > 0) return 'newer'
+  return majorOf(pinnedVersion) === majorOf(VERSION) ? 'behind' : 'other major'
+}
+
+/** Why a server of this build holds its writes to the Drillmaster repository under this pin. */
+export function heldBecause(pinnedVersion: string) {
+  const standing = pinStanding(pinnedVersion)
+  if (standing === 'current') return undefined
+  if (standing === 'newer') return `the project is pinned to Drillmaster ${pinnedVersion}, newer than this ${VERSION}: update the plugin as the Drillmaster README says ("Upgrading")`
+  return `the project is pinned to Drillmaster ${pinnedVersion}, and this server is ${VERSION}: Owner moves the pin by typing ${UPGRADE_SKILL}`
+}

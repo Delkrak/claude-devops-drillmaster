@@ -70,6 +70,7 @@ import { workItemPageView, workItemsListView } from './core/workItemPage.js'
 import { workflowPageView } from './core/workflowPage.js'
 import * as work from './core/work.js'
 import { AT_START, MEASURE_COLORS, parseWorkflowZero, toSemver, type WorkflowDocument } from './core/workflow.js'
+import { heldBecause } from './pins.js'
 import type { Ports, ProjectRef } from './ports.js'
 import { VERSION } from './version.js'
 
@@ -478,6 +479,8 @@ export class Drillmaster {
   private readonly knownVersionsByProject = new Map<string, KnownVersions>()
   private readonly publishChainByProject = new Map<string, Promise<void>>()
   private readonly repositoryProblemByProject = new Map<string, string>()
+  /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
+  private readonly pinByProject = new Map<string, string | null>()
   private readonly projectDirsSeen = new Set<string>()
   private readonly backgroundWork = new Set<Promise<unknown>>()
 
@@ -587,12 +590,35 @@ export class Drillmaster {
     return thisChange
   }
 
-  /** A failure is kept to tell Agent, and the next publish retries it. */
+  /**
+   * Why this server writes nothing to the project's Drillmaster repository now: a pin behind this
+   * build (older builds can't read what it writes, and the pin invites them), newer than it, or not
+   * known. Undefined when it may write. Read on first use and again after each sync.
+   */
+  private async repositoryHoldOf(project: ProjectRef, publisher: RepositoryPublisher): Promise<{ reason: string; problem: boolean } | undefined> {
+    if (!this.pinByProject.has(project.key)) {
+      try {
+        this.pinByProject.set(project.key, (await publisher.readPin()) ?? null)
+      } catch (error) {
+        return { reason: `its pin could not be read (${error instanceof Error ? error.message : String(error)})`, problem: true }
+      }
+    }
+    const pin = this.pinByProject.get(project.key)
+    const reason = pin ? heldBecause(pin) : undefined
+    return reason ? { reason, problem: false } : undefined
+  }
+
+  /** A failure is kept to tell Agent, and the next publish retries it; a pin that holds writes skips it quietly. */
   private publishInBackground(project: ProjectRef) {
     const publisher = this.publisherFor(project)
     if (!publisher) return
     this.runInBackground(
       this.inRepositoryChain(project, async () => {
+        const hold = await this.repositoryHoldOf(project, publisher)
+        if (hold) {
+          if (hold.problem) this.repositoryProblemByProject.set(project.key, hold.reason)
+          return
+        }
         const events = await this.ports.store.read(project.key)
         try {
           await publisher.publish(events, (workItemId, name) => this.ports.artifacts.read(project.key, workItemId, name))
@@ -620,6 +646,8 @@ export class Drillmaster {
     let imported: DrillmasterEvent[]
     try {
       imported = await publisher.importEvents()
+      // The fetch may have brought a pin another machine moved.
+      this.pinByProject.delete(project.key)
     } catch (error) {
       this.repositoryProblemByProject.set(project.key, error instanceof Error ? error.message : String(error))
       return
@@ -734,6 +762,7 @@ export class Drillmaster {
         throw new UserError(`The Drillmaster repository ${place.url} does not take a push from Drillmaster: ${error instanceof Error ? error.message : String(error)}`)
       })
     }
+    if (publisher) this.pinByProject.set(candidate.key, VERSION)
     const project = await this.ports.projects.link(projectDir, place)
     await this.withProjectLock(projectDir, () => this.appendEvent(project, { type: 'project_initialized', dir: path.resolve(projectDir), workflow }))
     return { workflow, project }
@@ -1466,7 +1495,12 @@ export class Drillmaster {
   private async pushWorkflowFirst(project: ProjectRef, current: WorkflowDocument, next: WorkflowDocument, message: string) {
     const publisher = this.publisherFor(project)
     if (!publisher) return
-    await this.inRepositoryChain(project, () => publisher.pushWorkflow(current, next, message)).catch((error: unknown) => {
+    await this.inRepositoryChain(project, async () => {
+      const hold = await this.repositoryHoldOf(project, publisher)
+      if (hold) throw new UserError(`This server writes nothing to the Drillmaster repository while ${hold.reason}. Owner's approval stands: once that is done, apply again.`, 409)
+      await publisher.pushWorkflow(current, next, message)
+    }).catch((error: unknown) => {
+      if (error instanceof UserError) throw error
       const reason = error instanceof Error ? error.message : String(error)
       throw new UserError(`The Drillmaster repository didn't take workflow ${next.version}, so it doesn't apply: ${reason}. Owner's approval stands: once the repository takes it, apply again.`, 409)
     })

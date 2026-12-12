@@ -110,14 +110,14 @@ bundle:
   another start announced). The npx path goes, since nothing is published; the messages name the
   skill or the README's plugin update.
 
-### 2. 🟧 No repository writes while the pin is behind
-- 🟧 Tests first, `test/api/drillmaster-repository.test.ts`: a server whose pin is behind its build
+### 2. 🟩 No repository writes while the pin is behind
+- 🟩 Tests first, `test/api/drillmaster-repository.test.ts`: a server whose pin is behind its build
   records events and reads the repository, but pushes no events and no workflow (a workflow change
   says to run the skill first; a publish moment is skipped without a repository problem); a
   server started with no clone counts as behind, one whose repository has no pin file as
   current; a pin moved past this build while it runs holds writes at the next sync; a new
   project's setup is never held.
-- 🟧 `server/src/app.ts`: the server reads its pin at start, and `publish` and `pushWorkflow` wait
+- 🟩 `server/src/app.ts`: the server reads its pin at start, and `publish` and `pushWorkflow` wait
   while it is behind. With round 12 merged, the layout move waits too.
 
 ### 3. 🟧 Session start tells Owner
