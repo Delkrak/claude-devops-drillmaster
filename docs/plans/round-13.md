@@ -48,8 +48,10 @@ bundle:
   (retrospective, stage) answers "run `/devops-drillmaster:upgrade` first"; a publish moment while
   behind is skipped quietly, not reported as a repository failure. The move itself publishes what
   was held, right after the pin (a sync only imports; a publish sends the whole local log). The
-  server knows its pin from its start (read then, the last fetched one offline); with no clone and
-  no pin known yet it counts as behind.
+  server knows its pin from its start (read then, the last fetched one offline) and reads it again
+  at each sync: a pin moved past this build by another machine holds writes too, and says to
+  update the plugin. A repository never fetched counts as behind; fetched with no pin file counts
+  as current, as today.
 - 🟧 **Old sessions and machines.** A session still on an older plugin (an unreinstalled worktree,
   another machine) may stop this build's server and start its own, and once the pin moves it can't
   start at all. Builds already released can't be changed, so the notice and the README say: update
@@ -95,8 +97,8 @@ bundle:
 ## Build steps (one commit each; `npm run typecheck` and `npm test` green in `server/`)
 
 ### 0. 🟧 Plan
-- 🟧 `docs/plans/round-13.md`, its row in `docs/plans/README.md`; revised after an independent review
-  and Owner's walk-through.
+- 🟧 `docs/plans/round-13.md`, its row in `docs/plans/README.md`; revised after Owner's walk-through
+  and four rounds of independent review (last verdict: happy).
 
 ### 1. 🟧 Which pins this build serves, and failing fast (A, B)
 - 🟧 Tests first, `test/unit/project-server.test.ts`: this build serves a pin of its major that is
@@ -112,7 +114,9 @@ bundle:
 - 🟧 Tests first, `test/api/drillmaster-repository.test.ts`: a server whose pin is behind its build
   records events and reads the repository, but pushes no events and no workflow (a workflow change
   says to run the skill first; a publish moment is skipped without a repository problem); a
-  server started with no clone counts as behind; a new project's setup is never held.
+  server started with no clone counts as behind, one whose repository has no pin file as
+  current; a pin moved past this build while it runs holds writes at the next sync; a new
+  project's setup is never held.
 - 🟧 `server/src/app.ts`: the server reads its pin at start, and `publish` and `pushWorkflow` wait
   while it is behind. With round 12 merged, the layout move waits too.
 
@@ -130,7 +134,8 @@ bundle:
   shim, also when the pin is refused; when Owner's latest prompt for the work folder is the skill
   command, the server moves the pin to its version, publishes the held events at once, and keeps
   serving; with any other latest prompt, or none, nothing moves;
-  never backwards; the fallback tool list (with `viewer_open` and `drillmaster_upgrade`) when the
+  never backwards; with a refused pin the report starts no server and answers at once; the
+  fallback tool list (with `viewer_open` and `drillmaster_upgrade`) when the
   server can't start.
 - 🟧 `server/src/mcp/shim.ts`: the tool, the fallback list. `server/src/app.ts` (or
   `daemon/http.ts`): the move, with the Owner's-words check. Never backwards in `pushPin`.
