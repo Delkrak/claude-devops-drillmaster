@@ -109,13 +109,14 @@ Tests first, then the code.
    starts or resumes it).
 6. 🟩 Version, typecheck, full suite, `npm run bundle`; PR stacked on the top of today's stack
    with `gh stack`, "Closes #15": PR #34, version 0.13.0, on #33 in stack #30.
-7. 🟧 Sandbox (`server/scripts/sandbox.mjs create --seed`, started with `--reviewer claude`) for
+7. 🟩 Sandbox (`server/scripts/sandbox.mjs create --seed`, started with `--reviewer claude`) for
    "Done when". The seed workflow has no README step, but its step 2.3 "try it by hand" is one
    Owner decides to skip, so the test uses it as is: nothing in the sandbox script or seed
    changes. To reach 2.3, Agent must pass 2.2 "run the tests", a Drillmaster gate on a real
    `npm test`, and the sandbox project holds only a README: the test guide gives Owner an issue
    to file in the sandbox that makes Agent add a package.json, a small script and a test, so
-   `npm test` runs green at 2.2. Test guide for Owner.
+   `npm test` runs green at 2.2. Test guide for Owner. Checked first in a dry-run sandbox with the
+   real reviewer: the 2.3 skip passed as Owner's decision via chat, citing Owner's line from 1.1.
 8. 🟩 A follow-up issue: the prompt that starts or resumes a work item counts as Owner's words on
    that work item: issue #35.
 
