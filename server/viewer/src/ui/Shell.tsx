@@ -23,6 +23,7 @@ const styles = stylex.create({
   brand: { fontFamily: font.brand, fontWeight: 800, fontSize: font.sizeBrand, letterSpacing: '0.1em', color: colors.dim, textDecoration: 'none' },
   aside: { marginInlineStart: 'auto', display: 'flex', alignItems: 'center', gap: space.lg, color: colors.dim, fontSize: font.sizeSm },
   link: { color: colors.line, fontWeight: font.weightBold },
+  current: { color: colors.dim, textDecoration: 'none', cursor: 'default' },
   find: {
     width: '96px',
     height: '30px',
@@ -60,8 +61,8 @@ export function Shell({ title, aside, children }: { title: string; aside?: React
   )
 }
 
-export const HeaderLink = ({ to, children }: { to: string; children: ReactNode }) => (
-  <a href={to} {...stylex.props(styles.link)}>
+export const HeaderLink = ({ to, children, current = false }: { to: string; children: ReactNode; current?: boolean }) => (
+  <a href={to} aria-current={current ? 'page' : undefined} {...stylex.props(styles.link, current && styles.current)}>
     {children}
   </a>
 )

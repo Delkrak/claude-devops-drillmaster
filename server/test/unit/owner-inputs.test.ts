@@ -37,6 +37,8 @@ function session() {
     prompt('thanks, that was it', 'wi_2'),
     prompt("let's do a retrospective", 'wi_2'),
     tool('mcp__plugin_devops-drillmaster_drillmaster__workflow_retrospective', 'wi_2'),
+    prompt('yes, lint before the PR', 'wi_2'),
+    tool('mcp__plugin_devops-drillmaster_drillmaster__workflow_stage', 'wi_2'),
   ]
 }
 
@@ -49,6 +51,7 @@ describe("Owner's inputs, each where it belongs", () => {
       ['keep it short', 'input', 'wi_2', false],
       ['thanks, that was it', 'input', 'wi_2', true],
       ["let's do a retrospective", 'retrospective', null, false],
+      ['yes, lint before the PR', 'retrospective', null, false],
     ])
   })
 

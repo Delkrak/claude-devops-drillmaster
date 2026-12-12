@@ -1,0 +1,101 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { mkdir, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { applyStagedChanges } from '../../src/core/stage.js'
+import { migrateWorkflow } from '../../src/core/workflow.js'
+import { tempDir } from '../helpers.js'
+
+// The sandbox script Owner tests a PR with: made from this checkout's bundle, stopped and removed.
+
+const SCRIPT = path.resolve(import.meta.dirname, '../../scripts/sandbox.mjs')
+let root: Awaited<ReturnType<typeof tempDir>>
+let sandbox: string
+
+const run = (...args: string[]) => {
+  try {
+    return { out: execFileSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', stdio: 'pipe' }), failed: false }
+  } catch (error) {
+    const failure = error as { stdout: string; stderr: string }
+    return { out: `${failure.stdout}${failure.stderr}`, failed: true }
+  }
+}
+const daemon = () => {
+  const projects = path.join(sandbox, 'home', 'projects')
+  const [key] = readdirSync(projects)
+  return JSON.parse(readFileSync(path.join(projects, key!, 'daemon.json'), 'utf8')) as { url: string; pid: number }
+}
+const answers = (url: string) => fetch(`${url}/health`).then(() => true, () => false)
+
+beforeAll(async () => {
+  root = await tempDir('sandbox-script')
+  sandbox = path.join(root.dir, 'sandbox')
+})
+
+afterAll(async () => {
+  if (existsSync(sandbox)) run('remove', sandbox)
+  await root.remove()
+})
+
+describe("the sandbox's seed workflow", () => {
+  it('applies to a new project as workflow 1.0.0: plan, build and deliver', () => {
+    const { change } = JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../../scripts/sandbox-seed.json'), 'utf8'))
+    const empty = migrateWorkflow({ version: '0.0.0', objective: { text: 'o', measures: ['gate_rejections_per_item'] }, stages: [], policies: [], inputs: [], tool_captures: [], experiments: [] } as never)
+    const { workflow } = applyStagedChanges(empty, [{ ...change, added_by: 'seed' }])
+    expect(workflow.version).toBe('1.0.0')
+    expect(workflow.stages.map((stage) => [stage.name, stage.steps.length])).toEqual([['plan', 2], ['build', 3], ['deliver', 2]])
+  })
+})
+
+describe('server/scripts/sandbox.mjs', () => {
+  it('makes a sandbox: a project with .drillmaster committed, a worktree of it, a plain folder, its own home', async () => {
+    const made = run('create', sandbox, '--worktree', '--plain')
+    expect(made.failed).toBe(false)
+    expect(made.out).toContain(`Sandbox made in ${sandbox}`)
+    const drillmaster = JSON.parse(readFileSync(path.join(sandbox, 'project', '.drillmaster'), 'utf8'))
+    expect(drillmaster).toEqual({ drillmaster_repository: path.join(sandbox, 'drillmaster.git'), folder: 'project' })
+    expect(execFileSync('git', ['ls-files', '.drillmaster'], { cwd: path.join(sandbox, 'project'), encoding: 'utf8' }).trim()).toBe('.drillmaster')
+    expect(existsSync(path.join(sandbox, 'project-worktree', '.drillmaster'))).toBe(true)
+    expect(readdirSync(path.join(sandbox, 'not-a-project'))).toEqual([])
+    expect(await answers(daemon().url)).toBe(true)
+  })
+
+  it("won't make a sandbox in a folder that holds something", () => {
+    const again = run('create', sandbox)
+    expect(again.failed).toBe(true)
+    expect(again.out).toMatch(/exists and isn't empty/)
+  })
+
+  it("stops the sandbox's server, and says so when it isn't running", async () => {
+    const { url } = daemon()
+    expect(run('stop', sandbox).out).toMatch(/Stopped the sandbox's Drillmaster server \(pid \d+\)/)
+    expect(await answers(url)).toBe(false)
+    expect(run('stop', sandbox).out).toContain("The sandbox's Drillmaster server isn't running.")
+  })
+
+  it('refuses to remove a folder it did not make', async () => {
+    const other = path.join(root.dir, 'not-a-sandbox')
+    await mkdir(other)
+    await writeFile(path.join(other, 'keep.txt'), 'keep')
+    const refused = run('remove', other)
+    expect(refused.failed).toBe(true)
+    expect(refused.out).toMatch(/is not a sandbox/)
+    expect(existsSync(path.join(other, 'keep.txt'))).toBe(true)
+  })
+
+  it('removes the sandbox, stopping its server first', async () => {
+    execFileSync(process.execPath, [path.resolve(import.meta.dirname, '../../bundle/cli.js'), 'inspect', '--project', path.join(sandbox, 'project')], {
+      env: { ...process.env, DRILLMASTER_HOME: path.join(sandbox, 'home'), DRILLMASTER_REVIEWER: 'none' },
+      stdio: 'pipe',
+    })
+    const { url } = daemon()
+    expect(await answers(url)).toBe(true)
+    const removed = run('remove', sandbox)
+    expect(removed.failed).toBe(false)
+    expect(removed.out).toContain('Stopped the sandbox')
+    expect(removed.out).toContain(`Removed the sandbox ${sandbox}.`)
+    expect(existsSync(sandbox)).toBe(false)
+    expect(await answers(url)).toBe(false)
+  })
+})

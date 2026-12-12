@@ -1,4 +1,5 @@
 import type { DrillmasterEvent } from './events.js'
+import { isStagingEvent } from './state.js'
 import type { ProjectState, WorkItemState } from './state.js'
 
 /**
@@ -10,6 +11,8 @@ export const pinFile = (folder: string) => `${folder}/drillmaster.json`
 export const workflowFile = (folder: string) => `${folder}/workflow.json`
 export const itemFolder = (folder: string, workItemId: string) => `${folder}/items/${workItemId}`
 export const projectFile = (folder: string, writer: string) => `${folder}/project/${writer}.jsonl`
+/** The staged change's events, apart from the workflow and the project's events: staging never touches what applies. */
+export const stagedFile = (folder: string, writer: string) => `${folder}/staged/${writer}.jsonl`
 export const itemFile = (folder: string, workItemId: string, writer: string) => `${itemFolder(folder, workItemId)}/${writer}.jsonl`
 export const artifactFile = (folder: string, workItemId: string, name: string) => `${itemFolder(folder, workItemId)}/artifacts/${name}`
 
@@ -18,12 +21,14 @@ export const isComplete = (item: WorkItemState) => item.status === 'delivered' &
 const toJsonl = (events: readonly DrillmasterEvent[]) => events.map((event) => JSON.stringify(event)).join('\n') + (events.length ? '\n' : '')
 
 /**
- * The files this writer owns in the repository: one per work item, and one for the project.
+ * The files this writer owns in the repository: one per work item, one for the project, and one for
+ * the staged change.
  * Writers never share a file, so branches from different machines merge without conflicts.
  */
 export function filesOfWriter(events: readonly DrillmasterEvent[], state: ProjectState, folder: string, writer: string) {
   const ours = events.filter((event) => (event.writer ?? writer) === writer)
-  const projectEvents = ours.filter((event) => !('work_item_id' in event) || !event.work_item_id)
+  const stagingEvents = ours.filter(isStagingEvent)
+  const projectEvents = ours.filter((event) => !isStagingEvent(event) && (!('work_item_id' in event) || !event.work_item_id))
   const items = Object.values(state.workItems).map((item) => ({
     item,
     branch: itemBranch(item.work_item_id),
@@ -32,7 +37,8 @@ export function filesOfWriter(events: readonly DrillmasterEvent[], state: Projec
     artifacts: ours.some((event) => event.type === 'work_item_delivered' && event.work_item_id === item.work_item_id) ? item.artifacts : [],
     complete: isComplete(item),
   }))
-  return { project: { [projectFile(folder, writer)]: toJsonl(projectEvents) }, items: items.filter((entry) => Object.values(entry.files)[0] !== '') }
+  const staged = stagingEvents.length ? { [stagedFile(folder, writer)]: toJsonl(stagingEvents) } : {}
+  return { project: { [projectFile(folder, writer)]: toJsonl(projectEvents), ...staged }, items: items.filter((entry) => Object.values(entry.files)[0] !== '') }
 }
 
 export function isPublishMoment(event: DrillmasterEvent) {
@@ -47,6 +53,11 @@ export function isPublishMoment(event: DrillmasterEvent) {
     case 'work_item_delivered':
     case 'post_mortem_written':
     case 'work_item_updated':
+    case 'change_staged':
+    case 'stage_rebased':
+    case 'stage_handed_in':
+    case 'stage_decided':
+    case 'stage_dropped':
       return true
     default:
       return false

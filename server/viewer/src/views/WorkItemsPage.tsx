@@ -10,7 +10,7 @@ import { shortOfMeasure, timesWord, toneOfMeasure } from './measures'
 import { ProjectNav } from './ProjectNav'
 
 export function WorkItemsPage({ projectId, at }: { projectId: string; at: string | null }) {
-  const loaded = usePolled(() => api.workItems(projectId, at), `${projectId}@${at ?? 'now'}`, at ? null : undefined)
+  const loaded = usePolled(() => api.workItems(projectId, at), `${projectId}@${at ?? 'now'}`, at ? null : undefined, projectId)
   return (
     <Shell title="Work items" aside={<ProjectNav projectId={projectId} at={at} nowHref={href.workItems(projectId)} currentPage="workItems" />}>
       <Loading loaded={loaded}>

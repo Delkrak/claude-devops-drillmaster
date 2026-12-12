@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { averageMeasure, measureBaseline, measureDeliveredItems } from '../../src/core/measures.js'
-import { applyPlan, applyWorkflowOps, InvalidChange, levelOfOps, readPlanAnswer, readPostMortemAnswer, readRetroAnswer, WorkflowOp } from '../../src/core/retro.js'
+import { z } from 'zod'
+import type { PlanExperiment } from '../../src/core/events.js'
+import type { ItemMeasures } from '../../src/core/measures.js'
+import { applyWorkflowOps, InvalidChange, levelOfOps, readPostMortemAnswer, readRetroAnswer, readStageReviewAnswer, withExperiment, WorkflowOp } from '../../src/core/retro.js'
+import { applyStagedChanges } from '../../src/core/stage.js'
+import type { WorkflowDocument } from '../../src/core/workflow.js'
 import { workflowZero } from '../../src/core/workflow.js'
 import { EXPERIMENT_1, OBJECTIVE, WORKFLOW_3 } from '../helpers.js'
 
@@ -12,6 +17,14 @@ const sequentialGuids = () => {
 }
 const testStep = { name: 'run the tests', instruction: 'Run npm test.', gate: 'self' as const, rules: ['test 1.1'], report: ['test result'] }
 const testRule = { id: '1.1', rule: 'the tests run green before a PR', verified_by: 'the test output' }
+
+/** A staged change applied as apply does: its changes in order, as one version with its experiment. */
+function applyPlan(current: WorkflowDocument, plan: { changes: { change: string; ops: unknown[] }[]; experiment: PlanExperiment }, items: readonly ItemMeasures[], today: string, title: string) {
+  const changes = plan.changes.map((change, index) => ({ ...change, added_by: `add_${index}` }))
+  const after = applyStagedChanges(current, changes)
+  const ops = changes.flatMap((change) => z.array(WorkflowOp).parse(change.ops))
+  return { level: after.level, workflow: withExperiment(current, after.workflow, ops, plan, items, today, title) }
+}
 
 describe('workflow operations', () => {
   it('grows workflow_0 into a first work stage with its work policy', () => {
@@ -145,38 +158,12 @@ describe("reading Drillmaster's answers", () => {
     expect(readRetroAnswer(w0, { findings, proposals: [{ change: 'ignored', ops: [] }] })).toEqual({ findings: expect.objectContaining({ should: 's' }) })
   })
 
-  it('keeps the changes of a plan in order, each applying on the ones before, and drops only one that would not apply', () => {
-    const read = readPlanAnswer(w0, {
-      changes: [
-        { change: 'policy', purpose: 'p', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }] },
-        { change: 'stage', purpose: 'p', ops: [{ op: 'add_stage', name: 'build', purpose: 'the change works', steps: [testStep] }] },
-        { change: 'bad', purpose: 'p', ops: [{ op: 'remove_stage', stage: '3' }] },
-        { change: 'after it', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', instruction: 'Run it twice.' }] },
-        null,
-      ],
-      experiment: { measure: 'minutes_per_item', purpose: 'faster', target: 5, judge_after: 2 },
-    })
-    expect(read.changes.map((change) => [change.id, change.change])).toEqual([
-      [1, 'policy'],
-      [2, 'stage'],
-      [3, 'after it'],
-    ])
-    expect(read.dropped).toEqual([
-      { change: 'bad', error: 'There is no stage 3 in workflow 0.0.0.' },
-      { change: 'change 5', error: expect.stringContaining('expected array') },
-    ])
-    expect(read.experiment).toEqual({ measure: 'minutes_per_item', purpose: 'faster', target: 5, judge_after: 2 })
-  })
-
-  it('reads an experiment it cannot use as none given, and says a plan that only ends experiments is not measured', () => {
-    const endOnly = readPlanAnswer({ ...WORKFLOW_3, experiments: [{ ...EXPERIMENT_1, id: 4 }] }, { changes: [{ change: 'keep 4', purpose: 'p', ops: [{ op: 'end_experiment', id: 4, outcome: 'kept' }] }], experiment: 'none' })
-    expect(endOnly.experiment).toMatchObject({ measure: WORKFLOW_3.objective.measures[0] })
+  it('reads an experiment it cannot use as none given, and says a staged change that only ends experiments is not measured', () => {
+    const workflow = { ...WORKFLOW_3, experiments: [{ ...EXPERIMENT_1, id: 4 }] }
+    const ops = [WorkflowOp.parse({ op: 'end_experiment', id: 4, outcome: 'kept' })]
+    const endOnly = readStageReviewAnswer(workflow, applyWorkflowOps(workflow, ops), ops, { review: 'Fine.', experiment: 'none' })
+    expect(endOnly).toMatchObject({ review: 'Fine.', experiment: { measure: WORKFLOW_3.objective.measures[0] } })
     expect(endOnly.experiment_problem).toBe('These changes only end experiments or change what is measured, so there is nothing to measure.')
-  })
-
-  it('keeps every change Owner agreed, however many', () => {
-    const change = (n: number) => ({ change: `objective ${n}`, purpose: 'p', ops: [{ op: 'set_objective', text: `objective ${n}` }] })
-    expect(readPlanAnswer(w0, { changes: [1, 2, 3, 4, 5, 6].map(change), experiment: { measure: 'minutes_per_item', purpose: 'p' } }).changes).toHaveLength(6)
   })
 
   it('sets the version level from what changes', () => {

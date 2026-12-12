@@ -27,6 +27,13 @@ export interface WorkflowChanged extends EventEnvelope {
   proposal?: number
   /** The plan of the retrospective it applied. */
   plan?: number
+  /** The staged change it applied: its hand-in, and the retrospectives it spans. */
+  staged?: { hand_in: number; retro_ids: string[]; changes: { change: string; purpose: string; open_items: OpenItems }[]; experiment_purpose?: string }
+  /**
+   * The steps, by GUID, that this version's changes let open work items go through: touched only by
+   * go-through changes, never by a redo change. Absent: every changed step is redone, as before.
+   */
+  go_through?: string[]
 }
 
 /** A retrospective's proposal, from before Drillmaster made one plan of what Owner agreed. */
@@ -112,6 +119,84 @@ export interface PlanDecided extends EventEnvelope {
  * since 0.6, when Drillmaster's judge reads that Owner accepted in Owner's own words.
  */
 export type DecidedVia = 'prompt' | 'question' | 'chat'
+
+/** What an applied change means for open work items: redo the steps it touched, or let it go through. */
+export type OpenItems = 'redo' | 'go_through'
+
+/** One change of the staged change: what Owner and Agent agreed, as workflow operations. */
+export interface StagedChange {
+  change: string
+  purpose: string
+  ops: unknown[]
+  open_items: OpenItems
+  /** The event that added it: its new stages, steps and rules take their GUIDs from it. */
+  added_by: string
+}
+
+/**
+ * Every staging event names `base`, the staging event it was made on (null for the first ever). One
+ * whose base is no longer the latest was made on an older staged change, on another machine, and is
+ * ignored.
+ */
+interface StagingEvent extends EventEnvelope {
+  base: string | null
+}
+
+/** Agent added, amended or removed one change of the staged change. */
+export interface ChangeStaged extends StagingEvent {
+  type: 'change_staged'
+  edit: 'add' | 'amend' | 'remove'
+  /** amend, remove: the change, counted from 1. */
+  n?: number
+  change?: string
+  purpose?: string
+  ops?: unknown[]
+  open_items?: OpenItems
+  /** The workflow version the change was checked against: the staged change's base version. */
+  on_version: string
+  /** Owner's words that asked for the edit, or said yes to it: the event of them, and the words, short. */
+  owner_words?: string
+  quote?: string
+}
+
+/** Agent moved the staged change onto the workflow as it is now, after fixing its references. */
+export interface StageRebased extends StagingEvent {
+  type: 'stage_rebased'
+  version: string
+  /** The changes whose operations Agent rewrote for the workflow as it is now, by number. */
+  ops?: { n: number; ops: unknown[] }[]
+}
+
+/** Agent handed the staged change to Owner, with Drillmaster's review of it and the experiment it planned. */
+export interface StageHandedIn extends StagingEvent {
+  type: 'stage_handed_in'
+  hand_in: number
+  review: string
+  experiment: PlanExperiment
+  /** Why the measure could never show an improvement, or why there is nothing to measure: no experiment then. */
+  experiment_problem?: string
+}
+
+/** Owner approved, or sent back, a hand-in, in Owner's own words. */
+export interface StageDecided extends StagingEvent {
+  type: 'stage_decided'
+  hand_in: number
+  approved: boolean
+  by: 'owner'
+  via: 'chat'
+  quote: string
+  /** The event of Owner's words it rests on. */
+  owner_words?: string
+}
+
+/** Owner had the staged change thrown away, in Owner's own words. */
+export interface StageDropped extends StagingEvent {
+  type: 'stage_dropped'
+  quote: string
+  owner_words?: string
+}
+
+export type StagingEventOf = ChangeStaged | StageRebased | StageHandedIn | StageDecided | StageDropped
 
 export interface OwnerDecided extends EventEnvelope {
   type: 'owner_decided'
@@ -449,6 +534,11 @@ export type DrillmasterEvent =
   | OwnerAsked
   | OwnerCommented
   | OwnerWordsJudged
+  | ChangeStaged
+  | StageRebased
+  | StageHandedIn
+  | StageDecided
+  | StageDropped
 
 export type NewEvent = DrillmasterEvent extends infer E
   ? E extends DrillmasterEvent

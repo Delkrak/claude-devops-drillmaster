@@ -55,16 +55,44 @@ export interface ItemUpdate {
   from: WorkflowDocument
   to: WorkflowDocument
   kept: string[]
+  /** Steps a go-through change touched that the item keeps as it did them, or doesn't go back for. */
+  went_through: string[]
   next: Position
   done: boolean
   changes: string[]
 }
 
 /**
+ * The versions since `from`, as open work items take them. A step a go-through change touched, and
+ * no redo change, is gone through: an item keeps it as it was. Any redo version makes the item wait
+ * for a step whose update level allows it; with only go-through versions, it updates at its next step.
+ */
+function openItemsAnswer(state: ProjectState, from: WorkflowDocument, latest: WorkflowDocument) {
+  const since = state.versions.filter((version) => compareVersions(version.version, from.version) > 0 && compareVersions(version.version, latest.version) <= 0)
+  const redone = new Set<string>()
+  const goneThrough = new Set<string>()
+  let before = from
+  for (const version of since) {
+    const allowed = new Set(state.goThrough[version.version] ?? [])
+    for (const guid of version.stages.flatMap((stage) => stage.steps.map((step) => step.guid))) {
+      if (stepUnchanged(before, version, guid)) continue
+      if (allowed.has(guid)) goneThrough.add(guid)
+      else redone.add(guid)
+    }
+    before = version
+  }
+  // The strictest answer wins, per step.
+  for (const guid of redone) goneThrough.delete(guid)
+  return { goneThrough, onlyGoThrough: since.length > 0 && since.every((version) => state.goThroughVersions.includes(version.version)) }
+}
+
+/**
  * Checks the update a work item reaching `next` is due. The step it reaches says, in the item's own
- * workflow version, how big a newer version must be to update to it. On an update the item moves to
- * the latest version and keeps every step it passed or skipped that is unchanged, from the first
- * step on; it resumes at the first step that is not, even one before where it was.
+ * workflow version, how big a newer version must be to update to it; when every newer version lets
+ * open items go through, any step not marked `update: none` takes it. On an update the item moves to
+ * the latest version and keeps every step it passed or skipped that is unchanged or gone through,
+ * from the first step on; it resumes at the first step that is not, even one before where it was. A
+ * step a go-through change added behind it, it doesn't go back for.
  */
 export function updateOnReaching(state: ProjectState, item: WorkItemState, itemWorkflow: WorkflowDocument, next: Position, doneNow: readonly string[] = []): ItemUpdate | undefined {
   const latest = state.workflow
@@ -72,22 +100,35 @@ export function updateOnReaching(state: ProjectState, item: WorkItemState, itemW
   const from = findVersion(state, itemWorkflow.version) ?? itemWorkflow
   if (!latest || next.stage === null || next.step === null) return undefined
   const reached = from.stages.find((stage) => stage.n === next.stage)?.steps.find((step) => step.n === next.step)
-  const wanted = reached?.update ?? 'none'
   const newer = levelBetween(from.version, latest.version)
-  if (wanted === 'none' || !newer || LEVEL_RANK[newer] < LEVEL_RANK[wanted]) return undefined
+  if (!newer) return undefined
+  const { goneThrough, onlyGoThrough } = openItemsAnswer(state, from, latest)
+  if (onlyGoThrough) {
+    if (reached?.update === 'none') return undefined
+  } else {
+    const wanted = reached?.update ?? 'none'
+    if (wanted === 'none' || LEVEL_RANK[newer] < LEVEL_RANK[wanted]) return undefined
+  }
 
   const done = new Set([...item.passed_step_guids, ...item.skipped_step_guids, ...doneNow])
+  const latestSteps = latest.stages.flatMap((stage) => stage.steps.map((step) => ({ stage, step })))
+  const lastDone = latestSteps.findLastIndex(({ step }) => done.has(step.guid))
+  const isNew = (guid: string) => !findStep(from, guid)
   const kept: string[] = []
+  const wentThrough: string[] = []
   let resumesAt: Position & { step_guid?: string } = { stage: null, step: null }
-  walk: for (const stage of latest.stages) {
-    for (const step of stage.steps) {
-      if (done.has(step.guid) && stepUnchanged(from, latest, step.guid)) {
-        kept.push(step.guid)
-        continue
-      }
-      resumesAt = { stage: stage.n, step: step.n, step_guid: step.guid }
-      break walk
+  for (const [index, { stage, step }] of latestSteps.entries()) {
+    if (done.has(step.guid) && stepUnchanged(from, latest, step.guid)) {
+      kept.push(step.guid)
+      continue
     }
+    if (goneThrough.has(step.guid) && (done.has(step.guid) || (isNew(step.guid) && index < lastDone))) {
+      kept.push(step.guid)
+      wentThrough.push(step.guid)
+      continue
+    }
+    resumesAt = { stage: stage.n, step: step.n, step_guid: step.guid }
+    break
   }
   const finished = resumesAt.stage === null
   return {
@@ -95,6 +136,7 @@ export function updateOnReaching(state: ProjectState, item: WorkItemState, itemW
     from,
     to: latest,
     kept: kept.map((guid) => refOfGuid(latest, guid)!.name),
+    went_through: wentThrough.map((guid) => refOfGuid(latest, guid)!.name),
     next: { stage: resumesAt.stage, step: resumesAt.step },
     done: finished,
     changes: describeWorkflowChange(from, latest),

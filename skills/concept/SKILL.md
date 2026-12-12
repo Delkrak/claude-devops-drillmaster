@@ -182,17 +182,25 @@ item as a whole. They may discuss it first, but each writes its own:
 
 ### 4. Workflow retrospective
 
-A workflow retrospective is the only place the workflow changes. Owner calls for it, and
+A workflow retrospective opens the dialogue in which the workflow changes. Owner calls for it, and
 Drillmaster carries it out from the workflow post mortems and work reports. It answers: what should
 have happened, what happened, why, what to keep and what to improve. Drillmaster may look at the
-work traces for further investigation. Owner and Agent discuss the findings; Drillmaster then plans
-the changes Owner agreed, and Owner approves the plan as a whole. Its outcome is one workflow
-version, and one workflow experiment for its changes together.
+work traces for further investigation.
+
+Owner and Agent then talk the findings through, and Agent stages each change Owner agrees: the
+*staged change*, one per project, which Owner watches on the viewer's process page. Each change
+says what it means for open work items: they **redo** the steps it touched, or they **go through**
+it, taking it at their next step and keeping the steps they passed. When Owner is happy with it,
+Agent hands it in. Drillmaster reviews the hand-in and plans its experiment, and Owner approves it
+in Owner's own words by naming its number ("yes to hand-in 3"). Its outcome is one workflow
+version, and one workflow experiment for its changes together. Staging can also happen outside a
+retrospective, and is recorded so.
 
 > *Example:* five work items in a row reported *"the spec never named what to reuse"*. At the
 > workflow retrospective, Owner and Agent discuss it, and Owner agrees to one new rule in the issue
-> work policy (*the spec names the parts it reuses*). Drillmaster plans it as a workflow experiment,
-> and Owner approves the plan, so the workflow now holds
+> work policy (*the spec names the parts it reuses*). Agent stages it, hands it in as hand-in 1,
+> Drillmaster plans it as a workflow experiment, and Owner says "yes to hand-in 1", so the workflow
+> now holds
 > Owner's objective, the work stages and their work steps, the work policies with the new rule, and
 > this workflow experiment. Drillmaster watches the next work items. At the next workflow
 > retrospective, the impediment is gone and Owner steps in less, without slowing delivery: keep the
@@ -200,8 +208,8 @@ version, and one workflow experiment for its changes together.
 
 #### Workflow experiment
 
-A workflow experiment is a workflow change on trial: a retrospective's plan, all its changes
-together. It names its purpose (the impediment it removes or the better way it delivers), the
+A workflow experiment is a workflow change on trial: a staged change Owner approved, all its
+changes together. It names its purpose (the impediment it removes or the better way it delivers), the
 measure it must not worsen, and that measure's baseline when it starts. It is kept only when it serves its purpose and the measure holds; otherwise, it is
 rethought.
 

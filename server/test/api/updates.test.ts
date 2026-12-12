@@ -4,7 +4,7 @@ import { pendingOwnerQuestions } from '../../src/core/questions.js'
 import type { UpdateLevel } from '../../src/core/updates.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
 import { VERSION } from '../../src/version.js'
-import { FINDINGS, ownerDecides, planOf, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
+import { FINDINGS, ownerDecides, seedWorkflow, stageAndApply, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
 const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
@@ -26,13 +26,10 @@ async function project(dir: string, workflow: WorkflowDocument, script: Record<s
   await app.hook(dir, 'PostToolUse', { session_id: 's1', tool_name: 'work_start', tool_response: started.content })
   const item = async () => (await app.state(dir)).workItems[workItemId]!
   const gate = (step: string, rules: string[]) => app.callTool(dir, 'work_gate', { token, step, self_check: rules.flatMap(check), text: 'done' })
-  const changeWorkflow = async (ops: unknown[]) => {
+  const changeWorkflow = async (ops: unknown[], openItems: 'redo' | 'go_through' = 'redo') => {
     ports.reviewer.enqueue('retrospective', FINDINGS)
-    ports.reviewer.enqueue('retrospective_plan', planOf([{ change: 'the change', ops }]))
     await app.callTool(dir, 'workflow_retrospective', { action: 'run' })
-    await app.callTool(dir, 'workflow_retrospective', { action: 'propose', agreed: 'the change' })
-    await ownerDecides(app, dir, (question) => (question.startsWith('Plan ') ? 'Approve' : undefined))
-    return (await app.callTool(dir, 'workflow_retrospective', { action: 'apply' })).structuredContent as { workflow_version: string; note?: string }
+    return (await stageAndApply(app, ports.reviewer, dir, [{ change: 'the change', ops, open_items: openItems }])).structuredContent as { workflow_version: string; note?: string }
   }
   const status = async () => (await app.callTool(dir, 'work_status', { token })).structuredContent as Record<string, unknown>
   return { app, ports, token, item, gate, changeWorkflow, status }
@@ -190,5 +187,62 @@ describe('skipping a skippable step', () => {
     expect(textOf(await gate('1.2', ['pr 1.1']))).toMatch(/waits for Owner's decision/)
     expect(await ownerDecides(app, '/projects/skip-owner', () => 'Approve')).toMatch(/Owner approved skipping step 1\.2 in chat \(".*"\)\. Next: step 2\.1/)
     expect(await item()).toMatchObject({ stage: 2, step: 1, pending_skip: null })
+  })
+})
+
+describe('a change open work items go through', () => {
+  const twice = { op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }
+
+  it('reaches an item at its next step whatever its update level, keeping the steps it passed', async () => {
+    const { gate, changeWorkflow, item } = await project('/projects/through', withStep21(undefined))
+    await gate('1.1', ['test 1.1'])
+    expect(await changeWorkflow([twice], 'go_through')).toMatchObject({ workflow_version: '3.1.0' })
+    const reached = await gate('1.2', ['pr 1.1'])
+    expect(reached.structuredContent).toMatchObject({ update: { from_version: '3.0.0', to_version: '3.1.0', kept: ['1.1', '1.2'], went_through: ['1.1'] } })
+    expect(textOf(reached as never)).toContain('Gone through, as Owner agreed for these changes: step 1.1')
+    expect(await item()).toMatchObject({ workflow_version: '3.1.0', stage: 2, step: 1 })
+  })
+
+  it("doesn't reach an item at a step marked update: none", async () => {
+    const { gate, changeWorkflow, item } = await project('/projects/through-none', withStep21('none'))
+    await gate('1.1', ['test 1.1'])
+    await changeWorkflow([twice], 'go_through')
+    await gate('1.2', ['pr 1.1'])
+    expect(await item()).toMatchObject({ workflow_version: '3.0.0', stage: 2, step: 1, last_update: null })
+  })
+
+  it("doesn't send an item back for a step it adds behind it", async () => {
+    const { gate, changeWorkflow, item } = await project('/projects/through-behind', withStep21(undefined))
+    await gate('1.1', ['test 1.1'])
+    await changeWorkflow([{ op: 'add_step', stage: '1', after: '0', step: emailStep }], 'go_through')
+    await gate('1.2', ['pr 1.1'])
+    expect(await item()).toMatchObject({ workflow_version: '4.0.0', stage: 2, step: 1 })
+  })
+
+  it('waits for a step whose level allows it when any version since is redo, and redoes a step any redo change touched', async () => {
+    const { gate, changeWorkflow, item } = await project('/projects/through-strict', withStep21('minor'))
+    await gate('1.1', ['test 1.1'])
+    await changeWorkflow([twice], 'go_through')
+    await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test three times.' }], 'redo')
+    expect((await item()).workflow_version).toBe('3.0.0')
+    const reached = await gate('1.2', ['pr 1.1'])
+    expect(reached.structuredContent).toMatchObject({ update: { from_version: '3.0.0', to_version: '3.2.0', kept: [] } })
+    expect(await item()).toMatchObject({ workflow_version: '3.2.0', stage: 1, step: 1 })
+  })
+
+  it('moves an item on to the step that now follows one it removes where the item stands', async () => {
+    const { gate, changeWorkflow, item } = await project('/projects/through-removed', withStep21(undefined))
+    await changeWorkflow([{ op: 'remove_step', step: '1.2' }], 'go_through')
+    await gate('1.1', ['test 1.1'])
+    expect(await item()).toMatchObject({ workflow_version: '4.0.0', stage: 2, step: 1 })
+  })
+
+  it('keeps a go-through step when a later redo version touches only other steps', async () => {
+    const { gate, changeWorkflow, item } = await project('/projects/through-mixed', withStep21('minor'))
+    await gate('1.1', ['test 1.1'])
+    await changeWorkflow([twice], 'go_through')
+    await changeWorkflow([{ op: 'change_step', step: '2.1', instruction: 'Ask Owner to review the PR today.' }], 'redo')
+    await gate('1.2', ['pr 1.1'])
+    expect(await item()).toMatchObject({ workflow_version: '3.2.0', stage: 2, step: 1 })
   })
 })

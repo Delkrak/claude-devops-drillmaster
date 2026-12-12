@@ -71,14 +71,12 @@ describe("Owner's words in a question's window", () => {
     expect(words([said(2, 5, 'A')])).toEqual([])
   })
 
-  it("reads every word on the work item since the start, and those since a plan was proposed in the session that proposed it", () => {
+  it('reads every word on the work item since the start, and every word in any session since a hand-in', () => {
     expect(words([said(null, null, 'start #9, high value'), said(1, 1, 'go on')], { since: 'start', work_item_id: 'wi_1' })).toEqual(['start #9, high value', 'go on'])
-    const planned = { type: 'retrospective_planned', retro_id: 'retro_1', agreed: '', changes: [], experiment: {}, dropped: [] }
-    const propose = trace(null, null, { hook: 'PreToolUse', tool: 'mcp__x__workflow_retrospective' }, null)
-    const elsewhere = { ...said(null, null, 'yes, apply that', 'wi_7'), session_id: 's2' }
-    expect(words([said(null, null, 'add lint', null), propose, planned, elsewhere, said(null, null, 'yes, apply it', 'wi_1')], { since: 'plan', retro_id: 'retro_1' })).toEqual(['yes, apply it'])
-    // With no trace of the call that proposed it, Owner's words since in any session count.
-    expect(words([planned, said(null, null, 'yes', null)], { since: 'plan', retro_id: 'retro_1' })).toEqual(['yes'])
+    // asEvents numbers them: the hand-in is e1.
+    const handIn = { type: 'stage_handed_in', base: null, hand_in: 1, review: '', experiment: {} }
+    const elsewhere = { ...said(null, null, 'yes to hand-in 1', 'wi_7'), session_id: 's2' }
+    expect(words([said(null, null, 'add lint', null), handIn, elsewhere, said(null, null, 'and keep it', null)], { since: 'event', event: 'e1' })).toEqual(['yes to hand-in 1', 'and keep it'])
   })
 
   it(`keeps the latest ${MAX_OWNER_WORDS} words`, () => {

@@ -36,7 +36,7 @@ function measureHeader(changes: readonly ChangeRow[]) {
 }
 
 export function ChangesPage({ projectId, at }: { projectId: string; at: string | null }) {
-  const loaded = usePolled(() => api.changes(projectId, at), `${projectId}@${at ?? 'now'}`, at ? null : undefined)
+  const loaded = usePolled(() => api.changes(projectId, at), `${projectId}@${at ?? 'now'}`, at ? null : undefined, projectId)
   const [openVersions, setOpenVersions] = useState<ReadonlySet<string>>(new Set())
   const toggleVersion = (version: string) =>
     setOpenVersions((current) => {

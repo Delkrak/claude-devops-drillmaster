@@ -224,3 +224,233 @@ test('explains a mark reached with the keyboard', async ({ page }) => {
   await expect(page.getByTestId('tip')).toHaveText('1 work item here now: #5')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Workflow')
 })
+
+const openProcess = async (page: Page) => {
+  await page.goto('/')
+  await page.getByRole('navigation', { name: 'pages' }).getByRole('link', { name: 'process' }).click()
+  await expect(page.getByRole('link', { name: 'process' })).toHaveAttribute('aria-current', 'page')
+}
+
+test('the menu names every page and marks the one shown', async ({ page }) => {
+  await page.goto('/')
+  const menu = page.getByRole('navigation', { name: 'pages' })
+  await expect(menu.getByRole('link')).toHaveText(['workflow', 'process', 'work items', 'changes', 'complaints'])
+  await expect(menu.getByRole('link', { name: 'workflow' })).toHaveAttribute('aria-current', 'page')
+})
+
+test('the process page lists only stages with their purpose in Stages, and clicking one scrolls to it', async ({ page }) => {
+  await openProcess(page)
+  const list = page.getByTestId('stages-list')
+  await expect(list).toContainText('Stages')
+  await expect(list.getByRole('button')).toHaveCount(2)
+  await expect(list).toContainText('build')
+  await expect(list).toContainText('the change works and says what it does')
+  await expect(list).toContainText('review')
+  await expect(list).toContainText('Owner accepts the change')
+  // No steps in the Stages contents list.
+  await expect(list).not.toContainText('run the tests')
+  await expect(list).not.toContainText('describe the PR')
+  await expect(list).not.toContainText('Owner approves')
+  await list.getByRole('button', { name: /review/ }).click()
+  await expect(page.getByRole('region', { name: 'stage 2, review' })).toBeInViewport()
+})
+
+test('a closed step shows its plain-text caption and the policies that apply, and opens to markdown and numbered clauses', async ({ page }) => {
+  await openProcess(page)
+  // Every step is closed by default.
+  await expect(page.getByTestId('step-process')).toHaveCount(0)
+
+  const runTests = page.getByTestId('step-line').filter({ hasText: 'run the tests' })
+  await expect(runTests.getByTestId('step-caption')).toHaveText('Write a test for the change, then run npm test until it is green.')
+  await expect(runTests.getByTestId('step-applies')).toHaveText('test, 5 rules')
+  await expect(runTests.locator('[data-fact=input]')).toHaveAttribute('data-tip', 'Sets size (small or large), by Agent: How big is the change?')
+
+  const describePr = page.getByTestId('step-line').filter({ hasText: 'describe the PR' })
+  await expect(describePr.getByTestId('step-caption')).toHaveText('Write the PR description: what changed and why.')
+  await expect(describePr.getByTestId('step-applies')).toHaveText('pr, 4 rules')
+  await expect(describePr.getByRole('img', { name: 'Drillmaster reviews it' })).toBeVisible()
+  await expect(describePr.getByTestId('step-fact')).toHaveAttribute('data-tip', 'Reports PR text')
+
+  // Open via keyboard Enter, verify markdown blocks and clause numbers.
+  await describePr.getByRole('button').focus()
+  await page.keyboard.press('Enter')
+  await expect(describePr.getByRole('button')).toHaveAttribute('aria-expanded', 'true')
+  const processBlock = describePr.getByTestId('step-process')
+  await expect(processBlock).toContainText('What it does')
+  await expect(processBlock.locator('ul li')).toHaveCount(3)
+  await expect(processBlock.locator('code')).toHaveText('Closes #n')
+
+  const policiesBlock = describePr.getByTestId('step-policies')
+  await expect(policiesBlock).toContainText('Policies its work must meet')
+  await expect(policiesBlock.getByTestId('policy-name')).toHaveText('pr')
+  const rules = policiesBlock.getByTestId('rule')
+  await expect(rules).toHaveCount(4)
+  await expect(rules.first().getByTestId('rule-number')).toHaveText('pr 1.1')
+  await expect(rules.first()).toContainText('the PR says what it changes. The first sentence names the change')
+  await expect(rules.first().getByTestId('rule-checked-by')).toHaveText('Checked by reading the PR description')
+
+  // Open run the tests too (more than one step may stay open), check ordered list & strong markdown.
+  await runTests.getByRole('button').click()
+  await expect(runTests.getByTestId('step-process').locator('ol li')).toHaveCount(4)
+  await expect(runTests.getByTestId('step-process').locator('strong')).toHaveText('not')
+  await expect(runTests.getByTestId('rule')).toHaveCount(5)
+  await expect(runTests.getByTestId('rule').first().getByTestId('rule-number')).toHaveText('test 1.1')
+})
+
+test('open all steps opens every step of that stage only, and closes them again', async ({ page }) => {
+  await openProcess(page)
+  const build = page.getByRole('region', { name: 'stage 1, build' })
+  const review = page.getByRole('region', { name: 'stage 2, review' })
+  await build.getByRole('button', { name: 'open all steps' }).click()
+  await expect(build.getByTestId('step-process')).toHaveCount(2)
+  await expect(review.getByTestId('step-process')).toHaveCount(0)
+  await build.getByRole('button', { name: 'close all steps' }).click()
+  await expect(build.getByTestId('step-process')).toHaveCount(0)
+})
+
+test('the pinned reading line names the open step once its head has scrolled out', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 })
+  await openProcess(page)
+  const runTests = page.getByTestId('step-line').filter({ hasText: 'run the tests' })
+  await runTests.getByRole('button').click()
+  await expect(page.getByTestId('reading-line')).toHaveCount(0)
+  // Scroll down to the last rule of run the tests so the step head leaves the viewport.
+  await runTests.getByTestId('rule').last().scrollIntoViewIfNeeded()
+  await expect(page.getByTestId('reading-line')).toBeVisible()
+  await expect(page.getByTestId('reading-line')).toContainText('1 build')
+  await expect(page.getByTestId('reading-line')).toContainText('1.1 run the tests')
+})
+
+test('the process page shows no tool captures, has a key for drawn symbols only, and uses sand only for Owner approvals', async ({ page }) => {
+  await openProcess(page)
+  await expect(page.getByTestId('tool-captures')).toHaveCount(0)
+  const key = page.getByTestId('process-key')
+  await expect(key).toBeVisible()
+  await expect(key).toContainText('always')
+  await expect(key).toContainText('you approve')
+  await expect(key).toContainText('Drillmaster reviews')
+  await expect(key).toContainText('reports')
+  await expect(key).toContainText('sets an input')
+  await expect(key).toContainText('may be skipped')
+  await expect(key).toContainText('takes a newer workflow')
+  // No conditional step is drawn on the demo workflow, so 'if' is omitted from the key.
+  await expect(key.locator('[data-key-symbol=if]')).toHaveCount(0)
+
+  // Meaning-Only Colour Rule: no element uses sand except the Owner approval diamond and its key entry.
+  const sandViolations = await page.evaluate(() => {
+    const SAND = 'rgb(227, 201, 126)'
+    const violations: string[] = []
+    for (const el of document.querySelectorAll('*')) {
+      if (el.closest('[data-kind="approve"]') || el.closest('[data-key-symbol="approve"]')) continue
+      const cs = getComputedStyle(el)
+      const props = [cs.color, cs.backgroundColor, cs.borderTopColor, cs.borderRightColor, cs.borderBottomColor, cs.borderLeftColor, cs.fill, cs.stroke]
+      if (props.some((value) => value === SAND)) {
+        violations.push(`${el.tagName}:${el.getAttribute('data-testid') ?? el.textContent?.slice(0, 30)}`)
+      }
+    }
+    return violations
+  })
+  expect(sandViolations).toEqual([])
+})
+
+test('a step named in the process page address opens and scrolls into view', async ({ page }) => {
+  await openProcess(page)
+  const project = await servedProject(page, `http://127.0.0.1:${VIEWER_PORT}`)
+  const data = (await (await page.request.get(`/api/projects/${project}/workflow`)).json()) as { stages: { steps: { guid: string; name: string }[] }[] }
+  const ownerStep = data.stages[1]!.steps[0]!
+  await page.goto(`/#/p/${project}/process?step=${encodeURIComponent(ownerStep.guid)}`)
+  const stepEl = page.locator(`#step-${ownerStep.guid}`)
+  await expect(stepEl.getByTestId('step-process')).toBeVisible()
+  await expect(stepEl).toBeInViewport()
+})
+
+test('the process page shows a staged change as one line, marks closed steps, shows removed steps without live numbers, and reveals Was only when opened', async ({ page, request }) => {
+  await openProcess(page)
+  await expect(page.getByTestId('staged-band')).toHaveCount(0)
+  const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
+  await request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
+  await stage({
+    action: 'add',
+    change: 'lint first',
+    purpose: 'Owner fixed lint by hand',
+    ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }],
+    open_items: 'go_through',
+  })
+  await stage({
+    action: 'add',
+    change: 'test twice',
+    purpose: 'a flaky test slipped through',
+    ops: [{ op: 'change_step', step: '1.2', instruction: 'Run npm test twice.' }],
+    open_items: 'redo',
+  })
+  await stage({
+    action: 'add',
+    change: 'drop describe PR',
+    purpose: 'merged into another step',
+    ops: [{ op: 'remove_step', step: '1.3' }],
+    open_items: 'go_through',
+  })
+  try {
+    const band = page.getByTestId('staged-band')
+    await expect(band).toContainText('Staged: 3 changes to workflow 1.0.0, making 2.0.0 (major)')
+    await expect(band.getByTestId('staged-approval')).toHaveText('Not handed in yet')
+    // Switch order: "now" first, "after the change" second, with "after the change" active.
+    const switchButtons = band.getByRole('group', { name: 'which workflow the page shows' }).getByRole('button')
+    await expect(switchButtons).toHaveText(['now', 'after the change'])
+    await expect(switchButtons.nth(1)).toHaveAttribute('aria-pressed', 'true')
+    // Disclosure is closed by default, opens on click.
+    await expect(band.getByTestId('staged-change')).toHaveCount(0)
+    await band.getByRole('button', { name: 'the changes' }).click()
+    await expect(band.getByTestId('staged-change')).toHaveCount(3)
+    await expect(band.getByTestId('staged-change').first()).toHaveText('lint first: Owner fixed lint by hand (major; open work items go through)')
+
+    const step = (name: string) => page.getByTestId('step-line').filter({ hasText: name })
+    await expect(step('lint').getByTestId('step-mark')).toHaveText(['new'])
+    await expect(step('lint').getByTestId('step-applies')).toHaveText('no policy')
+    // A step that changed and moved carries both marks as two marks.
+    await expect(step('run the tests').getByTestId('step-mark')).toHaveText(['changed', 'moved from 1.1'])
+    // Old text ("Was") does NOT show while closed.
+    await expect(step('run the tests')).not.toContainText('Write a test for the change')
+    // Opening reveals the new text and "Was" with the old text.
+    await step('run the tests').getByRole('button').click()
+    await expect(step('run the tests').getByTestId('step-process')).toContainText('Run npm test twice.')
+    await expect(step('run the tests').getByTestId('step-process')).toContainText('Was')
+    await expect(step('run the tests').getByTestId('step-process')).toContainText('Write a test for the change')
+    // Opening a step with no policy says so in words.
+    await step('lint').getByRole('button').click()
+    await expect(step('lint').getByTestId('step-policies')).toContainText('No policy: the gate alone decides.')
+
+    // A removed step keeps its place with "was 1.2" (not a live number) and does not open.
+    const removed = page.getByTestId('step-removed')
+    await expect(removed).toHaveCount(1)
+    await expect(removed).toContainText('was 1.2')
+    await expect(removed).toContainText('describe the PR')
+    await expect(removed.getByRole('button')).toHaveCount(0)
+
+    // Switching to "now" removes every mark and removed step.
+    await band.getByRole('button', { name: 'now' }).click()
+    await expect(step('lint')).toHaveCount(0)
+    await expect(page.getByTestId('step-mark')).toHaveCount(0)
+    await expect(page.getByTestId('step-removed')).toHaveCount(0)
+  } finally {
+    await stage({ action: 'remove', n: 3 })
+    await stage({ action: 'remove', n: 2 })
+    await stage({ action: 'remove', n: 1 })
+  }
+  await expect(page.getByTestId('staged-band')).toHaveCount(0)
+})
+
+test('the workflow overview stays an overview: no steps in full, and no staged change', async ({ page, request }) => {
+  const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
+  await request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
+  await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'go_through' })
+  try {
+    await page.goto('/')
+    await expect(page.getByTestId('workflow-overview')).toBeVisible()
+    await expect(page.getByTestId('staged-band')).toHaveCount(0)
+    await expect(page.getByTestId('step-process')).toHaveCount(0)
+    await expect(walkStep(page, 'lint')).toHaveCount(0)
+  } finally {
+    await stage({ action: 'remove', n: 1 })
+  }
+})

@@ -8,7 +8,7 @@ import type { DrillmasterEvent, StepSkipRequested } from '../../src/core/events.
 import { judgeExperiment } from '../../src/core/experiments.js'
 import type { ItemMeasures } from '../../src/core/measures.js'
 import { renderSessionOutline } from '../../src/core/render.js'
-import { applyPlan, buildPostMortemPrompt, readPlanAnswer } from '../../src/core/retro.js'
+import { applyWorkflowOps, buildPostMortemPrompt, readStageReviewAnswer, withExperiment, WorkflowOp } from '../../src/core/retro.js'
 import { buildSkipPrompt } from '../../src/core/review.js'
 import { foldState } from '../../src/core/state.js'
 import { EXPERIMENT_1, WORKFLOW_2, WORKFLOW_3 } from '../helpers.js'
@@ -52,17 +52,17 @@ describe('an experiment counts only the work items that went through what its ch
   })
 })
 
-describe('a plan whose measure could never show an improvement', () => {
-  const answer = (measure: string, target?: number) => ({
-    changes: [{ change: 'add a step', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', instruction: 'Run the tests twice.' }] }],
-    experiment: { measure, purpose: 'p', ...(target === undefined ? {} : { target }) },
-  })
+describe('a staged change whose measure could never show an improvement', () => {
+  const ops = [{ op: 'change_step', step: '1.1', instruction: 'Run the tests twice.' }].map((op) => WorkflowOp.parse(op))
+  const after = applyWorkflowOps(WORKFLOW_2, ops)
+  const answer = (measure: string, target?: number) => ({ review: 'Nothing to add.', experiment: { measure, purpose: 'p', ...(target === undefined ? {} : { target }) } })
+  const readPlanAnswer = (_workflow: unknown, reviewAnswer: unknown, delivered: ItemMeasures[]) => readStageReviewAnswer(WORKFLOW_2, after, ops, reviewAnswer, delivered)
+  const applyPlan = (_workflow: unknown, handIn: ReturnType<typeof readPlanAnswer>, delivered: ItemMeasures[], today: string, title: string) => ({ workflow: withExperiment(WORKFLOW_2, after, ops, handIn, delivered, today, title) })
 
   it('says why when its measure is 0 already, or its target is not below the baseline, and applies without an experiment', () => {
     const delivered = [item(1, 0, []), item(2, 0, [])]
     const zero = readPlanAnswer(WORKFLOW_2, answer('gate_rejections_per_item'), delivered)
     expect(zero.experiment_problem).toBe('It is judged on gate_rejections_per_item, which is 0 over the last 2 delivered work items, so it cannot show an improvement. Judge it on a measure that can still drop.')
-    expect(zero.changes).toHaveLength(1)
     expect(applyPlan(WORKFLOW_2, zero, delivered, '2026-11-24', 'plan 1').workflow.experiments).toEqual(WORKFLOW_2.experiments)
     expect(readPlanAnswer(WORKFLOW_2, answer('minutes_per_item', 1), delivered).experiment_problem).toBe('Its target 1 on minutes_per_item is not below the baseline 1, so meeting it shows no improvement.')
     const fiveJudged = [1, 2, 3, 4, 5].map((n) => item(n, n % 2 ? 2 : 1, []))

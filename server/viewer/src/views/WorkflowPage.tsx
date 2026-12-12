@@ -17,7 +17,7 @@ import { StageWalk } from './workflow/StageWalk'
 type PickerState = { title: string; items: { label: string; to: string }[]; point: { x: number; y: number } }
 
 export function WorkflowPage({ projectId, at }: { projectId: string; at: string | null }) {
-  const loaded = usePolled(() => api.workflowPage(projectId, at), `${projectId}@${at ?? 'now'}`, at ? null : undefined)
+  const loaded = usePolled(() => api.workflowPage(projectId, at), `${projectId}@${at ?? 'now'}`, at ? null : undefined, projectId)
   const [picker, setPicker] = useState<PickerState | null>(null)
   const closePicker = useCallback(() => setPicker(null), [])
   const openItems: OpenItems = (title, items, point) => {

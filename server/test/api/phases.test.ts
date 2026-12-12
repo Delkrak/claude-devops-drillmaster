@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
 import { migrateWorkflow } from '../../src/core/workflow.js'
-import { FINDINGS, ownerDecides, planOf, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
+import { FINDINGS, ownerDecides, seedWorkflow, stageAndApply, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
 const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
@@ -59,11 +59,8 @@ describe('a work item in phases, one session each', () => {
     await tool('work_gate', { token, step: '1.2', self_check: check('pr 1.1'), text: 'PR #5' })
 
     ports.reviewer.enqueue('retrospective', FINDINGS)
-    ports.reviewer.enqueue('retrospective_plan', planOf([{ change: 'email the stakeholders', ops: [{ op: 'add_step', stage: '1', step: { name: 'send email', instruction: 'Email them.', gate: 'self', rules: [], report: [] } }] }]))
     await tool('workflow_retrospective', { action: 'run' })
-    await tool('workflow_retrospective', { action: 'propose', agreed: 'email the stakeholders' })
-    await ownerDecides(app, '/projects/phases-update', () => 'Approve', 'wednesday')
-    await tool('workflow_retrospective', { action: 'apply' })
+    await stageAndApply(app, ports.reviewer, '/projects/phases-update', [{ change: 'email the stakeholders', ops: [{ op: 'add_step', stage: '1', step: { name: 'send email', instruction: 'Email them.', gate: 'self', rules: [], report: [] } }] }], { sessionId: 'wednesday' })
 
     const resumed = await takeUp('work_resume', { issue: '#5', stages: ['2'] }, 'thursday')
     expect(resumed.structuredContent).toMatchObject({ workflow_version: '4.0.0', stage: 1, step: 3, session_done: false, added_stages: 'stage 1 "build"', update: { kept: ['1.1', '1.2'] } })

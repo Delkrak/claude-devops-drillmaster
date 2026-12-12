@@ -67,33 +67,26 @@ describe("Owner's pending questions", () => {
     expect(preview).toContain('## The rules it must meet\n- pr 1.1: the PR says what it changes (verified by reading the PR description)')
   })
 
-  it("waits for one decision on a retrospective's plan, on every change and how it is judged", () => {
-    const retro = asEvents([
-      { type: 'retrospective_ran', retro_id: 'retro_1', work_items: [], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] },
-      {
-        type: 'retrospective_planned',
-        retro_id: 'retro_1',
-        agreed: 'lint, and time it',
-        changes: [
-          { id: 1, change: 'add a lint step', purpose: 'Owner fixed lint', ops: [] },
-          { id: 2, change: 'time it', purpose: 'see speed', ops: [] },
-        ],
-        experiment: { measure: 'owner_friction_per_item', purpose: 'fewer fixes', hypothesis: 'no more lint fixes', target: 0, judge_after: 2 },
-        dropped: [{ change: 'broken', error: 'There is no stage 9.' }],
-      },
+  it('waits for Owner on the latest hand-in of the staged change, with every change, the review and how it is judged', () => {
+    const staged = asEvents([
+      { id: 'st_1', type: 'change_staged', base: null, edit: 'add', change: 'add a lint step', purpose: 'Owner fixed lint', ops: [], open_items: 'redo', on_version: '1.0.0' },
     ])
-    const plans = pendingOwnerQuestions(foldState([...base, ...retro])).filter((question) => question.kind === 'retro_plan')
-    expect(plans).toEqual([
+    const handIn = asEvents([
+      { id: 'st_2', type: 'change_staged', base: 'st_1', edit: 'add', change: 'time it', purpose: 'see speed', ops: [], open_items: 'go_through', on_version: '1.0.0' },
+    ])
+    const handed = asEvents([{ id: 'st_3', type: 'stage_handed_in', base: 'st_2', hand_in: 1, review: 'Step 1.2 has no rule.', experiment: { measure: 'owner_friction_per_item', purpose: 'fewer fixes', hypothesis: 'no more lint fixes', target: 0, judge_after: 2 } }])
+    const waiting = pendingOwnerQuestions(foldState([...base, ...staged, ...handIn, ...handed])).filter((question) => question.kind === 'staged_change')
+    expect(waiting).toEqual([
       expect.objectContaining({
-        question: 'Plan 1 of retro_1: 2 changes to the workflow, applied together. Does Owner approve it?',
-        header: 'Plan',
-        decides_on: expect.stringContaining('## The changes (2)\n1. add a lint step: Owner fixed lint\n2. time it: see speed'),
+        question: expect.stringMatching(/^Hand-in 1 of the staged change: 2 changes to the workflow, applied together as one version\. Does Owner approve hand-in 1\?/),
+        header: 'Hand-in 1',
+        decides_on: expect.stringContaining('## The changes (2)\n1. add a lint step: Owner fixed lint (open work items: redo)\n2. time it: see speed (open work items: go through)'),
       }),
     ])
-    expect(plans[0]!.decides_on).toContain('On owner_friction_per_item, aiming for 0, after 2 delivered work items.')
-    expect(plans[0]!.decides_on).toContain('## Left out, as they could not apply\n- broken: There is no stage 9.')
-    const decided = foldState([...base, ...retro, ...asEvents([{ type: 'plan_decided', retro_id: 'retro_1', plan: 1, approved: false, prompt: 'Decline', via: 'question' }])])
-    expect(pendingOwnerQuestions(decided).filter((question) => question.kind === 'retro_plan')).toEqual([])
+    expect(waiting[0]!.decides_on).toContain("## Drillmaster's review\nStep 1.2 has no rule.")
+    expect(waiting[0]!.decides_on).toContain('On owner_friction_per_item, aiming for 0, after 2 delivered work items.')
+    const decided = foldState([...base, ...staged, ...handIn, ...handed, ...asEvents([{ type: 'stage_decided', base: 'st_3', hand_in: 1, approved: false, by: 'owner', via: 'chat', quote: 'no' }])])
+    expect(pendingOwnerQuestions(decided).filter((question) => question.kind === 'staged_change')).toEqual([])
   })
 
 })

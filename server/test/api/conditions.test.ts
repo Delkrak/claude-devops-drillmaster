@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
-import { FINDINGS, OBJECTIVE, ownerDecides, planOf, seedWorkflow, testPorts } from '../helpers.js'
+import { FINDINGS, OBJECTIVE, ownerDecides, seedWorkflow, stageAndApply, testPorts } from '../helpers.js'
 
 const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
 const option = (value: string) => ({ value, description: `a ${value}` })
@@ -119,11 +119,9 @@ describe('steps and stages that apply by the work item inputs', () => {
     await gate(token, '1.1', [{ name: 'user_visible', value: 'no' }])
     await gate(token, '2.1')
     ports.reviewer.enqueue('retrospective', FINDINGS)
-    ports.reviewer.enqueue('retrospective_plan', planOf([{ change: 'features too', ops: [{ op: 'change_step', step: '3.1', if: '' }] }]))
     await app.callTool('/projects/if-update', 'workflow_retrospective', { action: 'run' })
-    await app.callTool('/projects/if-update', 'workflow_retrospective', { action: 'propose', agreed: 'features too' })
-    await ownerDecides(app, '/projects/if-update', () => 'Approve')
-    expect((await app.callTool('/projects/if-update', 'workflow_retrospective', { action: 'apply' })).structuredContent).toMatchObject({ workflow_version: '2.0.0' })
+    const applied = await stageAndApply(app, ports.reviewer, '/projects/if-update', [{ change: 'features too', ops: [{ op: 'change_step', step: '3.1', if: '' }] }])
+    expect(applied.structuredContent).toMatchObject({ workflow_version: '2.0.0' })
     const built = await gate(token, '3.2')
     expect(built.structuredContent).toMatchObject({ next: { stage: 3, step: 1 }, update: { from_version: '1.0.0', to_version: '2.0.0', kept: ['1.1', '2.1'] } })
     expect(await item()).toMatchObject({ workflow_version: '2.0.0', stage: 3, step: 1 })

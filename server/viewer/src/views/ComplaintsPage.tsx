@@ -28,7 +28,7 @@ function headlineOf(tool: DrillmasterPage['tools'][number]) {
 }
 
 export function ComplaintsPage({ projectId, at }: { projectId: string; at: string | null }) {
-  const loaded = usePolled(() => api.drillmasterPage(projectId, at), `${projectId}@${at ?? 'now'}`, at ? null : undefined)
+  const loaded = usePolled(() => api.drillmasterPage(projectId, at), `${projectId}@${at ?? 'now'}`, at ? null : undefined, projectId)
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(new Set())
   const toggleGroup = (name: string) =>
     setOpenGroups((current) => {

@@ -154,3 +154,90 @@ describe('the Workflow page', () => {
     expect(page.delivered).toBe(8)
   })
 })
+
+describe("every step's process and rules, and the workflow after the staged change", () => {
+  const WORKFLOW = migrateWorkflow({
+    version: '1.0.0',
+    objective: { text: 'o', measures: ['owner_friction_per_item'] },
+    stages: [
+      {
+        n: 1,
+        name: 'build',
+        purpose: 'it works',
+        steps: [
+          { n: 1, name: 'run the tests', instruction: 'Run npm test.', gate: 'self', rules: ['test 1.1'], report: ['test result'], update: 'minor' },
+          { n: 2, name: 'describe the PR', instruction: 'Write the PR description.', gate: 'owner', rules: [], report: ['PR link'], skippable: 'owner' },
+          { n: 3, name: 'old step', instruction: 'Do the old thing.', gate: 'self', rules: [], report: [] },
+        ],
+      },
+    ],
+    policies: [{ name: 'test', rules: [{ id: '1.1', rule: 'the tests run green', verified_by: 'the test output' }] }],
+    inputs: [{ name: 'kind', set_at: '1.1', by: 'agent', instruction: 'What kind of work is it?', options: [{ value: 'bug', description: 'a fault' }, { value: 'feature', description: 'new' }] }],
+    tool_captures: [{ name: 'failures', command: 'npm test', keep: '|= "FAIL"' }],
+    experiments: [],
+  } as never)
+  const init = { id: 'i', at: '2026-11-20T09:00:00Z', type: 'project_initialized', dir: '/p', workflow: WORKFLOW } as DrillmasterEvent
+  const staged = (id: string, base: string | null, change: string, ops: unknown[], openItems = 'redo') =>
+    ({ id, at: `2026-11-20T09:0${id.slice(-1)}:00Z`, type: 'change_staged', base, edit: 'add', change, purpose: `why ${change}`, ops, open_items: openItems, on_version: '1.0.0' }) as DrillmasterEvent
+
+  it('opens each step to its process and its rules in full, and lists the tool captures', () => {
+    const page = workflowPageView([init])!
+    expect(page.stages[0]).toMatchObject({ purpose: 'it works' })
+    expect(page.stages[0]!.steps[0]!.process).toEqual({
+      instruction: 'Run npm test.',
+      gate: 'self',
+      report: ['test result'],
+      skippable: null,
+      update: 'minor',
+      when: null,
+      inputs: [{ name: 'kind', by: 'agent', instruction: 'What kind of work is it?', options: [{ value: 'bug', description: 'a fault' }, { value: 'feature', description: 'new' }] }],
+      rules: [{ ref: 'test 1.1', policy: 'test', id: '1.1', rule: 'the tests run green', verified_by: 'the test output' }],
+    })
+    expect(page.tool_captures).toEqual([{ name: 'failures', command: 'npm test', keep: '|= "FAIL"' }])
+    expect(page).toMatchObject({ staged: null, after: null })
+  })
+
+  it('draws the workflow after the staged change, marking what is new, changed, moved and removed, with a band naming it', () => {
+    const events = [
+      init,
+      staged('s1', null, 'lint first', [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }]),
+      staged('s2', 's1', 'test twice', [{ op: 'change_step', step: '1.2', instruction: 'Run npm test twice.' }], 'go_through'),
+      staged('s3', 's2', 'no old step', [{ op: 'remove_step', step: '1.4' }]),
+    ]
+    const page = workflowPageView(events)!
+    expect(page.staged).toMatchObject({
+      base_version: '1.0.0',
+      after_version: '2.0.0',
+      level: 'major',
+      does_not_apply: null,
+      workflow_moved: null,
+      changes: [
+        { n: 1, change: 'lint first', purpose: 'why lint first', open_items: 'redo', level: 'major' },
+        { n: 2, change: 'test twice', open_items: 'go_through', level: 'minor' },
+        { n: 3, change: 'no old step', level: 'major' },
+      ],
+      hand_in: null,
+    })
+    const [stage] = page.after!.stages
+    expect(stage!.steps.map((step) => [step.n, step.name, step.mark, step.was_at])).toEqual([
+      [1, 'lint', 'new', null],
+      [2, 'run the tests', 'changed', '1.1'],
+      [3, 'describe the PR', 'moved', '1.2'],
+    ])
+    expect(stage!.steps[1]!.was).toMatchObject({ name: 'run the tests', instruction: 'Run npm test.' })
+    expect(stage!.steps[1]!.process.instruction).toBe('Run npm test twice.')
+    expect(stage!.removed).toEqual([{ ref: '1.3', name: 'old step' }])
+    // The now view is unchanged, and the after view's GUIDs are the same on every read.
+    expect(page.stages[0]!.steps.map((step) => step.name)).toEqual(['run the tests', 'describe the PR', 'old step'])
+    expect(workflowPageView(events)!.after!.stages[0]!.steps[0]!.guid).toBe(stage!.steps[0]!.guid)
+  })
+
+  it('lists a stage the staged change takes out, with its steps', () => {
+    const page = workflowPageView([init, staged('s1', null, 'no build stage', [{ op: 'remove_input', input: 'kind' }, { op: 'remove_stage', stage: '1' }])])!
+    expect(page.staged).toMatchObject({ does_not_apply: null })
+    expect(page.after!.stages).toEqual([])
+    expect(page.after!.removed_stages).toEqual([
+      { n: 1, name: 'build', steps: [{ ref: '1.1', name: 'run the tests' }, { ref: '1.2', name: 'describe the PR' }, { ref: '1.3', name: 'old step' }] },
+    ])
+  })
+})

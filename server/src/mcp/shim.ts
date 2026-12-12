@@ -7,6 +7,7 @@ import { requestJson } from '../client.js'
 import { projectToServe } from '../projectLocator.js'
 import { findOrStartProjectServer } from '../projectServer.js'
 import { VERSION } from '../version.js'
+import { openViewer, VIEWER_OPEN_TOOL } from '../viewer.js'
 
 const errorResult = (text: string): CallToolResult => ({ content: [{ type: 'text', text }], isError: true })
 
@@ -33,14 +34,28 @@ export async function runShim(env: NodeJS.ProcessEnv = process.env) {
 
   const mcp = new Server({ name: 'drillmaster', version: VERSION }, { capabilities: { tools: {} } })
 
+  /** Answered here, not by the project's server, so it works whatever version the project pins. */
+  const viewerOpen = async (): Promise<CallToolResult> => {
+    try {
+      const { text } = await openViewer(projectDir, env)
+      const project = projectToServe(projectDir)
+      // The server may have been started again: find it afresh on the next call.
+      if (project) serverUrlByProject.delete(project.key)
+      return { content: [{ type: 'text', text }] }
+    } catch (error) {
+      return errorResult(`Drillmaster could not open the viewer: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   mcp.setRequestHandler(ListToolsRequestSchema, async () => {
     const project = projectToServe(projectDir)
-    if (!project) return { tools: TOOLS }
+    if (!project) return { tools: [...TOOLS, VIEWER_OPEN_TOOL] }
     const { tools } = await requestJson<{ tools: ToolDefinition[] }>(await serverUrlOf(project), 'GET', '/tools')
-    return { tools }
+    return { tools: [...tools, VIEWER_OPEN_TOOL] }
   })
 
   mcp.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
+    if (request.params.name === VIEWER_OPEN_TOOL.name) return viewerOpen()
     const toolArgs = request.params.arguments ?? {}
     const project = projectToServe(projectDir, setupPlaceOf(projectDir, request.params.name, toolArgs))
     if (!project) return errorResult(NOT_A_PROJECT)

@@ -54,7 +54,7 @@ function keyMarksOf(page: Page): KeyMark[] {
 }
 
 export function WorkItemPage({ projectId, workItemId, at }: { projectId: string; workItemId: string; at: string | null }) {
-  const loaded = usePolled(() => api.workItemPage(projectId, workItemId, at), `${projectId}/${workItemId}@${at ?? 'now'}`, at ? null : undefined)
+  const loaded = usePolled(() => api.workItemPage(projectId, workItemId, at), `${projectId}/${workItemId}@${at ?? 'now'}`, at ? null : undefined, projectId)
   const [opened, setOpened] = useState<OpenedDepths>(new Map())
   const onOpen = (key: string, depth: DetailDepth | null) =>
     setOpened((current) => {

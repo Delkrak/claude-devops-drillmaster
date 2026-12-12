@@ -28,7 +28,8 @@ export interface FrictionJudgement {
 }
 
 const TAKE_UP_TOOL = /(?:^|__)(work_start|work_resume)$/
-const RETROSPECTIVE_TOOL = /(?:^|__)workflow_retrospective$/
+/** The retrospective and the staged change: Owner's words before them are the dialogue about the workflow, not friction on a work item. */
+const RETROSPECTIVE_TOOL = /(?:^|__)(workflow_retrospective|workflow_stage)$/
 /** The Drillmaster calls that act, so they tell what an input led to; reading the workflow or a status does not. */
 const ACTING_DRILLMASTER_TOOL = /(?:^|__)(?!workflow_get$|work_status$)(work_\w+|workflow_\w+)$/
 /** Tools that change the work, so an input after delivery that one follows corrected it. */
@@ -42,7 +43,7 @@ interface Open {
 /**
  * Owner's chat prompts, each where it belongs: an input after which Agent's next Drillmaster call
  * is work_start or work_resume belongs to that work item, as its start or resume; one after which it
- * is workflow_retrospective belongs to the retrospective; any other belongs to the work item the
+ * is workflow_retrospective or workflow_stage belongs to the retrospective; any other belongs to the work item the
  * session is on.
  */
 export function ownerInputsOf(events: readonly DrillmasterEvent[]): OwnerInput[] {

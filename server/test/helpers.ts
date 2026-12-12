@@ -27,6 +27,15 @@ export function testPorts(script: Record<string, unknown[]> = {}): Ports & { rev
 /** What Owner says in a test to decide a question: `decide <key>: accepted|rejected[ value=<option>][, because <words>]`. */
 const DECIDES = /^decide (.+?): (accepted|rejected)(?: value=(\S+))?(?:, because (.*))?$/
 
+/** What Owner says in a test to have a change to the workflow staged, or not: it decides every edit of the staged change. */
+export const OWNER_ASKS_TO_STAGE = 'change the workflow so'
+export const OWNER_REFUSES_TO_STAGE = 'do not change the workflow so'
+const STAGES = /^(do not )?change the workflow so$/
+
+/** Owner asks, in a test's words, for the changes Agent stages next. */
+export const ownerAsksToStage = (app: { hook(dir: string, hookEvent: string, payload: unknown): Promise<unknown> }, dir: string, sessionId = 's1') =>
+  app.hook(dir, 'UserPromptSubmit', { session_id: sessionId, prompt: OWNER_ASKS_TO_STAGE })
+
 /**
  * The scripted reviewer, reading Owner's words as a judge would when no answer is scripted for it: a
  * question is decided by the latest of Owner's lines that decides it in the test's words.
@@ -52,6 +61,7 @@ function judgeOwnerWordsInTests(prompt: string) {
       const key = section.split('\n')[0]!
       const lines = [...section.matchAll(/^- (\S+) \S+ Owner: (.*)$/gm)].flatMap((line) =>
         (JSON.parse(line[2]!) as string).split('\n').flatMap((words) => {
+          if (key.startsWith('staged_edit ') && STAGES.test(words)) return [{ event: line[1]!, decision: words === OWNER_ASKS_TO_STAGE ? 'accepted' : 'rejected', value: undefined, quote: words }]
           const match = DECIDES.exec(words)
           return match && match[1] === key ? [{ event: line[1]!, decision: match[2]!, value: match[3], quote: match[4] ?? words }] : []
         }),
@@ -123,11 +133,34 @@ export const WORKFLOW_DM: WorkflowDocument = {
 /** A retrospective's findings, as Drillmaster answers `run`. */
 export const FINDINGS = { findings: { should: 's', did: 'd', why: 'w', keep: [], improve: [] } }
 
-/** Drillmaster's plan of the changes Owner agreed, as it answers `propose`. */
-export const planOf = (changes: { change: string; purpose?: string; ops: unknown[] }[], measure = 'gate_rejections_per_item') => ({
-  changes: changes.map((change) => ({ purpose: 'p', ...change })),
-  experiment: { measure, purpose: 'p' },
-})
+/** Drillmaster's review of a hand-in, as it answers `hand_in`. */
+export const reviewOf = (measure = 'gate_rejections_per_item', review = 'Nothing to add.') => ({ review, experiment: { measure, purpose: 'p' } })
+
+type ToolCaller = { callTool(dir: string, name: string, args: Record<string, unknown>): Promise<{ isError?: boolean; content: { text?: string }[]; structuredContent?: unknown }> }
+
+/**
+ * Stages the changes, hands them in, has Owner approve the hand-in in chat, and applies it: the
+ * dialogue of a workflow change, in one call. Returns apply's result.
+ */
+export async function stageAndApply(
+  app: ToolCaller & Parameters<typeof ownerDecides>[0],
+  reviewer: Pick<ScriptedReviewer, 'enqueue'>,
+  dir: string,
+  changes: { change: string; purpose?: string; ops: unknown[]; open_items?: 'redo' | 'go_through' }[],
+  options: { measure?: string; sessionId?: string } = {},
+) {
+  const call = async (args: Record<string, unknown>) => {
+    const result = await app.callTool(dir, 'workflow_stage', args)
+    if (result.isError) throw new Error(`workflow_stage ${String(args.action)}: ${result.content[0]?.text}`)
+    return result
+  }
+  await ownerAsksToStage(app, dir, options.sessionId)
+  for (const change of changes) await call({ action: 'add', change: change.change, purpose: change.purpose ?? 'p', ops: change.ops, open_items: change.open_items ?? 'redo' })
+  reviewer.enqueue('stage_review', reviewOf(options.measure))
+  await call({ action: 'hand_in' })
+  await ownerDecides(app, dir, (question) => (question.startsWith('Hand-in ') ? 'Approve' : undefined), options.sessionId)
+  return app.callTool(dir, 'workflow_stage', { action: 'apply' })
+}
 
 /** Seeds a project's events directly, as if earlier workflow retrospectives had happened. */
 export async function seedWorkflow(ports: Ports, dir: string, workflow: WorkflowDocument) {

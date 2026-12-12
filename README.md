@@ -64,7 +64,7 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
         with `via: chat` and the event of Owner's words. When the reviewer reads Owner's words
         and decides nothing, it says why in one sentence: Agent sees it with what waits for
         Owner, and the retrospective reads it. The same goes for skips Owner decides,
-        Owner's inputs and a retrospective's plan. Answers Agent fills in itself are recorded as
+        Owner's inputs and hand-ins of the staged change. Answers Agent fills in itself are recorded as
         Agent's, never as Owner's. Hooks only inform and remind: when something waits for Owner,
         the `UserPromptSubmit` hook reminds Agent that Drillmaster reads Owner's words when
         `work_status` is called.
@@ -87,18 +87,24 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
     retrospective's actions, then reads the post mortems, the work reports, Owner's inputs, the
     measures, and where each defined measure happened. It returns its findings only, with the
     server's verdicts on the running experiments: no changes yet.
-12. **Owner** and **Agent** discuss the findings, as long as Owner wants, until Owner agrees what to
-    change.
-13. **Agent** calls `workflow_retrospective(propose)` with what Owner agreed, in Owner's words.
-    **Drillmaster** plans it: every change in order, and one workflow experiment for them all, with a
-    hypothesis, a null hypothesis and a target. There is no limit on the changes.
-14. **Owner** decides the plan as a whole in Owner's own words, once Agent has shown it: at
-    `apply`, Drillmaster reads what Owner said since the plan was proposed. An acceptance approves
-    it, and a no declines it; if Owner wants changes, Agent plans again.
-15. **Agent** calls `workflow_retrospective(apply)`. The server applies the approved plan as one
-    workflow version (major, minor or patch, set by what changed) and opens its one workflow
-    experiment with the measure's baseline; it refuses a plan Owner hasn't approved. Open work items
-    stay on their version until they reach a step that allows an update (below).
+12. **Owner** and **Agent** talk the findings through, as long as Owner wants: a large change is a
+    dialogue over many turns, not one decision.
+13. **Agent** stages each change Owner agrees with `workflow_stage(add)`: one line in Owner's words,
+    its purpose, its workflow operations, and what it means for open work items (**redo** the steps
+    it touched, or **go through** it at the next step). `amend`, `remove` and `show` shape it. There is
+    one staged change per project, shared by every machine, and **Owner** watches the workflow after
+    it, marked, on the viewer's process page. Staging works outside a retrospective too.
+    **Drillmaster** stages a change only when it finds **Owner** asking for that change to the
+    workflow, or saying yes when **Agent** asked ("Do you want to change the workflow: ...?"), in
+    Owner's own words; "stage my changes" about files is git's, and stages nothing here.
+14. **Agent** hands it in with `workflow_stage(hand_in)`. **Drillmaster** reviews it (what it sees
+    wrong or missing, the open work items it makes wait) and plans one workflow experiment for all
+    its changes. **Owner** approves the hand-in in Owner's own words by naming it ("yes to hand-in
+    3"); a no or a change request sends it back. Any edit after a hand-in withdraws it.
+15. **Agent** calls `workflow_stage(apply)`. The server applies the approved hand-in as one workflow
+    version (major, minor or patch, set by what changed) and opens its one workflow experiment with
+    the measure's baseline. It refuses a hand-in Owner hasn't approved, and one the workflow moved
+    under until Agent rebases it. Open work items take it as each change says (below).
 
 ```mermaid
 sequenceDiagram
@@ -147,15 +153,21 @@ sequenceDiagram
     DM->>Rev: post mortems + work reports + measures
     Rev-->>DM: findings
     Agent->>Owner: the findings
-    Owner->>Agent: discussion, until Owner agrees what to change
-    Agent->>DM: workflow_retrospective(propose, what Owner agreed)
-    DM->>Rev: findings + what Owner agreed + workflow
-    Rev-->>DM: one plan: the changes + one experiment
-    Agent->>Owner: the plan, in Agent's own words
-    Owner->>Agent: yes, apply it
+    loop the dialogue, over many turns
+        Agent->>Owner: Do you want to change the workflow: ...?
+        Owner->>Agent: a change Owner agrees
+        Agent->>DM: workflow_stage(add, change, purpose, ops, open_items)
+        DM->>Rev: did Owner ask for it, in Owner's own words?
+        DM-->>Owner: the workflow after it, marked, live on the process page
+    end
+    Agent->>DM: workflow_stage(hand_in)
+    DM->>Rev: the staged change + workflow + measures
+    Rev-->>DM: review + one experiment
+    Agent->>Owner: hand-in n, in Agent's own words
+    Owner->>Agent: yes to hand-in n
     Hooks->>DM: UserPromptSubmit: Owner's words
-    Agent->>DM: workflow_retrospective(apply)
-    DM->>Rev: Owner's words: was the plan approved?
+    Agent->>DM: workflow_stage(apply)
+    DM->>Rev: Owner's words: was hand-in n approved?
     DM-->>Agent: workflow n+1 + one experiment with baseline
 ```
 
@@ -165,8 +177,9 @@ sequenceDiagram
 |---|---|
 | `/devops-drillmaster:concept` | Explains the Drillmaster concept: the philosophy, the chain of command and the workflow. |
 | `/devops-drillmaster:setup` | Owner sets the objective, its measures and the Drillmaster repository, and Drillmaster creates workflow `0.0.0`, which holds only that objective. |
+| `/devops-drillmaster:open` | Opens this project's viewer in your browser and gives its address as a link, starting the project's server when it isn't running. Works from the Claude desktop app's Code tab, in the work folder or a worktree of it. |
 | `/devops-drillmaster:work` | How Agent runs a work item with the drillmaster tools: start it, do each step, report, hand in each gate, ask Owner, deliver, then write the post mortem. |
-| `/devops-drillmaster:retrospective` | Drillmaster's findings, discussed with Owner; then one plan of what Owner agreed, approved once in Owner's own words and applied as one workflow version with one workflow experiment. |
+| `/devops-drillmaster:retrospective` | Drillmaster's findings, talked through with Owner; each change Owner agrees is staged, handed in, approved by its hand-in number in Owner's own words, and applied as one workflow version with one workflow experiment. |
 
 The concept lives in [`skills/concept/SKILL.md`](skills/concept/SKILL.md). Everything else in
 Drillmaster is built on it.
@@ -196,7 +209,8 @@ on different versions run side by side and know nothing of each other.
 - In a folder without `.drillmaster`, setup is all Drillmaster does. It runs on the plugin's own
   version, and writes `.drillmaster`.
 - The REST line between the plugin and the server stays the same across versions. Tool lists and
-  results come from the server, so the skills stay generic.
+  results come from the server, so the skills stay generic. Only `viewer_open` is answered by the
+  plugin's own MCP server, so it works whatever version the project pins.
 
 | MCP tool | What it does |
 |---|---|
@@ -209,8 +223,10 @@ on different versions run side by side and know nothing of each other.
 | `work_gate` | Hands in the current step's gate, with one self check per rule and Agent's work item inputs. Returns the verdict and the next step in full. |
 | `work_deliver` | Delivers the work item, with a summary and artifacts. |
 | `work_post_mortem` | Agent's workflow post mortem. |
-| `workflow_retrospective` | `setup` creates workflow `0.0.0`. `run` returns Drillmaster's findings. `propose` plans the changes Owner agreed. `apply` applies the plan Owner approved. |
+| `workflow_retrospective` | `setup` creates workflow `0.0.0`. `run` returns Drillmaster's findings, at any time. |
+| `workflow_stage` | The staged change: `add`, `amend`, `remove` (each only on Owner's own words asking for it) and `show` its changes, `hand_in` for Drillmaster's review and Owner's approval, `rebase` onto a workflow that moved, `apply` the approved hand-in, `drop` it once Owner says so. |
 | `work_status` | Shows where a work item is, with its work reports, work traces, and what waits for Owner; reads Owner's words and records Owner's decisions. |
+| `viewer_open` | Opens the project's read-only viewer in Owner's browser and gives its address, starting the project's server when it isn't running. |
 
 Every work tool answers in markdown, for Agent, and with the same data as `structuredContent`.
 
@@ -260,6 +276,14 @@ a new approval, while a changed step is done again. An Owner gate that Owner alr
 that the update sends the work item back through, is a Drillmaster gate from then on: Drillmaster
 judges it for Owner, with what Owner approved and what the update changed, and Owner is not asked
 again.
+
+**Redo or go through.** Each staged change says what it means for open work items, and the version
+records it. A **redo** change updates them as above. A **go-through** change reaches them at their
+next step, whatever its update level, except a step marked `"update": "none"`. They keep the steps
+they passed, even the ones it changed, and don't go back for a step it added behind them. The
+strictest answer wins: a step any redo change touched is redone, and any redo version since the work
+item's own makes it wait for a step whose level allows the update, then take every version at once.
+Work items that went through a change count in its experiment, as the rest do.
 
 **Skippable steps.** A step can be skippable (`"skippable": "self" | "drillmaster" | "owner"`), for
 example a production test that not every work item needs. Agent asks with `work_skip` at that
@@ -325,7 +349,7 @@ claude --plugin-dir <path to this repo>
 The CLI:
 
 ```
-drillmaster open      # this project's viewer in your browser
+drillmaster open      # this project's viewer in your browser (in Claude: /devops-drillmaster:open)
 drillmaster upgrade [--to <version>]   # pin the project to a Drillmaster version
 drillmaster init --objective "<Owner's objective>" --measure gate_rejections_per_item --repository <git url> [--folder <name>]
 drillmaster inspect [--json]
@@ -333,11 +357,22 @@ drillmaster inspect [--json]
 
 ## The viewer
 
-Each project's server also serves a read-only web viewer of that project at its own address: run
-`drillmaster open` in the work folder. Each page answers one question for Owner:
+Each project's server also serves a read-only web viewer of that project at its own address,
+on a port that changes from run to run. To open it, type `/devops-drillmaster:open` in a Claude
+session in the work folder or a worktree of it, or run `drillmaster open` there. Both start the
+project's server when it isn't running, open your browser and give the address;
+`DRILLMASTER_BROWSER=none` gives only the address. Each page answers one question for Owner:
 - **Workflow** (it opens here): the pipeline, where the work items are, and where each measure the
   workflow shows happened, as a pill in its colour with its short name and count (`PF 2`). The
   overview comes first; scrolling brings in each stage's steps.
+- **Process**: the workflow to read, in one centred column. A numbered "Stages" list at the top
+  names every stage and its purpose; below it, each stage is a filled band ("open all steps") over
+  an outline of closed three-line steps showing the gate symbol, plain-text caption, policy counts,
+  and step icons (explained in the page's key and on hover/focus). Opening a step reveals two
+  stacked markdown blocks: "What it does" and "Policies its work must meet", with numbered clauses
+  in the left margin, a "Checked by ..." line under each rule, and a pinned reading line while
+  scrolling through long steps. When a change is staged, a single line at the top summarizes it with
+  "the changes" disclosure and a "now" / "after the change" switch.
 - **A work item** (`#` find in the header, or a box on the Workflow page): its route through the
   workflow, what it skipped and why, and each occurrence of a shown measure at the step that should
   have caught it. A step opens one level at a time: what happened, the evidence, every tool call.
@@ -347,8 +382,9 @@ Each project's server also serves a read-only web viewer of that project at its 
 - **Complaints**: what to fix next in Drillmaster itself: its tools, most complained about first,
   each with its biggest problem.
 
-Add `?at=<time>` to any page to see it as it was then. The viewer refreshes every few seconds, so
-you can follow a live session.
+Add `?at=<time>` to any page to see it as it was then. The server pushes each stored event to the
+open pages (server-sent events, `GET /api/projects/<id>/stream`), so they follow a live session at
+once; while the stream is down they refresh every few seconds.
 
 It's a React app in `server/viewer/` with a token-driven design, recorded in
 [DESIGN.md](DESIGN.md):
@@ -379,11 +415,13 @@ Under `<folder>/` in the Drillmaster repository:
 | `drillmaster.json` | The pin: the Drillmaster version the project runs on. |
 | `workflow.json` | The complete current workflow. Each change is a commit, so its log is the workflow's history. |
 | `project/<writer>.jsonl` | The project's events from each Drillmaster server (setup, retrospectives, decisions). |
+| `staged/<writer>.jsonl` | The staged change's events from each Drillmaster server, apart from the workflow and the project's events, so staging never clashes with what applies. |
 | `items/<work_item_id>/<writer>.jsonl` | Each work item's events. |
 | `items/<work_item_id>/artifacts/` | What a delivery showed, such as screenshots. |
 
 - A workflow change is pushed to main first, and applies only once the push succeeded. When another
-  machine changed the workflow first, nothing applies, and the retrospective is run again.
+  machine changed the workflow first, nothing applies: Agent rebases the staged change onto it, and
+  hands it in again.
 
 - A work item's events go on its own branch (`drillmaster/<work_item_id>`), committed and pushed at
   the end of each work stage.
@@ -416,6 +454,26 @@ After changing the server or the viewer, run `npm run bundle` in `server/` and c
 the viewer beside them. CI fails when the committed bundle wasn't built from the current sources,
 and `test/mcp/marketplace-install.test.ts` installs the plugin the way the marketplace does and
 starts it.
+
+To try a branch in real Claude Code without touching your own projects, make a sandbox: a
+throwaway project with its own Drillmaster home and repository, on this checkout's plugin build.
+
+```
+node server/scripts/sandbox.mjs create <dir> [--worktree] [--plain] [--seed]   # project, a worktree of it, a plain folder, a seed workflow
+node server/scripts/sandbox.mjs start <dir> [--where project|worktree|plain] [--continue] [--reviewer <value>]
+node server/scripts/sandbox.mjs stop <dir>     # stops the sandbox project's server
+node server/scripts/sandbox.mjs remove <dir>   # stops it and deletes the sandbox
+```
+
+`start` runs `claude --plugin-dir <this checkout>` in the sandbox, with the reviewer off unless
+`--reviewer` says otherwise. Run `npm run bundle` first when the server changed. `remove` deletes
+only a folder `create` made.
+
+`--seed` gives the sandbox project a workflow to change: workflow 1.0.0 from
+`server/scripts/sandbox-seed.json` (plan, build and deliver, with rules, an input and a tool
+capture). It goes through the plugin's own tools and hooks, as a dialogue would: staged, handed in,
+approved by "Sandbox seed: yes to hand-in 1" and applied. The hand-in is reviewed by the real
+reviewer (`claude`, or `--reviewer <value>`), so seeding takes about half a minute.
 
 The plugin's own MCP server is declared in `.claude-plugin/plugin.json`. The root `.mcp.json` is
 for development only: it adds the Playwright MCP, so a Claude Code session in this repo can check

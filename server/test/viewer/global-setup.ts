@@ -11,6 +11,49 @@ const dist = (file: string) => import(pathToFileURL(path.resolve(import.meta.dir
 export const DEMO_DIR = path.join(os.tmpdir(), 'dm-viewer-demo', 'gates-demo')
 const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
+
+// The demo workflow's text is as wordy as real process text: instructions of several sentences with
+// a list, and rules of a few sentences each, in markdown. Each first sentence is its caption.
+const RUN_THE_TESTS = `Write a test for the change, then run npm test until it is green. A change that has not been run is not a change we can talk about, so nothing goes to Owner before this step has passed.
+
+1. Write the test first and watch it fail for the reason you expect.
+2. Run \`npm test\` from \`server/\`.
+3. If a test fails, fix the cause, **not** the test.
+4. Run it again until it is green twice in a row: a test that passes once and fails once is a finding of its own.
+
+Report the last run's summary line. Never report a run you did not make in this session.`
+
+const DESCRIBE_THE_PR = `Write the PR description: what changed and why. Owner reads the description before the diff, and often instead of it, so it has to stand on its own.
+
+- Start with one sentence that says what a user of the product can now do, or no longer has to do.
+- Then say why: the issue, the complaint or the measurement behind the change.
+- Name what you left out on purpose, and what you could not verify.
+
+Keep it under a screen. Link the issue with \`Closes #n\`, and do not paste the diff into the description.`
+
+const OWNER_APPROVES = `Show Owner the PR and ask for approval. Owner's yes is the only thing that ends this stage, and it has to be Owner's own words in this conversation.
+
+1. Give the link to the PR and say in two sentences what to look at first.
+2. Say what you did not test, plainly.
+3. Wait. Do not merge, and do not read silence as a yes.
+
+If Owner asks for a change, make it and show the PR again; the approval asked for before the change no longer counts.`
+
+const TEST_RULES = [
+  { id: '1.1', rule: 'the tests run green before a PR. The whole suite counts, not only the tests near the change, and a skipped test is reported as skipped. A run from an earlier session does not count, however recent it is.', verified_by: 'the test output' },
+  { id: '1.2', rule: 'Every bug fix comes with a test that failed before the fix. The test must fail for the reason the bug was reported, not for a missing import or a typo. If the bug cannot be reproduced in a test, say why in the PR and show the manual steps instead.', verified_by: 'the test and its first failing run' },
+  { id: '1.3', rule: 'A test says what it checks in its name. Someone who reads only the list of failing tests must be able to tell what broke, without opening the file. Names like `works` or `test 3` are sent back.', verified_by: 'reading the test names in the diff' },
+  { id: '1.4', rule: 'No test is deleted or skipped to get a green run. If a test is wrong, fix it in a commit of its own and say in the PR what it was checking and why that was wrong. A test that is flaky is named as flaky in the report, with the run that showed it.', verified_by: 'the diff of the test files' },
+  { id: '1.5', rule: 'The tests do not reach outside the machine. No network calls, no shared databases and no real credentials: use the fakes in `test/fixtures`. A test that needs the clock takes it as an argument.', verified_by: 'reading the new tests' },
+]
+
+const PR_RULES = [
+  { id: '1.1', rule: 'the PR says what it changes. The first sentence names the change as a user of the product would meet it, not the files that were touched. A reader who stops after that sentence still knows what they are approving.', verified_by: 'reading the PR description' },
+  { id: '1.2', rule: 'The PR says why. It links the issue or names the complaint behind it, and it says what would have happened without the change. "Cleanup" alone is not a reason.', verified_by: 'reading the PR description' },
+  { id: '1.3', rule: 'The PR names what was left out and what was not verified. Anything Owner might assume is done but is not, is listed. An empty list is written as "nothing left out", so that it is a claim and not an omission.', verified_by: 'reading the PR description against the issue' },
+  { id: '1.4', rule: 'The PR changes one thing. A second, unrelated change goes into a PR of its own, even when it is small. If two changes cannot be separated, the description says why.', verified_by: 'the list of changed files' },
+]
+
 export default async function setup() {
   const { Drillmaster } = await dist('app.js')
   const { JsonlStore } = await dist('adapters/stores.js')
@@ -59,15 +102,15 @@ export default async function setup() {
         name: 'build',
         purpose: 'the change works and says what it does',
         steps: [
-          { n: 1, name: 'run the tests', instruction: 'Write a test for the change, then run npm test until it is green.', gate: 'self', rules: ['test 1.1'], report: ['test result'] },
-          { n: 2, name: 'describe the PR', instruction: 'Write the PR description: what changed and why.', gate: 'drillmaster', rules: ['pr 1.1'], report: ['PR text'] },
+          { n: 1, name: 'run the tests', instruction: RUN_THE_TESTS, gate: 'self', rules: ['test 1.1', 'test 1.2', 'test 1.3', 'test 1.4', 'test 1.5'], report: ['test result'] },
+          { n: 2, name: 'describe the PR', instruction: DESCRIBE_THE_PR, gate: 'drillmaster', rules: ['pr 1.1', 'pr 1.2', 'pr 1.3', 'pr 1.4'], report: ['PR text'] },
         ],
       },
       {
         n: 2,
         name: 'review',
         purpose: 'Owner accepts the change',
-        steps: [{ n: 1, name: 'Owner approves', instruction: 'Show Owner the PR and ask for approval.', gate: 'owner', rules: ['pr 1.1'], report: ['what to look at'], skippable: 'owner', update: 'minor' }],
+        steps: [{ n: 1, name: 'Owner approves', instruction: OWNER_APPROVES, gate: 'owner', rules: ['pr 1.1'], report: ['what to look at'], skippable: 'owner', update: 'minor' }],
       },
     ],
     inputs: [
@@ -83,8 +126,8 @@ export default async function setup() {
       },
     ],
     policies: [
-      { name: 'test', rules: [{ id: '1.1', rule: 'the tests run green before a PR', verified_by: 'the test output' }] },
-      { name: 'pr', rules: [{ id: '1.1', rule: 'the PR says what it changes', verified_by: 'reading the PR description' }] },
+      { name: 'test', rules: TEST_RULES },
+      { name: 'pr', rules: PR_RULES },
     ],
     experiments: [
       {
@@ -108,7 +151,9 @@ export default async function setup() {
     const { name, arguments: toolArgs } = workToolCall('work_report', args)
     return (await app.callTool(DEMO_DIR, name, toolArgs)).structuredContent as any
   }
-  const check = (rule: string) => [{ rule, accepted: true, evidence: `checked ${rule}` }]
+  // A self check answers every rule of the step.
+  const checkAll = (policy: string, rules: { id: string }[]) => rules.map(({ id }) => ({ rule: `${policy} ${id}`, accepted: true, evidence: `checked ${policy} ${id}` }))
+  const check = (rule: string) => (rule === 'test 1.1' ? checkAll('test', TEST_RULES) : checkAll('pr', PR_RULES))
   const size = [{ name: 'size', value: 'small', explanation: 'one file' }]
 
   // Item 1: through the Drillmaster gate (rejected once), the Owner gate, delivery, an added step.
