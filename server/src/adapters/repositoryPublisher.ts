@@ -19,7 +19,7 @@ import {
   workflowJson,
 } from '../core/repositoryLayout.js'
 import { foldState } from '../core/state.js'
-import { compareVersions, toSemver } from '../core/versions.js'
+import { compareVersions, refusesPinMove, toSemver } from '../core/versions.js'
 import type { WorkflowDocument } from '../core/workflow.js'
 import type { DrillmasterRepositoryPlace } from '../ports.js'
 import { GitRepository } from './gitRepository.js'
@@ -171,16 +171,22 @@ export class RepositoryPublisher {
     throw new RepositoryConflict(`Main kept moving on another machine while workflow ${next.version} was pushed; try again.`)
   }
 
-  /** Refuses a pin too old to know the repository's layout, or a repository this Drillmaster doesn't know, writing nothing. */
+  /**
+   * Refuses a pin that moves back, one too old to know the repository's layout, or a repository this
+   * Drillmaster doesn't know, writing nothing.
+   */
   async checkPin(drillmasterVersion: string) {
     // Only reads: the project's server may still be writing to the clone's main.
     await this.git.ensureClone()
     await this.git.fetch()
-    const layout = layoutOfPin(pinJson((await this.remotePin()) ?? {}))!
+    const pin = (await this.remotePin()) ?? {}
+    const layout = layoutOfPin(pinJson(pin))!
     this.refuseNewer(layout)
     if (layout >= LAYOUT && compareVersions(drillmasterVersion, FIRST_VERSION_OF_LAYOUT) < 0) {
       throw new RepositoryConflict(`Drillmaster ${drillmasterVersion} doesn't know layout ${layout} of folder "${this.place.folder}": pin ${FIRST_VERSION_OF_LAYOUT} or later.`)
     }
+    const back = refusesPinMove(typeof pin.drillmaster_version === 'string' ? pin.drillmaster_version : undefined, drillmasterVersion)
+    if (back) throw new RepositoryConflict(back)
   }
 
   /** Pins a Drillmaster version, keeping the layout; never one too old to know the repository's layout. */

@@ -22,10 +22,11 @@ Usage:
                                         Show the project's events and folded state.
   drillmaster open [--project <dir>]    Open the project's read-only viewer in the browser, and give its address
                                         (starts the project's server when it isn't running).
-  drillmaster upgrade [--to <version>] [--project <dir>]
-                                        Pin the project to a Drillmaster version (default: this one's,
-                                        ${VERSION}): pushed to the Drillmaster repository's main first,
-                                        then the running server stops, so the next session starts it.
+  drillmaster upgrade [--project <dir>]
+                                        Pin the project to this Drillmaster, ${VERSION}, never back: the
+                                        running server stops, the pin is pushed to the Drillmaster
+                                        repository's main, and the next session or tool call starts
+                                        ${VERSION}. In a session, Owner types /devops-drillmaster:upgrade.
 
 Environment:
   DRILLMASTER_HOME      Where the server keeps its port file, events and repository clones (default ~/.drillmaster).
@@ -89,9 +90,9 @@ async function runCommand(argv: string[]) {
       return
     }
     case 'upgrade': {
-      const { values } = parseArgs({ args: commandArgs, options: { to: { type: 'string' }, project: { type: 'string' } } })
-      const { project, version, stopped } = await upgradeProject(values.project ?? process.cwd(), values.to ?? VERSION)
-      console.log(`Pinned Drillmaster ${version} in ${project.place.url} (${project.place.folder}/drillmaster.json).${stopped ? ' The running server stopped;' : ''} The next session starts ${version}.`)
+      const { values } = parseArgs({ args: commandArgs, options: { project: { type: 'string' } } })
+      const { project, from, version, stopped } = await upgradeProject(values.project ?? process.cwd())
+      console.log(`Pinned Drillmaster ${version}${from ? ` (was ${from})` : ''} in ${project.place.url} (${project.place.folder}/drillmaster.json).${stopped ? ' The running server stopped;' : ''} The next session or tool call starts ${version}.`)
       return
     }
     case undefined:

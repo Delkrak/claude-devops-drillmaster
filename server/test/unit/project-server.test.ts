@@ -1,79 +1,135 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { projectKey } from '../../src/adapters/projects.js'
 import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { workflowZero } from '../../src/core/workflow.js'
-import { projectServerInfoFile } from '../../src/projectLocator.js'
-import { CannotServeProject, findOrStartProjectServer, keepsRunningServer, ownBuildServes, serverCommandFor, stopProjectServer, upgradeProject } from '../../src/projectServer.js'
+import { projectServerInfoFile, runningProjectServerOf } from '../../src/projectLocator.js'
+import { CannotServeProject, findOrStartProjectServer, ownBuildServes, pinStanding, serverCommandFor, stopProjectServer, upgradeProject, type StartCommand } from '../../src/projectServer.js'
 import { VERSION } from '../../src/version.js'
-import { OBJECTIVE, tempDir } from '../helpers.js'
+import { OBJECTIVE, pinByHand, tempDir } from '../helpers.js'
 
+const SERVER_DIR = path.resolve(import.meta.dirname, '../..')
 let root: Awaited<ReturnType<typeof tempDir>>
 let env: NodeJS.ProcessEnv
 let work: string
 let place: { url: string; folder: string }
+let key: string
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+const [MAJOR, MINOR, PATCH] = VERSION.split('.').map(Number) as [number, number, number]
 
-/** Pins the way an older Drillmaster did, by hand: this one refuses to pin a version too old for the repository's layout. */
-async function pinAsAnOlderDrillmaster(version: string) {
-  const clone = path.join(root.dir, `pin-${version}`)
-  git(root.dir, 'clone', '--quiet', place.url, clone)
-  await writeFile(path.join(clone, 'shop', 'drillmaster.json'), JSON.stringify({ drillmaster_version: version }, null, 2) + '\n')
-  git(clone, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-am', `pin ${version}`)
-  git(clone, 'push', '--quiet', 'origin', 'main')
+/** This build's real server, run from the sources (vitest's own process has no tsx loader). */
+const fromSources: StartCommand = (version, projectKeyOfServer) => {
+  const { args } = serverCommandFor(version, projectKeyOfServer)
+  return { command: process.execPath, args: ['--import', 'tsx', path.join(SERVER_DIR, 'src', 'cli.ts'), ...args.slice(args.indexOf('daemon'))] }
 }
+
+/** A stand-in for a project's server of another version: it answers /health as that project's server. */
+async function standInServer(version: string) {
+  const standIn = spawn(process.execPath, ['-e', `require('http').createServer((q, s) => s.end(JSON.stringify({ name: 'drillmaster', version: '${version}', pid: process.pid, project: '${key}' }))).listen(0, '127.0.0.1', function () { console.log(this.address().port) })`], { stdio: ['ignore', 'pipe', 'ignore'] })
+  const port = await new Promise<string>((resolve) => standIn.stdout!.once('data', (data) => resolve(String(data).trim())))
+  await mkdir(path.dirname(projectServerInfoFile(key, env)), { recursive: true })
+  await writeFile(projectServerInfoFile(key, env), JSON.stringify({ port: Number(port), pid: standIn.pid, url: `http://127.0.0.1:${port}`, version }))
+  const exited = new Promise((resolve) => standIn.on('exit', resolve))
+  return { standIn, url: `http://127.0.0.1:${port}`, exited }
+}
+
+async function stopRealServer() {
+  try {
+    const { pid } = JSON.parse(await readFile(projectServerInfoFile(key, env), 'utf8')) as { pid: number }
+    process.kill(pid)
+  } catch {
+    // None runs.
+  }
+}
+
+const pin = (version: string) => pinByHand(place.url, 'shop', version, root.dir)
 
 beforeAll(async () => {
   root = await tempDir('project-server')
-  env = { ...process.env, DRILLMASTER_HOME: path.join(root.dir, 'home') }
+  env = { ...process.env, DRILLMASTER_HOME: path.join(root.dir, 'home'), DRILLMASTER_REVIEWER: 'none' }
   place = { url: path.join(root.dir, 'drillmaster.git'), folder: 'shop' }
+  key = projectKey(place)
   execFileSync('git', ['init', '--bare', '--quiet', '--initial-branch=main', place.url])
   work = path.join(root.dir, 'work')
   await mkdir(work)
   await writeFile(path.join(work, '.drillmaster'), JSON.stringify({ drillmaster_repository: place.url, folder: place.folder }))
-  await RepositoryPublisher.forProject(path.join(root.dir, 'setup-clones'), projectKey(place), place, 'w_setup').setUp(workflowZero(OBJECTIVE as never), VERSION)
+  await RepositoryPublisher.forProject(path.join(root.dir, 'setup-clones'), key, place, 'w_setup').setUp(workflowZero(OBJECTIVE as never), VERSION)
 })
-afterAll(() => root.remove())
+afterAll(async () => {
+  await stopRealServer()
+  await root.remove()
+})
 
-describe("the server of a project, at the project's pinned version", () => {
-  it("runs this plugin's own build for its own version and an earlier patch of it, and npx for any other", () => {
-    expect(serverCommandFor(VERSION, 'shop-1')).toMatchObject({ command: process.execPath, args: expect.arrayContaining(['daemon', '--key', 'shop-1']) })
-    const [major, minor, patch] = VERSION.split('.').map(Number)
-    expect(serverCommandFor(`${major}.${minor}.0`, 'shop-1')).toMatchObject({ command: process.execPath })
-    expect(serverCommandFor(`${major}.${minor}.${patch! + 1}`, 'shop-1')).toMatchObject({ command: 'npx' })
-    expect(serverCommandFor('0.4.2', 'shop-1')).toMatchObject({ command: 'npx', args: ['-y', 'claude-devops-drillmaster@0.4.2', 'daemon', '--key', 'shop-1'] })
+describe("which pins this plugin's build serves", () => {
+  it('serves its own version and every earlier one of its major, itself', () => {
+    expect(ownBuildServes(VERSION)).toBe(true)
+    expect(ownBuildServes(`${MAJOR}.${MINOR}.0`)).toBe(true)
+    expect(ownBuildServes('0.4.0')).toBe(MAJOR === 0)
+    expect(serverCommandFor('0.4.0', 'shop-1')).toMatchObject({ command: process.execPath, args: expect.arrayContaining(['daemon', '--key', 'shop-1']) })
+    expect(pinStanding(VERSION)).toBe('current')
+    expect(pinStanding('0.4.0')).toBe('behind')
   })
 
-  it("refuses a pin it can't run, saying why", () => {
+  it("refuses a newer pin, another major, or one it can't run, saying what to do, with no npx", () => {
+    expect(() => serverCommandFor(`${MAJOR}.${MINOR}.${PATCH + 1}`, 'shop-1')).toThrow(/newer than this plugin's .*Update the plugin as the Drillmaster README says/)
+    expect(() => serverCommandFor(`${MAJOR + 1}.0.0`, 'shop-1')).toThrow(/newer than this plugin's/)
+    if (MAJOR > 0) expect(() => serverCommandFor(`${MAJOR - 1}.9.0`, 'shop-1')).toThrow(/another major version .*node ".*cli\.[jt]s" upgrade/)
     expect(() => serverCommandFor('latest', 'shop-1')).toThrow(/"latest" is not a version/)
     expect(() => serverCommandFor('0.2.0', 'shop-1')).toThrow(/Drillmaster 0.2.0 is pinned, but it can't run as the server of one project; 0.3.0 is the first that can/)
   })
+})
 
-  it("pins a version once the project's server stopped, and refuses one npm doesn't have", async () => {
-    const key = projectKey(place)
-    // A stand-in for the project's server: it answers /health as that project's server.
-    const standIn = spawn(process.execPath, ['-e', `require('http').createServer((q, s) => s.end(JSON.stringify({ name: 'drillmaster', version: '0', pid: process.pid, project: '${key}' }))).listen(0, '127.0.0.1', function () { console.log(this.address().port) })`], { stdio: ['ignore', 'pipe', 'ignore'] })
-    const port = await new Promise<string>((resolve) => standIn.stdout!.once('data', (data) => resolve(String(data).trim())))
-    await mkdir(path.dirname(projectServerInfoFile(key, env)), { recursive: true })
-    await writeFile(projectServerInfoFile(key, env), JSON.stringify({ port: Number(port), pid: standIn.pid, url: `http://127.0.0.1:${port}` }))
-    const exited = new Promise((resolve) => standIn.on('exit', resolve))
+describe("the server of a project, at the project's pinned version", () => {
+  it("replaces a running server of an earlier version with this build's, when the pin is behind", async () => {
+    await pin('0.3.0')
+    const old = await standInServer('0.3.0')
+    const url = await findOrStartProjectServer({ key, place }, env, fromSources)
+    await old.exited
+    expect(url).not.toBe(old.url)
+    expect(await runningProjectServerOf(key, env)).toMatchObject({ url, version: VERSION })
+    await stopRealServer()
+  }, 60_000)
 
-    await expect(upgradeProject(work, '0.2.0', env)).rejects.toBeInstanceOf(CannotServeProject)
-    // A version from before the repository's layout is refused before the server stops.
-    await expect(upgradeProject(work, '0.9.0', env, async () => true)).rejects.toThrow(/Drillmaster 0.9.0 doesn't know layout 2/)
-    expect(standIn.exitCode).toBeNull()
-    await expect(upgradeProject(work, '0.99.0', env, async () => false)).rejects.toThrow(/npm has no claude-devops-drillmaster@0.99.0/)
-    expect(await upgradeProject(work, '0.99.0', env, async () => true)).toMatchObject({ version: '0.99.0', stopped: true })
-    expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toEqual({ drillmaster_version: '0.99.0', layout: 2 })
-    await exited
-    expect(existsSync(projectServerInfoFile(key, env))).toBe(false)
+  it("gives the session's hook and MCP server, starting at once, one new server, neither stopping the other's", async () => {
+    await pin('0.3.0')
+    const old = await standInServer('0.3.0')
+    const [first, second] = await Promise.all([findOrStartProjectServer({ key, place }, env, fromSources), findOrStartProjectServer({ key, place }, env, fromSources)])
+    await old.exited
+    expect(first).toBe(second)
+    expect(await runningProjectServerOf(key, env)).toMatchObject({ url: first, version: VERSION })
+    await stopRealServer()
+  }, 60_000)
+
+  it("starts this build's server over the daemon.json of a server that died, and takes the file over", async () => {
+    await pin(VERSION)
+    await writeFile(projectServerInfoFile(key, env), JSON.stringify({ port: 1, pid: 999_999, url: 'http://127.0.0.1:1', version: '0.4.0' }))
+    const url = await findOrStartProjectServer({ key, place }, env, fromSources)
+    expect(JSON.parse(await readFile(projectServerInfoFile(key, env), 'utf8'))).toMatchObject({ url, version: VERSION })
+    await stopRealServer()
+  }, 60_000)
+
+  it('fails within seconds when the started server exits, instead of waiting out the start', async () => {
+    const started = Date.now()
+    await expect(findOrStartProjectServer({ key, place }, env, () => ({ command: process.execPath, args: ['-e', 'process.exit(3)'] }))).rejects.toThrow(/could not start .*code 3/)
+    expect(Date.now() - started).toBeLessThan(8_000)
   })
 
-  it('stops no process that does not answer as the project\'s server', async () => {
-    const key = projectKey(place)
+  it('refuses a newer pin at once and leaves a running server of it alone', async () => {
+    const newer = `${MAJOR}.${MINOR + 1}.0`
+    await pin(newer)
+    const running = await standInServer(newer)
+    try {
+      await expect(findOrStartProjectServer({ key, place }, env, fromSources)).rejects.toBeInstanceOf(CannotServeProject)
+      expect(running.standIn.exitCode).toBeNull()
+    } finally {
+      running.standIn.kill()
+    }
+  })
+
+  it("stops no process that does not answer as the project's server", async () => {
     const unrelated = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
     await writeFile(projectServerInfoFile(key, env), JSON.stringify({ port: 1, pid: unrelated.pid, url: 'http://127.0.0.1:1' }))
     expect(await stopProjectServer(key, env)).toBe(false)
@@ -81,30 +137,31 @@ describe("the server of a project, at the project's pinned version", () => {
     unrelated.kill()
   })
 
-  it("replaces a running server of another version only with this plugin's own build, when that serves the pin", () => {
-    const [major, minor] = VERSION.split('.')
-    expect(keepsRunningServer(VERSION, '0.3.0')).toBe(true)
-    expect(keepsRunningServer('0.3.0', `${major}.${minor}.0`)).toBe(false)
-    expect(keepsRunningServer('0.3.0', '0.3.0')).toBe(!ownBuildServes('0.3.0'))
-  })
-
-  it('keeps a running server of an older version when the pin needs a build this plugin is not', async () => {
-    const key = projectKey(place)
-    await pinAsAnOlderDrillmaster('0.3.0')
-    const standIn = spawn(process.execPath, ['-e', `require('http').createServer((q, s) => s.end(JSON.stringify({ name: 'drillmaster', version: '0.3.0', pid: process.pid, project: '${key}' }))).listen(0, '127.0.0.1', function () { console.log(this.address().port) })`], { stdio: ['ignore', 'pipe', 'ignore'] })
-    const port = await new Promise<string>((resolve) => standIn.stdout!.once('data', (data) => resolve(String(data).trim())))
-    await mkdir(path.dirname(projectServerInfoFile(key, env)), { recursive: true })
-    await writeFile(projectServerInfoFile(key, env), JSON.stringify({ port: Number(port), pid: standIn.pid, url: `http://127.0.0.1:${port}`, version: '0.3.0' }))
+  it('stops only the server it was asked to, not one that replaced it since', async () => {
+    const replaced = await standInServer(VERSION)
     try {
-      expect(await findOrStartProjectServer({ key, place }, env)).toBe(`http://127.0.0.1:${port}`)
-      expect(standIn.exitCode).toBeNull()
+      expect(await stopProjectServer(key, env, (replaced.standIn.pid ?? 0) + 1)).toBe(false)
+      expect(replaced.standIn.exitCode).toBeNull()
     } finally {
-      standIn.kill()
+      replaced.standIn.kill()
     }
   })
+})
 
-  it('reads the pin from main before it starts a server, and refuses one it cannot run', async () => {
-    await pinAsAnOlderDrillmaster('0.2.9')
-    await expect(findOrStartProjectServer({ key: projectKey(place), place }, env)).rejects.toThrow(/Drillmaster 0.2.9 is pinned/)
+describe('drillmaster upgrade', () => {
+  it("pins this build's version once the project's server stopped", async () => {
+    await pin('0.3.0')
+    const old = await standInServer('0.3.0')
+    expect(await upgradeProject(work, env)).toMatchObject({ from: '0.3.0', version: VERSION, stopped: true })
+    expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: VERSION })
+    await old.exited
+    expect(existsSync(projectServerInfoFile(key, env))).toBe(false)
+  })
+
+  it('never moves a pin back', async () => {
+    await pin(`${MAJOR}.${MINOR + 1}.0`)
+    await expect(upgradeProject(work, env)).rejects.toThrow(/never moves back/)
+    expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: `${MAJOR}.${MINOR + 1}.0` })
+    await pin(VERSION)
   })
 })
