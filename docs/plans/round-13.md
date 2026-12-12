@@ -45,8 +45,11 @@ bundle:
   which build may write there; older builds can't read what a newer one writes (round 12's
   layout 2, new event kinds). So while behind, this build serves and records locally, reads the
   repository, but publishes no events, moves no layout and pushes no workflow: a workflow change
-  (retrospective, stage) answers "run `/devops-drillmaster:upgrade` first". Once the pin moves,
-  the next sync publishes what was held, as every publish sends the whole local log.
+  (retrospective, stage) answers "run `/devops-drillmaster:upgrade` first"; a publish moment while
+  behind is skipped quietly, not reported as a repository failure. The move itself publishes what
+  was held, right after the pin (a sync only imports; a publish sends the whole local log). The
+  server knows its pin from its start (read then, the last fetched one offline); with no clone and
+  no pin known yet it counts as behind.
 - 🟧 **Old sessions and machines.** A session still on an older plugin (an unreinstalled worktree,
   another machine) may stop this build's server and start its own, and once the pin moves it can't
   start at all. Builds already released can't be changed, so the notice and the README say: update
@@ -66,8 +69,10 @@ bundle:
   `/devops-drillmaster:upgrade` command (the form the hook carries for a typed skill command is
   confirmed in a sandbox first). The skill calls a new MCP tool, `drillmaster_upgrade`; the shim
   answers its report part itself (works whatever the pin) and asks this build's server, which
-  serves any pin behind it, for the move. Otherwise nothing moves, and it says to type the
-  command. A pin is never moved backwards. A pin of another major can't be moved by the skill (no
+  serves any pin behind it, for the move. The server moves the pin in its repository chain without
+  stopping itself, then serves on with the pin current (`drillmaster upgrade` on the CLI still
+  stops the server first). Otherwise nothing moves, and it says to type the command (again, if the
+  hook's post was lost). A pin is never moved backwards. A pin of another major can't be moved by the skill (no
   build of this major serves it, so nothing has Owner's words); the message says so (moot on 0.x).
 - 🟧 **No network.** Session start does not look for newer releases; Claude Code's marketplace and
   the README's update commands are where a new plugin comes from.
@@ -106,9 +111,10 @@ bundle:
 ### 2. 🟧 No repository writes while the pin is behind
 - 🟧 Tests first, `test/api/drillmaster-repository.test.ts`: a server whose pin is behind its build
   records events and reads the repository, but pushes no events and no workflow (a workflow change
-  says to run the skill first); after the pin moves, the next sync publishes the held events.
-- 🟧 `server/src/app.ts`: the server knows its pin (read at sync), and `publish` and `pushWorkflow`
-  wait while it is behind. With round 12 merged, the layout move waits too.
+  says to run the skill first; a publish moment is skipped without a repository problem); a
+  server started with no clone counts as behind; a new project's setup is never held.
+- 🟧 `server/src/app.ts`: the server reads its pin at start, and `publish` and `pushWorkflow` wait
+  while it is behind. With round 12 merged, the layout move waits too.
 
 ### 3. 🟧 Session start tells Owner
 - 🟧 Tests first, `test/hooks/`: the notice when the pin is behind (served, with "update every
@@ -118,12 +124,12 @@ bundle:
   start said instead of failing silently.
 
 ### 4. 🟧 `drillmaster_upgrade` and `/devops-drillmaster:upgrade`
-- 🟧 First, in a sandbox: what `prompt` the `UserPromptSubmit` hook carries when Owner types
-  `/devops-drillmaster:upgrade`; the check is written to that.
+- 🟧 First, in a sandbox: whether `UserPromptSubmit` fires for a typed plugin skill command, and
+  what `prompt` it carries for `/devops-drillmaster:upgrade`; the check is written to that.
 - 🟧 Tests first, `test/mcp/shim.test.ts` and `test/api/`: the tool is listed and reports from the
   shim, also when the pin is refused; when Owner's latest prompt for the work folder is the skill
-  command, the server moves the pin to its version, and the next tool call is served by this
-  build with the held events published; with any other latest prompt, or none, nothing moves;
+  command, the server moves the pin to its version, publishes the held events at once, and keeps
+  serving; with any other latest prompt, or none, nothing moves;
   never backwards; the fallback tool list (with `viewer_open` and `drillmaster_upgrade`) when the
   server can't start.
 - 🟧 `server/src/mcp/shim.ts`: the tool, the fallback list. `server/src/app.ts` (or
