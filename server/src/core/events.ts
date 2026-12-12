@@ -288,6 +288,34 @@ export interface WorkItemResumed extends EventEnvelope {
   stage_guids?: string[]
 }
 
+/** A label decided for a work item: it applies, or it doesn't. */
+export interface LabelDecision {
+  label: string
+  label_guid: string
+  applies: boolean
+}
+
+/**
+ * Agent decided labels of a work item (issue #39): those due at start or at a step, or a change.
+ * Every due label is decided, including the ones that don't apply, so absent never means forgotten.
+ */
+export interface LabelsDecided extends EventEnvelope {
+  type: 'labels_decided'
+  work_item_id: string
+  stage: number | null
+  step: number | null
+  step_guid?: string
+  decided: LabelDecision[]
+  why?: string
+  /** Drillmaster's check of Agent's decisions, when it ran. */
+  check?: { agrees: boolean; labels: { label: string; agrees: boolean; why: string }[] }
+  /**
+   * When the change makes a step that was skipped by its condition apply: the step the work item
+   * goes back to, and the GUIDs of the done steps before it, which it keeps.
+   */
+  goes_back?: { to: Position & { step_guid?: string }; kept: string[] }
+}
+
 /** Agent changed a work item's key, title or description (work_item_update). */
 export interface WorkItemEdited extends EventEnvelope {
   type: 'work_item_edited'
@@ -577,6 +605,7 @@ export type DrillmasterEvent =
   | InputSet
   | WorkItemDelivered
   | WorkItemEdited
+  | LabelsDecided
   | PostMortemWritten
   | LateMeasuresJudged
   | OwnerInputsJudged

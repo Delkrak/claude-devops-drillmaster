@@ -2,6 +2,7 @@ import type { Artifact, AskedEdit, ChangeStaged, DrillmasterEvent, PlanChange, P
 import type { UsedQuote } from './ownerWords.js'
 import { stepGuidAt } from './refs.js'
 import { nameOf, namedOf } from './issueKey.js'
+import { decisionsOfInput } from './labels.js'
 import { findRule, migrateWorkflow, toSemver, type WorkflowDocument } from './workflow.js'
 
 /** A question of Drillmaster's to Owner by its key, the same each time it is asked, for Owner's words on it. */
@@ -37,7 +38,8 @@ export interface WorkItemState {
   pr: string | null
   summary: string | null
   artifacts: Artifact[]
-  inputs: Record<string, { value: string; by: string; explanation?: string }>
+  /** The labels decided for the work item, by label GUID, so a renamed label keeps its decision. */
+  labels: Record<string, { name: string; applies: boolean; why?: string }>
   sessions: string[]
   started_at: string
   traces: number
@@ -335,7 +337,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
           pr: null,
           summary: null,
           artifacts: [],
-          inputs: {},
+          labels: {},
           sessions: [],
           started_at: event.at,
           traces: 0,
@@ -459,10 +461,16 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         }
         break
       }
-      case 'input_set': {
+      case 'input_set':
+      case 'labels_decided': {
         const item = state.workItems[event.work_item_id]
         if (!item) break
-        item.inputs[event.name] = { value: event.value, by: event.by, ...(event.explanation ? { explanation: event.explanation } : {}) }
+        const why = event.type === 'input_set' ? event.explanation : event.why
+        const decided =
+          event.type === 'labels_decided'
+            ? event.decided.map((decision) => ({ guid: decision.label_guid, name: decision.label, applies: decision.applies }))
+            : decisionsOfInput(findVersion(state, item.workflow_version)?.labels ?? [], event.name, event.value)
+        for (const decision of decided) item.labels[decision.guid] = { name: decision.name, applies: decision.applies, ...(why ? { why } : {}) }
         if (event.goes_back) {
           const kept = new Set(event.goes_back.kept)
           Object.assign(item, {
@@ -623,7 +631,7 @@ export type WorkflowView =
       version: string
       objective: WorkflowDocument['objective']
       stages: { n: number; name: string; purpose: string; if?: string; steps: number }[]
-      inputs: WorkflowDocument['inputs']
+      labels: WorkflowDocument['labels']
       tool_captures: WorkflowDocument['tool_captures']
       experiments: WorkflowDocument['experiments']
     }
@@ -691,7 +699,7 @@ export function viewWorkflow(state: ProjectState, query: WorkflowQuery): Workflo
     version: workflow.version,
     objective: workflow.objective,
     stages: workflow.stages.map((stage) => ({ n: stage.n, name: stage.name, purpose: stage.purpose, ...(stage.if ? { if: stage.if } : {}), steps: stage.steps.length })),
-    inputs: workflow.inputs,
+    labels: workflow.labels,
     tool_captures: workflow.tool_captures,
     experiments: workflow.experiments,
   }

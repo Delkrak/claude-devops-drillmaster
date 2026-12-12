@@ -1,6 +1,7 @@
 /**
- * The `if` of a work stage or step: a condition on the work item's inputs, in the operators of
- * GitHub's expressions. `kind == 'bug'`, `kind != 'bug'`, `kind in ['bug', 'chore']`, joined with
+ * The `if` of a work stage or step as Drillmaster wrote it before labels (0.14 and earlier): a
+ * condition on the work item's inputs, in the operators of GitHub's expressions. Read only to
+ * convert it to labels (`labelConditionOf`). `kind == 'bug'`, `kind != 'bug'`, `kind in ['bug', 'chore']`, joined with
  * `&&`, `||` and `!`, grouped with parentheses. Inputs are named as they are, without a prefix.
  */
 

@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { comparisonsOf, InvalidCondition, parseCondition } from './conditions.js'
+import { CONDITION_KEYWORDS, InvalidCondition, LABEL_NAME, labelsOf, parseCondition } from './conditions.js'
+import { inputsReadBy, isOldCondition, labelConditionOf, labelsOfInputs, type OldInput } from './labels.js'
 import { InvalidPipeline, parsePipeline } from './logPipeline.js'
 import { currentMeasureName, isCountedMeasure, isOldMeasureName, OWNER_FRICTION } from './measures.js'
 import { guidFromSeed, stepPosition } from './refs.js'
@@ -7,15 +8,11 @@ import { toSemver } from './versions.js'
 
 export { bumpVersion, compareVersions, isMajorChange, toSemver } from './versions.js'
 
-/** An input has at most four options: Agent may ask Owner in AskUserQuestion, which shows at most four. */
-const MAX_OWNER_CHOICES = 4
-
 export const GateKind = z.enum(['self', 'drillmaster', 'owner'])
 /** Who decides that a skippable step is skipped: Agent itself, Drillmaster, or Owner. */
 export const SkipDecider = z.enum(['self', 'drillmaster', 'owner'])
 /** How big a newer workflow version must be for a work item to update to it before this step. */
 export const UpdateLevel = z.enum(['patch', 'minor', 'major', 'none'])
-export const InputSetter = z.enum(['agent', 'drillmaster', 'owner'])
 
 export const SEMVER = /^\d+\.\d+\.\d+$/
 export const WorkflowVersion = z.string().regex(SEMVER, 'a workflow version is major.minor.patch')
@@ -23,7 +20,7 @@ export type { VersionLevel } from './versions.js'
 
 const Guid = z.string().min(1)
 const StepName = z.string().regex(/^\d+\.\d+$/, 'a work step is written <stage>.<step>, e.g. "1.2"')
-/** The set_at of a work item input given in work_start. */
+/** The set_at of a label decided at start. */
 export const AT_START = 'start'
 
 export const WorkStep = z.object({
@@ -61,15 +58,20 @@ export const WorkPolicy = z.object({
   rules: z.array(PolicyRule),
 })
 
-export const InputOption = z.object({ value: z.string().min(1), description: z.string().min(1) })
-
-export const WorkItemInput = z.object({
+/**
+ * A label a work item has or doesn't, such as `bug` or `ui` (issue #39). Agent decides it where it
+ * is due, at start or with a step's hand-in, and Drillmaster checks the decision.
+ */
+export const WorkItemLabel = z.object({
   guid: Guid,
-  name: z.string().regex(/^[A-Za-z_][\w-]*$/, 'a work item input is named with letters, digits, _ and -, starting with a letter or _'),
-  options: z.array(InputOption).min(2),
+  name: z
+    .string()
+    .regex(LABEL_NAME, 'a label is named with letters, digits, _ and -, starting with a letter or _')
+    .refine((name) => !(CONDITION_KEYWORDS as readonly string[]).includes(name), 'and, or and not are not label names'),
+  description: z.string().min(1),
   set_at: z.union([z.literal(AT_START), StepName]),
-  by: InputSetter,
-  instruction: z.string().min(1),
+  /** For a label made from an input of an earlier Drillmaster: that input, and its option. */
+  from_input: z.object({ guid: Guid, name: z.string().min(1), option: z.string().optional() }).optional(),
 })
 
 /** What the trace of a Bash or PowerShell call keeps of a matching command's output, instead of its last lines. */
@@ -132,7 +134,7 @@ export const WorkflowDocument = z
     objective: Objective,
     stages: z.array(WorkStage),
     policies: z.array(WorkPolicy),
-    inputs: z.array(WorkItemInput),
+    labels: z.array(WorkItemLabel),
     tool_captures: z.array(ToolCapture),
     measures: z.array(JudgedMeasure).default([]),
     experiments: z.array(WorkflowExperiment),
@@ -148,17 +150,14 @@ export const WorkflowDocument = z
         }
       })
     })
-    const inputNames = new Set<string>()
-    for (const input of workflow.inputs) {
-      if (inputNames.has(input.name)) issue(`input "${input.name}" is defined twice`)
-      inputNames.add(input.name)
-      if (input.set_at !== AT_START) {
-        const at = stepPosition(input.set_at)
-        if (!at || !workflow.stages[at.stage - 1]?.steps[at.step - 1]) issue(`input "${input.name}" is set at work step ${input.set_at}, which does not exist`)
+    const labelNames = new Set<string>()
+    for (const label of workflow.labels) {
+      if (labelNames.has(label.name)) issue(`label "${label.name}" is defined twice`)
+      labelNames.add(label.name)
+      if (label.set_at !== AT_START) {
+        const at = stepPosition(label.set_at)
+        if (!at || !workflow.stages[at.stage - 1]?.steps[at.step - 1]) issue(`label "${label.name}" is decided at work step ${label.set_at}, which does not exist`)
       }
-      const values = input.options.map((option) => option.value)
-      if (new Set(values).size !== values.length) issue(`input "${input.name}" repeats an option`)
-      if (input.by === 'owner' && values.length > MAX_OWNER_CHOICES) issue(`input "${input.name}" is Owner's to set, so it has at most ${MAX_OWNER_CHOICES} options`)
     }
     for (const stage of workflow.stages) {
       if (stage.if) for (const problem of conditionProblems(workflow, stage.if, { stage: stage.n, step: 0 })) issue(`the if of work stage ${stage.n}: ${problem}`)
@@ -196,10 +195,10 @@ export const WorkflowDocument = z
   })
 
 /**
- * What is wrong with a condition at `at` (step 0 for a stage's): it may read only known inputs and
- * their options, set before it.
+ * What is wrong with a condition at `at` (step 0 for a stage's): it may name only labels the
+ * workflow lists, decided before it.
  */
-function conditionProblems(workflow: Pick<WorkflowDocument, 'inputs'>, text: string, at: { stage: number; step: number }): string[] {
+function conditionProblems(workflow: Pick<WorkflowDocument, 'labels'>, text: string, at: { stage: number; step: number }): string[] {
   let condition
   try {
     condition = parseCondition(text)
@@ -207,25 +206,21 @@ function conditionProblems(workflow: Pick<WorkflowDocument, 'inputs'>, text: str
     if (error instanceof InvalidCondition) return [error.message]
     throw error
   }
-  return comparisonsOf(condition).flatMap((comparison) => {
-    const input = workflow.inputs.find((candidate) => candidate.name === comparison.input)
-    if (!input) return [`it reads input "${comparison.input}", which does not exist`]
-    const options = input.options.map((option) => option.value)
-    const problems = comparison.values
-      .filter((value) => !options.includes(value))
-      .map((value) => `input "${input.name}" has no option "${value}"; its options are ${options.join(', ')}`)
-    if (input.set_at !== AT_START && !isSetBefore(stepPosition(input.set_at), at)) problems.push(`it reads input "${input.name}", which is set at work step ${input.set_at}, not before`)
-    return problems
+  return labelsOf(condition).flatMap((name) => {
+    const label = workflow.labels.find((candidate) => candidate.name === name)
+    if (!label) return [`it names label "${name}", which the workflow doesn't list`]
+    if (label.set_at !== AT_START && !isSetBefore(stepPosition(label.set_at), at)) return [`it names label "${name}", which is decided at work step ${label.set_at}, not before`]
+    return []
   })
 }
 
 const isSetBefore = (setAt: { stage: number; step: number } | undefined, at: { stage: number; step: number }) =>
   setAt !== undefined && (setAt.stage < at.stage || (setAt.stage === at.stage && setAt.step < at.step))
 
-const guidsOf = (workflow: Pick<WorkflowDocument, 'stages' | 'policies' | 'inputs' | 'tool_captures'>) => [
+const guidsOf = (workflow: Pick<WorkflowDocument, 'stages' | 'policies' | 'labels' | 'tool_captures'>) => [
   ...workflow.stages.flatMap((stage) => [stage.guid, ...stage.steps.map((step) => step.guid)]),
   ...workflow.policies.flatMap((policy) => [policy.guid, ...policy.rules.map((rule) => rule.guid)]),
-  ...workflow.inputs.map((input) => input.guid),
+  ...workflow.labels.map((label) => label.guid),
   ...workflow.tool_captures.map((capture) => capture.guid),
 ]
 
@@ -235,14 +230,14 @@ export type WorkStep = z.infer<typeof WorkStep>
 export type WorkPolicy = z.infer<typeof WorkPolicy>
 export type PolicyRule = z.infer<typeof PolicyRule>
 export type Objective = z.infer<typeof Objective>
-export type WorkItemInput = z.infer<typeof WorkItemInput>
+export type WorkItemLabel = z.infer<typeof WorkItemLabel>
 export type ToolCapture = z.infer<typeof ToolCapture>
 export type JudgedMeasure = z.infer<typeof JudgedMeasure>
 export type WorkflowExperiment = z.infer<typeof WorkflowExperiment>
 
 export const FIRST_VERSION = '0.0.0'
 
-const emptyWorkflow = (objective: unknown, measures: unknown) => ({ version: FIRST_VERSION, objective, stages: [], policies: [], inputs: [], tool_captures: [], measures, experiments: [] })
+const emptyWorkflow = (objective: unknown, measures: unknown) => ({ version: FIRST_VERSION, objective, stages: [], policies: [], labels: [], tool_captures: [], measures, experiments: [] })
 
 export const workflowZero = (objective: Objective, measures: JudgedMeasure[] = []): WorkflowDocument => WorkflowDocument.parse(emptyWorkflow(objective, measures))
 
@@ -253,7 +248,7 @@ export const parseWorkflowZero = (objective: unknown, measures: unknown) => Work
 export const isMeasureOf = (workflow: Pick<WorkflowDocument, 'measures'>, name: string) => isCountedMeasure(name) || workflow.measures.some((measure) => measure.name === name)
 
 /** The workflow as JSON for a reader: GUIDs are Drillmaster's bookkeeping, references are what readers use. */
-export const workflowForReading = (workflow: WorkflowDocument) => JSON.stringify(workflow, (key, value) => (key === 'guid' ? undefined : value), 2)
+export const workflowForReading = (workflow: WorkflowDocument) => JSON.stringify(workflow, (key, value) => (key === 'guid' || key === 'from_input' ? undefined : value), 2)
 
 export function findRule(workflow: Pick<WorkflowDocument, 'policies'>, ruleRef: string) {
   const [policyName, ruleId] = ruleRef.split(' ')
@@ -274,15 +269,16 @@ const shortNameOf = (name: string) =>
     .slice(0, 3) || 'M'
 
 /**
- * Reads a workflow document written by any earlier Drillmaster, also from before work item inputs
- * were called metrics (with categories, taken at a step). Missing text becomes an empty
+ * Reads a workflow document written by any earlier Drillmaster, also from before labels, when work
+ * items had inputs (`labelsOfInputs`, issue #39), and before inputs were called metrics (with
+ * categories, taken at a step): conditions on inputs become conditions on their labels. Missing text becomes an empty
  * string, which the retrospective is asked to fill in. A component without a GUID takes the GUID
  * of the component with its name in `previous`, the version before it, so it is followed across
  * versions; a new one gets a GUID made from its name. A workflow that names owner friction, which
  * Drillmaster once judged on its own, defines it.
  */
 export function migrateWorkflow(raw: unknown, previous?: WorkflowDocument): WorkflowDocument {
-  const { storage: _storage, metrics: oldMetrics, ...document } = structuredClone(raw) as Record<string, any>
+  const { storage: _storage, metrics: oldMetrics, inputs: oldInputs, ...document } = structuredClone(raw) as Record<string, any>
   const version = toSemver(document.version)
   const used = new Set<string>()
   const guidFor = (existing: unknown, earlier: string | undefined, seed: string) => {
@@ -297,6 +293,8 @@ export function migrateWorkflow(raw: unknown, previous?: WorkflowDocument): Work
   const earlierPolicy = (name: string) => previous?.policies.find((policy) => policy.name === name)
   const objectiveMeasures: string[] = (document.objective?.measures ?? []).map(currentMeasureName)
   const measures: Record<string, any>[] = document.measures ?? []
+  const labels = labelsOf_(document, oldInputs ?? oldMetrics, previous, guidFor)
+  const labelCondition = (text: unknown) => (typeof text === 'string' && isOldCondition(text) ? labelConditionOf(text, labels.converted) : text)
   const namesOwnerFriction = [...objectiveMeasures, ...(document.experiments ?? []).map((experiment: Record<string, any>) => currentMeasureName(experiment.measure))].includes(OWNER_FRICTION.name)
   return {
     ...document,
@@ -309,10 +307,12 @@ export function migrateWorkflow(raw: unknown, previous?: WorkflowDocument): Work
     })),
     stages: (document.stages ?? []).map((stage: Record<string, any>) => ({
       ...stage,
+      ...(stage.if ? { if: labelCondition(stage.if) } : {}),
       guid: guidFor(stage.guid, earlierStage(stage.name)?.guid, `stage:${stage.name}`),
       purpose: stage.purpose ?? '',
       steps: (stage.steps ?? []).map((step: Record<string, any>) => ({
         ...step,
+        ...(step.if ? { if: labelCondition(step.if) } : {}),
         guid: guidFor(step.guid, earlierStep(stage.name, step.name)?.guid, `step:${stage.name}/${step.name}`),
         instruction: step.instruction ?? '',
         rules: (step.rules ?? []).map((ruleRef: string) => ruleRef.replace(/^rule\s+/, '')),
@@ -326,13 +326,7 @@ export function migrateWorkflow(raw: unknown, previous?: WorkflowDocument): Work
         guid: guidFor(rule.guid, earlierPolicy(policy.name)?.rules.find((candidate) => candidate.id === rule.id)?.guid, `rule:${policy.name} ${rule.id}`),
       })),
     })),
-    inputs: (document.inputs ?? oldMetrics ?? []).map(({ at, at_step: atStep, categories, ...input }: Record<string, any>) => ({
-      ...input,
-      // Seeded as a metric, so an input keeps the GUID it had as one.
-      guid: guidFor(input.guid, previous?.inputs.find((candidate) => candidate.name === input.name)?.guid, `metric:${input.name}`),
-      options: input.options ?? categories,
-      set_at: input.set_at ?? atStep ?? (at ? `${at.stage}.${at.step}` : ''),
-    })),
+    labels: labels.all,
     tool_captures: (document.tool_captures ?? []).map((capture: Record<string, any>) => ({
       ...capture,
       guid: guidFor(capture.guid, previous?.tool_captures.find((candidate) => candidate.name === capture.name)?.guid, `capture:${capture.name}`),
@@ -350,3 +344,25 @@ export function migrateWorkflow(raw: unknown, previous?: WorkflowDocument): Work
     })),
   } as WorkflowDocument
 }
+
+/**
+ * The labels of a workflow document: its own, or those its inputs (or older metrics) become. An
+ * input keeps the GUID it had in `previous`, as it was seeded when it was a metric.
+ */
+function labelsOf_(document: Record<string, any>, oldInputs: unknown, previous: WorkflowDocument | undefined, guidFor: (existing: unknown, earlier: string | undefined, seed: string) => string) {
+  if (Array.isArray(document.labels)) {
+    const all = document.labels.map((label: Record<string, any>): WorkItemLabel => ({ ...(label as WorkItemLabel), guid: guidFor(label.guid, previous?.labels.find((candidate) => candidate.name === label.name)?.guid, `label:${label.name}`) }))
+    return { all, converted: all.flatMap((label) => (label.from_input ? [{ ...label, from_input: label.from_input }] : [])) }
+  }
+  const inputs: OldInput[] = ((oldInputs ?? []) as Record<string, any>[]).map(({ at, at_step: atStep, categories, ...input }) => ({
+    ...(input as OldInput),
+    guid: guidFor(input.guid, previous?.labels.find((label) => label.from_input?.name === input.name)?.from_input?.guid, `metric:${input.name}`),
+    options: input.options ?? categories,
+    set_at: input.set_at ?? atStep ?? (at ? `${at.stage}.${at.step}` : ''),
+    instruction: input.instruction ?? '',
+  }))
+  const converted = labelsOfInputs(inputs, previous?.labels)
+  return { all: converted, converted }
+}
+
+export { inputsReadBy }
