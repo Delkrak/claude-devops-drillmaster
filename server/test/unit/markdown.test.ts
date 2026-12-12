@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { firstSentencePlain, inlinesToMarkdown, parseInlines, parseMarkdown, plainText, summaryOf } from '../../src/core/markdown.js'
@@ -235,5 +237,14 @@ describe('The one-line summary', () => {
     expect(summary.endsWith('…')).toBe(true)
     expect(summary).not.toContain('*')
     expect(summary.length).toBeLessThanOrEqual(90)
+  })
+})
+
+describe('The viewer', () => {
+  it('never sets raw HTML: no dangerouslySetInnerHTML anywhere in its source', () => {
+    const root = path.resolve(import.meta.dirname, '../../viewer/src')
+    const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((file) => /\.(tsx?|jsx?)$/.test(file))
+    expect(files.length).toBeGreaterThan(10)
+    expect(files.filter((file) => readFileSync(path.join(root, file), 'utf8').includes('dangerouslySetInnerHTML'))).toEqual([])
   })
 })

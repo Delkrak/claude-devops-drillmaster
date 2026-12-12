@@ -1,4 +1,5 @@
 import * as stylex from '@stylexjs/stylex'
+import { InlineMarkdown, Markdown } from '../../ui/Markdown'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { AskedBand as Band } from '../../types'
 
@@ -39,6 +40,9 @@ const styles = stylex.create({
     fontWeight: font.weightBold,
     color: colors.sand,
   },
+  detailLabel: {
+    margin: 0,
+  },
   detail: {
     margin: 0,
     fontSize: font.sizeXs,
@@ -62,18 +66,27 @@ export function AskedBand({ band }: { band: Band }) {
       <div {...stylex.props(styles.line)}>
         <span {...stylex.props(styles.who)}>Agent asks</span>
         <p {...stylex.props(styles.ask)} data-testid="asked-question">
-          {band.ask}
+          <InlineMarkdown text={band.ask} whole links />
         </p>
         <span {...stylex.props(styles.waiting)}>waits for Owner's words; nothing is staged yet</span>
       </div>
-      {band.purpose && <p {...stylex.props(styles.detail)}>Its purpose: {band.purpose}</p>}
+      {band.purpose && (
+        <div {...stylex.props(styles.detail)}>
+          <p {...stylex.props(styles.detailLabel)}>Its purpose:</p>
+          <Markdown text={band.purpose} />
+        </div>
+      )}
       {band.does_not_apply ? (
-        <p {...stylex.props(styles.detail)}>It would not apply: {band.does_not_apply}</p>
+        <p {...stylex.props(styles.detail)}>
+          It would not apply: <InlineMarkdown text={band.does_not_apply} whole links />
+        </p>
       ) : (
         band.does.length > 0 && (
           <ul {...stylex.props(styles.does)} aria-label="what it would do" data-testid="asked-does">
             {band.does.map((line, index) => (
-              <li key={`${index}-${line}`}>{line}</li>
+              <li key={`${index}-${line}`}>
+                <InlineMarkdown text={line} whole links />
+              </li>
             ))}
           </ul>
         )

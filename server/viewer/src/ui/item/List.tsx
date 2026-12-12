@@ -1,6 +1,7 @@
 import * as stylex from '@stylexjs/stylex'
 import type { ReactNode } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
+import { InlineMarkdown, plainText } from '../Markdown'
 import type { MeasureTone } from '../workflow/marks'
 
 const styles = stylex.create({
@@ -69,13 +70,13 @@ export function ItemRow({ itemHref, issue, kind, summary, where, delivered, pill
         <span aria-hidden {...stylex.props(styles.dot, delivered && styles.dotDelivered)} />
         <span {...stylex.props(styles.issue)}>{issue}</span>
         <span {...stylex.props(styles.kind)}>{kind}</span>
-        <span title={summary} {...stylex.props(styles.summary)}>
-          {summary}
+        <span title={plainText(summary)} {...stylex.props(styles.summary)}>
+          <InlineMarkdown text={summary} />
         </span>
         <span {...stylex.props(styles.where)}>{where}</span>
         <span {...stylex.props(styles.pills)}>
           {pills.map((pill) => (
-            <span key={pill.measure} data-testid="measure-pill" data-measure={pill.measure} data-tip={pill.tip} aria-label={pill.tip} {...stylex.props(styles.pill, styles[pill.tone])}>
+            <span key={pill.measure} data-testid="measure-pill" data-measure={pill.measure} data-tip={pill.tip} aria-label={plainText(pill.tip)} {...stylex.props(styles.pill, styles[pill.tone])}>
               {pill.short} {pill.count}
             </span>
           ))}

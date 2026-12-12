@@ -10282,10 +10282,14 @@ function drillmasterPageView(events, toolNames, at) {
   const latestComplaintOf = (tool) => [...tool.problems.flatMap((problem) => problem.complaints), ...tool.ungrouped].sort(newestFirst)[0];
   tools.sort((a, b) => b.heard - a.heard || newestFirst(latestComplaintOf(a), latestComplaintOf(b)));
   const uncovered = (state.workflow ? marksOf(eventsUntilAt, state.workflow).marks : []).filter((mark) => mark.step_guid === null && (mark.measure !== OLD_FRICTION || mark.placed_why !== null)).map((mark, index) => {
-    const said = mark.prompts.map((prompt) => `"${prompt}" `).join("");
-    return mark.measure === OLD_FRICTION ? { id: `uncovered#${index}`, at: mark.at, source: "your step-in", work_item_id: mark.work_item_id, issue: issueOf(mark.work_item_id), text: `${said}${mark.placed_why ?? mark.why}` } : { id: `uncovered#${index}`, at: mark.at, source: "a measure", work_item_id: mark.work_item_id, issue: issueOf(mark.work_item_id), text: `${mark.measure}: ${said}${mark.why}` };
+    return mark.measure === OLD_FRICTION ? { id: `uncovered#${index}`, at: mark.at, source: "your step-in", work_item_id: mark.work_item_id, issue: issueOf(mark.work_item_id), text: complaintText("", mark.prompts, mark.placed_why ?? mark.why) } : { id: `uncovered#${index}`, at: mark.at, source: "a measure", work_item_id: mark.work_item_id, issue: issueOf(mark.work_item_id), text: complaintText(`${mark.measure}: `, mark.prompts, mark.why) };
   });
   return { tools, uncovered: uncovered.sort(newestFirst) };
+}
+function complaintText(lead, prompts, why) {
+  if (![...prompts, why].some((text) => text.includes("\n"))) return `${lead}${prompts.map((prompt) => `"${prompt}" `).join("")}${why}`;
+  const quoted = prompts.map((prompt) => prompt.split("\n").map((line) => `> ${line}`).join("\n"));
+  return [lead.trim(), ...quoted, why].filter(Boolean).join("\n\n");
 }
 function buildComplaintGroupingPrompt(complaintsOfTool) {
   return [

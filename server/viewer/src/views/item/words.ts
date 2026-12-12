@@ -17,4 +17,5 @@ export const keptOutputName = (captureName: string) => (captureName === 'tests' 
 
 export const hasEvidence = (step: WorkItemPageStep) => step.evidence.self_check.length > 0 || step.evidence.kept_output.length > 0
 
-export const asSentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}`
+/** A one-line reason made a sentence; markdown of more than one line is left as written. */
+export const asSentence = (text: string) => (text.includes('\n') ? text : `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}`)

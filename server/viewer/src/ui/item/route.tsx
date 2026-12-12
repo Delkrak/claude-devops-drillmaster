@@ -4,6 +4,7 @@
 import * as stylex from '@stylexjs/stylex'
 import type { ReactNode } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
+import { Markdown } from '../Markdown'
 import type { LineTone, MeasureTone } from '../workflow/marks'
 
 const lineThrough = (color: string) => ({
@@ -38,7 +39,7 @@ const styles = stylex.create({
   old: { color: colors.dim },
   para: { marginTop: 0, marginBottom: '6px' },
   quiet: { color: colors.dim },
-  quote: { fontWeight: font.weightBold },
+  quote: { marginInline: 0, paddingLeft: space.md, borderLeftWidth: '2px', borderLeftStyle: 'solid', borderLeftColor: colors.sand, fontWeight: font.weightBold },
   kept: { margin: 0, marginBottom: space.sm, color: colors.dim, fontFamily: 'ui-monospace, Consolas, monospace', fontSize: font.sizeXs, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
   more: {
     marginTop: '6px',
@@ -78,7 +79,18 @@ export const Level = ({ deeper = false, children }: { deeper?: boolean; children
 
 export const Label = ({ tone, children }: { tone?: 'sand' | MeasureTone; children: ReactNode }) => <span {...stylex.props(styles.label, tone && styles[tone])}>{children}</span>
 export const Para = ({ quiet = false, children }: { quiet?: boolean; children: ReactNode }) => <p {...stylex.props(styles.para, quiet && styles.quiet)}>{children}</p>
-export const Quote = ({ children }: { children: ReactNode }) => <p {...stylex.props(styles.para, styles.quote)}>“{children}”</p>
+/** A field of the work item, as markdown. */
+export const Prose = ({ quiet = false, text }: { quiet?: boolean; text: string }) => (
+  <div {...stylex.props(styles.para, quiet && styles.quiet)}>
+    <Markdown text={text} />
+  </div>
+)
+/** Owner's words, as markdown in a quote block. */
+export const Quote = ({ text }: { text: string }) => (
+  <blockquote {...stylex.props(styles.para, styles.quote)}>
+    <Markdown text={text} />
+  </blockquote>
+)
 export const KeptOutput = ({ lines }: { lines: readonly string[] }) => <pre {...stylex.props(styles.kept)}>{lines.join('\n')}</pre>
 
 export const DeeperButton = ({ onOpen, children }: { onOpen: () => void; children: ReactNode }) => (

@@ -23,8 +23,8 @@ const NOT_GROUPED_HEADING = 'new since Drillmaster last grouped them'
 function headlineOf(tool: DrillmasterPage['tools'][number]) {
   const [biggestProblem] = tool.problems
   return biggestProblem
-    ? { text: `${biggestProblem.summary} (${biggestProblem.complaints.length} of ${tool.heard})`, isLatestComplaint: false }
-    : { text: tool.ungrouped[0]!.text, isLatestComplaint: true }
+    ? { text: biggestProblem.summary, count: ` (${biggestProblem.complaints.length} of ${tool.heard})`, isLatestComplaint: false }
+    : { text: tool.ungrouped[0]!.text, count: '', isLatestComplaint: true }
 }
 
 export function ComplaintsPage({ projectId, at }: { projectId: string; at: string | null }) {
@@ -63,6 +63,7 @@ export function ComplaintsPage({ projectId, at }: { projectId: string; at: strin
                     name={tool.tool}
                     heardCount={tool.heard}
                     headline={headline.text}
+                    headlineCount={headline.count}
                     headlineIsLatestComplaint={headline.isLatestComplaint}
                     open={openGroups.has(tool.tool)}
                     onToggle={() => toggleGroup(tool.tool)}

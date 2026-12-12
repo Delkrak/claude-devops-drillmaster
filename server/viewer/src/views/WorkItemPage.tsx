@@ -1,3 +1,4 @@
+import { InlineMarkdown } from '../ui/Markdown'
 import { useState } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
@@ -26,7 +27,7 @@ function ItemState({ page }: { page: Page }) {
   const currentStep = page.stages.flatMap((stage) => stage.steps).find((step) => step.status === 'here')
   return currentStep ? (
     <>
-      in progress at <Strong>{currentStep.name}</Strong>
+      in progress at <Strong><InlineMarkdown text={currentStep.name} /></Strong>
     </>
   ) : (
     <>waiting to be delivered</>

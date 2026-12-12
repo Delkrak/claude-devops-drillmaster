@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { AfterStep, RemovedStage, StepProcess } from '../../types'
-import { firstSentencePlain, Markdown } from '../../ui/Markdown'
+import { InlineMarkdown, Markdown, plainText } from '../../ui/Markdown'
 
 // One stage as a box: a filled band on top (its number, name, purpose, and "open all steps"),
 // then an outline of its steps, closed by default (three short lines each). A step opens in place
@@ -61,6 +61,8 @@ const styles = stylex.create({
   },
   stagePurpose: {
     margin: 0,
+    display: 'grid',
+    rowGap: space.xs,
     color: colors.line,
     fontSize: font.sizeMd,
     lineHeight: 1.45,
@@ -332,6 +334,9 @@ const styles = stylex.create({
     gap: space.xs,
     alignItems: 'center',
   },
+  checkedByLabel: {
+    margin: 0,
+  },
   checkedBy: {
     margin: 0,
     color: colors.dim,
@@ -417,7 +422,7 @@ const STOP_TIPS: Record<StopKind, string> = {
 export function GateStop({ kind, size = 18, tip }: { kind: StopKind; size?: number; tip?: string }) {
   const explained = tip ?? STOP_TIPS[kind]
   return (
-    <span data-tip={explained} aria-label={explained} role="img" tabIndex={0} data-kind={kind} {...stylex.props(styles.stopButton)}>
+    <span data-tip={explained} aria-label={plainText(explained)} role="img" tabIndex={0} data-kind={kind} {...stylex.props(styles.stopButton)}>
       <svg width={size} height={size} viewBox="-12 -12 24 24" aria-hidden>
         {kind === 'approve' && <path d="M0 -10 L10 0 L0 10 L-10 0 Z" {...stylex.props(styles.stopApprove)} />}
         {kind === 'review' && (
@@ -438,7 +443,7 @@ type FactKind = 'report' | 'skip' | 'update' | 'input'
 /** The small glyph of a fact about a step; its words are in its tip. */
 function Fact({ kind, tip, changed }: { kind: FactKind; tip: string; changed: boolean }) {
   return (
-    <span data-tip={tip} aria-label={tip} role="img" tabIndex={0} data-testid="step-fact" data-fact={kind} {...stylex.props(styles.fact, changed && styles.factChanged)}>
+    <span data-tip={tip} aria-label={plainText(tip)} role="img" tabIndex={0} data-testid="step-fact" data-fact={kind} {...stylex.props(styles.fact, changed && styles.factChanged)}>
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden {...stylex.props(styles.factGlyph)}>
         {kind === 'report' && (
           <>
@@ -484,8 +489,9 @@ export function stepMarksOf(step: ShownStep): string[] {
   return marks
 }
 
+// A tip is inline markdown: the input's name and values are literal, so they go in code spans.
 const setsOf = (process: StepProcess) =>
-  process.inputs.map((input) => `Sets ${input.name} (${input.options.map((option) => option.value).join(' or ')}), by ${BY_WORDS[input.by] ?? input.by}: ${input.instruction}`).join(' ')
+  process.inputs.map((input) => `Sets \`${input.name}\` (${input.options.map((option) => `\`${option.value}\``).join(' or ')}), by ${BY_WORDS[input.by] ?? input.by}: ${input.instruction}`).join(' ')
 
 /** Everything about a step but what it does and its policies: glyphs, with their words in tips. */
 function factsOf(process: StepProcess): { kind: FactKind; tip: string }[] {
@@ -569,9 +575,7 @@ function Policies({ process, before }: { process: StepProcess; before: StepProce
                           <span {...stylex.props(styles.mark)}>removed</span>
                         </div>
                         <Markdown text={rule.rule} dim struck process />
-                        <p {...stylex.props(styles.checkedBy)} data-testid="rule-checked-by">
-                          Checked by {rule.verified_by}
-                        </p>
+                        <CheckedBy text={rule.verified_by} was={null} />
                       </div>
                     </li>
                   )
@@ -596,10 +600,7 @@ function Policies({ process, before }: { process: StepProcess; before: StepProce
                           <Markdown text={oldText} dim struck process />
                         </div>
                       )}
-                      <p {...stylex.props(styles.checkedBy)} data-testid="rule-checked-by">
-                        Checked by {rule.verified_by}
-                        {oldChecked ? ` (was: ${oldChecked})` : ''}
-                      </p>
+                      <CheckedBy text={rule.verified_by} was={oldChecked} />
                     </div>
                   </li>
                 )
@@ -607,6 +608,36 @@ function Policies({ process, before }: { process: StepProcess; before: StepProce
           </ol>
         </div>
       ))}
+    </div>
+  )
+}
+
+/** How a rule is checked: on the line after "Checked by" when it is one line, else as a whole block under it. */
+function CheckedBy({ text, was }: { text: string; was: string | null }) {
+  const oneLine = !text.includes('\n') && (was === null || !was.includes('\n'))
+  if (oneLine) {
+    return (
+      <p {...stylex.props(styles.checkedBy)} data-testid="rule-checked-by">
+        Checked by <InlineMarkdown text={text} whole links />
+        {was !== null && (
+          <>
+            {' (was: '}
+            <InlineMarkdown text={was} whole links />)
+          </>
+        )}
+      </p>
+    )
+  }
+  return (
+    <div {...stylex.props(styles.checkedBy)} data-testid="rule-checked-by">
+      <p {...stylex.props(styles.checkedByLabel)}>Checked by</p>
+      <Markdown text={text} />
+      {was !== null && (
+        <div {...stylex.props(styles.wasBlock)}>
+          <p {...stylex.props(styles.wasLabel)}>Was</p>
+          <Markdown text={was} dim struck />
+        </div>
+      )}
     </div>
   )
 }
@@ -647,14 +678,16 @@ export function StageSteps({
   const allOpen = stageGuids.length > 0 && stageGuids.every((guid) => openSteps.has(guid))
 
   return (
-    <section id={stageAnchorId(stage.n)} {...stylex.props(styles.stage, isRemovedStage && styles.faded)} data-testid="stage-steps" aria-label={`stage ${stage.n}, ${stage.name}`}>
+    <section id={stageAnchorId(stage.n)} {...stylex.props(styles.stage, isRemovedStage && styles.faded)} data-testid="stage-steps" aria-label={plainText(`stage ${stage.n}, ${stage.name}`)}>
       <header {...stylex.props(styles.stageTop)}>
         <span {...stylex.props(styles.stageNumber, isRemovedStage && styles.struck)} aria-hidden>
           {stage.n}
         </span>
         <div {...stylex.props(styles.stageText)}>
           <h2 {...stylex.props(styles.stageHead)}>
-            <span {...stylex.props(styles.stageName, isRemovedStage && styles.struck)}>{stage.name}</span>
+            <span {...stylex.props(styles.stageName, isRemovedStage && styles.struck)}>
+              <InlineMarkdown text={stage.name} />
+            </span>
             {stage.mark && (
               <span {...stylex.props(styles.mark)} data-testid="stage-mark">
                 {stage.mark}
@@ -667,10 +700,10 @@ export function StageSteps({
             )}
           </h2>
           {(stage.purpose || stage.when) && (
-            <p {...stylex.props(styles.stagePurpose)} data-testid="stage-purpose">
-              {stage.purpose}
-              {stage.when && <span {...stylex.props(styles.stageWhen)}> Only when {stage.when}.</span>}
-            </p>
+            <div {...stylex.props(styles.stagePurpose)} data-testid="stage-purpose">
+              {stage.purpose && <Markdown text={stage.purpose} />}
+              {stage.when && <span {...stylex.props(styles.stageWhen)}>Only when {stage.when}.</span>}
+            </div>
           )}
         </div>
         {stageGuids.length > 0 && !isRemovedStage && (
@@ -689,7 +722,9 @@ export function StageSteps({
                 </span>
                 <div {...stylex.props(styles.line1Left)}>
                   <span {...stylex.props(styles.stepNumber)}>was {row.ref}</span>
-                  <span {...stylex.props(styles.stepName, styles.struck)}>{row.name}</span>
+                  <span {...stylex.props(styles.stepName, styles.struck)}>
+                    <InlineMarkdown text={row.name} />
+                  </span>
                   <span {...stylex.props(styles.mark)}>removed</span>
                 </div>
               </div>
@@ -751,8 +786,7 @@ function StepRow({
   const gateBefore = before && (before.gate !== step.gate || before.when !== step.process.when) ? ` (was: ${STOP_TIPS[stopKindOf(before.gate, before.when)]})` : ''
   const instructionBefore = before && before.instruction !== step.process.instruction ? before.instruction : null
   const nameBefore = before && before.name !== step.name ? before.name : null
-  const caption = firstSentencePlain(step.process.instruction)
-  const applies = policySummary(step.process.rules)
+    const applies = policySummary(step.process.rules)
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'Enter' && event.key !== ' ') return
@@ -761,7 +795,7 @@ function StepRow({
   }
 
   return (
-    <li id={stepAnchorId(step.guid)} {...stylex.props(styles.step)} data-testid="step-line" aria-label={`step ${stageN}.${step.n}, ${step.name}`}>
+    <li id={stepAnchorId(step.guid)} {...stylex.props(styles.step)} data-testid="step-line" aria-label={plainText(`step ${stageN}.${step.n}, ${step.name}`)}>
       <div ref={headRef} role="button" tabIndex={0} aria-expanded={open} onClick={onToggle} onKeyDown={onKeyDown} {...stylex.props(styles.stepHeadButton, open && styles.stepHeadOpen)}>
         <span {...stylex.props(styles.stopCell)}>
           <GateStop kind={kind} size={18} tip={`${STOP_TIPS[kind]}${step.process.when ? `: only when ${step.process.when}` : ''}${gateBefore}`} />
@@ -771,7 +805,9 @@ function StepRow({
             <span {...stylex.props(styles.stepNumber)}>
               {stageN}.{step.n}
             </span>
-            <h3 {...stylex.props(styles.stepName)}>{step.name}</h3>
+            <h3 {...stylex.props(styles.stepName)}>
+              <InlineMarkdown text={step.name} />
+            </h3>
             {marks.map((label) => (
               <span key={label} {...stylex.props(styles.mark)} data-testid="step-mark">
                 {label}
@@ -788,7 +824,7 @@ function StepRow({
           </div>
         </div>
         <p {...stylex.props(styles.caption)} data-testid="step-caption">
-          {caption}
+          <InlineMarkdown text={step.process.instruction} />
         </p>
         <p {...stylex.props(styles.applies)} data-testid="step-applies">
           {applies}
@@ -799,13 +835,13 @@ function StepRow({
           {headOutOfView && (
             <div {...stylex.props(styles.readingLine)} data-testid="reading-line">
               <span {...stylex.props(styles.readingStage)}>
-                {stageN} {stageName}
+                {stageN} <InlineMarkdown text={stageName} />
               </span>
               <span {...stylex.props(styles.readingSep)} aria-hidden>
                 &gt;
               </span>
               <span {...stylex.props(styles.readingStep)}>
-                {stageN}.{step.n} {step.name}
+                {stageN}.{step.n} <InlineMarkdown text={step.name} />
               </span>
             </div>
           )}
@@ -816,7 +852,11 @@ function StepRow({
               {(nameBefore || instructionBefore) && (
                 <div {...stylex.props(styles.wasBlock)}>
                   <p {...stylex.props(styles.wasLabel)}>Was</p>
-                  {nameBefore && <p {...stylex.props(styles.wasName)}>{nameBefore}</p>}
+                  {nameBefore && (
+                    <p {...stylex.props(styles.wasName)}>
+                      <InlineMarkdown text={nameBefore} />
+                    </p>
+                  )}
                   {instructionBefore && <Markdown text={instructionBefore} dim struck process />}
                 </div>
               )}

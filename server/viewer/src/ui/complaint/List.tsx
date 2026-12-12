@@ -1,4 +1,5 @@
 import * as stylex from '@stylexjs/stylex'
+import { InlineMarkdown, Markdown, plainText } from '../Markdown'
 import type { ReactNode } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 
@@ -54,7 +55,7 @@ export const ComplaintList = ({ children }: { children: ReactNode }) => (
   </ul>
 )
 
-export function ComplaintGroup({ name, isWorkflowGap = false, heardCount, headline, headlineIsLatestComplaint = false, open, onToggle, children }: { name: string; isWorkflowGap?: boolean; heardCount: number; headline: string; headlineIsLatestComplaint?: boolean; open: boolean; onToggle: () => void; children: ReactNode }) {
+export function ComplaintGroup({ name, isWorkflowGap = false, heardCount, headline, headlineCount = '', headlineIsLatestComplaint = false, open, onToggle, children }: { name: string; isWorkflowGap?: boolean; heardCount: number; headline: string; headlineCount?: string; headlineIsLatestComplaint?: boolean; open: boolean; onToggle: () => void; children: ReactNode }) {
   return (
     <li data-testid="complaint-group" {...stylex.props(styles.item)}>
       <button type="button" aria-expanded={open} onClick={onToggle} {...stylex.props(styles.row)}>
@@ -62,8 +63,9 @@ export function ComplaintGroup({ name, isWorkflowGap = false, heardCount, headli
         <span data-testid="heard" {...stylex.props(styles.count, isWorkflowGap && styles.countFriction)}>
           {heardCount}
         </span>
-        <span title={headline} data-testid="biggest" {...stylex.props(styles.latest, headlineIsLatestComplaint && styles.quiet)}>
-          {headline}
+        <span title={`${plainText(headline)}${headlineCount}`} data-testid="biggest" {...stylex.props(styles.latest, headlineIsLatestComplaint && styles.quiet)}>
+          <InlineMarkdown text={headline} whole={!headlineIsLatestComplaint} />
+          {headlineCount}
         </span>
       </button>
       {open && (
@@ -87,13 +89,15 @@ export function ComplaintLine({ who, issue, workItemHref, when, text }: { who: s
         </a>
         <span>{when}</span>
       </span>
-      <p {...stylex.props(styles.text)}>{text}</p>
+      <div {...stylex.props(styles.text)}>
+        <Markdown text={text} />
+      </div>
     </li>
   )
 }
 
 export const ProblemHeading = ({ summary, complaintCount, toolComplaintCount }: { summary: string; complaintCount: number; toolComplaintCount: number }) => (
   <li data-testid="problem" {...stylex.props(styles.problem)}>
-    {summary} <span {...stylex.props(styles.problemCount)}>· {complaintCount} of {toolComplaintCount}</span>
+    <InlineMarkdown text={summary} whole /> <span {...stylex.props(styles.problemCount)}>· {complaintCount} of {toolComplaintCount}</span>
   </li>
 )

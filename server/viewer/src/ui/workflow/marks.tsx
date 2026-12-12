@@ -6,6 +6,7 @@
 import * as stylex from '@stylexjs/stylex'
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import { colors, font, shape } from '../../styles/tokens.stylex'
+import { plainText } from '../../../../src/core/markdown.js'
 import { AXIS, branchPath, itemBoxWidth, WIDTH } from './geometry'
 
 const styles = stylex.create({
@@ -57,7 +58,7 @@ const styles = stylex.create({
   jumpArea: { fill: { default: 'transparent', ':hover': 'rgb(217 222 214 / 0.04)' } },
 })
 
-const explainedMarkProps = (tip: string, ...markStyles: stylex.StyleXStyles[]) => ({ ...stylex.props(...markStyles, styles.explained), 'data-tip': tip, 'aria-label': tip, role: 'img', tabIndex: 0 })
+const explainedMarkProps = (tip: string, ...markStyles: stylex.StyleXStyles[]) => ({ ...stylex.props(...markStyles, styles.explained), 'data-tip': tip, 'aria-label': plainText(tip), role: 'img', tabIndex: 0 })
 
 const onEnterOrSpace = (open: () => void) => (event: KeyboardEvent) => {
   if (event.key !== 'Enter' && event.key !== ' ') return
@@ -70,7 +71,7 @@ const explainedOrDoorProps = (tip: string, onOpen: ((point: { x: number; y: numb
     ? {
         ...stylex.props(styles.door),
         'data-tip': tip,
-        'aria-label': tip,
+        'aria-label': plainText(tip),
         role: 'button',
         tabIndex: 0,
         // A door inside a row that jumps opens only itself.
@@ -106,7 +107,7 @@ export function StageLabel({ x, y, n, name }: { x: number; y: number; n: number;
         {String(n).padStart(2, '0')}
       </text>
       <text x={x + 30} y={y} {...stylex.props(styles.stageName)}>
-        {name}
+        {plainText(name)}
       </text>
     </g>
   )
@@ -127,7 +128,7 @@ export const LineWord = ({ x, y, children }: { x: number; y: number; children: s
 
 export function Jump({ y, height, label, onJump, children }: { y: number; height: number; label: string; onJump: () => void; children: ReactNode }) {
   return (
-    <g role="link" tabIndex={0} aria-label={label} onClick={onJump} onKeyDown={onEnterOrSpace(onJump)} {...stylex.props(styles.jump)}>
+    <g role="link" tabIndex={0} aria-label={plainText(label)} onClick={onJump} onKeyDown={onEnterOrSpace(onJump)} {...stylex.props(styles.jump)}>
       <rect x={30} y={y + 1} width={WIDTH - 60} height={height - 1} {...stylex.props(styles.jumpArea)} />
       {children}
     </g>
@@ -136,7 +137,7 @@ export function Jump({ y, height, label, onJump, children }: { y: number; height
 
 export function Opener({ y, height, label, open, onToggle, testId, children }: { y: number; height: number; label: string; open: boolean; onToggle: () => void; testId?: string; children: ReactNode }) {
   return (
-    <g role="button" tabIndex={0} aria-label={label} aria-expanded={open} data-testid={testId} onClick={onToggle} onKeyDown={onEnterOrSpace(onToggle)} {...stylex.props(styles.jump)}>
+    <g role="button" tabIndex={0} aria-label={plainText(label)} aria-expanded={open} data-testid={testId} onClick={onToggle} onKeyDown={onEnterOrSpace(onToggle)} {...stylex.props(styles.jump)}>
       <rect x={30} y={y - height / 2} width={WIDTH - 60} height={height} rx={8} {...stylex.props(styles.jumpArea)} />
       {children}
     </g>
@@ -177,7 +178,7 @@ export function StepLabel({ x, y, side, name, note, reached = 'yes', noteTone = 
   return (
     <g>
       <text x={labelX} y={y + 6} textAnchor={textAnchor} {...stylex.props(styles.stepName, reached === 'ahead' && styles.stepNameDim, reached === 'skipped' && styles.stepNameFaded)}>
-        {name}
+        {plainText(name)}
       </text>
       {note && (
         <text x={labelX} y={y + 26} textAnchor={textAnchor} data-testid="step-note" {...stylex.props(styles.note, noteTone === 'sand' && styles.noteSand, reached === 'skipped' && styles.noteFaded)}>

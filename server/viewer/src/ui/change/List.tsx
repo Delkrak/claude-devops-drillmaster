@@ -1,4 +1,5 @@
 import * as stylex from '@stylexjs/stylex'
+import { InlineMarkdown, Markdown, plainText } from '../Markdown'
 import type { ReactNode } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 
@@ -65,8 +66,8 @@ export function ChangeItem({ version, change, before, after, verdict, tone, tip,
     <li data-testid="change" {...stylex.props(styles.item)}>
       <button type="button" aria-expanded={open} onClick={onToggle} {...stylex.props(styles.row)}>
         <span {...stylex.props(styles.version)}>{version}</span>
-        <span title={change} {...stylex.props(styles.change)}>
-          {change}
+        <span title={plainText(change)} {...stylex.props(styles.change)}>
+          <InlineMarkdown text={change} />
         </span>
         <span data-testid="measure" {...stylex.props(styles.numbers)}>
           <span {...stylex.props(styles.before)}>{before}</span>
@@ -87,13 +88,26 @@ export function ChangeItem({ version, change, before, after, verdict, tone, tip,
 }
 
 export const DetailLabel = ({ children }: { children: ReactNode }) => <span {...stylex.props(styles.label)}>{children}</span>
-export const DetailPara = ({ children }: { children: ReactNode }) => <p {...stylex.props(styles.para)}>{children}</p>
+/** A one-line field of the change, as inline markdown. */
+export const DetailLine = ({ text }: { text: string }) => (
+  <p {...stylex.props(styles.para)}>
+    <InlineMarkdown text={text} whole links />
+  </p>
+)
+/** A field of the change, as markdown. */
+export const DetailText = ({ text }: { text: string }) => (
+  <div {...stylex.props(styles.para)}>
+    <Markdown text={text} />
+  </div>
+)
 export const Edits = ({ children }: { children: ReactNode }) => <ul {...stylex.props(styles.edits)}>{children}</ul>
 
 export const EditLine = ({ what, refName, name }: { what: string; refName: string; name: string }) => (
   <li {...stylex.props(styles.edit)}>
     <span {...stylex.props(styles.editWhat)}>{what}</span>
     <span {...stylex.props(styles.editRef)}>{refName}</span>
-    <span>{name}</span>
+    <span>
+      <InlineMarkdown text={name} links />
+    </span>
   </li>
 )

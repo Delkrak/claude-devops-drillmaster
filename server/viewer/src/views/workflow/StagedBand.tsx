@@ -1,4 +1,5 @@
 import * as stylex from '@stylexjs/stylex'
+import { InlineMarkdown, Markdown } from '../../ui/Markdown'
 import { useState } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { StagedBand as Band } from '../../types'
@@ -169,10 +170,13 @@ const styles = stylex.create({
     letterSpacing: '0.08em',
     textTransform: 'uppercase',
   },
+  change: {
+    display: 'grid',
+    rowGap: space.xs,
+  },
   reviewText: {
     margin: 0,
     fontSize: font.sizeSm,
-    whiteSpace: 'pre-wrap',
     lineHeight: 1.5,
     maxWidth: '65ch',
     color: colors.line,
@@ -236,19 +240,30 @@ export function StagedBand({ band, showing, show }: { band: Band; showing: 'now'
         <div {...stylex.props(styles.details)}>
           <ol {...stylex.props(styles.changes)}>
             {band.changes.map((change) => (
-              <li key={change.n} data-testid="staged-change">
-                {change.change}: {change.purpose}{' '}
-                <span {...stylex.props(styles.dim)}>
-                  ({change.level}; {OPEN_ITEMS_WORDS[change.open_items]})
+              <li key={change.n} data-testid="staged-change" {...stylex.props(styles.change)}>
+                <span>
+                  <InlineMarkdown text={change.change} links />{' '}
+                  <span {...stylex.props(styles.dim)}>
+                    ({change.level}; {OPEN_ITEMS_WORDS[change.open_items]})
+                  </span>
                 </span>
+                {change.purpose && <Markdown text={change.purpose} />}
               </li>
             ))}
           </ol>
           <p {...stylex.props(styles.dim)}>{band.retro_ids.length ? `From ${band.retro_ids.join(', ')}.` : 'Staged outside a retrospective.'}</p>
-          {approval.note && <p {...stylex.props(styles.dim)}>{approval.note}</p>}
+          {approval.note && (
+            <p {...stylex.props(styles.dim)}>
+              <InlineMarkdown text={approval.note} whole links />
+            </p>
+          )}
           {hasWarnings && (
             <>
-              {band.does_not_apply && <p {...stylex.props(styles.warning)}>It doesn't apply: {band.does_not_apply}</p>}
+              {band.does_not_apply && (
+                <p {...stylex.props(styles.warning)}>
+                  It doesn't apply: <InlineMarkdown text={band.does_not_apply} whole links />
+                </p>
+              )}
               {band.workflow_moved && (
                 <p {...stylex.props(styles.warning)}>
                   The workflow moved from {band.workflow_moved.from} to {band.workflow_moved.to} under it: Agent rebases it before it is handed in.
@@ -262,12 +277,20 @@ export function StagedBand({ band, showing, show }: { band: Band; showing: 'now'
                 Drillmaster's review of hand-in {band.hand_in.n}
                 {experiment ? ', and how it is measured' : ''}
               </p>
-              <p {...stylex.props(styles.reviewText)}>{band.hand_in.review}</p>
+              <div {...stylex.props(styles.reviewText)}>
+                <Markdown text={band.hand_in.review} />
+              </div>
               {experiment && (
                 <p {...stylex.props(styles.reviewText)}>
                   <span {...stylex.props(styles.dim)}>Measured: </span>
-                  {band.hand_in.experiment_problem ??
-                    `on ${experiment.measure}${experiment.target !== undefined && experiment.target !== null ? `, aiming for ${experiment.target}` : ''}${experiment.judge_after ? `, after ${experiment.judge_after} delivered work items` : ''}: ${experiment.purpose}`}
+                  {band.hand_in.experiment_problem ? (
+                    <InlineMarkdown text={band.hand_in.experiment_problem} whole links />
+                  ) : (
+                    <>
+                      {`on ${experiment.measure}${experiment.target !== undefined && experiment.target !== null ? `, aiming for ${experiment.target}` : ''}${experiment.judge_after ? `, after ${experiment.judge_after} delivered work items` : ''}: `}
+                      <InlineMarkdown text={experiment.purpose} links />
+                    </>
+                  )}
                 </p>
               )}
             </div>
