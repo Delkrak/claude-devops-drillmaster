@@ -1,4 +1,3 @@
-import { plainText } from '../../../../src/core/markdown.js'
 import type { ReactNode } from 'react'
 import type { ItemMark, WorkItemPage, WorkItemPageStep } from '../../types'
 import { UnderRow } from '../../ui/item/route'
@@ -37,7 +36,7 @@ interface RouteProps {
 }
 
 function RouteStep({ step, stageNumber, x, y, side, onBranch, page, opened, onOpen }: { step: WorkItemPageStep; stageNumber: number; x: number; y: number; side: 'left' | 'right'; onBranch: boolean } & RouteProps) {
-  const nameWidth = estimatedLabelWidth(plainText(step.name), STEP_NAME_FONT_SIZE)
+  const nameWidth = estimatedLabelWidth(step.name, STEP_NAME_FONT_SIZE)
   const passedCount = step.happened.verdicts.filter((verdict) => verdict.by === 'drillmaster' && verdict.accepted).length
   const sentBackCount = step.happened.verdicts.filter((verdict) => !verdict.accepted && verdict.by !== 'agent').length
   const itemX = !onBranch ? ITEM_COLUMN : side === 'left' ? x - 30 - nameWidth - 20 : x - 22

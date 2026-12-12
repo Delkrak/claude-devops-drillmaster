@@ -1,5 +1,4 @@
 import * as stylex from '@stylexjs/stylex'
-import { InlineMarkdown } from '../ui/Markdown'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
@@ -356,15 +355,9 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
                         <button type="button" onClick={() => scrollTo(stageAnchorId(stage.n))} {...stylex.props(styles.stageButton)}>
                           <span {...stylex.props(styles.stageNumber)}>{stage.n}</span>
                           <span {...stylex.props(styles.stageSummary)}>
-                            <span {...stylex.props(styles.stageName)}>
-                              <InlineMarkdown text={stage.name} />
-                            </span>
+                            <span {...stylex.props(styles.stageName)}>{stage.name}</span>
                             {stage.mark && <span {...stylex.props(styles.mark)}>{stage.mark}</span>}
-                            {stage.purpose && (
-                              <span {...stylex.props(styles.stagePurpose)}>
-                                <InlineMarkdown text={stage.purpose} />
-                              </span>
-                            )}
+                            {stage.purpose && <span {...stylex.props(styles.stagePurpose)}>{stage.purpose}</span>}
                           </span>
                         </button>
                       </li>

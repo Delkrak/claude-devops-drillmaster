@@ -3,8 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ownerDecides, TEST_REPOSITORY, withOwnerWordsJudge, workToolCall } from '../helpers.js'
-import { RUN_VIEWER_PORT, VIEWER_PORT, WORDY_VIEWER_PORT } from './port.js'
-import { seedWordy, WORDY_DIR } from './wordy-setup.js'
+import { RUN_VIEWER_PORT, VIEWER_PORT } from './port.js'
 
 const dist = (file: string) => import(pathToFileURL(path.resolve(import.meta.dirname, '../../dist', file)).href)
 
@@ -185,12 +184,9 @@ export default async function setup() {
 
   const server = await listen(app, VIEWER_PORT, projectId(DEMO_DIR))
   const runServer = await listen(app, RUN_VIEWER_PORT, projectId(runDir))
-  const wordyApp = await seedWordy({ Drillmaster, store, artifacts: new FileArtifactStore(path.join(home, 'projects')), clock: systemClock, ids: sequentialIds(), ScriptedReviewer, FolderResolver, folderKey: projectId })
-  const wordyServer = await listen(wordyApp, WORDY_VIEWER_PORT, projectId(WORDY_DIR))
   process.env.DRILLMASTER_VIEWER_HOME = home
   return async () => {
     await server.close()
     await runServer.close()
-    await wordyServer.close()
   }
 }

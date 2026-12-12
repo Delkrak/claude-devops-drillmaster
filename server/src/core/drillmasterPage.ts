@@ -83,21 +83,12 @@ export function drillmasterPageView(events: readonly DrillmasterEvent[], toolNam
     // Old friction is uncovered only where Drillmaster placed it at no step, not where it was never placed.
     .filter((mark) => mark.step_guid === null && (mark.measure !== OLD_FRICTION || mark.placed_why !== null))
     .map((mark, index): Complaint => {
+      const said = mark.prompts.map((prompt) => `"${prompt}" `).join('')
       return mark.measure === OLD_FRICTION
-        ? { id: `uncovered#${index}`, at: mark.at, source: 'your step-in', work_item_id: mark.work_item_id, issue: issueOf(mark.work_item_id), text: complaintText('', mark.prompts, mark.placed_why ?? mark.why) }
-        : { id: `uncovered#${index}`, at: mark.at, source: 'a measure', work_item_id: mark.work_item_id, issue: issueOf(mark.work_item_id), text: complaintText(`${mark.measure}: `, mark.prompts, mark.why) }
+        ? { id: `uncovered#${index}`, at: mark.at, source: 'your step-in', work_item_id: mark.work_item_id, issue: issueOf(mark.work_item_id), text: `${said}${mark.placed_why ?? mark.why}` }
+        : { id: `uncovered#${index}`, at: mark.at, source: 'a measure', work_item_id: mark.work_item_id, issue: issueOf(mark.work_item_id), text: `${mark.measure}: ${said}${mark.why}` }
     })
   return { tools, uncovered: uncovered.sort(newestFirst) }
-}
-
-/**
- * A complaint made of what Owner said and why it counts. Each is markdown: on one line when all of
- * them are one line, else Owner's words as quotes and the why below them, so their blocks stay whole.
- */
-export function complaintText(lead: string, prompts: readonly string[], why: string) {
-  if (![...prompts, why].some((text) => text.includes('\n'))) return `${lead}${prompts.map((prompt) => `"${prompt}" `).join('')}${why}`
-  const quoted = prompts.map((prompt) => prompt.split('\n').map((line) => `> ${line}`).join('\n'))
-  return [lead.trim(), ...quoted, why].filter(Boolean).join('\n\n')
 }
 
 export function buildComplaintGroupingPrompt(complaintsOfTool: ReadonlyMap<string, readonly Complaint[]>) {

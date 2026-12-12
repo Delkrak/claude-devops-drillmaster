@@ -1,7 +1,6 @@
 import * as stylex from '@stylexjs/stylex'
 import { useEffect, useState } from 'react'
 import { colors, font, space, shape } from '../../styles/tokens.stylex'
-import { InlineMarkdown } from '../Markdown'
 
 const styles = stylex.create({
   tip: {
@@ -55,7 +54,7 @@ export function Tip() {
   if (!tip) return null
   return (
     <div role="tooltip" data-testid="tip" style={{ left: tip.left, top: tip.top }} {...stylex.props(styles.tip)}>
-      <InlineMarkdown text={tip.text} whole />
+      {tip.text}
     </div>
   )
 }

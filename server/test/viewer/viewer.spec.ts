@@ -263,8 +263,7 @@ test('a closed step shows its plain-text caption and the policies that apply, an
   const runTests = page.getByTestId('step-line').filter({ hasText: 'run the tests' })
   await expect(runTests.getByTestId('step-caption')).toHaveText('Write a test for the change, then run npm test until it is green.')
   await expect(runTests.getByTestId('step-applies')).toHaveText('test, 5 rules')
-  await expect(runTests.locator('[data-fact=input]')).toHaveAttribute('data-tip', 'Sets `size` (`small` or `large`), by Agent: How big is the change?')
-  await expect(runTests.locator('[data-fact=input]')).toHaveAttribute('aria-label', 'Sets size (small or large), by Agent: How big is the change?')
+  await expect(runTests.locator('[data-fact=input]')).toHaveAttribute('data-tip', 'Sets size (small or large), by Agent: How big is the change?')
 
   const describePr = page.getByTestId('step-line').filter({ hasText: 'describe the PR' })
   await expect(describePr.getByTestId('step-caption')).toHaveText('Write the PR description: what changed and why.')
@@ -407,7 +406,7 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     await expect(band.getByTestId('staged-change')).toHaveCount(0)
     await band.getByRole('button', { name: 'the changes' }).click()
     await expect(band.getByTestId('staged-change')).toHaveCount(3)
-    await expect(band.getByTestId('staged-change').first()).toHaveText('lint first (major; open work items go through)Owner fixed lint by hand')
+    await expect(band.getByTestId('staged-change').first()).toHaveText('lint first: Owner fixed lint by hand (major; open work items go through)')
 
     const step = (name: string) => page.getByTestId('step-line').filter({ hasText: name })
     await expect(step('lint').getByTestId('step-mark')).toHaveText(['new'])
@@ -459,7 +458,7 @@ test("the process page shows Agent's question to stage a change, in sand, while 
     const asked = page.getByTestId('asked-band')
     await expect(asked.getByTestId('asked-question')).toHaveText('Do you want to change the Drillmaster workflow: lint first?')
     await expect(asked).toContainText("waits for Owner's words; nothing is staged yet")
-    await expect(asked).toContainText(/Its purpose:\s*Owner fixed lint by hand/)
+    await expect(asked).toContainText('Its purpose: Owner fixed lint by hand')
     await expect(asked.getByTestId('asked-does')).toContainText('new step 1.1 "lint"')
     await expect(asked).toHaveCSS('border-top-color', 'rgb(227, 201, 126)')
     await expect(page.getByTestId('staged-band')).toHaveCount(0)

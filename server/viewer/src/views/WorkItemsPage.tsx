@@ -1,4 +1,3 @@
-import { InlineMarkdown } from '../ui/Markdown'
 import { api, usePolled } from '../api'
 import { href } from '../router'
 import { dayAndTime } from '../time'
@@ -27,7 +26,7 @@ export function WorkItemsPage({ projectId, at }: { projectId: string; at: string
                   issue={item.issue}
                   kind={item.kind}
                   summary={item.summary}
-                  where={item.status === 'delivered' ? 'delivered' : item.at_step ? <>at <InlineMarkdown text={item.at_step} /></> : `started ${dayAndTime(item.started_at)}`}
+                  where={item.status === 'delivered' ? 'delivered' : item.at_step ? `at ${item.at_step}` : `started ${dayAndTime(item.started_at)}`}
                   delivered={item.status === 'delivered'}
                   pills={item.marks.map((mark) => ({
                     measure: mark.measure,

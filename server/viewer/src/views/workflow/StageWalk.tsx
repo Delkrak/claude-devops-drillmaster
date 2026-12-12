@@ -1,4 +1,3 @@
-import { plainText } from '../../../../src/core/markdown.js'
 import type { ReactNode } from 'react'
 import type { ShownMeasure, WorkflowPageStage, WorkflowPageStep } from '../../types'
 import { AFTER_SPLIT, AXIS, BRANCH_OFFSET, MEASURE_COLUMN, ITEM_COLUMN, itemBoxWidth, SPLIT_HEIGHT, splitAlternatives, STAGE_HEADER, STEP_ROW } from '../../ui/workflow/geometry'
@@ -9,7 +8,7 @@ import { describeItems, estimatedLabelWidth, IN_THIS_STAGE, pillsOf, stageAnchor
 const STEP_NAME_FONT_SIZE = 17
 
 function DrawnStep({ step, x, y, side, onBranch, openItems }: { step: WorkflowPageStep; x: number; y: number; side: 'left' | 'right'; onBranch: boolean; openItems: OpenItems }) {
-  const nameWidth = estimatedLabelWidth(plainText(step.name), STEP_NAME_FONT_SIZE)
+  const nameWidth = estimatedLabelWidth(step.name, STEP_NAME_FONT_SIZE)
   const itemsDotX = !onBranch ? ITEM_COLUMN : side === 'left' ? x - 30 - nameWidth - 20 : x - 22
   const hereNowCount = step.here_now.length
   return (

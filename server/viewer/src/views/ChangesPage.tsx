@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
 import type { ChangeRow } from '../types'
-import { ChangeItem, ChangeList, DetailLabel, DetailLine, DetailText, EditLine, Edits } from '../ui/change/List'
+import { ChangeItem, ChangeList, DetailLabel, DetailPara, EditLine, Edits } from '../ui/change/List'
 import { Empty } from '../ui/Empty'
 import { Loading } from '../ui/Loading'
 import { Shell } from '../ui/Shell'
@@ -66,11 +66,11 @@ export function ChangesPage({ projectId, at }: { projectId: string; at: string |
                   onToggle={() => toggleVersion(change.version)}
                 >
                   <DetailLabel>what changed</DetailLabel>
-                  <DetailLine text={change.change} />
+                  <DetailPara>{change.change}</DetailPara>
                   {change.purpose && (
                     <>
                       <DetailLabel>why it was made</DetailLabel>
-                      <DetailText text={change.purpose} />
+                      <DetailPara>{change.purpose}</DetailPara>
                     </>
                   )}
                   {change.edits.length > 0 && (

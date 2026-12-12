@@ -1,7 +1,7 @@
 import { Fragment } from 'react'
 import { timeOfDay } from '../../time'
 import type { ItemMark, ShownMeasure, WorkItemPage, WorkItemPageStep } from '../../types'
-import { CallLine, DeeperButton, KeptOutput, Label, Level, Para, Prose, Quote, UnderStep } from '../../ui/item/route'
+import { CallLine, DeeperButton, KeptOutput, Label, Level, Para, Quote, UnderStep } from '../../ui/item/route'
 import { toneOfMeasure } from '../measures'
 import { asSentence, hasEvidence, keptOutputName, markLabel, whoDecided } from './words'
 
@@ -14,14 +14,14 @@ function MarkText({ mark, measures, placed }: { mark: ItemMark; measures: readon
         {markLabel(mark)} · {timeOfDay(mark.at)}
       </Label>
       {mark.prompts.map((prompt) => (
-        <Quote key={prompt} text={prompt} />
+        <Quote key={prompt}>{prompt}</Quote>
       ))}
       <Label>why it counts</Label>
-      <Prose text={mark.why} />
+      <Para>{mark.why}</Para>
       {mark.placed_why && (
         <>
           <Label>{placed ? 'why this step should have caught it' : 'why no step covers it'}</Label>
-          <Prose text={mark.placed_why} />
+          <Para>{mark.placed_why}</Para>
         </>
       )}
     </>
@@ -39,7 +39,7 @@ function WhatHappened({ step, measures }: { step: WorkItemPageStep; measures: re
       {happened.skip && (
         <>
           <Label>skipped</Label>
-          <Prose text={asSentence(happened.skip.why)} />
+          <Para>{asSentence(happened.skip.why)}</Para>
         </>
       )}
       {happened.verdicts.map((verdict) => (
@@ -47,7 +47,7 @@ function WhatHappened({ step, measures }: { step: WorkItemPageStep; measures: re
           <Label tone={verdict.accepted ? undefined : 'sand'}>
             {verdict.accepted ? 'passed' : 'sent back'} · {whoDecided(verdict.by)} · {timeOfDay(verdict.at)}
           </Label>
-          {verdict.by !== 'agent' && <Prose text={verdict.why} />}
+          {verdict.by !== 'agent' && <Para>{verdict.why}</Para>}
         </Fragment>
       ))}
       {step.status === 'here' && (
@@ -56,13 +56,13 @@ function WhatHappened({ step, measures }: { step: WorkItemPageStep; measures: re
       {happened.submitted && (
         <>
           <Label>Agent reported</Label>
-          <Prose text={happened.submitted} />
+          <Para>{happened.submitted}</Para>
         </>
       )}
       {happened.reports.map((report, index) => (
         <Fragment key={index}>
           <Label>{report.kind}</Label>
-          <Prose text={report.text} />
+          <Para>{report.text}</Para>
         </Fragment>
       ))}
       {nothingHappened && <Para quiet>{step.status === 'here' ? 'Nothing reported here yet.' : 'Not reached yet.'}</Para>}
@@ -78,7 +78,7 @@ function Evidence({ step }: { step: WorkItemPageStep }) {
           <Label>
             {check.accepted ? '✓' : '✗'} Agent checked rule {check.rule}
           </Label>
-          <Prose text={check.evidence} />
+          <Para>{check.evidence}</Para>
         </Fragment>
       ))}
       {step.evidence.kept_output.map((output, index) => (
@@ -128,25 +128,25 @@ export function DeliveryDetail({ delivered }: { delivered: NonNullable<WorkItemP
     <UnderStep testId="delivery-detail">
       <Level>
         <Label>delivered · {timeOfDay(delivered.at)}</Label>
-        {delivered.summary && <Prose text={delivered.summary} />}
+        {delivered.summary && <Para>{delivered.summary}</Para>}
         {delivered.added_steps.map((addedStep) => (
           <Fragment key={addedStep.at}>
             <Label tone="sand">added after delivery · {timeOfDay(addedStep.at)}</Label>
-            <Prose text={addedStep.text} />
-            {addedStep.why && <Prose quiet text={addedStep.why} />}
+            <Para>{addedStep.text}</Para>
+            {addedStep.why && <Para quiet>{addedStep.why}</Para>}
           </Fragment>
         ))}
         {delivered.post_mortems.map((postMortem) => (
           <Fragment key={postMortem.author}>
             <Label>{postMortem.author === 'drillmaster' ? 'Drillmaster' : 'Agent'}: keep</Label>
             {postMortem.keep.map((text, index) => (
-              <Prose key={index} text={text} />
+              <Para key={index}>{text}</Para>
             ))}
             {postMortem.change.length > 0 && (
               <Label tone="sand">{postMortem.author === 'drillmaster' ? 'Drillmaster' : 'Agent'}: change</Label>
             )}
             {postMortem.change.map((text, index) => (
-              <Prose key={index} text={text} />
+              <Para key={index}>{text}</Para>
             ))}
           </Fragment>
         ))}

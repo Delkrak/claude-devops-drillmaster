@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { buildComplaintGroupingPrompt, complaintsByTool, complaintText, drillmasterPageView, readComplaintGroupingAnswer } from '../../src/core/drillmasterPage.js'
+import { buildComplaintGroupingPrompt, complaintsByTool, drillmasterPageView, readComplaintGroupingAnswer } from '../../src/core/drillmasterPage.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 
 const fixture = JSON.parse(readFileSync(new URL('../viewer/fixtures/reviewed-run.json', import.meta.url), 'utf8')) as DrillmasterEvent[]
@@ -63,15 +63,5 @@ describe("the page of what's wrong in Drillmaster", () => {
       { tool: 'work_gate', summary: 'diff files land in the project', complaints: [first!.id] },
       { tool: 'work_gate', summary: 'the same one again', complaints: [second!.id] },
     ])
-  })
-})
-
-describe("a complaint made of Owner's words and why it counts", () => {
-  it('stays one line when every part is one line', () => {
-    expect(complaintText('missed docs: ', ['you forgot CHANGES.md'], 'Owner asked.')).toBe('missed docs: "you forgot CHANGES.md" Owner asked.')
-  })
-
-  it("quotes Owner's words and puts the why below them when a part has more than one line, so its markdown stays whole", () => {
-    expect(complaintText('missed docs: ', ['you forgot:\n- CHANGES.md'], 'Owner asked:\n\n- twice')).toBe('missed docs:\n\n> you forgot:\n> - CHANGES.md\n\nOwner asked:\n\n- twice')
   })
 })
