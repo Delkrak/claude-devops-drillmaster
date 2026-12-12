@@ -9,9 +9,9 @@ const LINT = { change: 'lint', quote: 'add a lint step', at: 0 }
 const REVIEW = { change: 'review', quote: 'tighten the review rules', at: LINE.indexOf('tighten') }
 
 describe('a quote on an Owner line a staged edit already used', () => {
-  it('stands where it is on a fresh line, or at 0 when it is not word for word', () => {
+  it('stands where it is on a fresh line, or nowhere (-1, using the whole line up) when it is not word for word', () => {
     expect(placeOfQuote(line(), 'tighten the review rules', true)).toEqual({ at: REVIEW.at })
-    expect(placeOfQuote(line(), LINE, false)).toEqual({ at: 0 })
+    expect(placeOfQuote(line(), LINE, false)).toEqual({ at: -1 })
   })
 
   it('stages each change a line names, one by one', () => {
@@ -39,6 +39,19 @@ describe('a quote on an Owner line a staged edit already used', () => {
   it('tells a yes from words that name something', () => {
     for (const bare of ['yes', 'sounds good', 'yes please, go ahead', 'ok do it', 'and the other one too', 'both of them']) expect(namesSomething(bare)).toBe(false)
     for (const named of ['tighten the review rules', 'yes, the lint step', 'add B']) expect(namesSomething(named)).toBe(true)
+  })
+})
+
+describe('a yes already spent', () => {
+  it('counts on a line read for an earlier edit, though not cited, only where it names this change', () => {
+    const read = { event_id: 'w0', at: 't', by: 'owner' as const, words: 'sure, add the lint step', used: [] }
+    expect(placeOfQuote(read, 'sure', true)).toHaveProperty('why')
+    expect(placeOfQuote(read, 'add the lint step', true)).toEqual({ at: 6 })
+  })
+
+  it('takes words any change could be said with for no name', () => {
+    for (const quote of ['make that change', 'yes, stage it with the workflow', 'I love that idea', 'sounds like a good change to make']) expect([quote, namesSomething(quote)]).toEqual([quote, false])
+    expect(namesSomething('run the tests twice')).toBe(true)
   })
 })
 

@@ -188,7 +188,7 @@ describe('one yes, one change, unless Owner names each', () => {
     await says(OWNER_ASKS_TO_STAGE)
     expect(await call(add(TWICE))).toMatchObject({ changes: [{ change: 'run the tests twice' }] })
     // The test's reader accepts the same words again: the code refuses them for a second change.
-    expect(await call(add(LINT))).toMatch(/Not staged.*Owner's words "change the workflow so" already staged "run the tests twice"; they count for no other change/)
+    expect(await call(add(LINT))).toMatch(/Not staged.*Owner's "change the workflow so" was already used to stage "run the tests twice"; a yes stages one change, so Owner must name this one/)
     expect(await staged()).toEqual(['run the tests twice'])
     await says(OWNER_ASKS_TO_STAGE)
     expect(await call(add(LINT))).toMatchObject({ changes: [{ change: 'run the tests twice' }, { change: 'lint before the PR' }] })
@@ -291,7 +291,7 @@ describe("Agent's question waits for Owner", () => {
     expect(await call(add(DESCRIBE))).toMatch(/^Not staged/)
     await says(OWNER_ASKS_TO_STAGE)
     const other = { change: 'name the PR after the issue', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', name: 'test it' }], open_items: 'redo' }
-    expect(await call(add(other))).toMatch(/^Owner agreed to change the Drillmaster workflow: describe the PR better in chat.*It is staged\. Not staged: .*already staged "describe the PR better"/)
+    expect(await call(add(other))).toMatch(/^Owner agreed to change the Drillmaster workflow: describe the PR better in chat.*It is staged\. Not staged: .*already used to stage "describe the PR better"; a yes stages one change/)
     expect(await staged()).toEqual(['lint before the PR', 'run the tests twice', 'describe the PR better'])
     expect((await call({ action: 'show' })).waiting_question).toMatchObject({ change: 'name the PR after the issue' })
   })

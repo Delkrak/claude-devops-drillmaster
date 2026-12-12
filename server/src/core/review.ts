@@ -233,7 +233,12 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
       'The conversation, oldest first:',
       ...words.flatMap((line) =>
         line.by === 'owner'
-          ? [`- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}`, ...(line.used?.length ? [`  (already used: it staged ${line.used.map((used) => `"${used.change}", quoting ${JSON.stringify(used.quote)}`).join('; ')})`] : [])]
+          ? [
+              `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}`,
+              ...(line.used
+                ? [line.used.length ? `  (already used: it staged ${line.used.map((used) => `"${used.change}", quoting ${JSON.stringify(used.quote)}`).join('; ')})` : '  (already used: read for an earlier staged edit; a yes in it is spent)']
+                : []),
+            ]
           : [`- (${line.at}) Agent: ${JSON.stringify(line.words)}`],
       ),
       '',

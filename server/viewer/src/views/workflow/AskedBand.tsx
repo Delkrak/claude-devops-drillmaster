@@ -72,8 +72,8 @@ export function AskedBand({ band }: { band: Band }) {
       ) : (
         band.does.length > 0 && (
           <ul {...stylex.props(styles.does)} aria-label="what it would do" data-testid="asked-does">
-            {band.does.map((line) => (
-              <li key={line}>{line}</li>
+            {band.does.map((line, index) => (
+              <li key={`${index}-${line}`}>{line}</li>
             ))}
           </ul>
         )

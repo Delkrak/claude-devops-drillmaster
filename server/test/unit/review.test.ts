@@ -108,6 +108,8 @@ describe("Drillmaster reading Owner's words", () => {
     const prompt = buildOwnerWordsPrompt(used)
     expect(prompt).toContain('- w9 t Owner: "add a lint step and tighten the review"\n  (already used: it staged "lint", quoting "add a lint step")')
     expect(prompt).toContain('A yes stages one edit. A line marked as already used staged the change it names')
+    const read = [{ key: 'gate', question: gate!, words: [{ event_id: 'w8', at: 't', by: 'owner' as const, words: 'sure', used: [] }] }]
+    expect(buildOwnerWordsPrompt(read)).toContain('- w8 t Owner: "sure"\n  (already used: read for an earlier staged edit; a yes in it is spent)')
   })
 
   it("keeps an acceptance only when it cites Owner's words, and for an input one of its options", () => {

@@ -200,7 +200,7 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
 }
 
 const OWNER_DECIDES =
-  "Owner decides Owner gates, skips, inputs and hand-ins of the staged change in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_status is called (for a hand-in, workflow_stage show or apply)."
+  "Owner decides Owner gates, skips, inputs and hand-ins of the staged change in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_status is called (for a hand-in, workflow_stage show or apply; for your question to stage a change, any workflow_stage call)."
 
 /** A reminder, while decisions wait for Owner: Owner's message may decide one, and Drillmaster reads it when asked to. */
 function questionsWaiting(state: ProjectState, workItemId: string | null) {

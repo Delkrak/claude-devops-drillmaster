@@ -8366,7 +8366,7 @@ function handleHook(state, hookEvent, payload, recordRaw, context = {}) {
   if (hookEvent === "UserPromptSubmit") return { events, output: questionsWaiting(state, workItemId) };
   return { events };
 }
-var OWNER_DECIDES = "Owner decides Owner gates, skips, inputs and hand-ins of the staged change in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_status is called (for a hand-in, workflow_stage show or apply).";
+var OWNER_DECIDES = "Owner decides Owner gates, skips, inputs and hand-ins of the staged change in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_status is called (for a hand-in, workflow_stage show or apply; for your question to stage a change, any workflow_stage call).";
 function questionsWaiting(state, workItemId) {
   const waiting = pendingOwnerQuestions(state).filter((question) => "work_item_id" in question ? question.work_item_id === workItemId : true);
   if (waiting.length === 0) return void 0;
@@ -8640,7 +8640,10 @@ function buildOwnerWordsPrompt(questions) {
       "",
       "The conversation, oldest first:",
       ...words.flatMap(
-        (line) => line.by === "owner" ? [`- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}`, ...line.used?.length ? [`  (already used: it staged ${line.used.map((used) => `"${used.change}", quoting ${JSON.stringify(used.quote)}`).join("; ")})`] : []] : [`- (${line.at}) Agent: ${JSON.stringify(line.words)}`]
+        (line) => line.by === "owner" ? [
+          `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}`,
+          ...line.used ? [line.used.length ? `  (already used: it staged ${line.used.map((used) => `"${used.change}", quoting ${JSON.stringify(used.quote)}`).join("; ")})` : "  (already used: read for an earlier staged edit; a yes in it is spent)"] : []
+        ] : [`- (${line.at}) Agent: ${JSON.stringify(line.words)}`]
       ),
       ""
     ]),
@@ -9713,16 +9716,16 @@ function checkRebase(oldBase, oldChanges, newBase, newChanges) {
 
 // src/core/stagingWords.ts
 var BARE_WORDS = new Set(
-  "yes yeah yep yup ya ok okay k sure fine good great nice perfect cool alright right correct agreed agree absolutely definitely certainly indeed please pls thanks thank you go ahead on do it that this those these them both all too also and the a an of to one ones other others same sounds looks seems like lets let's let us me we i please then now so well yes, sir".split(/\s+/)
+  "yes yeah yep yup ya ok okay k sure fine good great nice perfect cool alright right correct agreed agree absolutely definitely certainly indeed please pls thanks thank you go ahead on do it that this those these them both all too also and the a an of to one ones other others same sounds looks seems like lets let's let us me we i please then now so well sir it's that's is are be will would should could can just really very much lot lots love idea ideas suggestion suggestions proposal proposals plan change changes changed make made add added stage staged update apply do does done workflow drillmaster with in for my your our you it's yes".split(/\s+/)
 );
 function namesSomething(quote2) {
   const words = quote2.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
   return words.some((word) => !BARE_WORDS.has(word));
 }
 function placeOfQuote(line, quote2, verbatim) {
-  const used = line.used ?? [];
-  if (!used.length) return { at: verbatim ? Math.max(0, line.words.indexOf(quote2)) : 0 };
-  const staged = used.map((earlier) => `"${earlier.change}"`).join(", ");
+  if (!line.used) return { at: verbatim ? Math.max(0, line.words.indexOf(quote2)) : -1 };
+  const used = line.used;
+  const staged = used.length ? used.map((earlier) => `"${earlier.change}"`).join(", ") : "another change";
   if (!verbatim) return { why: `Owner's line was already used to stage ${staged}, and the words given for this edit are not in it word for word.` };
   if (!namesSomething(quote2)) return { why: `Owner's "${quote2}" was already used to stage ${staged}; a yes stages one change, so Owner must name this one.` };
   const taken = (at) => used.some((earlier) => earlier.at < 0 || at < earlier.at + earlier.quote.length && earlier.at < at + quote2.length);
