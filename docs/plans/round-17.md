@@ -21,7 +21,8 @@ Linear ticket inside the work item, after `work_start`, so no key exists when th
 Today `issue` is not unique: `work_start` accepts an issue an open item already holds, and
 `work_resume` takes the newest open item with exactly that text.
 
-A review agent read the first version against the code; its findings are folded in below.
+Review agents read four versions against the code; their findings are folded in below, and the
+fourth review approved it.
 
 ## What changes for Owner
 
@@ -37,7 +38,7 @@ A review agent read the first version against the code; its findings are folded 
   before it has a key. Where only the name is shown (the viewer's lists and headings), the key is
   shown, or the id when there is none, with the title beside it.
 - 🟥 A project can set its own key pattern in its workflow, for example `^KEE-\d+$`.
-- 🟧 Keeper's open items keep working: an old issue that is exactly a key becomes the key, one
+- 🟥 Keeper's open items keep working: an old issue that is exactly a key becomes the key, one
   that starts with `#n` and then text (`#1 CSV export`) becomes key and title, and any other
   becomes the title, with no key yet. "UTF-8 handling" stays a title.
 
@@ -51,7 +52,7 @@ A review agent read the first version against the code; its findings are folded 
 
   `#12` and `owner/repo#12` are different keys. A URL is refused like any non-key. Owner's word:
   no special case for projects without a tracker: a key is needed, and Agent asks Owner for one.
-- 🟧 **A project's own pattern.** The workflow gets an optional `key_pattern`, a regular
+- 🟥 **A project's own pattern.** The workflow gets an optional `key_pattern`, a regular
   expression, set like any workflow change: a new workflow op `set_key_pattern {pattern}` (an
   empty pattern removes the field, as `if: ""` does on `change_stage`), staged with Owner's words and
   applied as a version. Owner's word: it is a **patch** level change and opens no workflow
@@ -70,12 +71,14 @@ A review agent read the first version against the code; its findings are folded 
   live in `core/issueKey.ts`, pinned by tests.
 - 🟧 **`work_start({title, key?, description, stages, inputs})`.** `title` is required: trimmed,
   one line, at most 80 characters. It may not be exactly a key, nor start with the key given
-  (or, in `work_edit`, the item's key), so a name never reads `KEE-2132 KEE-2132 ...`; it refuses
-  nothing else, so "UTF-8 handling" is a title. These checks apply only to titles given in a
+  (or, in `work_edit`, the item's key): its first word, cut at whitespace or `:`, is `sameKey` to
+  it. When a `work_edit` patch sets the key, the item's resulting title is checked against it as
+  well, so a name never reads `KEE-2132 KEE-2132 ...`. A title may not contain `work_item_id:`.
+  It refuses nothing else, so "UTF-8 handling" is a title. These checks apply only to titles given in a
   call, never to old titles folded from events. `issue` is gone from `work_start` and `work_resume`; a
   call that still passes it is refused before the strict parse, naming `title` and `key`, or `key`
   and `work_item_id`.
-- 🟧 **Starting is a publish moment** (Owner's word), as `work_edit` is: the new item and its key
+- 🟥 **Starting is a publish moment** (Owner's word), as `work_edit` is: the new item and its key
   reach the other machines at once. The server publishes once after the whole start (the started,
   input and move events), not on the first event.
 - 🟥 **`work_edit({token, patch: {key?, title?, description?}, why?})`**, a patch: only the fields
@@ -88,7 +91,7 @@ A review agent read the first version against the code; its findings are folded 
   start again while its delivered item waits for the post mortem is not this issue.)
 - 🟧 **A key is unique among open items, as far as this server knows.** `work_start` and
   `work_edit` refuse a key another open item holds (compared by one function, `sameKey`: trimmed,
-  without case), naming it and saying
+  without case), naming each open item that holds it and saying
   to resume it instead. The hook binds a session to the item a `work_start`/`work_resume` result
   names by matching `work_item_id:` in its text, and a refused call can't be told apart by its
   shape in every case, so both hold: the hook skips a result it can see is an error
@@ -105,14 +108,17 @@ A review agent read the first version against the code; its findings are folded 
   any open item, with or without a key, and a closed item's id is refused as today. A key that matches several open items is refused, listing each one's id, title and step,
   to resume by id. A key or id that matches nothing is refused with the list of open items (id,
   key or "no key", title, where each stands). The start result and the "go on later" line
-  (render.ts, in every result that renders the next move, so the item's key and id are a
-  required argument) say plainly how to resume: by key X, or by the work item id wi_....
+  (render.ts:89, in every result that renders the next move, so the item's key and id are a
+  required argument; and the same words in questions.ts `nextLine` and work.ts's refusal of a
+  step outside the session's stages) say plainly how to resume: by key X, or by the work item id
+  wi_..., never "the issue".
 - 🟧 **`work_deliver` refuses an item without a key**, telling Agent to set the ticket's key with
   `work_edit` first. When every gate has passed and the item has no key, the "deliver with
-  `work_deliver`" line says to set the key first (render.ts and questions.ts).
-- 🟧 **A key Owner supplies in chat counts as Owner friction**, as any other step-in does today
+  `work_deliver`" line says to set the key first (render.ts, including the start of a workflow
+  with no work stages yet, and questions.ts).
+- 🟥 **A key Owner supplies in chat counts as Owner friction**, as any other step-in does today
   (Owner's word): the measure shows how often an item starts without a ticket.
-- 🟧 **Old events stay as they are, and new ones stay readable by an older server.** New
+- 🟥 **Old events stay as they are, and new ones stay readable by an older server.** New
   `work_item_started` events carry `title` and `key`, and `issue` too (the name at start), so a
   0.14 server that imports them still works. An event is new when it has `title` (checked as
   `title !== undefined`), and then its `title`/`key` count; an old event's `issue` is split as
@@ -135,12 +141,12 @@ Tests first in each phase.
 1. 🟥 Core: `core/issueKey.ts` (formats, the project pattern, trimming and case, the title check,
    splitting an old issue, `nameOf`, the refusal texts). State folding of old and new
    `work_item_started` and of `work_item_edited`; measures likewise.
-1b. 🟧 The workflow's `key_pattern`: the field and its compile check in `WorkflowDocument`, the
+1b. 🟥 The workflow's `key_pattern`: the field and its compile check in `WorkflowDocument`, the
    `set_key_pattern` op at patch level without an experiment (both lists in retro.ts), its line
    in the op reference, the "nothing to measure" texts, the staged change's parts (comparison and
    rebase), the version edits (`workflowEdits`) and the staged-change fallback text,
    `workflow_get`'s overview and the workflow page.
-2. 🟧 Tools: `work_start` (title, key, the leftover `issue` refusal, uniqueness), `work_edit` and
+2. 🟥 Tools: `work_start` (title, key, the leftover `issue` refusal, uniqueness), `work_edit` and
    its publish moment, `work_resume` by key or id with its refusals, `work_deliver`'s refusal, the
    hook skipping refused calls, the trace label, the resume line. Tool descriptions say what a
    key is. Starting is a publish moment. A test that no refusal text matches the hook's
@@ -153,7 +159,7 @@ Tests first in each phase.
 2b. 🟥 Server tests: the about 40 calls that pass `issue` start through one helper with a title and
    a key unique per project; tests that resume use the key or id; the tests that pin the old
    "No open work item has issue" text pin the new refusals.
-3. 🟧 Viewer: key and title on the item page and list, the filter and the find box, measure trends,
+3. 🟥 Viewer: key and title on the item page and list, the filter and the find box, measure trends,
    complaints; the key pattern on the workflow page and changes page; the API types; fixtures and specs (`test/viewer/global-setup.ts`, `viewer.spec.ts`,
    `screens.spec.ts`) start items with a title and a key.
 4. 🟥 Skill and README: `skills/work/SKILL.md` section 1 (title, key, no ticket yet,
