@@ -27,7 +27,8 @@ Outcome: whatever Agent, the reviewer or Owner writes in a Drillmaster text fiel
 markdown on every page that shows it, and every tool, schema, skill and the README says so.
 
 An independent agent reviewed the version of this plan Owner saw first. Owner then went through
-the decisions; each records Owner's answer.
+the decisions; each records Owner's answer. A second independent review followed; what it found
+is marked 🟧.
 
 ## What the fields are, and where they show today
 
@@ -73,73 +74,98 @@ experiment reflections today.
 ## Decisions (Owner's answers wanted; my recommendation first)
 
 - 🟧 **One parser, two components.** Round 10's parser is used for every prose field on every
-  page. No second parser. Its parsing code moves to a module with no React in it, so the server
-  uses the same code (see the next decision). The viewer renders it with two components, each in
-  the size and colour of where it stands (today `Markdown` forces 14px and 65ch):
+  page. No second parser. Its parsing code moves to `server/src/core/markdown.ts`, which imports
+  neither React nor node, so the server uses it too (the server's build has `rootDir: "src"`, so
+  it can't import the viewer's code; the viewer imports it as `../../../src/core/markdown.js`,
+  which Vite and TypeScript's `Bundler` resolution map to the `.ts`). The React part moves to a
+  viewer `.ts` with no StyleX in it. The viewer renders it with two components, each in the size
+  and colour of where it stands (today `Markdown` forces 14px and 65ch):
   - `<Markdown>` shows a whole field where there is room (a step's detail, an opened row, the
-    Process page): paragraphs, headings, lists, code blocks, quotes.
-  - `<InlineMarkdown>` shows one line: only code spans, bold, italic and links. A field longer
-    than a line shows its first sentence; a heading or list marker it starts with is dropped, and a
-    line break is a space.
+    Process page): paragraphs, headings, lists, code blocks, quotes, tables.
+  - `<InlineMarkdown>` shows one line: only code spans, bold, italic and links. By default it
+    shows the first sentence of the field's first block (a heading or list marker is dropped, a
+    line break is a space, a code block shows its first line); CSS ellipsis handles the width.
+    With `whole` it shows every block, run together on one line, with no cut: tips use it, so a
+    measure's tip keeps its definition after "times ... .".
 - 🟧 **Where only one line fits, it renders with `<InlineMarkdown>`.** (Owner: "they get rendered
-  using <InlineMarkdown>".) Item list rows, the Changes list row, the Process page's closed-step
-  captions (today plain, from `firstSentencePlain`), stage and step names, a change's one-liner,
-  and the workflow page's own tips. The opened row or the detail shows the full field with
-  `<Markdown>`. The items list's summary is cut on the server today (first sentence, at most 90
-  characters, from the raw text, so `## Problem` or a cut `**` shows): the server now cuts it with
-  the shared module, at a sentence end and never inside a mark, and the viewer renders it with
-  `<InlineMarkdown>`.
+  using <InlineMarkdown>".) That is every one-line place in HTML:
+  - the work items list's summary, the item page's title line (its description), the Changes
+    list row and its edit names, the Drillmaster page's headline row and problem heading;
+  - the Process page's stage nav, stage names and purposes, step headings, removed rows and the
+    closed-step captions (today plain, from `firstSentencePlain`), and the staged band's
+    experiment line;
+  - the workflow page's tips (`Tip.tsx`), with `whole`. A tip made of words of the viewer's own and
+    a field puts literal parts (an `if` condition, issue numbers) in code spans, so they never
+    read as markdown.
+  - Inline code in these rows keeps the row's height (no vertical padding), checked at 800 wide.
+  - 🟧 **The item page shows the whole description**, which no page does today: the title line
+    shows its first sentence, and a "the brief" opener under it shows it all with `<Markdown>`,
+    like a step's deeper levels.
+  - 🟧 **The items list's summary is cut on the server** (today the first sentence, from the raw
+    text, with a leading `Word:` and the final full stop taken off, then at most 90 characters with
+    "..."). It becomes: the first sentence of the first block, from the parsed text, with the same
+    `Word:` and full-stop rule, counting visible characters; when longer than 90, it is cut at the
+    last word break, a mark that crosses the limit is dropped whole, and "..." is added. The shared
+    module writes it back as markdown (`inlinesToMarkdown`, escaping what needs it, with a round
+    trip test), and the viewer renders it with `<InlineMarkdown>`. `work-item-page.test.ts`'s
+    summary test changes with it.
   - 🟧 Only what cannot hold an element shows the text with its marks taken off (`**x**` reads
-    x, `[a](url)` reads a, a code span keeps its words): labels drawn in the workflow page's SVG
-    route and native browser tooltips (`title="..."`). (Owner chose this.)
-- 🟧 **One-line fields render inline only, and the server keeps them one line.** Stage and step
-  names, a staged change's one-liner and the complaint group summary get code spans, bold, italic
-  and links, never headings, lists or code blocks. They land in headings and commit subjects, so
-  the server refuses a line break in them (with a test each). Their descriptions say "markdown, one
-  line". The names that are keys (above) stay literal: no markdown there. Drillmaster's undecided
-  why stays one line too. (Owner chose "Inline; keys literal".)
+    x, `[a](url)` reads a, a code span keeps its words): the stage and step labels drawn in the
+    workflow page's SVG route (their width is measured on the plain text), native browser tooltips
+    (`title="..."`) and `aria-label`s. (Owner chose this.)
+- 🟧 **One-line fields render inline only.** Stage and step names, a staged change's one-liner and
+  the complaint group summary get code spans, bold, italic and links, never headings, lists or
+  code blocks. They land in headings and commit subjects: the server refuses a line break in the
+  ones Agent writes (stage and step names in ops, the one-liner), with a test each, and folds line
+  breaks to spaces in the ones the reviewer writes (the complaint group summary, the undecided why),
+  so a background review never fails on one. Their descriptions say "markdown, one line". The
+  names that are keys (above) stay literal: no markdown there. (Owner chose "Inline; keys
+  literal".)
 - 🟧 **No raw HTML, ever.** Kept from round 10: HTML is shown as the text it is; links open only
-  for http, https and mailto (as today; Owner chose to keep http); any other link shows its label only (today it shows the
-  raw `[bad](javascript:...)`, and that test changes); an image shows its alt text (today it shows
-  "!" and a link). Tests feed every page `<script>`, `<img onerror>`, `<iframe>`, and links to
-  `javascript:`, ` javascript:`, `&#106;avascript:`, `data:`, `//evil`, `HTTPS:` and a URL with a
-  line break in it, and check none becomes an unsafe element; a test checks the viewer has no
-  `dangerouslySetInnerHTML`.
-- 🟥 **`<Markdown>` learns two things Agent writes often**: a nested list (one level deeper,
-  indented two or more spaces under an item, which flattens today) and a quote (`> ...`), which
-  Owner's words use. 🟧 A quote holds any markdown (paragraphs, lists, code, a table) and is
-  drawn as an indented block with a rule on its left; the item page shows Owner's words that way
-  instead of in curly quotes. (Owner: "quote as well".) An ordered list keeps the number it starts at. 🟧 It also learns GitHub-style
-  tables, for when Agent writes one (Owner: "also tables if he wants to"): a header row, a `---`
-  row, then rows, with inline markdown in the cells and the `:---:` alignment; a table wider than
-  the column scrolls sideways inside its own box. `<InlineMarkdown>` is not affected, except that
-  the first sentence is still found when the text starts with a quote, a nested list or a table.
-  (Owner chose "Nested lists and quotes", then added tables.)
+  for http, https and mailto (as today; Owner chose to keep http); any other link shows its label
+  only (today it shows the raw `[bad](javascript:...)`, and that test changes); an image shows its
+  alt text (today it shows "!" and a link). Tests feed every page `<script>`, `<img onerror>`,
+  `<iframe>`, and links to `javascript:`, ` javascript:`, `&#106;avascript:`, `data:`, `//evil`,
+  `HTTPS:` and a URL with a line break in it, and check none becomes an unsafe element; a test
+  checks the viewer has no `dangerouslySetInnerHTML`.
+- 🟧 **`<Markdown>` learns what Agent writes often**: a nested list (one level deeper, indented
+  two or more spaces under an item, which flattens today); an ordered list keeps the number it
+  starts at; a quote (`> ...`), which holds any markdown (paragraphs, lists, code, a table) and is
+  drawn as an indented block with a rule on its left, and the item page shows Owner's words that
+  way instead of in curly quotes (Owner: "quote as well"); and GitHub-style tables (Owner: "also
+  tables if he wants to"): a header row, a `---` row, then rows, with inline markdown in the cells
+  and the `:---:` alignment, and a table wider than the column scrolls sideways inside its own
+  box. `<InlineMarkdown>` still finds the first sentence when a field starts with a quote, a nested
+  list or a table. (Owner chose "Nested lists and quotes", then added quotes and tables.)
 - 🟧 **What Drillmaster hands to Agent and the reviewer keeps the markdown whole.** One helper,
   `field(label, text)`: a one-line field stays inline as today; a field with more than one line
   goes on the lines below its label, indented, with nothing after it. So "Verified by" and
   "Options" become sub-items of their own, a stage purpose and an Owner-approved-once note stand
-  in their own paragraph (`work.ts` joins them with a blank line, not a space), and quoted or
-  bracketed fields (purpose, hypothesis, objective in the retrospective) are quoted only when one
-  line. Each prompt and tool result builder gets a test with a multi-line field: `render.ts`,
-  `review.ts`, `questions.ts`, `retro.ts`, `judgedMeasures.ts`, `drillmasterPage.ts` and the tool
+  in their own paragraph (`work.ts` joins them with a blank line, not a space), a refusal that
+  quotes an input's instruction or starts with a why puts it below its sentence, and quoted or
+  bracketed fields (purpose, hypothesis, objective) are quoted only when one line. Each builder
+  gets a test with a multi-line field: `render.ts`, `review.ts`, `questions.ts`, `retro.ts`,
+  `judgedMeasures.ts`, `drillmasterPage.ts`, `hooks.ts` (the session brief's objective),
+  `work.ts` (refusals), `history.ts` (the history tool's `by: why` lines), `marks.ts`, and the tool
   results in `app.ts`. The hand-in to the reviewer stays JSON.
 - 🟧 **The reviewer is told.** One line in every reviewer prompt (gate, skip, staged hand-in,
   post mortem, late measures, inputs, retrospective) and in the complaint grouping prompt (whose
   summary is one line, at most 70 characters): "Every text field is markdown. Write your why in
   markdown too, short: a sentence, or a short list." (Owner chose "Markdown, still short".) The
-  answer templates that say "one sentence", "one or two
-  sentences" or "plain words" change with it. A line break inside a JSON string must be written
-  `\n`; since a reviewer may write a raw one, reading its answer accepts raw line breaks inside
-  strings (today that answer is refused), with a test. Its why shows on the item page as markdown.
+  answer templates that say "one sentence" or "one or two sentences" change with it; "plain
+  words", which there means no jargon for Owner, stays beside the new line. A line break inside a
+  JSON string must be written `\n`; since a reviewer may write a raw one, reading its answer
+  accepts raw line breaks inside strings (today that answer is refused), with a test. Its why
+  shows on the item page as markdown.
 - 🟧 **Every description says it.** Each prose argument's schema description says "Markdown." (or
   "Markdown, one line."), including those inside `items` that have no description today; each tool
   description that takes prose ends with "Text fields are markdown: lists, `code` for paths and
   commands, **bold** for what matters."; the workflow op reference says which op fields are
   markdown (instruction, purpose, rule, `change_rule.text`, verified_by, report items, option
-  descriptions, input instruction, definition, `set_objective.text`), and that an instruction and
-  a rule start with one sentence that sums them up (the Process page's caption). A report's
-  `chosen` is prose; its `by` is literal. Literal arguments say nothing new.
+  descriptions, input instruction, definition, `set_objective.text`, and stage and step names as
+  one line), and that an instruction and a rule start with one sentence that sums them up (the
+  Process page's caption). A report's `chosen` is prose; its `by` is literal. Literal arguments
+  say nothing new.
 - 🟥 **The skills and the README say it once**: "Every Drillmaster text field is markdown." with
   the same short list, in the README's tools section and in each skill that has Agent write to
   Drillmaster (setup, retrospective, work).
@@ -152,27 +178,32 @@ experiment reflections today.
 
 ## Build order (tests first; each phase is one commit, with the bundle rebuilt)
 
-1. 🟧 Renderer: unit tests for nested lists, quotes (one holding a list and a code block),
-   ordered start, tables (alignment, inline
-   markdown in cells, a row with too few or too many cells, a pipe inside a code span), `<InlineMarkdown>` (first
-   sentence, dropped markers, a cut never inside a mark, with a leading quote or nested list),
-   plain-text stripping, images, and every unsafe link and HTML case above; then the React-free
-   parse module, `<Markdown>` and `<InlineMarkdown>`, taking their size from where they stand.
+1. 🟧 Parser: unit tests (in `server/test/unit/markdown.test.ts`, rendering with
+   `renderToStaticMarkup` as today, since the server's tests have no JSX or StyleX) for nested
+   lists, quotes (one holding a list and a code block), ordered start, tables (alignment, inline
+   markdown in cells, a row with too few or too many cells, a pipe inside a code span), the inline
+   first sentence (dropped markers, a leading quote, nested list, table or code block), `whole`,
+   the summary cut (visible characters, word break, a crossing mark dropped, "...", the `Word:`
+   and full-stop rule), `inlinesToMarkdown` round trips, plain-text stripping, images, and every
+   unsafe link and HTML case above; then `server/src/core/markdown.ts` and the viewer's render
+   functions.
 2. 🟧 Viewer: a second viewer fixture project, built through the tools like `reviewed-run.json`,
    whose every shown prose field holds long, wordy markdown (a heading, a nested list, a code
-   block, a table, a link, inline code, bold), and a viewer spec that checks each page renders it as
-   elements, and each one-line place as inline elements only (work items list, work item page at every depth, workflow page, Process page with a
-   staged change, Changes page, Drillmaster page); existing text assertions are updated where the
-   markdown changes them. Then every field in the table goes through `<Markdown>`, one-line places
-   through `<InlineMarkdown>`, and SVG labels and native tooltips through plain text, fixing what wraps them: `Para`, `Quote`, `DetailPara` and the item
-   description are `<p>` (a `div` can't sit in them), `Quote` adds curly quotes around a block,
+   block, a quote, a table, a link, inline code, bold), and a viewer spec that checks each page
+   renders it as elements, each one-line place named above as inline elements only, SVG labels,
+   native tooltips and aria-labels as plain text, and the item page's brief opener (work items
+   list, work item page at every depth, workflow page, Process page with a staged change, Changes
+   page, Drillmaster page); existing text assertions are updated where the markdown changes them.
+   Then `<Markdown>` and `<InlineMarkdown>` (styled with StyleX, so checked here, not in unit
+   tests), every field in the table through them, fixing what wraps them: `Para`, `Quote`,
+   `DetailPara` are `<p>` (a `div` can't sit in them), `Quote` adds curly quotes around a block,
    `asSentence` appends a full stop after a list or code block, and the staged band writes
    `{change}: {purpose}` on one line. The items list's summary is cut on the server with the
    shared module.
-3. 🟧 Handed out: tests with multi-line markdown in each prompt and tool result builder named
-   above, and for one-line fields refusing a line break; then `field()`, the builders, the
-   refinements, the reviewer's line, its templates, and reading a reviewer answer with raw line
-   breaks.
+3. 🟧 Handed out: tests with multi-line markdown in each builder named above, for line breaks
+   refused in Agent's one-line fields and folded in the reviewer's; then `field()`, the builders,
+   the refinements, the reviewer's line, its templates, and reading a reviewer answer with raw
+   line breaks.
 4. 🟧 Descriptions: a unit test with an explicit list of JSON paths into `TOOLS`, prose and
    literal, checking every prose path's description says markdown and no literal one's does, and
    that the op reference names each prose op field; then the descriptions, the op reference, the
@@ -183,7 +214,8 @@ experiment reflections today.
 ## Verification
 
 - 🟥 Typecheck, the full suite, the viewer tests and `npm run bundle` (fingerprint).
-- 🟥 Screenshots of every page at 800 and 1440 wide with the wordy fixture, in the PR.
+- 🟧 Screenshots of every page at 800 and 1440 wide with the wordy fixture (tables and quotes
+  included, and the closed-step captions at 800), in the PR.
 - 🟥 A sandbox for Owner (`--reviewer claude`), with a test guide: a work item whose hand-in,
   reports and post mortem are written in markdown, and a staged change with a markdown purpose.
 
