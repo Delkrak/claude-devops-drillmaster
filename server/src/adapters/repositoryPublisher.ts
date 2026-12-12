@@ -1,6 +1,6 @@
 import path from 'node:path'
 import type { DrillmasterEvent } from '../core/events.js'
-import { artifactFile, filesOfWriter, mergeMessage, pinFile, workflowFile } from '../core/repositoryLayout.js'
+import { artifactFile, layoutOneFilesOfWriter, mergeMessage, pinFile, workflowFile } from '../core/repositoryLayout.js'
 import { foldState } from '../core/state.js'
 import type { WorkflowDocument } from '../core/workflow.js'
 import type { DrillmasterRepositoryPlace } from '../ports.js'
@@ -92,7 +92,7 @@ export class RepositoryPublisher {
 
   async publish(events: readonly DrillmasterEvent[], readArtifact: (workItemId: string, name: string) => Promise<Buffer | undefined> = async () => undefined) {
     await this.git.ensureClone()
-    const files = filesOfWriter(events, foldState(events), this.place.folder, this.writer)
+    const files = layoutOneFilesOfWriter(events, foldState(events), this.place.folder, this.writer)
     if (await this.git.writeFiles(MAIN, files.project, 'Drillmaster: project events')) await this.git.push(MAIN, this.ownsEventFile)
     for (const entry of files.items) {
       const workItemId = entry.item.work_item_id
