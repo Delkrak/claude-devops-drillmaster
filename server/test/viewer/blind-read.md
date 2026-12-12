@@ -27,25 +27,36 @@ Compare its answers with the truth below, and with the same read of the accepted
 - Owner stepped in 2 times, both after delivery; no friction inside a stage.
 - Splits: 2.1 (bugs) or 2.2 (features, Owner approves); 4.2 (features) or 4.3 (bugs).
 
-## The process page and the after view (`staged-0-band.png`, `staged-1-step.png`, `process-0-now.png`)
+## The process page and the after view (`process-closed-*.png`, `process-open-*.png`, `process-reading-*.png`, `process-staged-*.png`, `process-staged-open-1440.png`)
 
-The same agent reads the three screens of the demo project's process page, the first two with a
-change staged and the third switched to the workflow now, with this prompt:
+The same agent reads the screens of the demo project's process page at 1440px and 800px wide: closed
+by default, one step opened (and scrolled to show the pinned reading line), and with a staged change
+(closed and with "the changes" disclosure + changed step opened), with this prompt:
 
-> The page now shows a change to the pipeline that is planned but not made. Answer briefly, SURE or
-> GUESS: 1. What the planned change is, and why. 2. Which steps it adds, changes or moves. 3. Whether
-> it is approved, and what has to happen before it is. 4. In the second screen, what "run the tests"
-> asks the agent to do, what changes in it, and which rule it is checked by. 5. In the third screen,
-> how many stages and steps the workflow has now.
+> Answer briefly, SURE or GUESS:
+> 1. What does each stage do, and how?
+> 2. What does "run the tests" do in full, and which policies and rules must its work meet?
+> 3. While scrolled down inside "run the tests", can you still tell which stage and step you are reading?
+> 4. In the staged screens, what is planned, which steps are added, changed or moved, and whether it is approved?
+> 5. Is a stage easy to tell from a step at a glance?
 
 The truth:
 
-- Two changes staged on workflow 1.0.0, making 2.0.0 (major), outside a retrospective: "lint first"
-  (open work items go through) and "test twice" (open work items redo it).
-- Step 1.1 "lint" is new; "run the tests" moved from 1.1 to 1.2 and changed; "describe the PR" moved
-  from 1.2 to 1.3.
-- Not handed in yet, so Owner has not been asked: Agent hands it in, and Owner approves it by naming
-  the hand-in.
-- "run the tests" runs npm test twice; before, it wrote a test and ran npm test until green (struck
-  through). Its rule is test 1.1, the tests run green before a PR, verified by the test output.
-- Now: two stages, build (run the tests, describe the PR) and review (Owner approves).
+- Two stages listed in "Stages" at the top (no steps in the list): stage 1 `build` ("the change works
+  and says what it does") with closed steps 1.1 `run the tests` (`test, 5 rules`) and 1.2 `describe
+  the PR` (`pr, 4 rules`); stage 2 `review` ("Owner accepts the change") with closed step 2.1
+  `Owner approves` (`pr, 1 rule`).
+- Opening `run the tests` shows two stacked markdown blocks: "What it does" (a paragraph, a 4-item
+  ordered list with inline code and bold `not`, and a closing paragraph) and "Policies its work must
+  meet" under sentence-case `test`, with 5 numbered clauses (`test 1.1` through `test 1.5`), each
+  with a heavier first sentence and a dim `Checked by ...` line beneath.
+- Scrolled down inside `run the tests`, the pinned reading line under the 52px header reads
+  `1 build > 1.1 run the tests`.
+- Staged: 2 changes to workflow 1.0.0, making 2.0.0 (major), not handed in yet, with a single-line
+  bar, `"the changes"` disclosure, and `"now"` / `"after the change"` switch. Opening `"the changes"`
+  lists `"lint first"` (go through) and `"test twice"` (redo), staged outside a retrospective. Step
+  1.1 `lint` is marked `NEW` (`no policy`), 1.2 `run the tests` carries two marks `CHANGED` and
+  `MOVED FROM 1.1` (and when opened shows `Run npm test twice.` above `WAS` with the old text struck
+  through), and 1.3 `describe the PR` carries `MOVED FROM 1.2`.
+- Stages have the only filled band on the page with large dim numbers; steps are three-line rows
+  separated by hairlines, and the key names only the symbols drawn on the page.

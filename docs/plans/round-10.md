@@ -119,7 +119,7 @@ it stays as it was, and the process and the after view have a page of their own.
   through where they were (in the index too), and a changed icon lit, with what it was in its tip. A band at the top names the changes (purpose, redo or go through), the
   level, the retrospectives it spans, the hand-in and Drillmaster's review and experiment once handed
   in, and where Owner's approval stands. A switch in the band shows the workflow now.
-- 🟧 **The process page is rebuilt for wordy content** (see "The process page, from research and
+- 🟩 **The process page is rebuilt for wordy content** (see "The process page, from research and
   review" below): one column, the stages listed at the top, each stage an outline of its steps,
   and a step opened to read what it does and its policies in full. The sheet with two columns, the
   left list and the tool captures go.
@@ -324,33 +324,33 @@ list); nngroup.com/articles/gestalt-proximity.
   on it, live, and the switch; the overview shows no staged change), `screens.spec.ts` and
   `blind-read.md` (three process screens).
 
-### 6c. 🟧 The process page, from research and review
+### 6c. 🟩 The process page, from research and review
 - 🟩 Wordy content first: `server/scripts/sandbox-seed.json` and the viewer tests' demo workflow
   (`test/viewer/global-setup.ts`) have long markdown instructions and rules; the seed test still
   applies it.
-- 🟧 The rest of this step is specified for another agent in `docs/plans/process-page-spec.md`
+- 🟩 The rest of this step is specified for another agent in `docs/plans/process-page-spec.md`
   (Owner: the UI goes to Google Antigravity; Agent here keeps to what is not UI).
-- 🟧 `viewer/src/ui/Markdown.tsx`: markdown to React, no raw HTML, headings at label size; a unit
+- 🟩 `viewer/src/ui/Markdown.tsx`: markdown to React, no raw HTML, headings at label size; a unit
   test for lists, code, emphasis, a heading and an HTML tag shown as text.
-- 🟧 `views/ProcessPage.tsx`: one 900px column; the "Stages" list at the top; the key; no left
+- 🟩 `views/ProcessPage.tsx`: one 900px column; the "Stages" list at the top; the key; no left
   column, no tool captures, no padding of half a screen.
-- 🟧 `views/workflow/StepProcess.tsx`: the band, the outline of closed steps (symbol, number, name,
+- 🟩 `views/workflow/StepProcess.tsx`: the band, the outline of closed steps (symbol, number, name,
   icons; the caption; the policies that apply with their rule counts), the opened step (two blocks, clause numbers, "checked
   by" under a rule), "open all steps", the line that stays in view; `ToolCaptures` removed.
-- 🟧 `views/workflow/StagedBand.tsx`: one line with a disclosure; "now | after"; no sand but for
+- 🟩 `views/workflow/StagedBand.tsx`: one line with a disclosure; "now | after"; no sand but for
   what waits on Owner.
-- 🟧 `router.ts`: a step in the address opens it.
-- 🟧 `DESIGN.md`: the process page's parts (stages list, outline line, opened step, clause
+- 🟩 `router.ts`: a step in the address opens it.
+- 🟩 `DESIGN.md`: the process page's parts (stages list, outline line, opened step, clause
   numbers, the four step icons in the key).
-- 🟧 `README.md` (the Process bullet), `test/viewer/blind-read.md` and "The process page" above
+- 🟩 `README.md` (the Process bullet), `test/viewer/blind-read.md` and "The process page" above
   say the page as built.
-- 🟧 Tests, `test/viewer/viewer.spec.ts`: the "Stages" list holds the stages with what each does
+- 🟩 Tests, `test/viewer/viewer.spec.ts`: the "Stages" list holds the stages with what each does
   and no steps; a closed step shows its caption and the policies that apply with their rule counts; a step opens to both blocks,
   markdown rendered, rules numbered; "open all steps"; the line in view names the open step; no
   tool captures; the key; a staged change marks the closed line, a removed step shows no live
   number, the old text only when opened; no element is sand but an approval. `screens.spec.ts`
   takes the page closed, a step open, and staged, at 800 and 1440.
-- 🟧 `npm run bundle`.
+- 🟩 `npm run bundle`.
 
 ### 7. 🟩 Docs, version, bundle
 - 🟩 `skills/retrospective/SKILL.md` rewritten (run, talk, stage, hand in, "yes to hand-in N",

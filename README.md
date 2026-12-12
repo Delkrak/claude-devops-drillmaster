@@ -360,11 +360,14 @@ project's server when it isn't running, open your browser and give the address;
 - **Workflow** (it opens here): the pipeline, where the work items are, and where each measure the
   workflow shows happened, as a pill in its colour with its short name and count (`PF 2`). The
   overview comes first; scrolling brings in each stage's steps.
-- **Process**: the workflow to read. An index of the stages, with what each does, and their steps
-  on the left; on the right, a sheet per stage: a band with the stage's name and what it does,
-  then a row per step, with what the step does on the left and the policies its work must meet on
-  the right. Its gate is the overview's symbol; what it reports, the inputs it sets, who may skip
-  it and when it updates are small icons, explained on hover, as is how each rule is checked.
+- **Process**: the workflow to read, in one centred column. A numbered "Stages" list at the top
+  names every stage and its purpose; below it, each stage is a filled band ("open all steps") over
+  an outline of closed three-line steps showing the gate symbol, plain-text caption, policy counts,
+  and step icons (explained in the page's key and on hover/focus). Opening a step reveals two
+  stacked markdown blocks: "What it does" and "Policies its work must meet", with numbered clauses
+  in the left margin, a "Checked by ..." line under each rule, and a pinned reading line while
+  scrolling through long steps. When a change is staged, a single line at the top summarizes it with
+  "the changes" disclosure and a "now" / "after the change" switch.
 - **A work item** (`#` find in the header, or a box on the Workflow page): its route through the
   workflow, what it skipped and why, and each occurrence of a shown measure at the step that should
   have caught it. A step opens one level at a time: what happened, the evidence, every tool call.
