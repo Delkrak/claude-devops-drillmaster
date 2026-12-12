@@ -9,7 +9,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-UYNVTTMJ.js";
+} from "./chunk-PCMABIPN.js";
 
 // src/projectServer.ts
 import { spawn as spawn2 } from "node:child_process";
@@ -21689,7 +21689,7 @@ function refusesPinMove(from, to) {
   if (from && SEMVER.test(from) && compareVersions(to, from) < 0) return `The project is pinned to Drillmaster ${from}; a pin never moves back, so not to ${to}.`;
   return void 0;
 }
-var isUpgradeCommand = (words) => /^\/(devops-drillmaster:)?upgrade(\s|$)/.test(words.trim());
+var isUpgradeCommand = (words) => /^\/devops-drillmaster:upgrade(\s|$)/.test(words.trim());
 
 // src/projectServer.ts
 var CannotServeProject = class extends Error {
@@ -21697,6 +21697,7 @@ var CannotServeProject = class extends Error {
 var START_POLL_MS = 150;
 var START_TIMEOUT_MS = 15e3;
 var STOP_TIMEOUT_MS = 1e4;
+var AFTER_EXIT_GRACE_MS = 3e3;
 var FIRST_PROJECT_SERVER_VERSION = "0.3.0";
 var majorOf2 = (version2) => version2.split(".")[0];
 var ownBuildServes = (pinnedVersion2) => SEMVER.test(pinnedVersion2) && majorOf2(pinnedVersion2) === majorOf2(VERSION) && compareVersions(pinnedVersion2, VERSION) <= 0;
@@ -21732,28 +21733,29 @@ async function findOrStartProjectServer(project, env = process.env, startCommand
   if (running?.version === VERSION) return running.url;
   const version2 = await pinnedVersion(project.key, project.place, env);
   const { command, args } = startCommand(version2, project.key);
-  if (running) await stopProjectServer(project.key, env);
+  if (running) await stopProjectServer(project.key, env, running.pid);
   const server = spawn2(command, args, { detached: true, stdio: "ignore", windowsHide: true, env });
   let ended;
   server.on("error", (error62) => ended = error62.message);
   server.on("exit", (code, signal) => ended = `it exited (${signal ?? `code ${code}`})`);
   server.unref();
-  const deadline = Date.now() + START_TIMEOUT_MS;
+  let deadline = Date.now() + START_TIMEOUT_MS;
+  let endedAt;
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
     const started = await runningProjectServer(project.key, env);
     if (started) return started;
-    if (ended) {
-      const announced = await runningProjectServer(project.key, env);
-      if (announced) return announced;
-      throw new CannotServeProject(`Drillmaster ${VERSION} could not start as the server of this project (${[command, ...args].join(" ")}): ${ended}.`);
+    if (ended && endedAt === void 0) {
+      endedAt = Date.now();
+      deadline = Math.min(deadline, endedAt + AFTER_EXIT_GRACE_MS);
     }
   }
+  if (ended) throw new CannotServeProject(`Drillmaster ${VERSION} could not start as the server of this project (${[command, ...args].join(" ")}): ${ended}.`);
   throw new CannotServeProject(`Drillmaster ${VERSION} did not start as the server of this project within ${START_TIMEOUT_MS / 1e3}s (${[command, ...args].join(" ")}).`);
 }
-async function stopProjectServer(projectKeyOfServer, env = process.env) {
+async function stopProjectServer(projectKeyOfServer, env = process.env, onlyPid) {
   const info = await readProjectServerInfo(projectKeyOfServer, env);
-  if (!info) return false;
+  if (!info || onlyPid !== void 0 && info.pid !== onlyPid) return false;
   const running = await runningProjectServer(projectKeyOfServer, env);
   if (running) {
     process.kill(info.pid);

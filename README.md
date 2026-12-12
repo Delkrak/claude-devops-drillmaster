@@ -29,8 +29,9 @@ claude plugin install devops-drillmaster@claude-devops-drillmaster --scope proje
 
 `claude plugin list --json` shows every install of `devops-drillmaster@claude-devops-drillmaster`
 with its `projectPath`: run the same uninstall and install in each of those worktree folders, and on
-every machine that works on the project. `git status` afterwards shows `.claude/settings.json` as it
-was. Then close the sessions still on the older plugin, and start a new one.
+every machine that works on the project. If `git status` then shows `.claude/settings.json`
+changed, read the diff before committing it: `devops-drillmaster@claude-devops-drillmaster` must
+stay enabled. Then close the sessions still on the older plugin, and start a new one.
 
 **2. The pin**, `drillmaster.json` in the Drillmaster repository: the Drillmaster version that runs
 the project. A plugin serves every older pin of its own major version (0.11.0 serves a project

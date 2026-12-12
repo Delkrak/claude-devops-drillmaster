@@ -102,7 +102,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-T462G3PD.js";
+} from "./chunk-AXFQ5PTZ.js";
 import {
   VERSION,
   __commonJS,
@@ -115,7 +115,7 @@ import {
   requestJson,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-UYNVTTMJ.js";
+} from "./chunk-PCMABIPN.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -10901,7 +10901,7 @@ var Drillmaster = class {
   async pinNoticeOf(project) {
     const publisher = this.publisherFor(project);
     if (!publisher) return void 0;
-    const read = this.repositoryHoldOf(project, publisher);
+    const read = this.inRepositoryChain(project, () => this.repositoryHoldOf(project, publisher));
     this.runInBackground(read);
     await Promise.race([read, new Promise((resolve) => setTimeout(resolve, PIN_READ_AT_SESSION_START_MS).unref())]);
     const pin = this.pinByProject.get(project.key);
@@ -11095,7 +11095,8 @@ var Drillmaster = class {
       this.projectDirsSeen.add(projectDir);
       const outcome = handleHook(state, hookEvent, payload, this.options.recordRawHookPayloads ?? false, context);
       for (const event of outcome.events) await this.appendEvent(project, event);
-      return { stored: outcome.events.length, output: outcome.output };
+      const output = notice && !outcome.output ? { systemMessage: notice, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: `${notice} Tell Owner.` } } : outcome.output;
+      return { stored: outcome.events.length, output };
     });
   }
   tools() {

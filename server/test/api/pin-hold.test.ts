@@ -123,6 +123,9 @@ describe("moving the pin on Owner's words", () => {
     await behind.hook(work, 'SessionStart', { session_id: 's_f', source: 'startup' })
     await behind.idle()
     await expect(behind.movePin(work)).rejects.toThrow(/only when Owner's latest message is the command \/devops-drillmaster:upgrade\. Nothing moved/)
+    // Claude Code's own /upgrade is about Owner's plan, not Drillmaster.
+    await prompt(behind, 's_f', '/upgrade')
+    await expect(behind.movePin(work)).rejects.toThrow(/Owner's latest message is "\/upgrade"/)
     await prompt(behind, 's_f', '/devops-drillmaster:upgrade')
     await prompt(behind, 's_f', 'and fix the tests')
     await expect(behind.movePin(work)).rejects.toThrow(/Owner's latest message is "and fix the tests"/)

@@ -123,7 +123,7 @@ async function readProjectServerInfo(projectKeyOfServer, env = process.env) {
 async function runningProjectServerOf(projectKeyOfServer, env = process.env) {
   const info = await readProjectServerInfo(projectKeyOfServer, env);
   const health = info && await drillmasterServerAt(info.url);
-  return health?.project === projectKeyOfServer && health.pid === info.pid ? { url: info.url, version: health.version } : void 0;
+  return health?.project === projectKeyOfServer && health.pid === info.pid ? { url: info.url, version: health.version, pid: info.pid } : void 0;
 }
 var runningProjectServer = async (projectKeyOfServer, env = process.env) => (await runningProjectServerOf(projectKeyOfServer, env))?.url;
 function projectToServe(projectDir, setupPlace) {

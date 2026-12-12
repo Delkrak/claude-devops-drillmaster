@@ -39,5 +39,9 @@ export function refusesPinMove(from: string | undefined, to: string) {
   return undefined
 }
 
-/** Whether Owner's words are the upgrade command, as Claude Code passes a typed skill command on: the command first, maybe words after it. */
-export const isUpgradeCommand = (words: string) => /^\/(devops-drillmaster:)?upgrade(\s|$)/.test(words.trim())
+/**
+ * Whether Owner's words are the upgrade command, as Claude Code passes a typed skill command on:
+ * the command first, maybe words after it. Only the plugin's own name: a bare /upgrade is Claude
+ * Code's own command, about Owner's plan.
+ */
+export const isUpgradeCommand = (words: string) => /^\/devops-drillmaster:upgrade(\s|$)/.test(words.trim())

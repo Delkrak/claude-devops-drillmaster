@@ -88,7 +88,17 @@ describe("the server of a project, at the project's pinned version", () => {
     const url = await findOrStartProjectServer({ key, place }, env, fromSources)
     await old.exited
     expect(url).not.toBe(old.url)
-    expect(await runningProjectServerOf(key, env)).toEqual({ url, version: VERSION })
+    expect(await runningProjectServerOf(key, env)).toMatchObject({ url, version: VERSION })
+    await stopRealServer()
+  }, 60_000)
+
+  it("gives the session's hook and MCP server, starting at once, one new server, neither stopping the other's", async () => {
+    await pin('0.3.0')
+    const old = await standInServer('0.3.0')
+    const [first, second] = await Promise.all([findOrStartProjectServer({ key, place }, env, fromSources), findOrStartProjectServer({ key, place }, env, fromSources)])
+    await old.exited
+    expect(first).toBe(second)
+    expect(await runningProjectServerOf(key, env)).toMatchObject({ url: first, version: VERSION })
     await stopRealServer()
   }, 60_000)
 
@@ -103,7 +113,7 @@ describe("the server of a project, at the project's pinned version", () => {
   it('fails within seconds when the started server exits, instead of waiting out the start', async () => {
     const started = Date.now()
     await expect(findOrStartProjectServer({ key, place }, env, () => ({ command: process.execPath, args: ['-e', 'process.exit(3)'] }))).rejects.toThrow(/could not start .*code 3/)
-    expect(Date.now() - started).toBeLessThan(5_000)
+    expect(Date.now() - started).toBeLessThan(8_000)
   })
 
   it('refuses a newer pin at once and leaves a running server of it alone', async () => {
@@ -124,6 +134,16 @@ describe("the server of a project, at the project's pinned version", () => {
     expect(await stopProjectServer(key, env)).toBe(false)
     expect(unrelated.exitCode).toBeNull()
     unrelated.kill()
+  })
+
+  it('stops only the server it was asked to, not one that replaced it since', async () => {
+    const replaced = await standInServer(VERSION)
+    try {
+      expect(await stopProjectServer(key, env, (replaced.standIn.pid ?? 0) + 1)).toBe(false)
+      expect(replaced.standIn.exitCode).toBeNull()
+    } finally {
+      replaced.standIn.kill()
+    }
   })
 })
 

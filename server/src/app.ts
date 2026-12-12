@@ -618,7 +618,8 @@ export class Drillmaster {
   private async pinNoticeOf(project: ProjectRef) {
     const publisher = this.publisherFor(project)
     if (!publisher) return undefined
-    const read = this.repositoryHoldOf(project, publisher)
+    // In the repository chain: the read runs git on the project's clone, as publishes do.
+    const read = this.inRepositoryChain(project, () => this.repositoryHoldOf(project, publisher))
     this.runInBackground(read)
     await Promise.race([read, new Promise((resolve) => setTimeout(resolve, PIN_READ_AT_SESSION_START_MS).unref())])
     const pin = this.pinByProject.get(project.key)
@@ -834,7 +835,9 @@ export class Drillmaster {
       this.projectDirsSeen.add(projectDir)
       const outcome = handleHook(state, hookEvent, payload as HookPayload, this.options.recordRawHookPayloads ?? false, context)
       for (const event of outcome.events) await this.appendEvent(project, event)
-      return { stored: outcome.events.length, output: outcome.output }
+      // A project not imported here yet has no brief, but the pin's notice still reaches Owner.
+      const output = notice && !outcome.output ? { systemMessage: notice, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${notice} Tell Owner.` } } : outcome.output
+      return { stored: outcome.events.length, output }
     })
   }
 

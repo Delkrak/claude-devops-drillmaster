@@ -15,6 +15,8 @@ export class CannotServeProject extends Error {}
 const START_POLL_MS = 150
 const START_TIMEOUT_MS = 15_000
 const STOP_TIMEOUT_MS = 10_000
+/** How long another start may take to announce itself after the server started here exited. */
+const AFTER_EXIT_GRACE_MS = 3_000
 /** The first Drillmaster that runs one server per project, which every pin must be at least. */
 export const FIRST_PROJECT_SERVER_VERSION = '0.3.0'
 export { pinStanding, refusesPinMove, UPGRADE_SKILL } from './pins.js'
@@ -71,34 +73,36 @@ export async function findOrStartProjectServer(project: ProjectToServe, env: Nod
   if (running?.version === VERSION) return running.url
   const version = await pinnedVersion(project.key, project.place, env)
   const { command, args } = startCommand(version, project.key)
-  if (running) await stopProjectServer(project.key, env)
+  // Only the server seen here: another start (the session's hook beside its MCP server) may have replaced it already.
+  if (running) await stopProjectServer(project.key, env, running.pid)
   const server = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true, env })
   let ended: string | undefined
   server.on('error', (error) => (ended = error.message))
   server.on('exit', (code, signal) => (ended = `it exited (${signal ?? `code ${code}`})`))
   server.unref()
-  const deadline = Date.now() + START_TIMEOUT_MS
+  let deadline = Date.now() + START_TIMEOUT_MS
+  let endedAt: number | undefined
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, START_POLL_MS))
     const started = await runningProjectServer(project.key, env)
     if (started) return started
-    // One that lost the race to another start exits after the winner announced itself, so this looks once more first.
-    if (ended) {
-      const announced = await runningProjectServer(project.key, env)
-      if (announced) return announced
-      throw new CannotServeProject(`Drillmaster ${VERSION} could not start as the server of this project (${[command, ...args].join(' ')}): ${ended}.`)
+    // One that lost the race to another start exits; the winner may announce itself a moment later.
+    if (ended && endedAt === undefined) {
+      endedAt = Date.now()
+      deadline = Math.min(deadline, endedAt + AFTER_EXIT_GRACE_MS)
     }
   }
+  if (ended) throw new CannotServeProject(`Drillmaster ${VERSION} could not start as the server of this project (${[command, ...args].join(' ')}): ${ended}.`)
   throw new CannotServeProject(`Drillmaster ${VERSION} did not start as the server of this project within ${START_TIMEOUT_MS / 1000}s (${[command, ...args].join(' ')}).`)
 }
 
 /**
  * Stops the project's running server. Only a process that answers as that project's server is
- * stopped; a file left by one that stopped is removed.
+ * stopped, and with `onlyPid`, only that one; a file left by one that stopped is removed.
  */
-export async function stopProjectServer(projectKeyOfServer: string, env: NodeJS.ProcessEnv = process.env) {
+export async function stopProjectServer(projectKeyOfServer: string, env: NodeJS.ProcessEnv = process.env, onlyPid?: number) {
   const info = await readProjectServerInfo(projectKeyOfServer, env)
-  if (!info) return false
+  if (!info || (onlyPid !== undefined && info.pid !== onlyPid)) return false
   const running = await runningProjectServer(projectKeyOfServer, env)
   if (running) {
     process.kill(info.pid)
