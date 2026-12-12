@@ -368,7 +368,9 @@ test('the process page shows a staged change as one line, marks closed steps, sh
   await openProcess(page)
   await expect(page.getByTestId('staged-band')).toHaveCount(0)
   const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
-  await request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
+  // A yes stages one change: Owner asks for each.
+  const yes = () => request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
+  await yes()
   await stage({
     action: 'add',
     change: 'lint first',
@@ -376,6 +378,7 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }],
     open_items: 'go_through',
   })
+  await yes()
   await stage({
     action: 'add',
     change: 'test twice',
@@ -383,6 +386,7 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     ops: [{ op: 'change_step', step: '1.2', instruction: 'Run npm test twice.' }],
     open_items: 'redo',
   })
+  await yes()
   await stage({
     action: 'add',
     change: 'drop describe PR',
@@ -433,8 +437,38 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     await expect(page.getByTestId('step-mark')).toHaveCount(0)
     await expect(page.getByTestId('step-removed')).toHaveCount(0)
   } finally {
+    await yes()
     await stage({ action: 'remove', n: 3 })
+    await yes()
     await stage({ action: 'remove', n: 2 })
+    await yes()
+    await stage({ action: 'remove', n: 1 })
+  }
+  await expect(page.getByTestId('staged-band')).toHaveCount(0)
+})
+
+test("the process page shows Agent's question to stage a change, in sand, while nothing is staged", async ({ page, request }) => {
+  await openProcess(page)
+  const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
+  const yes = () => request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
+  const lintFirst = { action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'go_through' }
+  // Owner has not asked for it since the last staged edit: it waits as Agent's question.
+  await stage(lintFirst)
+  try {
+    const asked = page.getByTestId('asked-band')
+    await expect(asked.getByTestId('asked-question')).toHaveText('Do you want to change the Drillmaster workflow: lint first?')
+    await expect(asked).toContainText("waits for Owner's words; nothing is staged yet")
+    await expect(asked).toContainText('Its purpose: Owner fixed lint by hand')
+    await expect(asked.getByTestId('asked-does')).toContainText('new step 1.1 "lint"')
+    await expect(asked).toHaveCSS('border-top-color', 'rgb(227, 201, 126)')
+    await expect(page.getByTestId('staged-band')).toHaveCount(0)
+    // Owner's yes stages it at the next workflow_stage call, and the question goes.
+    await yes()
+    await stage({ action: 'show' })
+    await expect(page.getByTestId('staged-band')).toBeVisible()
+    await expect(asked).toHaveCount(0)
+  } finally {
+    await yes()
     await stage({ action: 'remove', n: 1 })
   }
   await expect(page.getByTestId('staged-band')).toHaveCount(0)

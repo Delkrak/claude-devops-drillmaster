@@ -123,14 +123,18 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
     server's verdicts on the running experiments: no changes yet.
 12. **Owner** and **Agent** talk the findings through, as long as Owner wants: a large change is a
     dialogue over many turns, not one decision.
-13. **Agent** stages each change Owner agrees with `workflow_stage(add)`: one line in Owner's words,
+13. **Agent** stages each change to the Drillmaster workflow that **Owner** asks for or says yes to
+    with `workflow_stage(add)`: one line in Owner's words,
     its purpose, its workflow operations, and what it means for open work items (**redo** the steps
     it touched, or **go through** it at the next step). `amend`, `remove` and `show` shape it. There is
     one staged change per project, shared by every machine, and **Owner** watches the workflow after
     it, marked, on the viewer's process page. Staging works outside a retrospective too.
     **Drillmaster** stages a change only when it finds **Owner** asking for that change to the
-    workflow, or saying yes when **Agent** asked ("Do you want to change the workflow: ...?"), in
-    Owner's own words; "stage my changes" about files is git's, and stages nothing here.
+    Drillmaster workflow, or saying yes when **Agent** asked ("Do you want to change the Drillmaster
+    workflow: ...?"), in Owner's own words; "stage my changes" about files is git's, and stages
+    nothing here. A yes stages one change; a line that names several stages each. A refused edit
+    waits as Agent's question, on `show` and the process page, until Owner answers. A `rebase` only
+    moves references: a change that would do something else is taken out and added again.
 14. **Agent** hands it in with `workflow_stage(hand_in)`. **Drillmaster** reviews it (what it sees
     wrong or missing, the open work items it makes wait) and plans one workflow experiment for all
     its changes. **Owner** approves the hand-in in Owner's own words by naming it ("yes to hand-in
@@ -263,7 +267,7 @@ on different versions run side by side and know nothing of each other.
 | `work_deliver` | Delivers the work item, with a summary and artifacts. |
 | `work_post_mortem` | Agent's workflow post mortem. |
 | `workflow_retrospective` | `setup` creates workflow `0.0.0`. `run` returns Drillmaster's findings, at any time. |
-| `workflow_stage` | The staged change: `add`, `amend`, `remove` (each only on Owner's own words asking for it) and `show` its changes, `hand_in` for Drillmaster's review and Owner's approval, `rebase` onto a workflow that moved, `apply` the approved hand-in, `drop` it once Owner says so. |
+| `workflow_stage` | The staged change to the Drillmaster workflow: `add`, `amend`, `remove` (each only on Owner's own words asking for that change, one yes per change) and `show` its changes, `hand_in` for Drillmaster's review and Owner's approval, `rebase` onto a workflow that moved, `apply` the approved hand-in, `drop` it once Owner says so. |
 | `work_status` | Shows where a work item is, with its work reports, work traces, and what waits for Owner; reads Owner's words and records Owner's decisions. |
 | `viewer_open` | Opens the project's read-only viewer in Owner's browser and gives its address, starting the project's server when it isn't running. |
 | `drillmaster_upgrade` | Moves the project's pin to the plugin's version when Owner's latest message is `/devops-drillmaster:upgrade`; says what moved or what stands in the way. Answered by the plugin itself. |
@@ -523,8 +527,9 @@ node server/scripts/sandbox.mjs stop <dir>     # stops the sandbox project's ser
 node server/scripts/sandbox.mjs remove <dir>   # stops it and deletes the sandbox
 ```
 
-`start` runs `claude --plugin-dir <this checkout>` in the sandbox, with the reviewer off unless
-`--reviewer` says otherwise. Run `npm run bundle` first when the server changed. `remove` deletes
+`start` runs `claude --plugin-dir <this checkout>` in the sandbox, with the real reviewer
+(`claude`) unless `--reviewer` says otherwise; with `--reviewer none` nothing can be staged, since
+only the reviewer reads Owner's words. Run `npm run bundle` first when the server changed. `remove` deletes
 only a folder `create` made.
 
 `--seed` gives the sandbox project a workflow to change: workflow 1.0.0 from

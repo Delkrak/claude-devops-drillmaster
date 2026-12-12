@@ -157,6 +157,12 @@ export interface ChangeStaged extends StagingEvent {
   /** Owner's words that asked for the edit, or said yes to it: the event of them, and the words, short. */
   owner_words?: string
   quote?: string
+  /** Where the quote starts in Owner's line. */
+  quote_at?: number
+  /** The edit's key, as its question names it. */
+  key?: string
+  /** Owner's lines read for the edit, which it used up: Owner's yes there counts for no other edit. */
+  words_used?: string[]
 }
 
 /** Agent moved the staged change onto the workflow as it is now, after fixing its references. */
@@ -197,6 +203,39 @@ export interface StageDropped extends StagingEvent {
 }
 
 export type StagingEventOf = ChangeStaged | StageRebased | StageHandedIn | StageDecided | StageDropped
+
+/** An edit of the staged change, as Agent asks for it: add, amend or remove one change. */
+export interface AskedEdit {
+  action: 'add' | 'amend' | 'remove'
+  n?: number
+  change?: string
+  purpose?: string
+  ops?: unknown[]
+  open_items?: OpenItems
+}
+
+/**
+ * Agent wanted to stage an edit Owner had not asked for: it waits as Agent's question to Owner, and
+ * Owner's yes stages it. Not a staging event: it doesn't move the staged change.
+ */
+export interface StageAsked extends EventEnvelope {
+  type: 'stage_asked'
+  staging: AskedEdit
+  /** The edit's key, as its question names it. */
+  key: string
+  /** The question, as Agent asks it. */
+  ask: string
+  on_version: string
+}
+
+/** Owner said no to Agent's waiting question: it waits no more. */
+export interface StageAskAnswered extends EventEnvelope {
+  type: 'stage_ask_answered'
+  /** The stage_asked event. */
+  ask: string
+  quote: string
+  owner_words?: string
+}
 
 export interface OwnerDecided extends EventEnvelope {
   type: 'owner_decided'
@@ -539,6 +578,8 @@ export type DrillmasterEvent =
   | StageHandedIn
   | StageDecided
   | StageDropped
+  | StageAsked
+  | StageAskAnswered
 
 export type NewEvent = DrillmasterEvent extends infer E
   ? E extends DrillmasterEvent

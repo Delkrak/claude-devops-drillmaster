@@ -109,6 +109,17 @@ export interface MarkCount {
   items: WorkItemRef[]
 }
 
+/** Agent's question that waits for Owner: an edit Agent wanted to stage, which Owner's yes stages. */
+export interface AskedBand {
+  ask: string
+  edit: 'add' | 'amend' | 'remove'
+  change: string | null
+  purpose: string | null
+  does: string[]
+  does_not_apply: string | null
+  asked_at: string
+}
+
 export interface WorkflowPage {
   at: string
   workflow_version: string
@@ -119,6 +130,7 @@ export interface WorkflowPage {
   no_step: MarkCount[]
   tool_captures: ToolCaptureLine[]
   staged: StagedBand | null
+  asked: AskedBand | null
   after: { workflow_version: string; stages: AfterStage[]; removed_stages: RemovedStage[]; tool_captures: ToolCaptureLine[] } | null
 }
 

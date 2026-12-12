@@ -31,9 +31,10 @@ import {
   WORKFLOW_OP_REFERENCE,
   WorkflowOp,
 } from './core/retro.js'
-import { applyStagedChanges, checkEdit, goThroughSteps } from './core/stage.js'
+import { applyStagedChanges, checkEdit, checkRebase, goThroughSteps, stagedAskEffect } from './core/stage.js'
 import { ownerWordsIn, wordsOfTrace } from './core/ownerWords.js'
-import { decideOwnerQuestion, pendingOwnerQuestions, stagedDropQuestion, stagedEditKey, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
+import { placeOfQuote } from './core/stagingWords.js'
+import { decideOwnerQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
 import { InvalidReference, parseRef, refOfGuid, resolveRef, stepPosition } from './core/refs.js'
 import * as render from './core/render.js'
 import {
@@ -404,17 +405,17 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'workflow_stage',
     description: [
-      "Only for changes to Drillmaster's workflow (its stages, steps, gates, policies, rules, inputs). When Owner says \"stage\" about files, code or a commit, Owner means git: use git, not this tool. When it is unclear which Owner means, ask.",
-      "The staged change: the changes to the workflow Owner and Agent agree, staged one by one in a dialogue (usually after a retrospective's findings, but at any time), then applied together as one workflow version measured as one workflow experiment. One staged change per project, kept between sessions and machines; Owner sees the workflow after it, marked, on the viewer's process page.",
-      '- add {change, purpose, ops, open_items}: stage one change, in Owner\'s words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), its workflow operations, and what it means for open work items: "redo" (they go back through the steps it touched, at a step that allows the update) or "go_through" (they take it at their next step and keep the steps they passed). Ask Owner which, when it is not clear.',
-      "  A change is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change to the workflow, or said yes when you asked (\"Do you want to change the workflow: <change>?\"). Without that, add, amend and remove are refused and give you the question to ask; ask it, let Owner answer, and stage it again. Never stage a change you thought of yourself before Owner said yes to it.",
-      '- amend {n, change?, purpose?, ops?, open_items?}: change change n; the others stay exactly as they are. remove {n}: take change n out.',
+      "Only for changes to the Drillmaster workflow (its stages, steps, gates, policies, rules, inputs). When Owner says \"stage\" about files, code or a commit, Owner means git: use git, not this tool. When it is unclear which Owner means, ask.",
+      "The staged change: the changes to the Drillmaster workflow that Owner asked for or said yes to, staged one by one in a dialogue (usually after a retrospective's findings, but at any time), then applied together as one workflow version measured as one workflow experiment. One staged change per project, kept between sessions and machines; Owner sees the Drillmaster workflow after it, marked, on the viewer's process page.",
+      '- add {change, purpose, ops, open_items}: stage one change to the Drillmaster workflow, in Owner\'s words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), its workflow operations, and what it means for open work items: "redo" (they go back through the steps it touched, at a step that allows the update) or "go_through" (they take it at their next step and keep the steps they passed). Ask Owner which, when it is not clear.',
+      "  A change to the Drillmaster workflow is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change, or said yes when you asked (\"Do you want to change the Drillmaster workflow: <change>?\"). A yes stages one change; a line of Owner's that names several changes stages each. Without that, add, amend and remove are refused, and the edit waits as your question: ask it, and Owner's yes stages it at your next workflow_stage call (any action); Owner's no ends it. Never stage a change to the Drillmaster workflow you thought of yourself before Owner said yes to it. Operations over 10000 characters are refused: split the change.",
+      '- amend {n, change?, purpose?, ops?, open_items?}: change staged change n of the Drillmaster workflow; the others stay exactly as they are. remove {n}: take staged change n out. Each needs Owner\'s words, as add does.',
       '  Each change\'s operations see the workflow as the changes before it leave it. An edit that makes a later change point at another stage, step or rule than before is refused, naming the changes to fix.',
-      '- show: the staged change, each change with its level, the hand-in and where Owner\'s approval stands. It reads Owner\'s words on a hand-in first.',
+      '- show: the staged change to the Drillmaster workflow, each change with its level, the hand-in, where Owner\'s approval stands, and your question that waits for Owner. It reads Owner\'s words on them first.',
       "- hand_in: when Owner is happy with it, hand it to Owner as hand-in N. Drillmaster reviews it (what it sees wrong or missing, the open work items it makes wait) and plans the experiment. Show Owner both. Owner approves it in Owner's own words by naming it (\"yes to hand-in 3\"); a no or a change request sends it back. Any edit after it withdraws it.",
-      '- rebase {changes?: [{n, ops}]}: when the workflow changed under the staged change (another machine applied a version first), give the operations of every change whose references moved; every change is checked against the workflow as it is now.',
+      '- rebase {changes?: [{n, ops}]}: when the Drillmaster workflow changed under the staged change (another machine applied a version first), give the operations of every change whose references moved. A rebase only moves references: each change must do on the new workflow exactly what it did before, or the rebase is refused; then take that change out and add it again, each with Owner\'s yes.',
       '- apply: applies the hand-in Owner approved as one workflow version, and opens its workflow experiment.',
-      '- drop: throws the staged change away, once Owner said so in Owner\'s own words since its last edit.',
+      '- drop: throws the staged change to the Drillmaster workflow away, once Owner said so in Owner\'s own words since its last edit.',
       '',
       WORKFLOW_OP_REFERENCE,
     ].join('\n'),
@@ -423,7 +424,7 @@ export const TOOLS: ToolDefinition[] = [
       properties: {
         action: { type: 'string', enum: ['add', 'amend', 'remove', 'show', 'hand_in', 'rebase', 'apply', 'drop'] },
         n: { type: 'integer', minimum: 1, description: 'amend, remove: the change, counted from 1.' },
-        change: { type: 'string', description: 'add, amend: the change in one line, in Owner\'s words where you can.' },
+        change: { type: 'string', description: 'add, amend: the change to the Drillmaster workflow in one line, in Owner\'s words where you can.' },
         purpose: { type: 'string', description: 'add, amend: the impediment it removes or the better way it delivers.' },
         ops: { type: 'array', items: { type: 'object' }, description: 'add, amend: the workflow operations that make the change, in order.' },
         open_items: { type: 'string', enum: ['redo', 'go_through'], description: 'add, amend: what the change means for open work items.' },
@@ -1171,7 +1172,17 @@ export class Drillmaster {
    * as Owner's decision in chat. If the judge fails, nothing is decided: the question keeps waiting.
    */
   private async decideFromOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean, extraQuestions: (state: ProjectState) => OwnerQuestion[] = () => []): Promise<string[]> {
-    const questionsOf = (state: ProjectState) => [...pendingOwnerQuestions(state), ...extraQuestions(state)]
+    return (await this.readOwnerWords(projectDir, isOfInterest, extraQuestions)).lines
+  }
+
+  /**
+   * decideFromOwnerWords, with the reading's error, if it failed. One reading stages at most one edit
+   * of the staged change: another it would stage is left unread, so it is read again on words the
+   * first did not use up. A staged edit on an Owner line an earlier edit used counts only where its
+   * quote names something else in that line (placeOfQuote).
+   */
+  private async readOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean, extraQuestions: (state: ProjectState) => OwnerQuestion[] = () => []): Promise<{ lines: string[]; rejected: string[]; error?: string }> {
+    const questionsOf = (state: ProjectState) => [...new Map([...pendingOwnerQuestions(state), ...extraQuestions(state)].map((question) => [wordsKeyOf(question), question])).values()]
     const events = await this.events(projectDir)
     const state = foldState(events)
     const toRead = questionsOf(state)
@@ -1182,7 +1193,7 @@ export class Drillmaster {
         const lastOwnerWords = words.findLast((line) => line.by === 'owner')
         return lastOwnerWords && state.ownerWordsJudged[key] !== lastOwnerWords.event_id ? [{ key, question, words, lastOwnerWords: lastOwnerWords.event_id }] : []
       })
-    if (toRead.length === 0) return []
+    if (toRead.length === 0) return { lines: [], rejected: [] }
     let decisions: ReturnType<typeof readOwnerWordsAnswer> = []
     let undecided: Record<string, string> = {}
     let error: string | undefined
@@ -1195,6 +1206,9 @@ export class Drillmaster {
     }
     return this.withProjectLock(projectDir, async (projectId, project) => {
       const lines: string[] = []
+      const rejected: string[] = []
+      const unread = new Set<string>()
+      let stagedOne = false
       for (const decision of decisions) {
         const current = foldState(await this.ports.store.read(projectId))
         const question = questionsOf(current).find((candidate) => wordsKeyOf(candidate) === decision.key)
@@ -1204,12 +1218,31 @@ export class Drillmaster {
           undecided[decision.key] = `Owner's yes ("${decision.quote}") did not name hand-in ${question.hand_in}; it counts only when it does ("yes to hand-in ${question.hand_in}").`
           continue
         }
-        const decided = decideOwnerQuestion(current, question, decision)
+        let chat: ChatDecision = decision
+        if (question.kind === 'staged_edit' && decision.decision === 'accepted') {
+          if (stagedOne) {
+            unread.add(decision.key)
+            continue
+          }
+          const words = toRead.find((read) => read.key === decision.key)!.words
+          const line = words.find((candidate) => candidate.by === 'owner' && candidate.event_id === decision.owner_words)!
+          const place = placeOfQuote(line, decision.quote, decision.quote_verbatim)
+          if ('why' in place) {
+            undecided[decision.key] = place.why
+            continue
+          }
+          const usedUp = words.filter((candidate) => candidate.by === 'owner' && !candidate.used).map((candidate) => candidate.event_id)
+          chat = { ...decision, quote_at: place.at, words_used: [...new Set([...usedUp, line.event_id])] }
+          stagedOne = true
+        }
+        const decided = decideOwnerQuestion(current, question, chat)
         for (const newEvent of decided.events) await this.appendEvent(project, newEvent)
         lines.push(...decided.lines)
+        if (decision.decision === 'rejected') rejected.push(decision.key)
       }
-      await this.appendEvent(project, { type: 'owner_words_judged', judged: toRead.map(({ key, lastOwnerWords }) => ({ question: key, last_words: lastOwnerWords, ...(undecided[key] ? { undecided_why: undecided[key] } : {}) })), ...(error ? { error } : {}) })
-      return lines
+      const judged = toRead.filter(({ key }) => !unread.has(key))
+      if (judged.length) await this.appendEvent(project, { type: 'owner_words_judged', judged: judged.map(({ key, lastOwnerWords }) => ({ question: key, last_words: lastOwnerWords, ...(undecided[key] ? { undecided_why: undecided[key] } : {}) })), ...(error ? { error } : {}) })
+      return { lines, rejected, ...(error ? { error } : {}) }
     })
   }
 
@@ -1350,16 +1383,25 @@ export class Drillmaster {
   }
 
   private async stage(projectDir: string, args: StageArgs) {
+    if (args.action === 'add' || args.action === 'amend' || args.action === 'remove') return this.editStaged(projectDir, args)
+    // Agent's waiting question first, whatever Agent calls: Owner's yes to it stages it.
+    const asked = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_edit')
+    try {
+      const result: Record<string, unknown> = await this.stageAction(projectDir, args)
+      return asked.length ? { ...result, decided_in_chat: [...asked, ...((result.decided_in_chat as string[] | undefined) ?? [])] } : result
+    } catch (error) {
+      if (asked.length && error instanceof UserError) throw new UserError(`${asked.join(' ')} ${error.message}`, error.status)
+      throw error
+    }
+  }
+
+  private async stageAction(projectDir: string, args: Exclude<StageArgs, { action: 'add' | 'amend' | 'remove' }>) {
     switch (args.action) {
       case 'show': {
         const decidedInChat = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_change')
         const view = this.stagedView(await this.events(projectDir))
         return decidedInChat.length ? { decided_in_chat: decidedInChat, ...view } : view
       }
-      case 'add':
-      case 'amend':
-      case 'remove':
-        return this.editStaged(projectDir, args)
       case 'rebase':
         return this.rebaseStaged(projectDir, args.changes ?? [])
       case 'hand_in':
@@ -1379,7 +1421,8 @@ export class Drillmaster {
     const state = foldState(events)
     const staged = state.staged
     const ignored = state.ignoredStaging.length ? { ignored_from_other_machines: state.ignoredStaging } : {}
-    if (!staged || !state.workflow) return { staged: null, ...ignored, note: 'Nothing is staged. Stage a change Owner agrees with workflow_stage add.' }
+    const asking = this.waitingQuestion(state)
+    if (!staged || !state.workflow) return { staged: null, ...asking, ...ignored, note: 'Nothing is staged. Stage a change to the Drillmaster workflow that Owner asked for or said yes to with workflow_stage add.' }
     const base = findVersion(state, staged.base_version) ?? state.workflow
     const moved = staged.base_version !== state.workflow.version
     let after: { version: string; level: string } | { error: string }
@@ -1407,7 +1450,25 @@ export class Drillmaster {
         : {}),
       hand_in: staged.hand_in ? { n: staged.hand_in.n, review: staged.hand_in.review, experiment: staged.hand_in.experiment, ...(staged.hand_in.experiment_problem ? { experiment_problem: staged.hand_in.experiment_problem } : {}), decided: staged.hand_in.decided } : null,
       ...(waiting.length ? { waiting_for_owner: waitingForOwner(state, waiting) } : {}),
+      ...asking,
       ...ignored,
+    }
+  }
+
+  /** Agent's question that waits for Owner, and what the edit would do: shown until Owner answers. */
+  private waitingQuestion(state: ProjectState) {
+    const ask = state.stageAsk
+    if (!ask) return {}
+    const { action, ...edit } = ask.staging
+    return {
+      waiting_question: {
+        ask: ask.ask,
+        edit: action,
+        ...edit,
+        does: stagedAskEffect(state),
+        asked_at: ask.at,
+        note: "Agent asked Owner this, and it waits: Owner's yes stages it at the next workflow_stage call, and Owner's no ends it.",
+      },
     }
   }
 
@@ -1419,6 +1480,9 @@ export class Drillmaster {
   private async editStaged(projectDir: string, args: Extract<StageArgs, { action: 'add' | 'amend' | 'remove' }>) {
     const edit = args as StagedEdit
     const key = `staged_edit ${stagedEditKey(edit)}`
+    if ('ops' in args && args.ops && JSON.stringify(args.ops).length > MAX_EDIT_OPS_LENGTH) {
+      throw new UserError(`Not staged: this change's workflow operations are longer than ${MAX_EDIT_OPS_LENGTH} characters, too long for Drillmaster to show Owner whole. Split it into smaller changes, and ask Owner about each.`)
+    }
     const before = await this.withProjectLock(projectDir, async () => {
       const state = foldState(await this.events(projectDir))
       if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
@@ -1438,16 +1502,38 @@ export class Drillmaster {
                   : change,
               )
       checkEdit(base, changes, after, args.action === 'add' ? after.length : args.action === 'remove' ? args.n - 1 : args.n)
-      return { latestStagingEvent: state.latestStagingEvent, handIn: staged?.hand_in?.n, ask: `Do you want to ${stagedEditWords(state, edit)}?` }
+      return { eventCount: state.eventCount, handIn: staged?.hand_in?.n, ask: `Do you want to ${stagedEditWords(state, edit)}?` }
     })
-    const decided = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_edit' && question.edit === stagedEditKey(edit), (state) => [stagedEditQuestion(state, edit)].filter((question) => question !== undefined))
+    const editKey = stagedEditKey(edit)
+    const stagedHere = (events: readonly DrillmasterEvent[]) => events.slice(before.eventCount).some((event) => event.type === 'change_staged' && event.key === editKey)
+    const decided: string[] = []
+    let saidNo = false
+    let error: string | undefined
+    // A reading stages one edit: when it staged another, this one is read again on what is left.
+    for (let reading = 0; reading < 2; reading++) {
+      // This edit, and Agent's waiting question: Owner's yes to it stages it at any workflow_stage call.
+      const read = await this.readOwnerWords(projectDir, (question) => question.kind === 'staged_edit', (state) => [stagedEditQuestion(state, edit)].filter((question) => question !== undefined))
+      decided.push(...read.lines)
+      saidNo ||= read.rejected.includes(key)
+      error = read.error
+      if (saidNo || !read.lines.length || stagedHere(await this.events(projectDir))) break
+    }
     const events = await this.events(projectDir)
     const state = foldState(events)
-    if (state.latestStagingEvent === before.latestStagingEvent) {
-      if (decided.length) throw new UserError(decided.join(' '), 403)
+    if (!stagedHere(events)) {
+      if (saidNo) throw new UserError(decided.join(' '), 403)
+      // It waits as Agent's question to Owner, shown where Owner looks, until Owner answers.
+      await this.withProjectLock(projectDir, async (_projectId, project) => {
+        const now = foldState(await this.events(projectDir))
+        if (now.stageAsk?.key !== editKey) await this.appendEvent(project, { type: 'stage_asked', staging: edit, key: editKey, ask: before.ask, on_version: now.staged?.base_version ?? now.workflow!.version })
+      })
+      const others = decided.length ? `${decided.join(' ')} ` : ''
       const why = state.ownerWordsUndecided[key]
+      const found = error
+        ? `Drillmaster could not read Owner's words: ${error}${/[.!?]$/.test(error) ? '' : '.'}${/No reviewer is configured/.test(error) ? " Drillmaster's reviewer is off (DRILLMASTER_REVIEWER); turn it on with DRILLMASTER_REVIEWER=claude, or in a sandbox start it with --reviewer claude." : ''} This is not Owner's answer.`
+        : `Drillmaster did not find Owner asking for this change to the Drillmaster workflow, or saying yes to it.${why ? ` ${why}` : ''}`
       throw new UserError(
-        `Not staged: Drillmaster did not find Owner asking for this change to the workflow, or saying yes to it.${why ? ` ${why}` : ''} Ask Owner: "${before.ask}" Stage it again once Owner has answered in Owner's own words; Owner's words about files, commits or code are about git, not about the workflow.`,
+        `${others}Not staged: ${found} Ask Owner: "${before.ask}" It waits as your question: workflow_stage show and the viewer's process page show it, and Owner's yes stages it at your next workflow_stage call. Owner's words about files, commits or code are about git, not about the Drillmaster workflow.`,
         403,
       )
     }
@@ -1455,7 +1541,7 @@ export class Drillmaster {
     return {
       ...this.stagedView(events),
       decided_in_chat: decided,
-      note: `Staged. Owner sees the workflow after the staged changes on the viewer's process page.${withdrawn} When Owner is happy with it, hand it in (workflow_stage hand_in).`,
+      note: `Staged. Owner sees the Drillmaster workflow after the staged changes on the viewer's process page.${withdrawn} When Owner is happy with it, hand it in (workflow_stage hand_in). A yes stages one change: ask Owner about the next.`,
     }
   }
 
@@ -1467,7 +1553,8 @@ export class Drillmaster {
       if (staged.base_version === state.workflow.version && rewritten.length === 0) return { ...this.stagedView(await this.events(projectDir)), note: `The staged change is already on workflow ${state.workflow.version}.` }
       for (const change of rewritten) if (!staged.changes[change.n - 1]) throw new UserError(`There is no change ${change.n}: the staged change has ${staged.changes.length}.`)
       const changes = staged.changes.map((change, index) => ({ ...change, ops: rewritten.find((candidate) => candidate.n === index + 1)?.ops ?? change.ops }))
-      applyStagedChanges(state.workflow, changes)
+      // Every rebase is checked, also on the version it is on: it may move references, never change what a change does.
+      checkRebase(findVersion(state, staged.base_version) ?? state.workflow, staged.changes, state.workflow, changes)
       await this.appendEvent(project, { type: 'stage_rebased', base: state.latestStagingEvent, version: state.workflow.version, ...(rewritten.length ? { ops: rewritten.map((change) => ({ n: change.n, ops: change.ops })) } : {}) })
       return { ...this.stagedView(await this.events(projectDir)), note: `The staged change is now on workflow ${state.workflow.version}. Hand it in again when Owner is happy with it.` }
     })
@@ -1659,7 +1746,8 @@ export class Drillmaster {
     }
     const verdicts = events.filter((event) => event.type === 'gate_verdict' && event.work_item_id === item.work_item_id)
     status.last_verdict = verdicts.at(-1) ?? null
-    const ownerQuestions = pendingOwnerQuestions(state).filter((question) => !('work_item_id' in question) || question.work_item_id === item.work_item_id)
+    // Agent's question to stage an edit is read by workflow_stage: work_status would show it without reading it.
+    const ownerQuestions = pendingOwnerQuestions(state).filter((question) => question.kind !== 'staged_edit' && (!('work_item_id' in question) || question.work_item_id === item.work_item_id))
     if (ownerQuestions.length) status.waiting_for_owner = waitingForOwner(state, ownerQuestions)
     if (args.last !== undefined) status.last_reports = workReportsOf(events, item.work_item_id).slice(-args.last)
     if (args.stage !== undefined || args.step !== undefined) {

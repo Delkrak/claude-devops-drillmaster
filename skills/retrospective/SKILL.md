@@ -1,6 +1,6 @@
 ---
 name: retrospective
-description: Runs a Drillmaster workflow retrospective that Owner called for, and the dialogue that stages the workflow change. Drillmaster's findings come from the post mortems, work reports, Owner's inputs and the measures (including the ones the workflow defines, and where each occurred). Owner and Agent then talk them through, and Agent stages each change Owner agrees with workflow_stage, while Owner watches the workflow after it on the viewer's process page. Agent hands it in, and Owner approves the hand-in by its number in Owner's own words. It is applied as one workflow version and measured as one workflow experiment. Use when Owner asks for a retrospective, a retro, to improve the workflow, or to change the workflow.
+description: Runs a Drillmaster workflow retrospective that Owner called for, and the dialogue that stages the workflow change. Drillmaster's findings come from the post mortems, work reports, Owner's inputs and the measures (including the ones the workflow defines, and where each occurred). Owner and Agent then talk them through, and Agent stages each change to the Drillmaster workflow that Owner asks for or says yes to with workflow_stage, while Owner watches the workflow after it on the viewer's process page. Agent hands it in, and Owner approves the hand-in by its number in Owner's own words. It is applied as one workflow version and measured as one workflow experiment. Use when Owner asks for a retrospective, a retro, to improve the workflow, or to change the workflow.
 ---
 
 # Workflow retrospective
@@ -27,13 +27,17 @@ means, ask.
    - the experiments the server judged, and its verdict on each.
 3. **Talk them through with Owner**, as long as Owner wants: what to change, what to leave, what
    Owner sees differently. Ask what you need to know, and say what you think and why.
-4. **Stage each change as Owner agrees it:**
+4. **Stage each change to the Drillmaster workflow as Owner asks for it:**
    `workflow_stage({action: "add", change, purpose, ops, open_items})`.
    - **Owner's yes comes first.** Drillmaster stages a change (and amends or removes one) only
-     when it finds Owner asking for that change to the workflow, or saying yes to it, in Owner's
-     own words. When Owner has not said it, ask: "Do you want to change the workflow: <change>?"
-     and stage it once Owner has answered. A refusal gives you the question to ask. Never stage a
-     change you thought of yourself before Owner said yes to it.
+     when it finds Owner asking for that change to the Drillmaster workflow, or saying yes to it,
+     in Owner's own words. When Owner has not said it, ask: "Do you want to change the Drillmaster
+     workflow: <change>?" Never stage a change you thought of yourself before Owner said yes to it.
+   - **A yes stages one change.** A line of Owner's that names several changes stages each; a bare
+     "yes" after you proposed three stages one. Ask about each change on its own.
+   - **A refused edit waits as your question.** `workflow_stage show` and the viewer's process page
+     show it; ask Owner, and Owner's yes stages it at your next `workflow_stage` call (any action).
+     Owner's no ends it.
    - `change`: one line, in Owner's words where you can.
    - `purpose`: the impediment it removes, or the better way it delivers.
    - `ops`: its workflow operations. The tool's description lists them. Each change's operations
@@ -48,6 +52,9 @@ means, ask.
    `show` shows all of them with each one's level.
    - An edit that makes a later change point at another stage, step or rule is refused, naming the
      change to fix.
+   - `rebase` only moves references when the Drillmaster workflow changed under the staged change.
+     If a change would do something else on the new workflow, the rebase is refused: take that
+     change out and add it again, each with Owner's yes.
    - Staging works outside a retrospective too; it is recorded so.
 6. **Hand it in** when Owner is happy with it: `workflow_stage({action: "hand_in"})`. Drillmaster
    reviews it (what it sees wrong or missing, and the open work items it makes wait) and plans the

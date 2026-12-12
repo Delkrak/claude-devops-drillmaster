@@ -93,6 +93,7 @@ describe('viewer API', () => {
     const page = (await get(`/api/projects/${ID}/workflow`)).body
     expect(page.staged).toMatchObject({ base_version: '3.0.0', after_version: '3.1.0', changes: [{ n: 1, change: 'test twice', open_items: 'go_through' }] })
     expect(page.after.stages[0].steps[0]).toMatchObject({ mark: 'changed', process: { instruction: 'Run npm test twice.' }, was: { instruction: 'Run npm test and fix what is red.' } })
+    await app.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt: 'change the workflow so' })
     await app.callTool(DIR, 'workflow_stage', { action: 'remove', n: 1 })
     expect((await get(`/api/projects/${ID}/workflow`)).body).toMatchObject({ staged: null, after: null })
   })

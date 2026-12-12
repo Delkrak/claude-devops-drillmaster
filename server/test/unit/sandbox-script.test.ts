@@ -61,6 +61,18 @@ describe('server/scripts/sandbox.mjs', () => {
     expect(await answers(daemon().url)).toBe(true)
   })
 
+  it('starts Claude with the real reviewer unless --reviewer says otherwise', async () => {
+    // A stand-in for claude on the PATH, which says which reviewer it was given.
+    const bin = path.join(root.dir, 'bin')
+    await mkdir(bin, { recursive: true })
+    await writeFile(path.join(bin, 'claude.cmd'), '@echo reviewer=%DRILLMASTER_REVIEWER%\r\n')
+    await writeFile(path.join(bin, 'claude'), '#!/bin/sh\necho "reviewer=$DRILLMASTER_REVIEWER"\n', { mode: 0o755 })
+    const start = (...args: string[]) =>
+      execFileSync(process.execPath, [SCRIPT, 'start', sandbox, ...args], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, DRILLMASTER_REVIEWER: '' } })
+    expect(start()).toContain('reviewer=claude')
+    expect(start('--reviewer', 'none')).toContain('reviewer=none')
+  })
+
   it("won't make a sandbox in a folder that holds something", () => {
     const again = run('create', sandbox)
     expect(again.failed).toBe(true)

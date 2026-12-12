@@ -18,3 +18,4 @@ phase's commit when the phase is done, and the status below follows.
 | 11 | [round-11.md](round-11.md): a slash command that opens this project's viewer (issue #18) | built, PR #19 | 17e56e8.. |
 | 12 | [round-12.md](round-12.md): the Drillmaster repository broken up much more (issue #22) | built | 6016c2d.. |
 | 13 | [round-13.md](round-13.md): upgrading a project to a newer Drillmaster in one go (issue #7) | built, PR #29 (stacked on #28) | b7a0542.. |
+| 14 | [round-14.md](round-14.md): a workflow change is staged only when Owner asked for that change (issue #27) | built | |
