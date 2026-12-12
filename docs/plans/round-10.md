@@ -119,56 +119,94 @@ it stays as it was, and the process and the after view have a page of their own.
   through where they were (in the index too), and a changed icon lit, with what it was in its tip. A band at the top names the changes (purpose, redo or go through), the
   level, the retrospectives it spans, the hand-in and Drillmaster's review and experiment once handed
   in, and where Owner's approval stands. A switch in the band shows the workflow now.
-- 🟧 **The process page follows what others have settled** (see "The process page, from research"
-  below): no tool captures, the left is a short list of the stages only, and a stage's band stays
-  in view while its steps scroll. The sheet per stage stays.
+- 🟧 **The process page is rebuilt for wordy content** (see "The process page, from research and
+  review" below): one column, the stages listed at the top, each stage an outline of its steps,
+  and a step opened to read what it does and its policies in full. The sheet with two columns, the
+  left list and the tool captures go.
 - 🟥 **Pushed live** (server-sent events) the moment an event is stored, falling back to the
   4-second refresh; with `?at=` the page shows the moment, unrefreshed.
 - 🟥 **The rest of Drillmaster knows staged versions**: the changes page, the history views, and the
   next retrospective's "last retrospective's actions".
 - 🟥 **Version 0.9.0.**
 
-### The process page, from research
+### The process page, from research and review
 Owner, after five rounds of the page: "A smart AI would look at what other have done in situations
-where one wants to present information from two levels", and "The left makes no sense, especially
-tool capture, because i've never asked for that". The sheet per stage Owner liked better.
+where one wants to present information from two levels"; "The left makes no sense, especially tool
+capture, because i've never asked for that"; and, of the sheet with two columns: "you have given it
+5 word policies and 5 word descriptions. complience are usually quite wordy, so it needs to be
+rendered as markdown text blocks. And this UI would absolutely be destroyed by this".
 
-What the page must make easy to answer (Owner's words):
+An independent reviewer then used the live page in Owner's sandbox (scrolled it, clicked the list,
+read the tips, switched now and after, 800 and 1440 wide) and put a 5-sentence instruction with a
+list and 6 rules of 4 sentences each into it. Measured: one step row 1051px tall at 1440 and
+2391px at 800; a rule about 20 characters a line at 800; up to 1900px of empty column beside the
+rules; the step's name scrolled away from its own rules. Owner was right.
+
+What the page must make easy to answer (Owner's words), with text of that length:
 1. What does this stage do, and how?
 2. What do the related stages do?
 3. What does the step do?
 4. What policies must the work live up to?
 5. Is a stage easy to tell from a step?
 
-What others have settled, and what it means here:
-- 🟩 **Two levels of rows are a grouped table.** Carbon: a flat two-column list suits simple
-  read-only content; nested content belongs in a table with group rows. Here: the stage is the
-  group header (the band), a step is a row, "what it does" and "policies its work must meet" are
-  the two columns. Built (2db1817); it stays.
-- 🟧 **A group header stays in view while its rows scroll** (Kendo and Wijmo grids pin it, "so the
-  reader knows which group the rows belong to"). Here: a stage's band is pinned under the page
-  header until its last step has scrolled past. Answers 1 and 5 anywhere on the page.
-- 🟧 **A side list of contents lists the page's sections, says what it is, and marks the one in
-  view** (Nielsen Norman Group: many readers miss a sticky contents list unless it does; the US Web
-  Design System: it helps from three sections and three screens up). Here: the left is headed
-  "Stages" and lists only the stages, each with its number, name and what it does; the stage in
-  view is marked; a click scrolls to it. No steps in it: they are in the sheets. Answers 2.
-- 🟧 **A page shows what was asked for.** Tool captures leave the process page (the band, the list
-  and the section). The data stays in the API; nothing else shows it for now.
-- 🟧 **Group by distance first, boxes second** (Nielsen Norman Group and Thoughtbot on Gestalt
-  grouping: proximity outweighs other cues, enclosures stay subtle, the same gap everywhere
-  flattens the levels). Here: one box per stage and none per step; rows are set apart by a
-  hairline; the gap between two stages is at least three times the gap between two rows.
-- 🟩 **A process reads top to bottom, numbered** (GOV.UK's step by step pattern, eight rounds of
-  testing). Here: stages 1, 2, 3 down the page, steps 1.1, 1.2 inside them. Built.
-- 🟧 **With a change staged**, the "Stages" list marks a new or changed stage and strikes a removed
-  one; the steps' marks stay in the sheets only.
+Decisions, each with where it comes from:
+- 🟧 **The content is wordy markdown, and the page is judged on it.** A step's instruction and a
+  rule render as markdown (paragraphs, lists, code, emphasis; never raw HTML; a heading inside
+  them is set at label size, below the step's name). The sandbox seed and the viewer tests' demo
+  workflow get instructions of 3 to 6 sentences with a list, and 4 to 8 rules of 2 to 5 sentences
+  on a step. Every screenshot is looked at with that text, at 800 and at 1440.
+- 🟧 **One column, stacked, never side by side.** Control catalogues (NIST SP 800-53) set each
+  control as a block: identifier and title, then the statement, then its labelled parts, one under
+  the other. DESIGN.md already says one centred column of at most 900px. The two columns and the
+  1180px layout go.
+- 🟧 **"Stages" at the top, not a left column.** A numbered list of the stages, each with its name
+  and what it does; a click goes to the stage. It is the page's contents (Nielsen Norman Group: a
+  contents list names what it is and lists the page's sections). No steps in it, no tool captures
+  anywhere on the page. Answers 2.
+- 🟧 **A stage is its band and an outline of its steps.** The band: number, name, what it does.
+  Under it one closed line per step: the gate's symbol, "2.2", the name, the first sentence of
+  what it does cut to one line, then its icons and "tests: 6 rules" (or "no policy", in words).
+  The outline is the stage's "how", and a stage stays about a screen tall however long its steps
+  are (GOV.UK step by step: numbered, top to bottom). Answers 1 and 5.
+- 🟧 **A step opens under its line, one level at a time** (DESIGN.md; Nielsen Norman Group on
+  accordions: right when the reader needs a few sections of many). Opened, two labelled blocks,
+  one under the other: "What it does", the instruction in full; "Policies its work must meet",
+  its rules in full under their policy's name. All rules show at once; no second level to open. A
+  stage has "open all steps". A link to a step opens it. Answers 3 and 4.
+- 🟧 **Rules are numbered like clauses, not ticked.** "tests 1", "tests 2" hang in the margin left
+  of the rule's text, so a rule can be pointed at. A tick already means "Drillmaster passed" in
+  the overview's key. How a rule is checked is one dim line under it, not a tip (Nielsen Norman
+  Group: a tip is not for what the reader needs).
+- 🟧 **A line of text is at most about 65 characters** (Baymard: 50 to 75; DESIGN.md: about 60).
+- 🟧 **While an open step is read, one line stays in view**: "2 build > 2.2 run the tests", under
+  the page header. Not the whole band.
+- 🟧 **The page has a key** for the symbols and icons it draws (DESIGN.md: every symbol has an
+  entry in the key; Nielsen Norman Group: an icon needs a label that shows without hovering): the
+  gates as the overview draws them, the approval diamond the same as there, and the four step
+  icons (reports, sets an input, may be skipped, takes a newer workflow).
+- 🟧 **The staged change's band is one line**, unlike a stage: what is staged and the level, where
+  Owner's approval stands, the switch "now | after". The list of changes, Drillmaster's review and
+  the experiment open from it. The line "Workflow 3.0.0, after the staged change" goes.
+- 🟧 **Marks of a staged change sit on the closed line** (new, changed, moved from 2.3: "changed"
+  and "moved" are two marks). A removed step keeps its place, struck, as "was 2.2", so no number
+  shows twice. What a text was shows only in the opened step, after the new text. The "Stages"
+  list marks a new or changed stage and strikes a removed one.
+- 🟧 **Sand only for Owner.** The hover in a list is bone, not sand; the band's "doesn't apply" and
+  "the workflow moved" are bone (DESIGN.md's Meaning-Only Colour Rule).
+- 🟧 **No empty half screen at the end of the page.**
 
-Sources: carbondesignsystem.com/components/structured-list/usage; nngroup.com/articles/table-of-contents;
-nngroup.com/articles/in-page-links-content-navigation; designsystem.digital.gov/components/in-page-navigation;
-telerik.com (Kendo grid, sticky group headers); developer.mescius.com (Wijmo, sticky group headers);
-nngroup.com/articles/gestalt-proximity; thoughtbot.com/blog/form-and-space;
-design-system.service.gov.uk/patterns/step-by-step-navigation.
+Not taken from the reviewer: nothing; where it and the earlier research differed (pinning the whole
+band), its measurement decided.
+
+Owner decides: steps closed by default (above), or every step open with the outline only as a list
+to jump from. Closed keeps a stage on one screen and costs a click per step; open costs none and
+makes the page as long as its text.
+
+Sources: pages.nist.gov/OSCAL (SP 800-53 catalogue example); nngroup.com/articles/table-of-contents;
+nngroup.com/articles/accordions-on-desktop; nngroup.com/articles/icon-usability;
+nngroup.com/articles/tooltip-guidelines; baymard.com/blog/line-length-readability;
+design-system.service.gov.uk/patterns/step-by-step-navigation; carbondesignsystem.com (structured
+list); nngroup.com/articles/gestalt-proximity.
 
 ## Build steps
 
@@ -281,19 +319,29 @@ design-system.service.gov.uk/patterns/step-by-step-navigation.
   on it, live, and the switch; the overview shows no staged change), `screens.spec.ts` and
   `blind-read.md` (three process screens).
 
-### 6c. 🟧 The process page, from research
-- 🟧 `views/ProcessPage.tsx`: the left becomes the "Stages" list (stages only, the one in view
-  marked with `aria-current`, found from the scroll position); tool captures leave the list and
-  the body.
-- 🟧 `views/workflow/StepProcess.tsx`: the stage's band pinned under the page header (an opaque
-  ground, the sheet no longer clips it); `ToolCaptures` and its styles removed; a step's anchor
-  clears the pinned band.
-- 🟧 `README.md` (the Process bullet), `test/viewer/blind-read.md` and this plan's "The process
-  page" say the page as built.
-- 🟧 Tests: `test/viewer/viewer.spec.ts`: the "Stages" list holds the stages with what each does
-  and no steps; the stage in view is marked after scrolling; a stage's band is in the viewport
-  while its last step is; the page shows no tool captures; a staged change marks a changed stage
-  in the list. `screens.spec.ts` scrolls to a step itself, not through the list.
+### 6c. 🟧 The process page, from research and review
+- 🟧 Wordy content first: `server/scripts/sandbox-seed.json` and the viewer tests' demo workflow
+  (`test/viewer/`) get long markdown instructions and rules; the seed test still applies it.
+- 🟧 `viewer/src/ui/Markdown.tsx`: markdown to React, no raw HTML, headings at label size; a unit
+  test for lists, code, emphasis, a heading and an HTML tag shown as text.
+- 🟧 `views/ProcessPage.tsx`: one 900px column; the "Stages" list at the top; the key; no left
+  column, no tool captures, no padding of half a screen.
+- 🟧 `views/workflow/StepProcess.tsx`: the band, the outline of closed step lines (symbol, number,
+  name, first sentence, icons, rule count), the opened step (two blocks, clause numbers, "checked
+  by" under a rule), "open all steps", the line that stays in view; `ToolCaptures` removed.
+- 🟧 `views/workflow/StagedBand.tsx`: one line with a disclosure; "now | after"; no sand but for
+  what waits on Owner.
+- 🟧 `router.ts`: a step in the address opens it.
+- 🟧 `DESIGN.md`: the process page's parts (stages list, outline line, opened step, clause
+  numbers, the four step icons in the key).
+- 🟧 `README.md` (the Process bullet), `test/viewer/blind-read.md` and "The process page" above
+  say the page as built.
+- 🟧 Tests, `test/viewer/viewer.spec.ts`: the "Stages" list holds the stages with what each does
+  and no steps; a stage shows a line per step with its rule count; a step opens to both blocks,
+  markdown rendered, rules numbered; "open all steps"; the line in view names the open step; no
+  tool captures; the key; a staged change marks the closed line, a removed step shows no live
+  number, the old text only when opened; no element is sand but an approval. `screens.spec.ts`
+  takes the page closed, a step open, and staged, at 800 and 1440.
 - 🟧 `npm run bundle`.
 
 ### 7. 🟩 Docs, version, bundle
@@ -315,6 +363,7 @@ design-system.service.gov.uk/patterns/step-by-step-navigation.
   apply, with the workflow page open and updating live; what it finds is fixed on the PR. Run through
   the plugin's MCP server and hooks with the real reviewer; staged outside a retrospective, as the
   sandbox has no work items for one to read. It found nothing more to fix.
-- 🟧 The process page against Owner's five questions, on Owner's sandbox at the pane's width and at
-  1440: each answered without scrolling back; screenshots looked at before Owner is told.
+- 🟧 The process page against Owner's five questions with the wordy content, on Owner's sandbox at
+  800 and at 1440: Agent looks at the screenshots, then the independent reviewer uses the live page
+  again and its findings are fixed, before Owner is told.
 - 🟥 Then Owner's sandbox test, from the test guide at the end.
