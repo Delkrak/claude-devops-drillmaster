@@ -121,6 +121,8 @@ export interface HookContext {
   retrospectiveDue?: string | null
   /** Why the last push to the Drillmaster repository failed, if it did. */
   repositoryProblem?: string
+  /** The project's pin holds this server's writes: shown to Owner, and told to Agent. */
+  pinNotice?: string
 }
 
 export function handleHook(state: ProjectState, hookEvent: string, payload: HookPayload, recordRaw: boolean, context: HookContext = {}): HookOutcome {
@@ -309,5 +311,6 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
   if (workflow.stages.length === 0) {
     lines.push('The workflow has no work stages yet: do your best, and Owner will step in where needed. The workflow grows from that.')
   }
-  return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: lines.join('\n') } }
+  if (context.pinNotice) lines.push(`${context.pinNotice} Tell Owner.`)
+  return { ...(context.pinNotice ? { systemMessage: context.pinNotice } : {}), hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: lines.join('\n') } }
 }
