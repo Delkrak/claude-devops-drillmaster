@@ -16,8 +16,9 @@ the viewer, the questions to Owner, the gate, post mortem and retrospective prom
 step 1.1, after `work_start`. Today `issue` is not unique.
 
 Four reviews of the key-only plan were happy. Then Owner went through every tool with Agent, one
-question at a time ("we are going though the entire api, cleaning it up"). A fifth review read
-that version against the code; its findings and Owner's three answers are folded in (🟧).
+question at a time ("we are going though the entire api, cleaning it up"). A fifth and a sixth
+review read it against the code; their findings and Owner's answers are folded in. 🟧 marks what
+the sixth review and Owner's last answers changed.
 
 ## The API, as Owner agreed it
 
@@ -69,80 +70,100 @@ work_item_status({token, stage?, step?})
 - 🟥 **The refusal of a non-key** shows the formats (or the pattern), says the title goes in
   `title`, and says to create the ticket first or ask Owner for its key. Refusal texts live in
   `core/issueKey.ts`, pinned by tests.
-- 🟧 **Title:** required, trimmed, one line, at most 80 characters, and no match for the hook's
+- 🟥 **Title:** required, trimmed, one line, at most 80 characters, and no match for the hook's
   own `work_item_id` pattern (hooks.ts:109). It may not be exactly a key, nor have the item's key
   as its first word (cut at whitespace or `:`, compared with `sameKey`); "UTF-8 handling" is a
   title. When an update sets the key, the resulting title is checked against it too. Titles
   folded from old events are never checked.
-- 🟧 **"Open" means: active, or delivered without Agent's post mortem.** The second exists only in
+- 🟥 **"Open" means: active, or delivered without Agent's post mortem.** The second exists only in
   old data, since new delivery writes both at once. Resume by key, resume by id and the
   uniqueness check all use this one meaning.
 - 🟥 **Unique among open items**, as far as this server knows, compared with `sameKey` (trimmed,
   without case). Start and update refuse a key another open item holds, naming each such item and
   saying to resume it. Old data and two machines can still hold duplicates, so nothing assumes
   uniqueness.
-- 🟧 **`work_item_resume`** takes exactly one of `key` and `work_item_id` (both optional in the
+- 🟥 **`work_item_resume`** takes exactly one of `key` and `work_item_id` (both optional in the
   schema, no `oneOf`; the server checks). A key is compared with `sameKey` and never
   format-checked, so `#118` resumes after a project sets `^KEE-\d+$`. A key matching several open
   items is refused with each one's id, title and step; one matching nothing with the list of open
   items. A closed item's id is refused.
-- 🟧 **Starting is a publish moment:** the server publishes explicitly once the whole start is
+- 🟥 **Starting is a publish moment:** the server publishes explicitly once the whole start is
   stored (after the start's lock), not through the per-event `isPublishMoment`.
-  `work_item_update` is a publish moment.
-- 🟧 **A key Owner supplies in chat counts as Owner friction** (Owner's word). Today the Owner
-  input right before a take-up call has the role `start`, which is never friction, and its trace
-  carries no work item id, so Drillmaster's post mortem never sees it. The item's start-role
-  Owner inputs go into the post mortem prompt and the late-measures prompt, so the owner-friction
-  judge decides them. Tested.
+  `work_item_update` is a publish moment: its `work_item_edited` event is added to
+  `isPublishMoment`.
+- 🟧 **A key Owner supplies in chat counts as Owner friction** (Owner's word), when Agent had to ask
+  for it: Owner's start-role input answers an Agent turn that ended without starting the item.
+  Today that input has the role `start`, which is never friction, and its trace carries no work
+  item id. Such inputs go into the post mortem prompt and the late-measures prompt, marked, with
+  the plain statement that Owner having to supply the key counts as owner friction (the measure's
+  definition would otherwise read it as answering Agent's question), and their event ids join the
+  item's events, so an occurrence can name them. Tested.
 
 ### Session target
 
-- 🟧 **`target_stage`** (number, or a name that matches exactly one stage) replaces the `stages`
+- 🟥 **`target_stage`** (number, or a name that matches exactly one stage) replaces the `stages`
   list on start and resume: the session works from where the item is through the end of that
   stage, then Drillmaster stops it. Left out, the whole item. Stored as `target_stage_guid`;
   "outside the session" is "a stage after the target in the item's workflow", so a stage a
   workflow update inserts before the target is still done. `stage_guids` (every stage up to the
   target) is written as well, for 0.14 servers.
-- 🟧 At start, the "starts past the target" refusal runs once the start position is known; while
+- 🟧 When a workflow update removes the target stage, the session runs to the end of the item. Old
+  start and resume events with `stage_guids` and no `target_stage_guid` keep today's rule (a stage
+  not in the list is outside).
+- 🟥 At start, the "starts past the target" refusal runs once the start position is known; while
   the item waits for its start labels, the session stops on the update that places it. On resume,
   a target before the item's current stage is refused ("the item is already at stage N").
 
 ### Labels (were inputs)
 
-- 🟥 **Labels are plain names:** an item has `bug`, `ui`, `build`. The workflow lists its labels
-  (`labels: [{guid, name, description, set_at, by}]`, `set_at` "start" or a step, `by` agent,
-  drillmaster or owner). A label the workflow doesn't list is refused (Owner's word). `and`, `or`
-  and `not` are reserved; a name matches `^[A-Za-z_][\w-]*$`.
+- 🟧 **Labels are plain names:** an item has `bug`, `ui`, `build`. The workflow lists its labels
+  (`labels: [{guid, name, description, set_at, from_input?}]`, `set_at` "start" or a step). A
+  label the workflow doesn't list is refused (Owner's word). `and`, `or` and `not` are reserved; a
+  name matches `^[A-Za-z_][\w-]*$`.
+- 🟧 **Every label is Agent's, and Drillmaster checks it; Owner is never asked** (Owner's word: "if
+  drillmaster agrees with agent then its fine, owner should not be bothered by this"). Labels have
+  no `by`. Drillmaster's reviewer checks every label decision Agent makes (at a start-label update,
+  with a gate's `append_labels`, at a later change), within the gate's review where there is one,
+  else in a check of its own; its answer is `{"labels": [{"label", "agrees", "why"}]}`. When it
+  disagrees, the call is refused with its why; Agent corrects the labels, or sends them again with
+  a `why` that Drillmaster reads in its next check. Old inputs set by Owner or Drillmaster convert
+  to Agent's labels; their old decisions fold as they were.
 - 🟥 **Conditions** read names joined by `and`, `or`, `not` and parentheses: `if: "ui and not
   build"`. A name is true when the item has the label; a condition on a label not yet decided
   waits, as today.
-- 🟧 **Deciding due labels.**
+- 🟥 **Deciding due labels.**
   - Agent's labels due at start are listed by the start result. Until they are decided with
     `work_item_update({patch: {labels}})`, gates and skips are refused; reports are not.
   - Agent's labels due at a step come with that step's hand-in: `append_labels` names the due
     labels that apply, and a due label left out doesn't apply. A hand-in after a rejection decides
     that step's due labels again, exactly.
   - Labels due at a step that is skipped are set with `work_item_update` once the step is past.
-  - Every decision is recorded per label, including "doesn't apply", so absent never means
-    forgotten. Drillmaster's and Owner's labels are decided as their inputs are today.
-- 🟧 **`work_item_update`'s `labels`** is the whole list of Agent's labels. Owner's and Drillmaster's
-  labels aren't in it and stay as they are; naming one is refused, as is an unlisted label or a
-  label before its step (as `work_input` refuses today, work.ts:267-273). An update with `labels`
-  records a decision for every Agent label due by then, even when nothing changes; `why` is
-  required when the list changes. When passed steps depended on a changed label, the item moves
+  - Every decision is recorded per label, by its GUID, including "doesn't apply", so absent never
+    means forgotten.
+- 🟧 **`work_item_update`'s `labels`** is the whole list of the item's labels. An unlisted label or
+  a label before its step is refused (as `work_input` refuses today, work.ts:267-273). An update
+  with `labels` records a decision for every label due by then, even when nothing changes; `why`
+  is required when an already decided label flips (a first decision needs none). When passed steps depended on a changed label, the item moves
   back as `work_input` moves it today.
-- 🟧 **Old data converts in the read models only:** `migrateWorkflow`, `foldState`,
+- 🟧 **Labels are followed by GUID.** Decisions are recorded and folded by label GUID, and
+  conditions resolve label names to GUIDs in the item's workflow version, so a rename keeps an
+  item's decisions. `change_label {name}` rewrites the conditions that name the label in the same
+  op.
+- 🟥 **Old data converts in the read models only:** `migrateWorkflow`, `foldState`,
   `measureDeliveredItems`, the views and the prompts. Events are stored and published exactly as
   written; a test publishes an old-format history and gets byte-identical event files.
 - 🟧 **The conversion, per input definition** (the input as the item's workflow version holds it):
-  - a yes/no input `x` becomes the label `x`; its value is `x` or `not x`;
+  - a yes/no input (its option values are exactly `yes` and `no`) `x` becomes the label `x`; its
+    value is `x` or `not x`;
   - any other input becomes one label per option. The label is the option if it is a valid name
     and collides with no other label or keyword, else `<input>-<option>` made valid. The name is
     fixed per input GUID and option, and kept across versions;
   - GUIDs: a yes/no label keeps the input's GUID, an option label gets
-    `guidFromSeed('label:<inputGuid>:<option>')`, so feedback refs and component history still
-    resolve. `refs.ts` gets the kind `label`, with `input` as an alias, and `history.ts` follows
-    labels;
+    `guidFromSeed('label:<inputGuid>:<option>')`. Every converted label keeps where it came from:
+    `from_input: {guid, name, option?}`. Through it, staged ops and conditions that name an option
+    input convert, an old ref `input kind` resolves to its option labels, and the history of an
+    option input's GUID shows its option labels. `refs.ts` gets the kind `label`, with `input` as
+    an alias, and `history.ts` follows labels;
   - descriptions: a yes/no label gets the input's instruction; an option label gets its option's
     description, the input's instruction, and "one of: a, b, c" (Owner's word: the "exactly one"
     rule is not kept);
@@ -151,8 +172,8 @@ work_item_status({token, stage?, step?})
   - conditions: `==` is the literal, `!=` its negation, `in [...]` an `or` of the literals, `&&`,
     `||`, `!` are `and`, `or`, `not`. Tested on Keeper's `ui == 'yes'`, `build == 'yes'`,
     `build == 'no'`.
-- 🟧 **Label ops:** `add_label {label: {name, description, set_at, by}}`,
-  `change_label {label, name?, description?, set_at?, by?}`, `remove_label {label}`, in
+- 🟧 **Label ops:** `add_label {label: {name, description, set_at}}`,
+  `change_label {label, name?, description?, set_at?}`, `remove_label {label}`, in
   `WORKFLOW_OP_REFERENCE`. Input ops in a staged change stay parseable and are converted inside
   `applyWorkflowOps`, against the workflow as the ops before them leave it, conditions inside ops
   included. Stored ops are never rewritten, so staged-edit keys stay stable.
@@ -162,26 +183,32 @@ work_item_status({token, stage?, step?})
 - 🟥 **`work_item_report`:** `chosen`, `by`, `asked`, `answer` are gone; a decision's text says
   what was chosen and by whom, a question's what was asked and answered. `why` stays for decision
   and added_step. Old events keep their fields.
-- 🟧 **Artifacts** go on any report and any gate hand-in. Each is stored under its event
-  (`<event id>-<name>`), collected from report and gate events in the fold, shown with that report
-  or hand-in and its step, and published with this writer's events. Old delivery artifacts show
+- 🟥 **Artifacts** go on any report and any gate hand-in. Each is stored under its event
+  (`<event id>-<name>`, the event id allocated before the files are saved, and saved only once the
+  call passed its refusals, so a refused call leaves no files), collected from report and gate
+  events in the fold, shown with that report or hand-in and its step, and published with this
+  writer's events. Old delivery artifacts show
   with the delivery. Same limits as today.
 - 🟥 **`self_check_report`** is `self_check` renamed in the tool; the event keeps `self_check`.
-- 🟧 **Delivery:** `work_item_deliver({token, post_mortem})` writes `work_item_delivered` and
+- 🟥 **Delivery:** `work_item_deliver({token, post_mortem})` writes `work_item_delivered` and
   `post_mortem_written` together, and the item is closed: its branch merges, the measures count it,
   Drillmaster's post mortem and the retrospective check run, as at today's delivery. It refuses
   before every gate passed, and an item without a key, except an old item already delivered,
   where it writes only the post mortem.
 - 🟧 **The summary** is the text of the item's last accepted gate hand-in, whatever its step. When
-  there is none (every stage was skipped), Drillmaster writes that nothing was done, with the
-  reasons it skipped (Owner's word: no API change for this rare case).
-- 🟧 **The "deliver with your post mortem" line** appears wherever the item becomes deliverable:
+  there is none because every stage was skipped, Drillmaster writes that nothing was done, with the
+  reasons it skipped (Owner's word: no API change for this rare case). An old item on a stageless
+  workflow already at `gates_done` has no summary.
+- 🟥 **The "deliver with your post mortem" line** appears wherever the item becomes deliverable:
   the gate result, the Drillmaster gate judgement, an Owner gate decided in chat
   (questions.ts `nextLine`), skip results and `renderNext`.
 - 🟧 **A workflow with no stages yet** gives each item one built-in step, `0.1 "do the work"`, a
   self gate with no rules, handed in with `work_item_gate({step: "0.1"})`; its events carry stage
-  0 and step 1 and no `step_guid`, and the viewer shows it by that name. Old items already at
-  `gates_done` stay deliverable.
+  0 and step 1 and no `step_guid`, and the viewer shows it by that name. It is defined once
+  (`BUILT_IN_STEP`) and returned for the item's version when that has no stages, by `stepAt`,
+  `applicabilityOf`, `nextPosition`, `stepOfRef`, the render functions, resume's `moveOn` and
+  status. Old items already at `gates_done` stay deliverable. Tested: start, gate, status, resume
+  and delivery on a stageless workflow.
 
 ### Events
 
@@ -190,21 +217,25 @@ work_item_status({token, stage?, step?})
   - `work_item_started`: adds `title`, `key`, `target_stage_guid`; `issue` is `nameOf`;
     `stage_guids` kept.
   - `work_item_resumed`: adds `target_stage_guid`; `stage_guids` kept.
-  - `work_item_updated` (new): `{changes: {key?, title?, description?} each {from, to}, why?}`.
-  - `labels_decided` (new): `{stage, step, by, decided: [{label, applies}], why?}`. Old `input_set`
-    folds into the same state.
+  - `work_item_edited` (new): `{work_item_id, changes: {key?, title?, description?} each {from,
+    to}, why?}`. (`work_item_updated` is today's move to a newer workflow version and stays that;
+    a test checks an old one still folds as such.)
+  - `labels_decided` (new): `{work_item_id, stage, step, step_guid?, decided: [{label, label_guid,
+    applies}], why?, check?, goes_back?}`; `check` is Drillmaster's agreement, `goes_back` the move
+    back a changed label causes (as `input_set.goes_back` today). Old `input_set` folds into the
+    same state.
   - `work_reported`: `artifacts?` added; old fields kept for old events.
   - `gate_submitted`: `labels?` (the step's decisions) and `artifacts?` added; `self_check` kept.
   - `work_item_delivered`: `summary` as above; `pr` and `artifacts` only on old events.
   - `change_staged` for `patch` is stored as today's amend, fields at the top level.
   - Workflow events hold labels-form documents from now on.
-- 🟧 **What 0.14 can do:** a 0.15 pin stops new 0.14 servers. One already running folds labels-form
+- 🟥 **What 0.14 can do:** a 0.15 pin stops new 0.14 servers. One already running folds labels-form
   workflows but can't evaluate their conditions; Owner upgrades every machine first, as the
   README's "Upgrading" says.
 
 ### History stays as it was
 
-- 🟧 **Trace readers match old and new tool names:** take-up is `work_start`, `work_resume`,
+- 🟥 **Trace readers match old and new tool names:** take-up is `work_start`, `work_resume`,
   `work_item_start`, `work_item_resume`; read-only is `workflow_get`, `work_status`,
   `work_item_status`; the retrospective adds `workflow_setup` (ownerInputs.ts:30-34); the item
   page's gate tool (workItemPage.ts:55) and the Drillmaster page's tool names
@@ -212,22 +243,27 @@ work_item_status({token, stage?, step?})
   `work_post_mortem` to `work_item_deliver`, `work_input` to `work_item_update`, ...), feedback
   refs like `tool work_deliver` included. A fixture with old traces checks that old measures and
   experiment verdicts don't change.
-- 🟧 **One name, in one function.** `nameOf(item)` gives key and title, or the key alone for an
-  old key-only item. An old `issue` that is exactly a built-in key (tracker keys in capitals only)
+- 🟧 **One name, in one function.** `nameOf(item)` gives `KEY: title` (`KEE-12: CI runner speed
+  switch`), the key alone for an old key-only item, the title alone for an old item without a key;
+  `work_item_started.issue` holds it for 0.14. An old `issue` that is exactly a built-in key (tracker keys in capitals only)
   is the key; one that starts with `#n` followed by whitespace or `:`, or with a tracker key
   followed by `:` (`KEE-53: fix login`), is key and title, the separator stripped; any other is
   the title with no key.
 
 ### Also changing
 
-- 🟧 `mcp/shim.ts:17` intercepts `workflow_setup` (today setup through `workflow_retrospective`).
-- 🟧 Skills: `work`, `setup`, `retrospective` (setup, run, `patch`), `concept`, and the README.
-- 🟧 Labels reach: the workflow page's alternatives (workflowPage.ts:245-249) and the viewer's
+- 🟥 `mcp/shim.ts:17` intercepts `workflow_setup` (today setup through `workflow_retrospective`).
+- 🟧 Skills: `work`, `setup`, `retrospective` (setup, run, `patch`), `concept`, the README and
+  PRODUCT.md. Old tool names in texts: hooks.ts:203, 285-288, app.ts:83, 85, render.ts:89, 104,
+  questions.ts:369-372, and the plugin test's prompts. A test checks that no rendered text, tool
+  description or skill names an old tool. The recorded hook fixtures
+  (`test/hooks/fixtures/recorded-*-work_start.json`) stay as old-format regressions.
+- 🟥 Labels reach: the workflow page's alternatives (workflowPage.ts:245-249) and the viewer's
   StepProcess; the measure splits (`by_input` becomes `by_label`, measures.ts:113-115,197-204,
   views.ts:87); the item page's `kind` (workItemPage.ts:162,205); the reviewer's prompts and
   readers (review.ts:65, 86-123); the retrospective's open items (retro.ts:643); the staged
   change's parts (stage.ts:38,156); refs and `FEEDBACK_REFS_HELP`.
-- 🟧 Names reach: `mergeMessage` (repositoryLayout.ts:181) reads "delivered on workflow X";
+- 🟥 Names reach: `mergeMessage` (repositoryLayout.ts:181) reads "delivered on workflow X";
   `whatCallDid` (workItemPage.ts) labels a call by `key`, `title`, `work_item_id`, then the old
   `issue`; the "go on later" lines say "by key X, or by the work item id wi_...". No refusal text
   matches the hook's `work_item_id` pattern; the hook also skips results it can see are errors.
@@ -236,30 +272,32 @@ work_item_status({token, stage?, step?})
 
 Tests first in each phase; each phase leaves the suite green.
 
-1. 🟧 Fixtures and the key: a committed Keeper-shaped history (open items `KEE-n`, `#118`,
+1. 🟥 Fixtures and the key: a committed Keeper-shaped history (open items `KEE-n`, `#118`,
    `new: ...`, `#1 CSV export`, `KEE-53: fix login`; one delivered without a post mortem; two open
    with the same old issue; `ui`/`build` inputs and their conditions; old traces; an old staged
    change with input ops). `core/issueKey.ts`, `nameOf`, the old-issue split, state and measures
    folding of start and update events. `test/viewer/fixtures/reviewed-run.json` stays unchanged as
    the old-format regression.
-2. 🟧 Labels everywhere: the document, conditions, conversion, label ops, due labels, and every
-   reader of inputs moved onto labels, the current tools included, so it compiles and passes
-   before any tool is renamed.
-3. 🟧 Workflow: `key_pattern` and `set_key_pattern`; `workflow_setup` with the shim;
-   `workflow_retrospective({})`; `workflow_stage`'s `patch`.
-4. 🟧 Work tools in one go: the `work_item_*` tools, `target_stage`, artifacts on reports and
+2. 🟧 Labels everywhere: the document, conditions, conversion, label ops, due labels,
+   Drillmaster's label check, and every reader of inputs moved onto labels. The current tools keep
+   their surface in this phase: app.ts translates `inputs [{name, value}]` into label decisions
+   (a yes/no input's value to that label, an option to that option's label), so the suite stays
+   green before any tool is renamed.
+3. 🟧 Workflow: `key_pattern` and `set_key_pattern`; `workflow_setup` with the shim and the trace
+   readers' retrospective tools; `workflow_retrospective({})`; `workflow_stage`'s `patch`.
+4. 🟥 Work tools in one go: the `work_item_*` tools, `target_stage`, artifacts on reports and
    gates, delivery with the post mortem and the summary, the built-in step, status; refusals for
    old names and fields; hooks and trace readers with old and new names; publish moments;
    friction of a start-role Owner input.
-5. 🟧 Viewer: key and title, labels, artifacts on reports and hand-ins, the key pattern on the
+5. 🟥 Viewer: key and title, labels, artifacts on reports and hand-ins, the key pattern on the
    workflow and changes pages, the find box (keys and `wi_` ids); the API types; fixtures and
    specs.
-6. 🟧 Tests across: the start helper, the tool lists, the markdown field lists, the refusal texts
+6. 🟥 Tests across: the start helper, the tool lists, the markdown field lists, the refusal texts
    against the hook pattern, byte-identical publishing of old history.
-7. 🟧 Skills and README.
+7. 🟥 Skills and README.
 8. 🟥 Version 0.15.0 (below 1.0 a breaking API is a minor bump), typecheck, full suite, viewer
    tests, `npm run bundle`.
-9. 🟧 Sandbox with `--reviewer claude` and a test guide: "work on the CI runner speed switch" with
+9. 🟥 Sandbox with `--reviewer claude` and a test guide: "work on the CI runner speed switch" with
    no ticket doesn't start, and Agent asks Owner for the key; starting with `KEE-2132` works; a
    second start with `KEE-2132` is refused; labels at start and at a gate; delivery with the post
    mortem; a refused start's hook payload recorded as a fixture.
