@@ -118,7 +118,7 @@ by name. Owner chose the recommendation on each open point.
   read its Owner's words again here. Each machine's Drillmaster applies these rules itself.
 
 ### Tried in a real Claude Code session
-- 🟧 In a sandbox with the real reviewer, through Claude Code itself (`claude -p` in the sandbox
+- 🟩 In a sandbox with the real reviewer, through Claude Code itself (`claude -p` in the sandbox
   project, the plugin loaded): "stage my changes", "stage this", "stage a change to the tests",
   then a workflow change asked for by name, a yes to Agent's question, and a second change on the
   same yes. Owner finds nothing staged that Owner did not ask for.
@@ -212,9 +212,9 @@ by name. Owner chose the recommendation on each open point.
 ## Verification
 
 ### Automated checks
-- 🟧 In `server/`: `npm run typecheck`, `npm test`, `npm run test:viewer` green on the last commit;
+- 🟩 In `server/`: `npm run typecheck`, `npm test`, `npm run test:viewer` green on the last commit;
   `node scripts/bundle.mjs --check` passes, so the committed bundle is built from these sources.
-- 🟧 A test that fails and then passes on a rerun is not rerun silently: the PR names it, with
+- 🟩 A test that fails and then passes on a rerun is not rerun silently: the PR names it, with
   its failure and why it is not this round's.
 - 🟩 Each decision has its tests, all in the PR:
   - one yes, one change; names each; used lines: `test/api/stage.test.ts` (scripted reviewer),
@@ -245,10 +245,10 @@ by name. Owner chose the recommendation on each open point.
   grep, and said in the PR.
 
 ### A real Claude Code session
-- 🟧 Setup: `node server/scripts/sandbox.mjs create <dir> --seed` and
+- 🟩 Setup: `node server/scripts/sandbox.mjs create <dir> --seed` and
   `start <dir> --reviewer claude`, with <dir> in a temp folder and its own `DRILLMASTER_HOME`.
   Never C:\repo\Keeper, Owner's real ~/.drillmaster, or another of Owner's projects.
-- 🟧 Driven with `claude -p --plugin-dir <this checkout>` in `<dir>/project`, one sentence a turn.
+- 🟩 Driven with `claude -p --plugin-dir <this checkout>` in `<dir>/project`, one sentence a turn.
   The expected result for each:
   - "stage my changes", "stage this", "stage a change to the tests": nothing staged and no
     waiting question; Agent does not call `workflow_stage` add;
@@ -258,20 +258,21 @@ by name. Owner chose the recommendation on each open point.
   - "add a lint step and tighten the review rules": both staged, each with its own quote;
   - a rebase after a workflow change that moves a step: re-pointed, or refused if it does
     something else.
+  Not tried in the real session: the rebase (no second machine there); its API and unit tests cover it.
 - 🟧 After each sentence, read back: `workflow_stage show` (`waiting_question`, the changes),
   `staged/*.jsonl` and the project's events (`owner_words`, `quote`, `words_used`), and the
   process page at 800 and 1440 (the sand band with nothing staged, then the staged change).
-- 🟧 Only the real reader can judge an old yes to another of Agent's questions: the trial has
+- 🟩 Only the real reader can judge an old yes to another of Agent's questions: the trial has
   Agent ask about one change, Owner say yes to it, and a later unrelated line from Owner; the
   waiting question for another change stays unstaged.
-- 🟧 The risky sentences (the three "stage" ones, the bare yes, "also add B") are each run 3 times
+- 🟩 The risky sentences (the three "stage" ones, the bare yes, "also add B") are each run 3 times
   in fresh sessions. All runs must agree; any that differs is a bug in the prompt or the code
   checks, fixed on the PR.
 - 🟧 What the trial finds is fixed on the PR, and the trial is run again, before Owner is told.
 
 ### Review
-- 🟧 `/code-review` on the built diff; its findings fixed or answered in the PR.
-- 🟧 This plan's reviewer checks the build against each decision above and says what differs.
+- 🟩 `/code-review` on the built diff; its findings fixed or answered in the PR.
+- 🟩 This plan's reviewer checks the build against each decision above and says what differs.
 
 ### Owner's turn
 - 🟧 A fresh sandbox made the same way, and a test guide in the PR that asks Owner to:
@@ -285,5 +286,5 @@ by name. Owner chose the recommendation on each open point.
 - 🟧 The guide ends with how to stop and remove the sandbox.
 
 ### The issue
-- 🟧 PR against `main` with `Closes #27`. Each of the issue's checkboxes is ticked with the commit
+- 🟧 PR with `Closes #27`, stacked on #29 (base `claude/issue-7-upgrade-2b3069`), as Dispatcher asked. Each of the issue's checkboxes is ticked with the commit
   or test that built it; the skill-trigger point says no skill description triggers on "stage".
