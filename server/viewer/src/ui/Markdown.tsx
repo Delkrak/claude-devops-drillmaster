@@ -1,13 +1,22 @@
 import * as stylex from '@stylexjs/stylex'
 import { colors, font, shape, space } from '../styles/tokens.stylex'
-import { renderMarkdown, type MarkdownRenderProps } from './markdownParse'
+import { renderInline, renderMarkdown, type MarkdownRenderProps } from './markdownRender'
 
-export { firstSentencePlain } from './markdownParse'
+export { firstSentencePlain, plainText } from '../../../src/core/markdown.js'
+
+// Every Drillmaster text field is markdown. <Markdown> shows a whole field where there is room;
+// <InlineMarkdown> shows it on one line (code, bold, italic, links only). Both take their size
+// and colour from where they stand, except the Process page's prose, which asks for `process`.
+
+const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
 const styles = stylex.create({
   root: {
     display: 'grid',
     rowGap: space.sm,
+    minWidth: 0,
+  },
+  process: {
     fontFamily: font.sans,
     fontSize: '14px',
     fontWeight: font.weightMedium,
@@ -44,12 +53,19 @@ const styles = stylex.create({
     margin: 0,
   },
   code: {
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-    fontSize: '13px',
+    fontFamily: MONO,
+    fontSize: '0.93em',
     backgroundColor: 'rgb(217 222 214 / 0.08)',
     borderRadius: '4px',
     paddingInline: '4px',
     paddingBlock: '1px',
+  },
+  inlineCode: {
+    fontFamily: MONO,
+    fontSize: '0.93em',
+    backgroundColor: 'rgb(217 222 214 / 0.08)',
+    borderRadius: '4px',
+    paddingInline: '3px',
   },
   pre: {
     margin: 0,
@@ -63,10 +79,9 @@ const styles = stylex.create({
     overflowX: 'auto',
   },
   preCode: {
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-    fontSize: '13px',
+    fontFamily: MONO,
+    fontSize: '0.93em',
     lineHeight: 1.45,
-    color: colors.line,
   },
   strong: {
     fontWeight: font.weightHeavy,
@@ -75,40 +90,106 @@ const styles = stylex.create({
     fontStyle: 'italic',
   },
   link: {
-    color: colors.line,
+    color: 'inherit',
     textDecoration: 'underline',
     textUnderlineOffset: '2px',
   },
   firstSentence: {
     fontWeight: font.weightBold,
   },
+  quote: {
+    margin: 0,
+    paddingLeft: space.md,
+    borderLeftWidth: '2px',
+    borderLeftStyle: 'solid',
+    borderLeftColor: colors.panelRule,
+    display: 'grid',
+    rowGap: space.sm,
+  },
+  tableWrap: {
+    overflowX: 'auto',
+    maxWidth: '100%',
+  },
+  table: {
+    borderCollapse: 'collapse',
+    fontSize: '0.93em',
+  },
+  cell: {
+    paddingBlock: space.xs,
+    paddingInline: space.sm,
+    borderBottomWidth: shape.borderWidth,
+    borderBottomStyle: 'solid',
+    borderBottomColor: colors.panelRule,
+    verticalAlign: 'top',
+    textAlign: 'left',
+  },
+  headCell: {
+    paddingBlock: space.xs,
+    paddingInline: space.sm,
+    borderBottomWidth: shape.borderWidth,
+    borderBottomStyle: 'solid',
+    borderBottomColor: colors.dim,
+    color: colors.dim,
+    fontWeight: font.weightHeavy,
+    textAlign: 'left',
+    whiteSpace: 'nowrap',
+  },
 })
 
-/** Renders process instructions and compliance rules as safe markdown blocks (no raw HTML). */
+const blockProps = (): MarkdownRenderProps => ({
+  paragraph: stylex.props(styles.paragraph),
+  heading: stylex.props(styles.heading),
+  list: stylex.props(styles.list),
+  listItem: stylex.props(styles.listItem),
+  code: stylex.props(styles.code),
+  pre: stylex.props(styles.pre),
+  preCode: stylex.props(styles.preCode),
+  strong: stylex.props(styles.strong),
+  em: stylex.props(styles.em),
+  link: stylex.props(styles.link),
+  firstSentence: stylex.props(styles.firstSentence),
+  quote: stylex.props(styles.quote),
+  tableWrap: stylex.props(styles.tableWrap),
+  table: stylex.props(styles.table),
+  cell: stylex.props(styles.cell),
+  headCell: stylex.props(styles.headCell),
+})
+
+/** A whole field as safe markdown blocks (no raw HTML). `process` gives it the Process page's prose size. */
 export function Markdown({
   text,
   emphasizeFirstSentence = false,
   dim = false,
   struck = false,
+  process = false,
+  testId,
 }: {
   text: string
   emphasizeFirstSentence?: boolean
   dim?: boolean
   struck?: boolean
+  process?: boolean
+  testId?: string
 }) {
   const props: MarkdownRenderProps = {
-    root: stylex.props(styles.root, dim && styles.dim, struck && styles.struck),
-    paragraph: stylex.props(styles.paragraph),
-    heading: stylex.props(styles.heading),
-    list: stylex.props(styles.list),
-    listItem: stylex.props(styles.listItem),
-    code: stylex.props(styles.code),
-    pre: stylex.props(styles.pre),
-    preCode: stylex.props(styles.preCode),
+    ...blockProps(),
+    root: { ...stylex.props(styles.root, process && styles.process, dim && styles.dim, struck && styles.struck), 'data-markdown': 'block', ...(testId ? { 'data-testid': testId } : {}) },
+  }
+  return <>{renderMarkdown(text, { emphasizeFirstSentence, props })}</>
+}
+
+/**
+ * A field on one line: its first sentence (or, with `whole`, all of it run together), with code,
+ * bold, italic and links only. Its links are text unless `links` is set, since a one-line place
+ * usually sits in a row that is itself a link or a button.
+ */
+export function InlineMarkdown({ text, whole = false, links = false }: { text: string; whole?: boolean; links?: boolean }) {
+  const props: MarkdownRenderProps = {
+    linksAsText: !links,
+    code: stylex.props(styles.inlineCode),
     strong: stylex.props(styles.strong),
     em: stylex.props(styles.em),
     link: stylex.props(styles.link),
-    firstSentence: stylex.props(styles.firstSentence),
   }
-  return <>{renderMarkdown(text, { emphasizeFirstSentence, props })}</>
+  return <span data-markdown="inline">{renderInline(text, { whole, props })}</span>
 }

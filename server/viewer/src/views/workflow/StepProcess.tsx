@@ -568,7 +568,7 @@ function Policies({ process, before }: { process: StepProcess; before: StepProce
                         <div {...stylex.props(styles.ruleMarkRow)}>
                           <span {...stylex.props(styles.mark)}>removed</span>
                         </div>
-                        <Markdown text={rule.rule} dim struck />
+                        <Markdown text={rule.rule} dim struck process />
                         <p {...stylex.props(styles.checkedBy)} data-testid="rule-checked-by">
                           Checked by {rule.verified_by}
                         </p>
@@ -589,11 +589,11 @@ function Policies({ process, before }: { process: StepProcess; before: StepProce
                           <span {...stylex.props(styles.mark)}>{entry.mark}</span>
                         </div>
                       )}
-                      <Markdown text={rule.rule} emphasizeFirstSentence />
+                      <Markdown text={rule.rule} emphasizeFirstSentence process />
                       {oldText && (
                         <div {...stylex.props(styles.wasBlock)}>
                           <p {...stylex.props(styles.wasLabel)}>Was</p>
-                          <Markdown text={oldText} dim struck />
+                          <Markdown text={oldText} dim struck process />
                         </div>
                       )}
                       <p {...stylex.props(styles.checkedBy)} data-testid="rule-checked-by">
@@ -812,12 +812,12 @@ function StepRow({
           <div {...stylex.props(styles.openedBody)}>
             <div {...stylex.props(styles.block)} data-testid="step-process">
               <p {...stylex.props(styles.blockLabel)}>What it does</p>
-              <Markdown text={step.process.instruction} />
+              <Markdown text={step.process.instruction} process />
               {(nameBefore || instructionBefore) && (
                 <div {...stylex.props(styles.wasBlock)}>
                   <p {...stylex.props(styles.wasLabel)}>Was</p>
                   {nameBefore && <p {...stylex.props(styles.wasName)}>{nameBefore}</p>}
-                  {instructionBefore && <Markdown text={instructionBefore} dim struck />}
+                  {instructionBefore && <Markdown text={instructionBefore} dim struck process />}
                 </div>
               )}
             </div>
