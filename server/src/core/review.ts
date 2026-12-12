@@ -213,6 +213,9 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
     '  An edit of the staged change is accepted when Owner asked for that change to the workflow, or said yes when Agent',
     '  asked whether to make it. Words about staging, adding or committing files or code are about git, never about the',
     '  workflow: they accept no edit. An edit Owner just did not ask for is undecided, not rejected.',
+    '  A yes stages one edit. A line marked as already used staged the change it names; it accepts another edit only',
+    '  where it names that other change itself, in other words than the ones quoted for the earlier change, and you',
+    '  quote those words, word for word. A bare yes on a used line accepts nothing more: leave the edit undecided.',
     '- Rejected: Owner said no to it, or asked for a change to it ("no, also print the file path", "don\'t skip it", "change',
     '  the lint step first"). A gate then goes back to Agent, a skip is refused, a hand-in goes back to Agent. An input',
     '  cannot be rejected; a drop Owner did not ask for is rejected.',
@@ -228,7 +231,16 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
       question.decides_on,
       '',
       'The conversation, oldest first:',
-      ...words.map((line) => (line.by === 'owner' ? `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}` : `- (${line.at}) Agent: ${JSON.stringify(line.words)}`)),
+      ...words.flatMap((line) =>
+        line.by === 'owner'
+          ? [
+              `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}`,
+              ...(line.used
+                ? [line.used.length ? `  (already used: it staged ${line.used.map((used) => `"${used.change}", quoting ${JSON.stringify(used.quote)}`).join('; ')})` : '  (already used: read for an earlier staged edit; a yes in it is spent)']
+                : []),
+            ]
+          : [`- (${line.at}) Agent: ${JSON.stringify(line.words)}`],
+      ),
       '',
     ]),
     'Under undecided, list each question Owner\'s latest words were about but that you did not decide, with one plain',
@@ -260,7 +272,7 @@ type DecidedCandidate = { question?: unknown; decision?: unknown; event?: unknow
  * one of its options, and an input is never rejected. An answer in the older form, a list of
  * acceptances, still reads.
  */
-export function readOwnerWordsAnswer(questions: readonly QuestionWithWords[], answer: unknown): (ChatDecision & { key: string })[] {
+export function readOwnerWordsAnswer(questions: readonly QuestionWithWords[], answer: unknown): (ChatDecision & { key: string; quote_verbatim: boolean })[] {
   const parsed = (typeof answer === 'string' ? extractFirstJsonObject(answer) : answer) as { decided?: unknown; accepted?: unknown } | undefined
   const candidates: DecidedCandidate[] | undefined = Array.isArray(parsed?.decided)
     ? parsed.decided
@@ -277,8 +289,9 @@ export function readOwnerWordsAnswer(questions: readonly QuestionWithWords[], an
     const isInput = asked.question.kind === 'owner_input'
     if (asked.question.kind === 'owner_input' && (decision === 'rejected' || !asked.question.options.some((option) => option.label === candidate.value))) return []
     seen.add(asked.key)
-    const quote = typeof candidate.quote === 'string' && candidate.quote.trim() && words.words.includes(candidate.quote.trim()) ? candidate.quote.trim() : words.words
-    return [{ key: asked.key, decision, owner_words: words.event_id, quote: quote.slice(0, MAX_QUOTE_LENGTH), ...(isInput ? { value: candidate.value as string } : {}) }]
+    const verbatim = typeof candidate.quote === 'string' && candidate.quote.trim() !== '' && words.words.includes(candidate.quote.trim())
+    const quote = verbatim ? (candidate.quote as string).trim() : words.words
+    return [{ key: asked.key, decision, owner_words: words.event_id, quote: quote.slice(0, MAX_QUOTE_LENGTH), quote_verbatim: verbatim, ...(isInput ? { value: candidate.value as string } : {}) }]
   })
 }
 

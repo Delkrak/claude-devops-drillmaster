@@ -1,4 +1,5 @@
-import type { Artifact, DrillmasterEvent, PlanChange, PlanExperiment, Proposal, StagedChange, StagingEventOf, WorkTrace } from './events.js'
+import type { Artifact, AskedEdit, ChangeStaged, DrillmasterEvent, PlanChange, PlanExperiment, Proposal, StagedChange, StagingEventOf, WorkTrace } from './events.js'
+import type { UsedQuote } from './ownerWords.js'
 import { stepGuidAt } from './refs.js'
 import { findRule, migrateWorkflow, toSemver, type WorkflowDocument } from './workflow.js'
 
@@ -139,8 +140,12 @@ export interface ProjectState {
   staged: StagedState | null
   /** The latest staging event that counted: the base the next one must name. */
   latestStagingEvent: string | null
-  /** Owner's words about staging a change count from here: the workflow's last change, or the last drop of the staged change. */
+  /** Owner's words about staging a change count from here: the workflow's last change, the last staged edit, or the last drop of the staged change. */
   stagingWordsSince: string | null
+  /** Owner's lines the last staged edit used up, each with every change staged on it and its quote: read again, marked. */
+  stagingWordsUsed: Record<string, UsedQuote[]>
+  /** Agent's question that waits for Owner: an edit Owner had not asked for, which Owner's yes stages. */
+  stageAsk: { event: string; at: string; staging: AskedEdit; key: string; ask: string; on_version: string } | null
   /** Staging events made on an older staged change, on another machine, and so ignored. */
   ignoredStaging: { event: string; at: string; type: string; why: string }[]
   /** How many hand-ins there have been: the next is numbered one more. */
@@ -202,6 +207,8 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
     staged: null,
     latestStagingEvent: null,
     stagingWordsSince: null,
+    stagingWordsUsed: {},
+    stageAsk: null,
     ignoredStaging: [],
     handIns: 0,
     openRetroId: null,
@@ -229,6 +236,8 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         const workflow = migrateWorkflow(event.workflow, state.workflow)
         state.workflow = workflow
         state.stagingWordsSince = event.id
+        state.stagingWordsUsed = {}
+        state.stageAsk = null
         state.versions.push(workflow)
         if (event.go_through?.length) state.goThrough[workflow.version] = event.go_through
         if (event.staged?.changes.length && event.staged.changes.every((change) => change.open_items === 'go_through')) state.goThroughVersions.push(workflow.version)
@@ -281,6 +290,12 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
       }
       case 'owner_commented':
         state.ownerComments[event.question] = event.comment
+        break
+      case 'stage_asked':
+        state.stageAsk = { event: event.id, at: event.at, staging: event.staging, key: event.key, ask: event.ask, on_version: event.on_version }
+        break
+      case 'stage_ask_answered':
+        if (state.stageAsk?.event === event.ask) state.stageAsk = null
         break
       case 'owner_words_judged':
         // A reading that failed read nothing: the same words are read again.
@@ -478,9 +493,15 @@ function foldStaging(state: ProjectState, event: StagingEventOf) {
     state.ignoredStaging.push({ event: event.id, at: event.at, type: event.type, why: `made on ${event.base ?? 'nothing staged'}, but the staged change had moved on to ${state.latestStagingEvent ?? 'nothing staged'}` })
     return
   }
-  if (event.type === 'stage_dropped') state.stagingWordsSince = event.id
+  // A staged edit, a rebase or a drop changes what Agent's waiting question was asked on: it waits no more.
+  if (event.type === 'change_staged' || event.type === 'stage_rebased' || event.type === 'stage_dropped') state.stageAsk = null
+  if (event.type === 'stage_dropped') {
+    state.stagingWordsSince = event.id
+    state.stagingWordsUsed = {}
+  }
   const staged = state.staged
   if (event.type === 'change_staged') {
+    const named = event.edit === 'add' ? (event.change ?? '') : (staged?.changes[(event.n ?? 0) - 1]?.change ?? '')
     const edited = staged ?? { changes: [], base_version: event.on_version, retro_ids: state.openRetroId ? [state.openRetroId] : [], began_at: event.at, last_edit: { event: event.id, at: event.at }, hand_in: null }
     if (event.edit === 'add') {
       edited.changes.push({ change: event.change ?? '', purpose: event.purpose ?? '', ops: event.ops ?? [], open_items: event.open_items ?? 'redo', added_by: event.id })
@@ -501,6 +522,7 @@ function foldStaging(state: ProjectState, event: StagingEventOf) {
     edited.last_edit = { event: event.id, at: event.at }
     edited.hand_in = null
     state.staged = edited.changes.length ? edited : null
+    useStagingWords(state, event, event.edit === 'add' ? named : `${event.edit} "${named}"`)
   } else if (event.type === 'stage_rebased') {
     if (!staged) return
     staged.base_version = event.version
@@ -529,6 +551,22 @@ function foldStaging(state: ProjectState, event: StagingEventOf) {
     state.openRetroId = null
   }
   state.latestStagingEvent = event.id
+}
+
+/**
+ * A staged edit uses Owner's words up: they count from it on, and the lines read for it are read
+ * again only marked, with what they staged, so a line naming more than one change stages each.
+ */
+function useStagingWords(state: ProjectState, event: ChangeStaged, change: string) {
+  state.stagingWordsSince = event.id
+  if (!event.owner_words) {
+    state.stagingWordsUsed = {}
+    return
+  }
+  const used: Record<string, UsedQuote[]> = {}
+  for (const line of new Set([...(event.words_used ?? []), event.owner_words])) used[line] = [...(state.stagingWordsUsed[line] ?? [])]
+  used[event.owner_words]!.push({ change, quote: event.quote ?? '', at: event.quote_at ?? -1 })
+  state.stagingWordsUsed = used
 }
 
 function stepGuidOfItem(state: ProjectState, item: WorkItemState, stage: number, step: number) {

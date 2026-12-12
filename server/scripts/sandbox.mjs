@@ -14,7 +14,9 @@
 //   applied through the plugin's own tools and hooks; it asks the real reviewer (claude) unless
 //   --reviewer says otherwise, and takes a minute or two.
 // start: Claude in one of those folders, with this checkout as the plugin (--plugin-dir) and the
-//   sandbox's home as DRILLMASTER_HOME. The reviewer is off unless --reviewer says otherwise.
+//   sandbox's home as DRILLMASTER_HOME. It asks the real reviewer (claude), as Owner's own
+//   sessions do, unless --reviewer says otherwise (--reviewer none turns it off: then nothing
+//   can be staged, since only the reviewer reads Owner's words).
 // stop: stops the sandbox project's Drillmaster server, only when it answers as that server.
 // remove: stops the server and deletes <dir>, only when create made it.
 import { execFileSync, spawn } from 'node:child_process'
@@ -149,12 +151,12 @@ function start(dir, { where = 'project', continue: resume, reviewer }) {
   // On Windows claude is a .cmd, run through the shell: quote what has spaces.
   const quote = (arg) => (process.platform === 'win32' && /\s/.test(arg) ? `"${arg}"` : arg)
   const args = ['--plugin-dir', plugin, ...(resume ? ['--continue'] : [])].map(quote)
-  console.log(`Starting Claude in ${folder}, on the plugin build in ${plugin}...`)
+  console.log(`Starting Claude in ${folder}, on the plugin build in ${plugin}, with the reviewer ${reviewer ?? 'claude'}...`)
   const claude = spawn('claude', args, {
     cwd: folder,
     stdio: 'inherit',
     shell: process.platform === 'win32',
-    env: { ...process.env, DRILLMASTER_HOME: homeOf(dir), DRILLMASTER_REVIEWER: reviewer ?? 'none' },
+    env: { ...process.env, DRILLMASTER_HOME: homeOf(dir), DRILLMASTER_REVIEWER: reviewer ?? 'claude' },
   })
   claude.on('exit', (code) => (process.exitCode = code ?? 0))
 }
