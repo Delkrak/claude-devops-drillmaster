@@ -30,6 +30,16 @@ An independent agent reviewed the version of this plan Owner saw first. Owner th
 the decisions; each records Owner's answer. A second independent review followed; what it found
 is marked 🟧.
 
+## Scope after Owner stopped the build
+
+🟧 **No viewer changes in this round.** Owner: "you where explicitly told NOT to make any UI
+changes", and "another agent has allready done that". The viewer phases (the shared parser,
+`<Markdown>` and `<InlineMarkdown>`, the brief opener, the wordy viewer fixture) were built and
+then reverted (e015b4c, 9da1001); the decisions below about the viewer are not built here. This
+round builds only what Owner does not see as UI: the text Drillmaster hands to Agent and the
+reviewer, the reviewer's prompts, every tool and schema description, the skills and the README
+(build steps 3, 4 and 5).
+
 ## What the fields are, and where they show today
 
 Prose fields (markdown from this round on). "Viewer" is where the viewer shows it today; "plain"
@@ -178,7 +188,7 @@ experiment reflections today.
 
 ## Build order (tests first; each phase is one commit, with the bundle rebuilt)
 
-1. 🟧 Parser: unit tests (in `server/test/unit/markdown.test.ts`, rendering with
+1. 🟧 (Dropped: the viewer is another agent's.) Parser: unit tests (in `server/test/unit/markdown.test.ts`, rendering with
    `renderToStaticMarkup` as today, since the server's tests have no JSX or StyleX) for nested
    lists, quotes (one holding a list and a code block), ordered start, tables (alignment, inline
    markdown in cells, a row with too few or too many cells, a pipe inside a code span), the inline
@@ -187,7 +197,7 @@ experiment reflections today.
    and full-stop rule), `inlinesToMarkdown` round trips, plain-text stripping, images, and every
    unsafe link and HTML case above; then `server/src/core/markdown.ts` and the viewer's render
    functions.
-2. 🟧 Viewer: a second viewer fixture project, built through the tools like `reviewed-run.json`,
+2. 🟧 (Dropped: the viewer is another agent's.) Viewer: a second viewer fixture project, built through the tools like `reviewed-run.json`,
    whose every shown prose field holds long, wordy markdown (a heading, a nested list, a code
    block, a quote, a table, a link, inline code, bold), and a viewer spec that checks each page
    renders it as elements, each one-line place named above as inline elements only, SVG labels,
