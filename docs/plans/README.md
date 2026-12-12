@@ -21,3 +21,4 @@ phase's commit when the phase is done, and the status below follows.
 | 14 | [round-14.md](round-14.md): a workflow change is staged only when Owner asked for that change (issue #27) | built | |
 | 15 | [round-15.md](round-15.md): every Drillmaster text field is markdown, and the tool descriptions say so (issues #32, #31) | built | |
 | 16 | [round-16.md](round-16.md): a skip Owner asks for in advance counts, when it names the step in full (issue #15) | built, PR #34 (stacked on #33) | 366ae77.. |
+| 19 | [round-19.md](round-19.md): the repository is claude-drillmaster, the plugin is drillmaster (issue #43) | in refinement | |
