@@ -17,6 +17,15 @@ let work: string
 let place: { url: string; folder: string }
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 
+/** Pins the way an older Drillmaster did, by hand: this one refuses to pin a version too old for the repository's layout. */
+async function pinAsAnOlderDrillmaster(version: string) {
+  const clone = path.join(root.dir, `pin-${version}`)
+  git(root.dir, 'clone', '--quiet', place.url, clone)
+  await writeFile(path.join(clone, 'shop', 'drillmaster.json'), JSON.stringify({ drillmaster_version: version }, null, 2) + '\n')
+  git(clone, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-am', `pin ${version}`)
+  git(clone, 'push', '--quiet', 'origin', 'main')
+}
+
 beforeAll(async () => {
   root = await tempDir('project-server')
   env = { ...process.env, DRILLMASTER_HOME: path.join(root.dir, 'home') }
@@ -53,9 +62,9 @@ describe("the server of a project, at the project's pinned version", () => {
     const exited = new Promise((resolve) => standIn.on('exit', resolve))
 
     await expect(upgradeProject(work, '0.2.0', env)).rejects.toBeInstanceOf(CannotServeProject)
-    await expect(upgradeProject(work, '0.10.0', env, async () => false)).rejects.toThrow(/npm has no claude-devops-drillmaster@0.10.0/)
-    expect(await upgradeProject(work, '0.10.0', env, async () => true)).toMatchObject({ version: '0.10.0', stopped: true })
-    expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toEqual({ drillmaster_version: '0.10.0' })
+    await expect(upgradeProject(work, '0.99.0', env, async () => false)).rejects.toThrow(/npm has no claude-devops-drillmaster@0.99.0/)
+    expect(await upgradeProject(work, '0.99.0', env, async () => true)).toMatchObject({ version: '0.99.0', stopped: true })
+    expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toEqual({ drillmaster_version: '0.99.0', layout: 2 })
     await exited
     expect(existsSync(projectServerInfoFile(key, env))).toBe(false)
   })
@@ -78,7 +87,7 @@ describe("the server of a project, at the project's pinned version", () => {
 
   it('keeps a running server of an older version when the pin needs a build this plugin is not', async () => {
     const key = projectKey(place)
-    await RepositoryPublisher.forProject(path.join(root.dir, 'setup-clones'), key, place, 'w_setup').pushPin('0.3.0')
+    await pinAsAnOlderDrillmaster('0.3.0')
     const standIn = spawn(process.execPath, ['-e', `require('http').createServer((q, s) => s.end(JSON.stringify({ name: 'drillmaster', version: '0.3.0', pid: process.pid, project: '${key}' }))).listen(0, '127.0.0.1', function () { console.log(this.address().port) })`], { stdio: ['ignore', 'pipe', 'ignore'] })
     const port = await new Promise<string>((resolve) => standIn.stdout!.once('data', (data) => resolve(String(data).trim())))
     await mkdir(path.dirname(projectServerInfoFile(key, env)), { recursive: true })
@@ -92,7 +101,7 @@ describe("the server of a project, at the project's pinned version", () => {
   })
 
   it('reads the pin from main before it starts a server, and refuses one it cannot run', async () => {
-    await RepositoryPublisher.forProject(path.join(root.dir, 'setup-clones'), projectKey(place), place, 'w_setup').pushPin('0.2.9')
+    await pinAsAnOlderDrillmaster('0.2.9')
     await expect(findOrStartProjectServer({ key: projectKey(place), place }, env)).rejects.toThrow(/Drillmaster 0.2.9 is pinned/)
   })
 })

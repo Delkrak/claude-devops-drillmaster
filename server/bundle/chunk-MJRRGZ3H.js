@@ -9,7 +9,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-AGM43G4D.js";
+} from "./chunk-UWLKRL2Q.js";
 
 // src/projectServer.ts
 import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
@@ -19,6 +19,9 @@ import { fileURLToPath } from "node:url";
 
 // src/adapters/repositoryPublisher.ts
 import path2 from "node:path";
+
+// src/core/repositoryLayout.ts
+import { createHash as createHash2 } from "node:crypto";
 
 // src/core/refs.ts
 import { createHash, randomUUID } from "node:crypto";
@@ -21067,31 +21070,93 @@ function viewWorkflow(state, query) {
 }
 
 // src/core/repositoryLayout.ts
+var LAYOUT = 2;
+var FIRST_VERSION_OF_LAYOUT = "0.10.0";
 var itemBranch = (workItemId) => `drillmaster/${workItemId}`;
 var pinFile = (folder) => `${folder}/drillmaster.json`;
-var workflowFile = (folder) => `${folder}/workflow.json`;
+var versionsFolder = (folder) => `${folder}/workflows`;
+var versionFile = (folder, version2) => `${versionsFolder(folder)}/${toSemver(version2)}.json`;
+var layoutOneWorkflowFile = (folder) => `${folder}/workflow.json`;
 var itemFolder = (folder, workItemId) => `${folder}/items/${workItemId}`;
-var projectFile = (folder, writer) => `${folder}/project/${writer}.jsonl`;
-var stagedFile = (folder, writer) => `${folder}/staged/${writer}.jsonl`;
-var itemFile = (folder, workItemId, writer) => `${itemFolder(folder, workItemId)}/${writer}.jsonl`;
 var artifactFile = (folder, workItemId, name) => `${itemFolder(folder, workItemId)}/artifacts/${name}`;
+var workflowJson = (workflow) => JSON.stringify(workflow, null, 2) + "\n";
+var gitBlobId = (content) => {
+  const bytes = typeof content === "string" ? Buffer.from(content, "utf8") : content;
+  return createHash2("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+};
+var versionOfFile = (folder, filePath) => {
+  const prefix = `${versionsFolder(folder)}/`;
+  if (!filePath.startsWith(prefix) || !filePath.endsWith(".json")) return void 0;
+  const version2 = filePath.slice(prefix.length, -".json".length);
+  return /^\d+\.\d+\.\d+$/.test(version2) ? version2 : void 0;
+};
+var highestVersion = (folder, paths) => paths.map((filePath) => versionOfFile(folder, filePath)).filter((version2) => version2 !== void 0).sort(compareVersions).at(-1);
+var RETROSPECTIVE_TYPES = /* @__PURE__ */ new Set(["retrospective_ran", "retrospective_planned", "plan_decided", "owner_decided"]);
+var OWNER_TYPES = /* @__PURE__ */ new Set(["owner_asked", "owner_commented", "owner_words_judged"]);
+var workItemOf = (event) => "work_item_id" in event && event.work_item_id ? event.work_item_id : void 0;
+var dayOf = (at) => {
+  const time3 = new Date(at);
+  return Number.isNaN(time3.getTime()) ? at.slice(0, 10) : time3.toISOString().slice(0, 10);
+};
+function eventFolder(event) {
+  const workItemId = workItemOf(event);
+  if (workItemId) return `items/${workItemId}/${event.type === "work_trace" ? "traces" : "events"}`;
+  if (isStagingEvent(event)) return "staged";
+  if (event.type === "project_initialized" || event.type === "workflow_changed") return "workflow";
+  if (RETROSPECTIVE_TYPES.has(event.type) && "retro_id" in event && event.retro_id) return `retrospectives/${event.retro_id}`;
+  if (OWNER_TYPES.has(event.type)) return "owner";
+  if (event.type === "session_registered") return "sessions";
+  if (event.type === "work_trace") return `traces/${dayOf(event.at)}`;
+  return "drillmaster";
+}
+var eventFile = (folder, writer, event) => `${folder}/${eventFolder(event)}/${writer}.jsonl`;
 var isComplete = (item) => item.status === "delivered" && item.post_mortems.includes("agent") && item.post_mortems.includes("drillmaster");
-var toJsonl = (events) => events.map((event) => JSON.stringify(event)).join("\n") + (events.length ? "\n" : "");
-function filesOfWriter(events, state, folder, writer) {
+var toJsonl = (lines) => lines.map((line) => JSON.stringify(line)).join("\n") + (lines.length ? "\n" : "");
+var holdsWorkflow = (event) => (event.type === "project_initialized" || event.type === "workflow_changed") && Boolean(event.workflow);
+function versionFilesOf(events, folder, versionBlobs) {
+  const files = {};
+  for (const event of events) {
+    if (!holdsWorkflow(event)) continue;
+    const filePath = versionFile(folder, event.workflow.version);
+    if (!versionBlobs.has(filePath) && !(filePath in files)) files[filePath] = workflowJson(event.workflow);
+  }
+  return files;
+}
+function filesOfWriter(events, state, folder, writer, versionBlobs = /* @__PURE__ */ new Map()) {
   const ours = events.filter((event) => (event.writer ?? writer) === writer);
-  const stagingEvents = ours.filter(isStagingEvent);
-  const projectEvents = ours.filter((event) => !isStagingEvent(event) && (!("work_item_id" in event) || !event.work_item_id));
+  const versions = versionFilesOf(events, folder, versionBlobs);
+  const blobOfVersion = (filePath) => versionBlobs.get(filePath) ?? (versions[filePath] === void 0 ? void 0 : gitBlobId(versions[filePath]));
+  const lineOf = (event) => {
+    if (!holdsWorkflow(event)) return event;
+    const filePath = versionFile(folder, event.workflow.version);
+    if (blobOfVersion(filePath) !== gitBlobId(workflowJson(event.workflow))) return event;
+    const { workflow: _workflow, ...rest } = event;
+    return { ...rest, workflow_file: filePath.slice(folder.length + 1) };
+  };
+  const linesByFile = /* @__PURE__ */ new Map();
+  for (const event of ours) {
+    const filePath = eventFile(folder, writer, event);
+    linesByFile.set(filePath, [...linesByFile.get(filePath) ?? [], lineOf(event)]);
+  }
+  const filesUnder = (prefix) => Object.fromEntries([...linesByFile].filter(([filePath]) => filePath.startsWith(prefix)).map(([filePath, lines]) => [filePath, toJsonl(lines)]));
+  const project = Object.fromEntries([...linesByFile].filter(([filePath]) => !filePath.startsWith(`${folder}/items/`)).map(([filePath, lines]) => [filePath, toJsonl(lines)]));
   const items = Object.values(state.workItems).map((item) => ({
     item,
     branch: itemBranch(item.work_item_id),
     folder: itemFolder(folder, item.work_item_id),
-    files: { [itemFile(folder, item.work_item_id, writer)]: toJsonl(ours.filter((event) => "work_item_id" in event && event.work_item_id === item.work_item_id)) },
+    files: filesUnder(`${itemFolder(folder, item.work_item_id)}/`),
     artifacts: ours.some((event) => event.type === "work_item_delivered" && event.work_item_id === item.work_item_id) ? item.artifacts : [],
     complete: isComplete(item)
   }));
-  const staged = stagingEvents.length ? { [stagedFile(folder, writer)]: toJsonl(stagingEvents) } : {};
-  return { project: { [projectFile(folder, writer)]: toJsonl(projectEvents), ...staged }, items: items.filter((entry) => Object.values(entry.files)[0] !== "") };
+  return { project, versions, items: items.filter((entry) => Object.keys(entry.files).length > 0) };
 }
+var isStaleOnMain = (folder, writer, made) => (filePath) => filePath === layoutOneWorkflowFile(folder) || filePath.startsWith(`${folder}/`) && !filePath.startsWith(`${folder}/items/`) && filePath.endsWith(`/${writer}.jsonl`) && !(filePath in made);
+var isStaleInItem = (itemFolderPath, writer, made) => (filePath) => filePath.startsWith(`${itemFolderPath}/`) && filePath.endsWith(`/${writer}.jsonl`) && !(filePath in made);
+var layoutOfPin = (pinText) => {
+  if (!pinText) return void 0;
+  const layout = JSON.parse(pinText).layout;
+  return typeof layout === "number" ? layout : 1;
+};
 function isPublishMoment(event) {
   switch (event.type) {
     case "gate_verdict":
@@ -21119,7 +21184,7 @@ var mergeMessage = (item) => `${item.work_item_id} (${item.issue}): delivered as
 // src/adapters/gitRepository.ts
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 var GIT_TIMEOUT_MS = 6e4;
@@ -21176,12 +21241,17 @@ var GitRepository = class {
   async treeOf(commit) {
     return (await this.git({ args: ["rev-parse", `${commit}^{tree}`] })).stdout.trim();
   }
-  async buildTree(base, entries) {
+  /**
+   * The tree of `base` with `entries` written and `removed` taken out: one git call for the whole
+   * index, however many files.
+   */
+  async buildTree(base, entries, removed = []) {
     const indexFile = path.join(os.tmpdir(), `drillmaster-index-${process.pid}-${Math.random().toString(36).slice(2)}`);
     const env = { GIT_INDEX_FILE: indexFile };
     try {
       await this.git({ args: base ? ["read-tree", base] : ["read-tree", "--empty"], env });
-      for (const entry of entries) await this.git({ args: ["update-index", "--add", "--cacheinfo", `100644,${entry.blob},${entry.path}`], env });
+      const lines = [...removed.map((filePath) => `0 ${MISSING_REF}	${filePath}`), ...entries.map((entry) => `100644 ${entry.blob}	${entry.path}`)];
+      if (lines.length) await this.git({ args: ["update-index", "--index-info"], input: lines.join("\n") + "\n", env });
       return (await this.git({ args: ["write-tree"], env })).stdout.trim();
     } finally {
       await rm(indexFile, { force: true });
@@ -21194,19 +21264,50 @@ var GitRepository = class {
     await this.git({ args: ["update-ref", `refs/heads/${branch}`, commit, branchTip ?? MISSING_REF] });
     return commit;
   }
-  async blobOf(content) {
-    return (await this.git({ args: ["hash-object", "-w", "--stdin"], input: content })).stdout.trim();
+  /**
+   * The blobs of these contents, with ids computed here: only contents git doesn't have yet are
+   * handed to it, all in one call.
+   */
+  async blobsOf(contents) {
+    const ids = contents.map((content) => gitBlobId(content));
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return ids;
+    const { stdout } = await this.git({ args: ["cat-file", "--batch-check"], input: unique.join("\n") + "\n" });
+    const missing = new Set(stdout.split("\n").filter((line) => line.endsWith(" missing")).map((line) => line.split(" ")[0]));
+    if (missing.size === 0) return ids;
+    const folder = await mkdtemp(path.join(os.tmpdir(), "drillmaster-blobs-"));
+    try {
+      const files = [];
+      for (const [index, id] of ids.entries()) {
+        if (!missing.has(id)) continue;
+        missing.delete(id);
+        const file2 = path.join(folder, id);
+        await writeFile(file2, contents[index]);
+        files.push(file2);
+      }
+      await this.git({ args: ["hash-object", "-w", "--no-filters", "--stdin-paths"], input: files.join("\n") + "\n" });
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+    return ids;
   }
-  /** Writes files on a branch (new branches start from main). Returns false when nothing changed. */
-  async writeFiles(branch, files, message) {
-    const parent = await this.tip(`refs/heads/${branch}`) ?? await this.tip(`refs/heads/${MAIN}`);
-    const entries = await Promise.all(Object.entries(files).map(async ([filePath, content]) => ({ path: filePath, blob: await this.blobOf(content) })));
-    const tree = await this.buildTree(parent, entries);
-    const branchExists = await this.tip(`refs/heads/${branch}`) !== null;
-    if (parent && branchExists && tree === await this.treeOf(parent)) return false;
+  /**
+   * Writes files on a branch (new branches start from main), and deletes the branch's files that
+   * `stale` matches and that aren't written. Returns false when nothing changed.
+   */
+  async writeFiles(branch, files, message, stale) {
+    const branchTip = await this.tip(`refs/heads/${branch}`);
+    const parent = branchTip ?? await this.tip(`refs/heads/${MAIN}`);
+    const paths = Object.keys(files);
+    const blobs = await this.blobsOf(Object.values(files));
+    const entries = paths.map((filePath, index) => ({ path: filePath, blob: blobs[index] }));
+    const removed = stale && parent ? (await this.filesUnder(parent)).map((file2) => file2.path).filter((filePath) => stale(filePath) && !(filePath in files)) : [];
+    const tree = await this.buildTree(parent, entries, removed);
+    if (parent && branchTip && tree === await this.treeOf(parent)) return false;
     await this.commit(branch, tree, parent, message);
     return true;
   }
+  /** The files under `folder` on a ref (all of them without a folder), with their blob ids. */
   async filesUnder(ref, folder) {
     const { stdout } = await this.git({ args: ["ls-tree", "-r", ref, ...folder ? ["--", folder] : []] });
     return stdout.split("\n").filter(Boolean).map((line) => {
@@ -21223,12 +21324,19 @@ var GitRepository = class {
     if (mainTip && tree === await this.treeOf(mainTip)) return;
     await this.commit(MAIN, tree, mainTip, message);
   }
+  /** Pushes a branch as it is: false when the remote refused it, because it moved on. */
+  async tryPush(branch) {
+    const pushed = await this.git({ args: ["push", "--quiet", "origin", `refs/heads/${branch}:refs/heads/${branch}`], allowFailure: true });
+    return pushed.ok;
+  }
   /**
    * Pushes a branch. When the remote moved on (another machine pushed), the files this writer owns
-   * are laid on top of the remote's branch and pushed again: writers never share a file, so this
-   * never conflicts.
+   * are laid on top of the remote's branch and pushed again: writers never share an event file, so
+   * this never conflicts. Files `addOnly` matches (version files, which writers share) are added
+   * only where the remote lacks them; the remote's files that `stale` matches and this branch no
+   * longer has are deleted.
    */
-  async push(branch, ownsFile) {
+  async push(branch, ownsFile, { addOnly, stale } = {}) {
     for (let attempt = 1; attempt <= PUSH_ATTEMPTS; attempt++) {
       const pushed = await this.git({ args: ["push", "--quiet", "origin", `refs/heads/${branch}:refs/heads/${branch}`], allowFailure: true });
       if (pushed.ok) return;
@@ -21236,8 +21344,12 @@ var GitRepository = class {
       const remoteTip = fetched.ok ? await this.tip(`refs/remotes/origin/${branch}`) : null;
       const localTip = await this.tip(`refs/heads/${branch}`);
       if (!remoteTip || !localTip) throw new GitError(`Could not push ${branch}: ${pushed.stderr.trim()}`);
-      const ours = (await this.filesUnder(localTip)).filter((file2) => ownsFile(file2.path));
-      const tree = await this.buildTree(remoteTip, ours);
+      const local = await this.filesUnder(localTip);
+      const localPaths = new Set(local.map((file2) => file2.path));
+      const remotePaths = new Set((await this.filesUnder(remoteTip)).map((file2) => file2.path));
+      const ours = local.filter((file2) => ownsFile(file2.path) || addOnly?.(file2.path) && !remotePaths.has(file2.path));
+      const removed = stale ? [...remotePaths].filter((filePath) => stale(filePath) && !localPaths.has(filePath)) : [];
+      const tree = await this.buildTree(remoteTip, ours, removed);
       const commit = (await this.git({ args: ["commit-tree", tree, "-p", remoteTip, "-m", `Drillmaster: ${branch} on top of the remote`] })).stdout.trim();
       await this.git({ args: ["update-ref", `refs/heads/${branch}`, commit] });
     }
@@ -21292,9 +21404,14 @@ var GitRepository = class {
 
 // src/adapters/repositoryPublisher.ts
 var MAIN2 = "main";
-var workflowJson = (workflow) => JSON.stringify(workflow, null, 2) + "\n";
+var REMOTE_MAIN = `refs/remotes/origin/${MAIN2}`;
+var PIN_ATTEMPTS = 3;
+var WORKFLOW_ATTEMPTS = 3;
 var RepositoryConflict = class extends Error {
 };
+var RepositoryLayoutTooNew = class extends RepositoryConflict {
+};
+var pinJson = (pin) => JSON.stringify(pin, null, 2) + "\n";
 var RepositoryPublisher = class _RepositoryPublisher {
   constructor(cloneDir, place, writer) {
     this.place = place;
@@ -21307,91 +21424,206 @@ var RepositoryPublisher = class _RepositoryPublisher {
   static forProject(projectsRoot, projectKey, place, writer) {
     return new _RepositoryPublisher(path2.join(projectsRoot, projectKey, "repository.git"), place, writer);
   }
-  /**
-   * The files a push lays on top of the remote when another machine pushed first: the writer's own
-   * event files, the artifacts of the items it delivered, and only the main file the push is for.
-   */
+  /** The writer's own event files and the artifacts of the items it delivered, which a push lays on top of the remote. */
   ownsEventFile = (filePath) => filePath.endsWith(`/${this.writer}.jsonl`) || filePath.includes("/artifacts/");
-  ownsFileOrMainFile = (mainFile) => (filePath) => this.ownsEventFile(filePath) || filePath === mainFile;
+  /** Version files are shared by every writer: added where the remote lacks them, never replaced. */
+  isVersionFile = (filePath) => versionOfFile(this.place.folder, filePath) !== void 0;
   async mainAsTheRemoteHasIt() {
     await this.git.ensureClone();
     await this.git.fetch();
     await this.git.adoptRemote(MAIN2);
   }
-  /** Starts the project's folder on main with the pin and workflow 0.0.0, refusing a folder that has a project already. */
+  async remoteFiles() {
+    if (!await this.git.tip(REMOTE_MAIN)) return [];
+    return this.git.filesUnder(REMOTE_MAIN, this.place.folder);
+  }
+  async remotePin() {
+    const text = await this.git.readFile(REMOTE_MAIN, pinFile(this.place.folder));
+    return text ? JSON.parse(text) : void 0;
+  }
+  refuseNewer(layout) {
+    if (layout !== void 0 && layout > LAYOUT) {
+      throw new RepositoryLayoutTooNew(
+        `Folder "${this.place.folder}" of ${this.place.url} is in layout ${layout}, newer than layout ${LAYOUT} this Drillmaster knows, so it writes nothing there and reads nothing from it; the events stay on this machine. Upgrade Drillmaster to the version the repository pins.`
+      );
+    }
+  }
+  /**
+   * Changes the pin file by setting only this change's fields in the file main has. When another
+   * machine pushed first, its pin stands and the change is made again on top of it.
+   */
+  async changePin(change, message) {
+    for (let attempt = 1; attempt <= PIN_ATTEMPTS; attempt++) {
+      await this.mainAsTheRemoteHasIt();
+      const pin = await this.remotePin() ?? {};
+      this.refuseNewer(layoutOfPin(pinJson(pin)));
+      const next = change(pin);
+      if (pinJson(next) === pinJson(pin)) return;
+      const onLocalMain = await this.git.readFile(`refs/heads/${MAIN2}`, pinFile(this.place.folder));
+      if (onLocalMain === pinJson(next) && await this.git.tryPush(MAIN2)) return;
+      await this.git.writeFiles(MAIN2, { [pinFile(this.place.folder)]: pinJson(next) }, message);
+      if (await this.git.tryPush(MAIN2)) return;
+      await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile });
+    }
+    throw new RepositoryConflict(`The pin of folder "${this.place.folder}" kept changing on another machine; try again.`);
+  }
+  /**
+   * Refuses a repository in a newer layout and moves one in an older layout to this one's mark,
+   * before anything else is written. Returns false when main has no pin yet (no setup).
+   */
+  async layoutKnown() {
+    const pin = await this.remotePin();
+    if (!pin) return false;
+    const layout = layoutOfPin(pinJson(pin));
+    this.refuseNewer(layout);
+    if (layout < LAYOUT) await this.changePin((current) => ({ ...current, layout: LAYOUT }), `${this.place.folder}: layout ${LAYOUT}`);
+    return true;
+  }
+  /** Starts the project's folder on main with the pin and its first workflow version, refusing a folder that has a project already. */
   async setUp(workflow, drillmasterVersion) {
     await this.mainAsTheRemoteHasIt();
-    const workflowOnMain = await this.git.readFile(`refs/remotes/origin/${MAIN2}`, workflowFile(this.place.folder));
-    if (workflowOnMain) {
-      const unfinishedSetup = workflowOnMain === workflowJson(workflow) && (await this.git.readJsonlFiles(this.place.folder)).length === 0;
-      if (unfinishedSetup) return;
-      throw new RepositoryConflict(`Folder "${this.place.folder}" of ${this.place.url} already holds a Drillmaster project. Pick another folder.`);
+    const folder = this.place.folder;
+    const files = await this.remoteFiles();
+    const ownFile = versionFile(folder, workflow.version);
+    const versionFiles = files.filter((file2) => this.isVersionFile(file2.path));
+    const layoutOne = files.find((file2) => file2.path === layoutOneWorkflowFile(folder));
+    if (versionFiles.length || layoutOne) {
+      const noHistory = !files.some((file2) => file2.path.endsWith(".jsonl"));
+      const thisWorkflow = gitBlobId(workflowJson(workflow));
+      const unfinished = layoutOne ? layoutOne.blob === thisWorkflow && !versionFiles.length : versionFiles.length === 1 && versionFiles[0].path === ownFile && versionFiles[0].blob === thisWorkflow;
+      if (unfinished && noHistory) return;
+      throw new RepositoryConflict(`Folder "${folder}" of ${this.place.url} already holds a Drillmaster project. Pick another folder.`);
     }
     await this.git.writeFiles(
       MAIN2,
-      { [pinFile(this.place.folder)]: JSON.stringify({ drillmaster_version: drillmasterVersion }, null, 2) + "\n", [workflowFile(this.place.folder)]: workflowJson(workflow) },
-      `${this.place.folder}: set up, workflow ${workflow.version}`
+      { [pinFile(folder)]: pinJson({ drillmaster_version: drillmasterVersion, layout: LAYOUT }), [ownFile]: workflowJson(workflow) },
+      `${folder}: set up, workflow ${workflow.version}`
     );
-    await this.git.push(MAIN2, (filePath) => this.ownsEventFile(filePath) || filePath === pinFile(this.place.folder) || filePath === workflowFile(this.place.folder));
+    await this.git.push(MAIN2, (filePath) => this.ownsEventFile(filePath) || filePath === pinFile(folder), { addOnly: this.isVersionFile });
   }
   /**
-   * Pushes the next workflow version to main, before it applies anywhere. Refuses when main's
-   * workflow is no longer `current`, because another machine changed it first.
+   * Pushes the next workflow version's file to main, before it applies anywhere. Refuses when main's
+   * highest version is no longer `current`, or has `next` already, because another machine changed
+   * the workflow first.
    */
   async pushWorkflow(current, next, message) {
-    await this.mainAsTheRemoteHasIt();
-    const onMain = await this.git.readFile(`refs/remotes/origin/${MAIN2}`, workflowFile(this.place.folder)) ?? await this.git.readFile(`refs/heads/${MAIN2}`, workflowFile(this.place.folder));
-    if (onMain !== void 0 && JSON.parse(onMain).version !== current.version) {
-      throw new RepositoryConflict(`The workflow on main is version ${JSON.parse(onMain).version}, not ${current.version}: another machine changed it first.`);
+    const folder = this.place.folder;
+    const nextFile = versionFile(folder, next.version);
+    for (let attempt = 1; attempt <= WORKFLOW_ATTEMPTS; attempt++) {
+      await this.mainAsTheRemoteHasIt();
+      await this.layoutKnown();
+      const paths = (await this.remoteFiles()).map((file2) => file2.path);
+      const layoutOne = paths.includes(layoutOneWorkflowFile(folder)) ? await this.git.readFile(REMOTE_MAIN, layoutOneWorkflowFile(folder)) : void 0;
+      const onMain = highestVersion(folder, paths) ?? (layoutOne === void 0 ? void 0 : toSemver(JSON.parse(layoutOne).version));
+      if (onMain !== void 0 && compareVersions(onMain, toSemver(current.version)) !== 0 || paths.includes(nextFile)) {
+        throw new RepositoryConflict(`The workflow on main is version ${onMain}, not ${current.version}: another machine changed it first.`);
+      }
+      await this.git.writeFiles(MAIN2, { [nextFile]: workflowJson(next) }, message);
+      if (await this.git.tryPush(MAIN2)) return;
+      await this.git.push(MAIN2, this.ownsEventFile, { addOnly: (filePath) => this.isVersionFile(filePath) && filePath !== nextFile });
     }
-    await this.git.writeFiles(MAIN2, { [workflowFile(this.place.folder)]: workflowJson(next) }, message);
-    await this.git.push(MAIN2, this.ownsFileOrMainFile(workflowFile(this.place.folder)));
+    throw new RepositoryConflict(`Main kept moving on another machine while workflow ${next.version} was pushed; try again.`);
   }
+  /** Pins a Drillmaster version, keeping the layout; never one too old to know the repository's layout. */
   async pushPin(drillmasterVersion) {
     await this.mainAsTheRemoteHasIt();
-    await this.git.writeFiles(MAIN2, { [pinFile(this.place.folder)]: JSON.stringify({ drillmaster_version: drillmasterVersion }, null, 2) + "\n" }, `${this.place.folder}: Drillmaster ${drillmasterVersion}`);
-    await this.git.push(MAIN2, this.ownsFileOrMainFile(pinFile(this.place.folder)));
+    const layout = layoutOfPin(pinJson(await this.remotePin() ?? {}));
+    this.refuseNewer(layout);
+    if (layout >= LAYOUT && compareVersions(drillmasterVersion, FIRST_VERSION_OF_LAYOUT) < 0) {
+      throw new RepositoryConflict(`Drillmaster ${drillmasterVersion} doesn't know layout ${layout} of folder "${this.place.folder}": pin ${FIRST_VERSION_OF_LAYOUT} or later.`);
+    }
+    await this.changePin((pin) => ({ ...pin, drillmaster_version: drillmasterVersion }), `${this.place.folder}: Drillmaster ${drillmasterVersion}`);
   }
   /** The pin on the remote's main: fetched now, or as last fetched when the remote can't be reached. */
   async readPin() {
     await this.git.ensureClone();
     await this.git.fetch().catch(() => {
     });
-    const pin = await this.git.readFile(`refs/remotes/origin/${MAIN2}`, pinFile(this.place.folder));
-    if (!pin) return void 0;
-    const version2 = JSON.parse(pin).drillmaster_version;
+    const version2 = (await this.remotePin())?.drillmaster_version;
     return typeof version2 === "string" ? version2 : void 0;
   }
+  /** The version files main has (local and fetched), by path, with their blob ids. */
+  async versionBlobs() {
+    const blobs = /* @__PURE__ */ new Map();
+    for (const ref of [REMOTE_MAIN, `refs/heads/${MAIN2}`]) {
+      if (!await this.git.tip(ref)) continue;
+      for (const file2 of await this.git.filesUnder(ref, versionsFolder(this.place.folder))) blobs.set(file2.path, file2.blob);
+    }
+    return blobs;
+  }
+  /**
+   * Writes this writer's events in the repository's layout, with the version files main lacks. A
+   * repository in layout 1 is marked first, then this writer's old files go in the same commit as
+   * its new ones. Offline, it goes by main as last fetched; with nothing fetched, it writes nothing.
+   */
   async publish(events, readArtifact = async () => void 0) {
     await this.git.ensureClone();
-    const files = filesOfWriter(events, foldState(events), this.place.folder, this.writer);
-    if (await this.git.writeFiles(MAIN2, files.project, "Drillmaster: project events")) await this.git.push(MAIN2, this.ownsEventFile);
+    await this.git.fetch().catch(() => {
+    });
+    if (!await this.layoutKnown()) return;
+    const folder = this.place.folder;
+    const files = filesOfWriter(events, foldState(events), folder, this.writer, await this.versionBlobs());
+    const staleOnMain = isStaleOnMain(folder, this.writer, files.project);
+    const moving = await this.git.tip(`refs/heads/${MAIN2}`) !== null && (await this.git.filesUnder(`refs/heads/${MAIN2}`, folder)).some((file2) => staleOnMain(file2.path));
+    const message = moving ? `Drillmaster: project events, moved to layout ${LAYOUT}` : "Drillmaster: project events";
+    if (await this.git.writeFiles(MAIN2, { ...files.project, ...files.versions }, message, staleOnMain)) {
+      await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile, stale: staleOnMain });
+    }
     for (const entry of files.items) {
       const workItemId = entry.item.work_item_id;
       const itemFiles = { ...entry.files };
       for (const artifact of entry.artifacts) {
         const bytes = await readArtifact(workItemId, artifact.name);
-        if (bytes) itemFiles[artifactFile(this.place.folder, workItemId, artifact.name)] = bytes;
+        if (bytes) itemFiles[artifactFile(folder, workItemId, artifact.name)] = bytes;
       }
+      const stale = isStaleInItem(entry.folder, this.writer, entry.files);
       if (await this.git.hasPath(MAIN2, entry.folder)) {
-        if (await this.git.writeFiles(MAIN2, itemFiles, `${workItemId}: after delivery`)) await this.git.push(MAIN2, this.ownsEventFile);
+        if (await this.git.writeFiles(MAIN2, itemFiles, `${workItemId}: after delivery`, stale)) await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile, stale });
         continue;
       }
       const where = entry.item.stage === null ? "past its last work step" : `at work step ${entry.item.stage}.${entry.item.step}`;
-      if (await this.git.writeFiles(entry.branch, itemFiles, `${workItemId} (${entry.item.issue}) ${where}`)) await this.git.push(entry.branch, this.ownsEventFile);
+      if (await this.git.writeFiles(entry.branch, itemFiles, `${workItemId} (${entry.item.issue}) ${where}`, stale)) await this.git.push(entry.branch, this.ownsEventFile, { stale });
       if (!entry.complete) continue;
       await this.git.squashMerge(entry.branch, entry.folder, mergeMessage(entry.item));
-      await this.git.push(MAIN2, this.ownsEventFile);
+      await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile });
       await this.git.deleteBranch(entry.branch);
     }
   }
+  /**
+   * Every event in the repository, in either layout. A workflow event that names its version file
+   * gets its workflow back from it; while that file can't be read yet, the event and every event at
+   * or after it wait for the next import, so events still come in order.
+   */
   async importEvents() {
     await this.git.ensureClone();
     await this.git.fetch();
+    this.refuseNewer(layoutOfPin(await this.git.readFile(REMOTE_MAIN, pinFile(this.place.folder))));
     const texts = await this.git.readJsonlFiles(this.place.folder);
-    return texts.flatMap(
+    const lines = texts.flatMap(
       (text) => text.split("\n").filter((line) => line.trim() !== "").map((line) => JSON.parse(line))
     );
+    const workflows = /* @__PURE__ */ new Map();
+    const workflowIn = async (workflowFile) => {
+      if (!workflows.has(workflowFile)) {
+        const filePath = `${this.place.folder}/${workflowFile}`;
+        const text = await this.git.readFile(REMOTE_MAIN, filePath) ?? await this.git.readFile(`refs/heads/${MAIN2}`, filePath);
+        workflows.set(workflowFile, text === void 0 ? void 0 : JSON.parse(text));
+      }
+      return workflows.get(workflowFile);
+    };
+    const events = [];
+    let waitFrom;
+    for (const line of lines) {
+      if (line.workflow_file === void 0) {
+        events.push(line);
+        continue;
+      }
+      const { workflow_file: workflowFile, ...event } = line;
+      const workflow = await workflowIn(workflowFile);
+      if (workflow) events.push({ ...event, workflow });
+      else if (waitFrom === void 0 || line.at < waitFrom) waitFrom = line.at;
+    }
+    return waitFrom === void 0 ? events : events.filter((event) => event.at < waitFrom);
   }
 };
 
@@ -21520,7 +21752,7 @@ var UnavailableReviewer = class {
 
 // src/adapters/artifacts.ts
 import { execFile as execFile2 } from "node:child_process";
-import { mkdir as mkdir2, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { mkdir as mkdir2, readFile, realpath, stat, writeFile as writeFile2 } from "node:fs/promises";
 import path3 from "node:path";
 var MAX_ARTIFACT_BYTES = 5 * 1024 * 1024;
 var IMAGE_TYPES = {
@@ -21576,7 +21808,7 @@ var FileArtifactStore = class {
     const name = artifactName(artifact.relativePath);
     const file2 = this.file(projectId, workItemId, name);
     await mkdir2(path3.dirname(file2), { recursive: true });
-    await writeFile(file2, artifact.bytes);
+    await writeFile2(file2, artifact.bytes);
     return { name, path: artifact.relativePath, media_type: artifact.mediaType, bytes: artifact.bytes.length };
   }
   async read(projectId, workItemId, name) {

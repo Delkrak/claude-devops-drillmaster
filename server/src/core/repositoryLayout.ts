@@ -148,27 +148,6 @@ export const isStaleOnMain = (folder: string, writer: string, made: Readonly<Rec
 export const isStaleInItem = (itemFolderPath: string, writer: string, made: Readonly<Record<string, unknown>>) => (filePath: string) =>
   filePath.startsWith(`${itemFolderPath}/`) && filePath.endsWith(`/${writer}.jsonl`) && !(filePath in made)
 
-/** Layout 1's files, until the publisher writes layout 2. */
-export const workflowFile = layoutOneWorkflowFile
-const projectFile = (folder: string, writer: string) => `${folder}/project/${writer}.jsonl`
-const stagedFile = (folder: string, writer: string) => `${folder}/staged/${writer}.jsonl`
-const itemFile = (folder: string, workItemId: string, writer: string) => `${itemFolder(folder, workItemId)}/${writer}.jsonl`
-export function layoutOneFilesOfWriter(events: readonly DrillmasterEvent[], state: ProjectState, folder: string, writer: string) {
-  const ours = events.filter((event) => (event.writer ?? writer) === writer)
-  const stagingEvents = ours.filter(isStagingEvent)
-  const projectEvents = ours.filter((event) => !isStagingEvent(event) && (!('work_item_id' in event) || !event.work_item_id))
-  const items = Object.values(state.workItems).map((item) => ({
-    item,
-    branch: itemBranch(item.work_item_id),
-    folder: itemFolder(folder, item.work_item_id),
-    files: { [itemFile(folder, item.work_item_id, writer)]: toJsonl(ours.filter((event) => 'work_item_id' in event && event.work_item_id === item.work_item_id)) },
-    artifacts: ours.some((event) => event.type === 'work_item_delivered' && event.work_item_id === item.work_item_id) ? item.artifacts : [],
-    complete: isComplete(item),
-  }))
-  const staged = stagingEvents.length ? { [stagedFile(folder, writer)]: toJsonl(stagingEvents) } : {}
-  return { project: { [projectFile(folder, writer)]: toJsonl(projectEvents), ...staged }, items: items.filter((entry) => Object.values(entry.files)[0] !== '') }
-}
-
 /** The layout a pin file names: 1 when it names none. */
 export const layoutOfPin = (pinText: string | undefined) => {
   if (!pinText) return undefined

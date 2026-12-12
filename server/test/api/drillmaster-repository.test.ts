@@ -75,9 +75,12 @@ describe('a project kept in its Drillmaster repository', () => {
     expect(setup.isError).toBeUndefined()
     await app.idle()
     expect(JSON.parse(await readFile(path.join(work, '.drillmaster'), 'utf8'))).toEqual({ drillmaster_repository: drillmasterRepository, folder: 'shop' })
-    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/drillmaster.json'))).toEqual({ drillmaster_version: VERSION })
-    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/workflow.json'))).toMatchObject({ version: '0.0.0', objective: OBJECTIVE })
-    expect(git(drillmasterRepository, 'show', 'main:shop/project/w_a.jsonl')).toContain('"project_initialized"')
+    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/drillmaster.json'))).toEqual({ drillmaster_version: VERSION, layout: 2 })
+    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/workflows/0.0.0.json'))).toMatchObject({ version: '0.0.0', objective: OBJECTIVE })
+    const started = JSON.parse(git(drillmasterRepository, 'show', 'main:shop/workflow/w_a.jsonl'))
+    expect(started).toMatchObject({ type: 'project_initialized', workflow_file: 'workflows/0.0.0.json' })
+    expect(started.workflow).toBeUndefined()
+    expect(git(drillmasterRepository, 'ls-tree', '-r', '--name-only', 'main', 'shop')).not.toMatch(/shop\/workflow\.json|shop\/project\//)
   })
 
   it('refuses a repository that does not take a push, and a folder that holds a project, writing nothing', async () => {
@@ -97,7 +100,7 @@ describe('a project kept in its Drillmaster repository', () => {
     await mkdir(path.join(old, '.drillmaster'), { recursive: true })
     const refused = await app.callTool(old, 'workflow_retrospective', { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'old-coach' })
     expect(textOf(refused)).toMatch(/has a .drillmaster folder, left by an older Drillmaster .* Move it out of the way or delete it, then run setup again/)
-    expect(() => git(drillmasterRepository, 'show', 'main:old-coach/workflow.json')).toThrow()
+    expect(git(drillmasterRepository, 'ls-tree', '-r', '--name-only', 'main', 'old-coach')).toBe('')
   })
 
   it('finishes a setup that pushed to main and then failed before it linked the work folder', async () => {
@@ -105,7 +108,7 @@ describe('a project kept in its Drillmaster repository', () => {
     await mkdir(half)
     const place = { url: drillmasterRepository, folder: 'half' }
     await RepositoryPublisher.forProject(path.join(root.dir, 'home-w_a', 'projects'), projectKey(place), place, 'w_a').setUp(workflowZero(OBJECTIVE as never), VERSION)
-    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:half/workflow.json'))).toMatchObject({ version: '0.0.0' })
+    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:half/workflows/0.0.0.json'))).toMatchObject({ version: '0.0.0' })
     const again = await app.callTool(half, 'workflow_retrospective', { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'half' })
     expect(again.isError).toBeUndefined()
     expect(JSON.parse(await readFile(path.join(half, '.drillmaster'), 'utf8'))).toEqual({ drillmaster_repository: drillmasterRepository, folder: 'half' })
@@ -118,16 +121,25 @@ describe('a project kept in its Drillmaster repository', () => {
     await app.callTool(work, 'workflow_retrospective', { action: 'run' })
     const applied = await stageAndApply(app, scripted, work, buildAndShip)
     expect(applied.structuredContent).toMatchObject({ workflow_version: '1.0.0' })
-    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/workflow.json'))).toMatchObject({ version: '1.0.0', stages: [{ name: 'build' }, { name: 'ship' }] })
-    expect(git(drillmasterRepository, 'log', '--format=%s', 'main', '--', 'shop/workflow.json').split('\n')).toEqual([expect.stringMatching(/^workflow 1\.0\.0: staged in \w+: a build stage that runs the tests$/), 'shop: set up, workflow 0.0.0'])
+    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/workflows/1.0.0.json'))).toMatchObject({ version: '1.0.0', stages: [{ name: 'build' }, { name: 'ship' }] })
+    expect(git(drillmasterRepository, 'log', '--format=%s', 'main', '--', 'shop/workflows').split('\n')).toEqual([expect.stringMatching(/^workflow 1\.0\.0: staged in \w+: a build stage that runs the tests$/), 'shop: set up, workflow 0.0.0'])
+    await app.idle()
+    const changed = git(drillmasterRepository, 'show', 'main:shop/workflow/w_a.jsonl').split('\n').map((line) => JSON.parse(line))
+    expect(changed.at(-1)).toMatchObject({ type: 'workflow_changed', workflow_file: 'workflows/1.0.0.json' })
+    expect(changed.at(-1).workflow).toBeUndefined()
+    const retroFolders = git(drillmasterRepository, 'ls-tree', '--name-only', 'main', 'shop/retrospectives/')
+    expect(retroFolders.split('\n')).toHaveLength(1)
+    expect(git(drillmasterRepository, 'show', `main:${retroFolders}/w_a.jsonl`)).toContain('"retrospective_ran"')
+    expect(git(drillmasterRepository, 'show', 'main:shop/sessions/w_a.jsonl')).toContain('"session_registered"')
   })
 
   it("doesn't apply a change main didn't take, because another machine changed the workflow first", async () => {
     const elsewhere = path.join(root.dir, 'elsewhere')
     git(root.dir, 'clone', '--quiet', drillmasterRepository, elsewhere)
-    const onMain = JSON.parse(await readFile(path.join(elsewhere, 'shop', 'workflow.json'), 'utf8'))
-    await writeFile(path.join(elsewhere, 'shop', 'workflow.json'), JSON.stringify({ ...onMain, version: '1.1.0' }, null, 2) + '\n')
-    git(elsewhere, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-am', 'workflow 1.1.0 from another machine')
+    const onMain = JSON.parse(await readFile(path.join(elsewhere, 'shop', 'workflows', '1.0.0.json'), 'utf8'))
+    await writeFile(path.join(elsewhere, 'shop', 'workflows', '1.1.0.json'), JSON.stringify({ ...onMain, version: '1.1.0' }, null, 2) + '\n')
+    git(elsewhere, 'add', '.')
+    git(elsewhere, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'workflow 1.1.0 from another machine')
     git(elsewhere, 'push', '--quiet', 'origin', 'main')
 
     await app.callTool(work, 'workflow_retrospective', { action: 'run' })
@@ -143,7 +155,7 @@ describe('a project kept in its Drillmaster repository', () => {
     await app.callTool(work, 'work_gate', { token: two.token, step: '1.1', self_check: check('test 1.1'), text: 'green' })
     await app.idle()
     expect(branchesOf(drillmasterRepository)).toEqual([`drillmaster/${one.workItemId}`, `drillmaster/${two.workItemId}`, 'main'])
-    expect(git(drillmasterRepository, 'show', `drillmaster/${one.workItemId}:shop/items/${one.workItemId}/w_a.jsonl`)).toContain('"gate_verdict"')
+    expect(git(drillmasterRepository, 'show', `drillmaster/${one.workItemId}:shop/items/${one.workItemId}/events/w_a.jsonl`)).toContain('"gate_verdict"')
     expect(git(drillmasterRepository, 'ls-tree', '-r', '--name-only', 'main')).not.toContain(`items/${one.workItemId}`)
   })
 
@@ -157,7 +169,7 @@ describe('a project kept in its Drillmaster repository', () => {
     await app.idle()
     expect(branchesOf(drillmasterRepository)).not.toContain(`drillmaster/${item.work_item_id}`)
     expect(git(drillmasterRepository, 'log', '-1', '--format=%s', 'main')).toBe(`${item.work_item_id} (#1): delivered as #40 on workflow 1.0.0, 0 gate rejections`)
-    expect(git(drillmasterRepository, 'show', `main:shop/items/${item.work_item_id}/w_a.jsonl`)).toContain('"post_mortem_written"')
+    expect(git(drillmasterRepository, 'show', `main:shop/items/${item.work_item_id}/events/w_a.jsonl`)).toContain('"post_mortem_written"')
     expect(git(drillmasterRepository, 'cat-file', '-s', `main:shop/items/${item.work_item_id}/artifacts/shot.png`)).toBe('4')
   })
 
@@ -191,8 +203,8 @@ describe('a project kept in its Drillmaster repository', () => {
     const onMain = git(drillmasterRepository, 'ls-tree', '-r', '--name-only', 'main', 'shop/staged')
     expect(onMain.split('\n').sort()).toEqual(['shop/staged/w_a.jsonl', 'shop/staged/w_b.jsonl'])
     expect(git(drillmasterRepository, 'show', 'main:shop/staged/w_b.jsonl')).toContain('"tag the release by hand"')
-    expect(git(drillmasterRepository, 'show', 'main:shop/project/w_b.jsonl')).not.toContain('change_staged')
-    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/workflow.json'))).toMatchObject({ version: '1.1.0' })
+    expect(git(drillmasterRepository, 'grep', '-l', 'change_staged', 'main', '--', 'shop').split('\n').sort()).toEqual(['main:shop/staged/w_a.jsonl', 'main:shop/staged/w_b.jsonl'])
+    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/workflows/1.1.0.json'))).toMatchObject({ version: '1.1.0' })
 
     await app.hook(work, 'SessionStart', { session_id: 'a9', source: 'startup' })
     await app.idle()
