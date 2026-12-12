@@ -100,12 +100,12 @@ bundle:
 - 🟧 `docs/plans/round-13.md`, its row in `docs/plans/README.md`; revised after Owner's walk-through
   and four rounds of independent review (last verdict: happy).
 
-### 1. 🟧 Which pins this build serves, and failing fast (A, B)
-- 🟧 Tests first, `test/unit/project-server.test.ts`: this build serves a pin of its major that is
+### 1. 🟩 Which pins this build serves, and failing fast (A, B)
+- 🟩 Tests first, `test/unit/project-server.test.ts`: this build serves a pin of its major that is
   behind (0.4.0 on 0.10.0) and replaces a running server of it; a pin of another major or a newer
   pin is refused within seconds, naming what to do, with no npx start; a `daemon.json` of a dead
   process starts this build's server and takes the file over.
-- 🟧 `server/src/projectServer.ts`: `ownBuildServes` becomes same major and not newer; a refused pin
+- 🟩 `server/src/projectServer.ts`: `ownBuildServes` becomes same major and not newer; a refused pin
   throws at once; the spawned server's early exit ends the wait (after one more look for one that
   another start announced). The npx path goes, since nothing is published; the messages name the
   skill or the README's plugin update.
