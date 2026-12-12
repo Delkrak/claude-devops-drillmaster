@@ -70,7 +70,7 @@ import { workItemPageView, workItemsListView } from './core/workItemPage.js'
 import { workflowPageView } from './core/workflowPage.js'
 import * as work from './core/work.js'
 import { AT_START, MEASURE_COLORS, parseWorkflowZero, toSemver, type WorkflowDocument } from './core/workflow.js'
-import { heldBecause } from './pins.js'
+import { heldBecause, pinNotice } from './pins.js'
 import type { Ports, ProjectRef } from './ports.js'
 import { VERSION } from './version.js'
 
@@ -474,6 +474,9 @@ const waitingForOwner = (state: ProjectState, questions: readonly OwnerQuestion[
     return { header: waiting.header, question: waiting.question, decides_on: waiting.decides_on, ...(why ? { still_waiting_because: why } : {}) }
   })
 
+/** How long a session start waits for a first read of the project's pin. */
+const PIN_READ_AT_SESSION_START_MS = 1500
+
 export class Drillmaster {
   private readonly lockByProject = new Map<string, Promise<unknown>>()
   private readonly knownVersionsByProject = new Map<string, KnownVersions>()
@@ -606,6 +609,20 @@ export class Drillmaster {
     const pin = this.pinByProject.get(project.key)
     const reason = pin ? heldBecause(pin) : undefined
     return reason ? { reason, problem: false } : undefined
+  }
+
+  /**
+   * What session start tells Owner about the project's pin, when it holds this server's writes. A
+   * first read of the pin (a fetch) gets a moment; one that takes longer is told at the next session.
+   */
+  private async pinNoticeOf(project: ProjectRef) {
+    const publisher = this.publisherFor(project)
+    if (!publisher) return undefined
+    const read = this.repositoryHoldOf(project, publisher)
+    this.runInBackground(read)
+    await Promise.race([read, new Promise((resolve) => setTimeout(resolve, PIN_READ_AT_SESSION_START_MS).unref())])
+    const pin = this.pinByProject.get(project.key)
+    return pin && heldBecause(pin) ? pinNotice(pin) : undefined
   }
 
   /** A failure is kept to tell Agent, and the next publish retries it; a pin that holds writes skips it quietly. */
@@ -772,11 +789,13 @@ export class Drillmaster {
     if (!(HOOK_EVENTS as readonly string[]).includes(hookEvent)) throw new UserError(`Unknown hook event: ${hookEvent}`, 404)
     if (typeof payload !== 'object' || payload === null) throw new UserError('The hook payload must be a JSON object')
     // A folder without .drillmaster isn't traced.
-    if (!this.ports.projects.resolve(projectDir)) return { stored: 0, output: undefined }
+    const resolved = this.ports.projects.resolve(projectDir)
+    if (!resolved) return { stored: 0, output: undefined }
+    const notice = hookEvent === 'SessionStart' ? await this.pinNoticeOf(resolved) : undefined
     return this.withProjectLock(projectDir, async (projectId, project) => {
       const events = await this.ports.store.read(projectId)
       const state = foldState(events)
-      const context = hookEvent === 'SessionStart' ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemByProject.get(projectId) } : {}
+      const context = hookEvent === 'SessionStart' ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemByProject.get(projectId), pinNotice: notice } : {}
       if (hookEvent === 'SessionStart') this.runInBackground(this.importFromRepository(projectDir))
       this.projectDirsSeen.add(projectDir)
       const outcome = handleHook(state, hookEvent, payload as HookPayload, this.options.recordRawHookPayloads ?? false, context)

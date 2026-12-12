@@ -46,6 +46,7 @@ import {
   frictionJudgementsOf,
   frictionPlacementsOf,
   guidFromSeed,
+  heldBecause,
   intersection,
   isCountedMeasure,
   isFriction,
@@ -69,6 +70,7 @@ import {
   parsePipeline,
   parseRef,
   parseWorkflowZero,
+  pinNotice,
   portsFromEnv,
   preprocess,
   questionKeyOf,
@@ -94,7 +96,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-JF46B7YB.js";
+} from "./chunk-WGYOALSM.js";
 import {
   VERSION,
   __commonJS,
@@ -8403,7 +8405,8 @@ function briefSession(state, item, context) {
   if (workflow.stages.length === 0) {
     lines.push("The workflow has no work stages yet: do your best, and Owner will step in where needed. The workflow grows from that.");
   }
-  return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join("\n") } };
+  if (context.pinNotice) lines.push(`${context.pinNotice} Tell Owner.`);
+  return { ...context.pinNotice ? { systemMessage: context.pinNotice } : {}, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join("\n") } };
 }
 
 // src/core/review.ts
@@ -10765,6 +10768,7 @@ var waitingForOwner = (state, questions) => questions.map((waiting) => {
   const why = state.ownerWordsUndecided[wordsKeyOf(waiting)];
   return { header: waiting.header, question: waiting.question, decides_on: waiting.decides_on, ...why ? { still_waiting_because: why } : {} };
 });
+var PIN_READ_AT_SESSION_START_MS = 1500;
 var Drillmaster = class {
   constructor(ports, options = {}) {
     this.options = options;
@@ -10775,6 +10779,8 @@ var Drillmaster = class {
   knownVersionsByProject = /* @__PURE__ */ new Map();
   publishChainByProject = /* @__PURE__ */ new Map();
   repositoryProblemByProject = /* @__PURE__ */ new Map();
+  /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
+  pinByProject = /* @__PURE__ */ new Map();
   projectDirsSeen = /* @__PURE__ */ new Set();
   backgroundWork = /* @__PURE__ */ new Set();
   ports;
@@ -10865,12 +10871,47 @@ var Drillmaster = class {
     );
     return thisChange;
   }
-  /** A failure is kept to tell Agent, and the next publish retries it. */
+  /**
+   * Why this server writes nothing to the project's Drillmaster repository now: a pin behind this
+   * build (older builds can't read what it writes, and the pin invites them), newer than it, or not
+   * known. Undefined when it may write. Read on first use and again after each sync.
+   */
+  async repositoryHoldOf(project, publisher) {
+    if (!this.pinByProject.has(project.key)) {
+      try {
+        this.pinByProject.set(project.key, await publisher.readPin() ?? null);
+      } catch (error) {
+        return { reason: `its pin could not be read (${error instanceof Error ? error.message : String(error)})`, problem: true };
+      }
+    }
+    const pin = this.pinByProject.get(project.key);
+    const reason = pin ? heldBecause(pin) : void 0;
+    return reason ? { reason, problem: false } : void 0;
+  }
+  /**
+   * What session start tells Owner about the project's pin, when it holds this server's writes. A
+   * first read of the pin (a fetch) gets a moment; one that takes longer is told at the next session.
+   */
+  async pinNoticeOf(project) {
+    const publisher = this.publisherFor(project);
+    if (!publisher) return void 0;
+    const read = this.repositoryHoldOf(project, publisher);
+    this.runInBackground(read);
+    await Promise.race([read, new Promise((resolve) => setTimeout(resolve, PIN_READ_AT_SESSION_START_MS).unref())]);
+    const pin = this.pinByProject.get(project.key);
+    return pin && heldBecause(pin) ? pinNotice(pin) : void 0;
+  }
+  /** A failure is kept to tell Agent, and the next publish retries it; a pin that holds writes skips it quietly. */
   publishInBackground(project) {
     const publisher = this.publisherFor(project);
     if (!publisher) return;
     this.runInBackground(
       this.inRepositoryChain(project, async () => {
+        const hold = await this.repositoryHoldOf(project, publisher);
+        if (hold) {
+          if (hold.problem) this.repositoryProblemByProject.set(project.key, hold.reason);
+          return;
+        }
         const events = await this.ports.store.read(project.key);
         try {
           await publisher.publish(events, (workItemId, name) => this.ports.artifacts.read(project.key, workItemId, name));
@@ -10896,6 +10937,7 @@ var Drillmaster = class {
     let imported;
     try {
       imported = await publisher.importEvents();
+      this.pinByProject.delete(project.key);
     } catch (error) {
       this.repositoryProblemByProject.set(project.key, error instanceof Error ? error.message : String(error));
       return;
@@ -10995,6 +11037,7 @@ var Drillmaster = class {
         throw new UserError(`The Drillmaster repository ${place.url} does not take a push from Drillmaster: ${error instanceof Error ? error.message : String(error)}`);
       });
     }
+    if (publisher) this.pinByProject.set(candidate.key, VERSION);
     const project = await this.ports.projects.link(projectDir, place);
     await this.withProjectLock(projectDir, () => this.appendEvent(project, { type: "project_initialized", dir: path.resolve(projectDir), workflow }));
     return { workflow, project };
@@ -11002,11 +11045,13 @@ var Drillmaster = class {
   async hook(projectDir, hookEvent, payload) {
     if (!HOOK_EVENTS.includes(hookEvent)) throw new UserError(`Unknown hook event: ${hookEvent}`, 404);
     if (typeof payload !== "object" || payload === null) throw new UserError("The hook payload must be a JSON object");
-    if (!this.ports.projects.resolve(projectDir)) return { stored: 0, output: void 0 };
+    const resolved = this.ports.projects.resolve(projectDir);
+    if (!resolved) return { stored: 0, output: void 0 };
+    const notice = hookEvent === "SessionStart" ? await this.pinNoticeOf(resolved) : void 0;
     return this.withProjectLock(projectDir, async (projectId, project) => {
       const events = await this.ports.store.read(projectId);
       const state = foldState(events);
-      const context = hookEvent === "SessionStart" ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemByProject.get(projectId) } : {};
+      const context = hookEvent === "SessionStart" ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemByProject.get(projectId), pinNotice: notice } : {};
       if (hookEvent === "SessionStart") this.runInBackground(this.importFromRepository(projectDir));
       this.projectDirsSeen.add(projectDir);
       const outcome = handleHook(state, hookEvent, payload, this.options.recordRawHookPayloads ?? false, context);
@@ -11663,7 +11708,12 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaste
   async pushWorkflowFirst(project, current, next, message) {
     const publisher = this.publisherFor(project);
     if (!publisher) return;
-    await this.inRepositoryChain(project, () => publisher.pushWorkflow(current, next, message)).catch((error) => {
+    await this.inRepositoryChain(project, async () => {
+      const hold = await this.repositoryHoldOf(project, publisher);
+      if (hold) throw new UserError(`This server writes nothing to the Drillmaster repository while ${hold.reason}. Owner's approval stands: once that is done, apply again.`, 409);
+      await publisher.pushWorkflow(current, next, message);
+    }).catch((error) => {
+      if (error instanceof UserError) throw error;
       const reason = error instanceof Error ? error.message : String(error);
       throw new UserError(`The Drillmaster repository didn't take workflow ${next.version}, so it doesn't apply: ${reason}. Owner's approval stands: once the repository takes it, apply again.`, 409);
     });
@@ -15554,10 +15604,11 @@ Usage:
                                         Show the project's events and folded state.
   drillmaster open [--project <dir>]    Open the project's read-only viewer in the browser, and give its address
                                         (starts the project's server when it isn't running).
-  drillmaster upgrade [--to <version>] [--project <dir>]
-                                        Pin the project to a Drillmaster version (default: this one's,
-                                        ${VERSION}): pushed to the Drillmaster repository's main first,
-                                        then the running server stops, so the next session starts it.
+  drillmaster upgrade [--project <dir>]
+                                        Pin the project to this Drillmaster, ${VERSION}, never back: the
+                                        running server stops, the pin is pushed to the Drillmaster
+                                        repository's main, and the next session or tool call starts
+                                        ${VERSION}. In a session, Owner types /devops-drillmaster:upgrade.
 
 Environment:
   DRILLMASTER_HOME      Where the server keeps its port file, events and repository clones (default ~/.drillmaster).
@@ -15626,9 +15677,9 @@ ${JSON.stringify(inspection.state, null, 2)}`);
       return;
     }
     case "upgrade": {
-      const { values } = parseArgs({ args: commandArgs, options: { to: { type: "string" }, project: { type: "string" } } });
-      const { project, version, stopped } = await upgradeProject(values.project ?? process.cwd(), values.to ?? VERSION);
-      console.log(`Pinned Drillmaster ${version} in ${project.place.url} (${project.place.folder}/drillmaster.json).${stopped ? " The running server stopped;" : ""} The next session starts ${version}.`);
+      const { values } = parseArgs({ args: commandArgs, options: { project: { type: "string" } } });
+      const { project, from, version, stopped } = await upgradeProject(values.project ?? process.cwd());
+      console.log(`Pinned Drillmaster ${version}${from ? ` (was ${from})` : ""} in ${project.place.url} (${project.place.folder}/drillmaster.json).${stopped ? " The running server stopped;" : ""} The next session or tool call starts ${version}.`);
       return;
     }
     case void 0:

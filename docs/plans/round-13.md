@@ -120,12 +120,13 @@ bundle:
 - 🟩 `server/src/app.ts`: the server reads its pin at start, and `publish` and `pushWorkflow` wait
   while it is behind. With round 12 merged, the layout move waits too.
 
-### 3. 🟧 Session start tells Owner
-- 🟧 Tests first, `test/hooks/`: the notice when the pin is behind (served, with "update every
+### 3. 🟩 Session start tells Owner
+- 🟩 Tests first, `test/hooks/`: the notice when the pin is behind (served, with "update every
   worktree and machine, close older sessions, then run the skill") and when it is refused; none
   when the pin is this version.
-- 🟧 `scripts/hook.mjs`, and what it calls in `server/src/`: the notice, and a refused or failed
-  start said instead of failing silently.
+- 🟩 `scripts/hook.mjs`: a refused or failed start said instead of failing silently. The notice for a
+  pin behind comes from the server's own session-start brief (it knows its pin; a first read gets
+  1.5 s), so no session start waits on a git fetch of its own.
 
 ### 4. 🟧 `drillmaster_upgrade` and `/devops-drillmaster:upgrade`
 - 🟧 First, in a sandbox: whether `UserPromptSubmit` fires for a typed plugin skill command, and

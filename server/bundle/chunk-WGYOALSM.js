@@ -12,7 +12,7 @@ import {
 } from "./chunk-AGM43G4D.js";
 
 // src/projectServer.ts
-import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
+import { spawn as spawn2 } from "node:child_process";
 import { rm as rm2 } from "node:fs/promises";
 import path6 from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21663,59 +21663,89 @@ function portsFromEnv(env = process.env) {
   };
 }
 
+// src/pins.ts
+var UPGRADE_SKILL = "/devops-drillmaster:upgrade";
+var majorOf = (version2) => version2.split(".")[0];
+function pinStanding(pinnedVersion2) {
+  const order = compareVersions(pinnedVersion2, VERSION);
+  if (order === 0) return "current";
+  if (order > 0) return "newer";
+  return majorOf(pinnedVersion2) === majorOf(VERSION) ? "behind" : "other major";
+}
+function pinNotice(pinnedVersion2) {
+  if (pinStanding(pinnedVersion2) !== "behind") return `Drillmaster writes nothing to the Drillmaster repository: ${heldBecause(pinnedVersion2)}.`;
+  return [
+    `Drillmaster ${VERSION} serves this project, which is pinned to Drillmaster ${pinnedVersion2}. Until the pin moves, Drillmaster keeps its events on this machine and writes nothing to the Drillmaster repository, and workflow changes wait.`,
+    `To move it: first update the plugin in every worktree and on every machine that works on this project, and close sessions still on an older plugin (Drillmaster README, "Upgrading"). Then Owner types ${UPGRADE_SKILL}.`
+  ].join(" ");
+}
+function heldBecause(pinnedVersion2) {
+  const standing = pinStanding(pinnedVersion2);
+  if (standing === "current") return void 0;
+  if (standing === "newer") return `the project is pinned to Drillmaster ${pinnedVersion2}, newer than this ${VERSION}: update the plugin as the Drillmaster README says ("Upgrading")`;
+  return `the project is pinned to Drillmaster ${pinnedVersion2}, and this server is ${VERSION}: Owner moves the pin by typing ${UPGRADE_SKILL}`;
+}
+
 // src/projectServer.ts
-var START_POLL_MS = 150;
-var OWN_BUILD_START_TIMEOUT_MS = 15e3;
-var NPX_START_TIMEOUT_MS = 18e4;
-var STOP_TIMEOUT_MS = 1e4;
-var NPM_VIEW_TIMEOUT_MS = 3e4;
-var FIRST_PROJECT_SERVER_VERSION = "0.3.0";
-var NPM_PACKAGE = "claude-devops-drillmaster";
 var CannotServeProject = class extends Error {
 };
-var ownBuildServes = (pinnedVersion2) => {
-  const [major, minor] = VERSION.split(".");
-  const [pinnedMajor, pinnedMinor] = pinnedVersion2.split(".");
-  return pinnedMajor === major && pinnedMinor === minor && compareVersions(pinnedVersion2, VERSION) <= 0;
-};
-function serverCommandFor(version2, projectKeyOfServer) {
-  if (!SEMVER.test(version2)) throw new CannotServeProject(`The pinned Drillmaster version "${version2}" is not a version (major.minor.patch).`);
+var START_POLL_MS = 150;
+var START_TIMEOUT_MS = 15e3;
+var STOP_TIMEOUT_MS = 1e4;
+var FIRST_PROJECT_SERVER_VERSION = "0.3.0";
+var majorOf2 = (version2) => version2.split(".")[0];
+var ownBuildServes = (pinnedVersion2) => SEMVER.test(pinnedVersion2) && majorOf2(pinnedVersion2) === majorOf2(VERSION) && compareVersions(pinnedVersion2, VERSION) <= 0;
+function ownCliCommand() {
+  const thisModule = fileURLToPath(import.meta.url);
+  return path6.join(path6.dirname(thisModule), `cli${path6.extname(thisModule)}`);
+}
+function cannotServeReason(version2) {
+  if (!SEMVER.test(version2)) return `The pinned Drillmaster version "${version2}" is not a version (major.minor.patch).`;
   if (compareVersions(version2, FIRST_PROJECT_SERVER_VERSION) < 0) {
-    throw new CannotServeProject(`Drillmaster ${version2} is pinned, but it can't run as the server of one project; ${FIRST_PROJECT_SERVER_VERSION} is the first that can. Pin a later one with \`drillmaster upgrade\`.`);
+    return `Drillmaster ${version2} is pinned, but it can't run as the server of one project; ${FIRST_PROJECT_SERVER_VERSION} is the first that can. Move the pin to this plugin's ${VERSION}: node "${ownCliCommand()}" upgrade --project <work folder>.`;
   }
-  const daemonArgs = ["daemon", "--key", projectKeyOfServer];
-  if (ownBuildServes(version2)) {
-    const thisModule = fileURLToPath(import.meta.url);
-    return { command: process.execPath, args: [...process.execArgv, path6.join(path6.dirname(thisModule), `cli${path6.extname(thisModule)}`), ...daemonArgs], timeoutMs: OWN_BUILD_START_TIMEOUT_MS };
+  const standing = pinStanding(version2);
+  if (standing === "newer") {
+    return `This project is pinned to Drillmaster ${version2}, newer than this plugin's ${VERSION}: a session on a newer plugin moved it. Update the plugin as the Drillmaster README says ("Upgrading"), then start a new session.`;
   }
-  return { command: "npx", args: ["-y", `${NPM_PACKAGE}@${version2}`, ...daemonArgs], timeoutMs: NPX_START_TIMEOUT_MS, shell: process.platform === "win32" };
+  if (standing === "other major") {
+    return `This project is pinned to Drillmaster ${version2}, another major version than this plugin's ${VERSION}, which can't serve it; ${UPGRADE_SKILL} can't move it either, as no server here runs to read Owner's words. Move it from a terminal: node "${ownCliCommand()}" upgrade --project <work folder>.`;
+  }
+  return void 0;
+}
+function serverCommandFor(version2, projectKeyOfServer) {
+  const reason = cannotServeReason(version2);
+  if (reason) throw new CannotServeProject(reason);
+  return { command: process.execPath, args: [...process.execArgv, ownCliCommand(), "daemon", "--key", projectKeyOfServer] };
 }
 async function pinnedVersion(key, place, env) {
   const { writer, projectsRoot } = repositoryOptionsFromEnv(env);
   return await RepositoryPublisher.forProject(projectsRoot, key, place, writer).readPin() ?? VERSION;
 }
-var keepsRunningServer = (runningVersion, pinned) => runningVersion === VERSION || !ownBuildServes(pinned);
-async function findOrStartProjectServer(project, env = process.env) {
+async function findOrStartProjectServer(project, env = process.env, startCommand = serverCommandFor) {
   const running = await runningProjectServerOf(project.key, env);
   if (running?.version === VERSION) return running.url;
   const version2 = await pinnedVersion(project.key, project.place, env);
-  if (running && keepsRunningServer(running.version, version2)) return running.url;
+  const { command, args } = startCommand(version2, project.key);
   if (running) await stopProjectServer(project.key, env);
-  const { command, args, timeoutMs, shell } = serverCommandFor(version2, project.key);
-  const server = spawn2(command, args, { detached: true, stdio: "ignore", windowsHide: true, env, shell });
-  let startError;
-  server.on("error", (error62) => startError = error62);
+  const server = spawn2(command, args, { detached: true, stdio: "ignore", windowsHide: true, env });
+  let ended;
+  server.on("error", (error62) => ended = error62.message);
+  server.on("exit", (code, signal) => ended = `it exited (${signal ?? `code ${code}`})`);
   server.unref();
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + START_TIMEOUT_MS;
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
-    if (startError) throw new CannotServeProject(`Drillmaster ${version2}, pinned for this project, could not start (${[command, ...args].join(" ")}): ${startError.message}${upgradeHint(version2)}`);
     const started = await runningProjectServer(project.key, env);
     if (started) return started;
+    if (ended) {
+      const announced = await runningProjectServer(project.key, env);
+      if (announced) return announced;
+      throw new CannotServeProject(`Drillmaster ${VERSION} could not start as the server of this project (${[command, ...args].join(" ")}): ${ended}.`);
+    }
   }
-  throw new CannotServeProject(`Drillmaster ${version2}, pinned in ${project.place.url} (${project.place.folder}/drillmaster.json), did not start within ${timeoutMs / 1e3}s (${[command, ...args].join(" ")}).${upgradeHint(version2)}`);
+  throw new CannotServeProject(`Drillmaster ${VERSION} did not start as the server of this project within ${START_TIMEOUT_MS / 1e3}s (${[command, ...args].join(" ")}).`);
 }
-var upgradeHint = (pinned) => ownBuildServes(pinned) ? "" : ` To run this plugin's Drillmaster ${VERSION} instead, run \`drillmaster upgrade\` in the work folder.`;
 async function stopProjectServer(projectKeyOfServer, env = process.env) {
   const info = await readProjectServerInfo(projectKeyOfServer, env);
   if (!info) return false;
@@ -21728,27 +21758,21 @@ async function stopProjectServer(projectKeyOfServer, env = process.env) {
   await rm2(projectServerInfoFile(projectKeyOfServer, env), { force: true });
   return running !== void 0;
 }
-function isPublished(version2) {
-  return new Promise((resolve) => {
-    execFile3(
-      "npm",
-      ["view", `${NPM_PACKAGE}@${version2}`, "version"],
-      { shell: process.platform === "win32", timeout: NPM_VIEW_TIMEOUT_MS, windowsHide: true },
-      (error62, stdout) => resolve(!error62 && stdout.trim() === version2)
-    );
-  });
+function refusesPinMove(from, to) {
+  if (from && SEMVER.test(from) && compareVersions(to, from) < 0) return `The project is pinned to Drillmaster ${from}; a pin never moves back, so not to ${to}.`;
+  return void 0;
 }
-async function upgradeProject(projectDir, version2, env = process.env, published = isPublished) {
-  serverCommandFor(version2, "check");
+async function upgradeProject(projectDir, env = process.env) {
   const project = projectToServe(projectDir);
   if (!project) throw new CannotServeProject(`${projectDir} is not a Drillmaster project: it has no .drillmaster file.`);
-  if (!ownBuildServes(version2) && !await published(version2)) {
-    throw new CannotServeProject(`npm has no ${NPM_PACKAGE}@${version2}, so no machine could start it. Pin a published version, or this one (${VERSION}).`);
-  }
-  const stopped = await stopProjectServer(project.key, env);
   const { writer, projectsRoot } = repositoryOptionsFromEnv(env);
-  await RepositoryPublisher.forProject(projectsRoot, project.key, project.place, writer).pushPin(version2);
-  return { project, version: version2, stopped };
+  const publisher = RepositoryPublisher.forProject(projectsRoot, project.key, project.place, writer);
+  const from = await publisher.readPin();
+  const backwards = refusesPinMove(from, VERSION);
+  if (backwards) throw new CannotServeProject(`${backwards} This plugin is ${VERSION}: update it as the Drillmaster README says ("Upgrading").`);
+  const stopped = await stopProjectServer(project.key, env);
+  await publisher.pushPin(VERSION);
+  return { project, from: from ?? null, version: VERSION, stopped };
 }
 
 export {
@@ -21841,15 +21865,21 @@ export {
   isPublishMoment,
   RepositoryConflict,
   RepositoryPublisher,
+  UPGRADE_SKILL,
+  pinStanding,
+  pinNotice,
+  heldBecause,
   repositoryOptionsFromEnv,
   portsFromEnv,
-  FIRST_PROJECT_SERVER_VERSION,
-  NPM_PACKAGE,
   CannotServeProject,
+  FIRST_PROJECT_SERVER_VERSION,
   ownBuildServes,
+  ownCliCommand,
+  cannotServeReason,
   serverCommandFor,
-  keepsRunningServer,
+  pinnedVersion,
   findOrStartProjectServer,
   stopProjectServer,
+  refusesPinMove,
   upgradeProject
 };

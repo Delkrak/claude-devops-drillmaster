@@ -109,24 +109,6 @@ export async function stopProjectServer(projectKeyOfServer: string, env: NodeJS.
   return running !== undefined
 }
 
-/**
- * What Owner and Agent are told at session start about the project's pin, when it isn't this
- * build's version: behind (served, writes held until Owner moves it), or one this build can't serve.
- */
-export async function pinNotice(project: ProjectToServe, env: NodeJS.ProcessEnv = process.env) {
-  let pin: string
-  try {
-    pin = await pinnedVersion(project.key, project.place, env)
-  } catch {
-    return undefined
-  }
-  if (pinStanding(pin) !== 'behind') return cannotServeReason(pin)
-  return [
-    `Drillmaster ${VERSION} serves this project, which is pinned to Drillmaster ${pin}. Until the pin moves, Drillmaster keeps its events on this machine and writes nothing to the Drillmaster repository, and workflow changes wait.`,
-    `To move it: first update the plugin in every worktree and on every machine that works on this project, and close sessions still on an older plugin (Drillmaster README, "Upgrading"). Then Owner types ${UPGRADE_SKILL}.`,
-  ].join(' ')
-}
-
 /** A pin moves only forwards: never to a version older than the one pinned. */
 export function refusesPinMove(from: string | undefined, to: string) {
   if (from && SEMVER.test(from) && compareVersions(to, from) < 0) return `The project is pinned to Drillmaster ${from}; a pin never moves back, so not to ${to}.`
