@@ -107,8 +107,8 @@ Tests first, then the code.
 5. 🟩 Docs: the work skill's "Asking Owner" section, the README's Owner gate section: name the
    step by its number and its whole name, once the work is under way (not in the prompt that
    starts or resumes it).
-6. 🟥 Version, typecheck, full suite, `npm run bundle`; PR stacked on the top of today's stack
-   with `gh stack`, "Closes #15".
+6. 🟩 Version, typecheck, full suite, `npm run bundle`; PR stacked on the top of today's stack
+   with `gh stack`, "Closes #15": PR #34, version 0.13.0, on #33 in stack #30.
 7. 🟧 Sandbox (`server/scripts/sandbox.mjs create --seed`, started with `--reviewer claude`) for
    "Done when". The seed workflow has no README step, but its step 2.3 "try it by hand" is one
    Owner decides to skip, so the test uses it as is: nothing in the sandbox script or seed
@@ -116,8 +116,8 @@ Tests first, then the code.
    `npm test`, and the sandbox project holds only a README: the test guide gives Owner an issue
    to file in the sandbox that makes Agent add a package.json, a small script and a test, so
    `npm test` runs green at 2.2. Test guide for Owner.
-8. 🟧 A follow-up issue: the prompt that starts or resumes a work item counts as Owner's words on
-   that work item.
+8. 🟩 A follow-up issue: the prompt that starts or resumes a work item counts as Owner's words on
+   that work item: issue #35.
 
 ## Done when
 
