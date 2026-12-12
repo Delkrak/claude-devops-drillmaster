@@ -27,6 +27,15 @@ export function testPorts(script: Record<string, unknown[]> = {}): Ports & { rev
 /** What Owner says in a test to decide a question: `decide <key>: accepted|rejected[ value=<option>][, because <words>]`. */
 const DECIDES = /^decide (.+?): (accepted|rejected)(?: value=(\S+))?(?:, because (.*))?$/
 
+/** What Owner says in a test to have a change to the workflow staged, or not: it decides every edit of the staged change. */
+export const OWNER_ASKS_TO_STAGE = 'change the workflow so'
+export const OWNER_REFUSES_TO_STAGE = 'do not change the workflow so'
+const STAGES = /^(do not )?change the workflow so$/
+
+/** Owner asks, in a test's words, for the changes Agent stages next. */
+export const ownerAsksToStage = (app: { hook(dir: string, hookEvent: string, payload: unknown): Promise<unknown> }, dir: string, sessionId = 's1') =>
+  app.hook(dir, 'UserPromptSubmit', { session_id: sessionId, prompt: OWNER_ASKS_TO_STAGE })
+
 /**
  * The scripted reviewer, reading Owner's words as a judge would when no answer is scripted for it: a
  * question is decided by the latest of Owner's lines that decides it in the test's words.
@@ -52,6 +61,7 @@ function judgeOwnerWordsInTests(prompt: string) {
       const key = section.split('\n')[0]!
       const lines = [...section.matchAll(/^- (\S+) \S+ Owner: (.*)$/gm)].flatMap((line) =>
         (JSON.parse(line[2]!) as string).split('\n').flatMap((words) => {
+          if (key.startsWith('staged_edit ') && STAGES.test(words)) return [{ event: line[1]!, decision: words === OWNER_ASKS_TO_STAGE ? 'accepted' : 'rejected', value: undefined, quote: words }]
           const match = DECIDES.exec(words)
           return match && match[1] === key ? [{ event: line[1]!, decision: match[2]!, value: match[3], quote: match[4] ?? words }] : []
         }),
@@ -144,6 +154,7 @@ export async function stageAndApply(
     if (result.isError) throw new Error(`workflow_stage ${String(args.action)}: ${result.content[0]?.text}`)
     return result
   }
+  await ownerAsksToStage(app, dir, options.sessionId)
   for (const change of changes) await call({ action: 'add', change: change.change, purpose: change.purpose ?? 'p', ops: change.ops, open_items: change.open_items ?? 'redo' })
   reviewer.enqueue('stage_review', reviewOf(options.measure))
   await call({ action: 'hand_in' })

@@ -115,6 +115,7 @@ test('the Process page with a staged change @screens', async ({ page, request })
   const { DEMO_DIR } = await import('./global-setup.js')
   const { VIEWER_PORT } = await import('./port.js')
   const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
+  await request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
   await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'go_through' })
   await stage({ action: 'add', change: 'test twice', purpose: 'a flaky test slipped through', ops: [{ op: 'change_step', step: '1.2', instruction: 'Run npm test twice.' }], open_items: 'redo' })
   try {

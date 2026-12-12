@@ -10,6 +10,10 @@ calls for it, and Drillmaster finds. You stage what Owner agrees, change by chan
 approves the whole of it at the end. You don't edit Drillmaster's findings, and you don't decide
 for Owner. Take your time: a large change is staged over many turns, not rushed into one decision.
 
+**"Stage" is about the workflow only here.** When Owner says "stage" about files, code or a commit,
+Owner means git: this skill and `workflow_stage` are not for that. When you can't tell which Owner
+means, ask.
+
 ## Steps
 
 1. **Run it:** `workflow_retrospective({action: "run"})`. It can take a few minutes, and it gives
@@ -25,6 +29,11 @@ for Owner. Take your time: a large change is staged over many turns, not rushed 
    Owner sees differently. Ask what you need to know, and say what you think and why.
 4. **Stage each change as Owner agrees it:**
    `workflow_stage({action: "add", change, purpose, ops, open_items})`.
+   - **Owner's yes comes first.** Drillmaster stages a change (and amends or removes one) only
+     when it finds Owner asking for that change to the workflow, or saying yes to it, in Owner's
+     own words. When Owner has not said it, ask: "Do you want to change the workflow: <change>?"
+     and stage it once Owner has answered. A refusal gives you the question to ask. Never stage a
+     change you thought of yourself before Owner said yes to it.
    - `change`: one line, in Owner's words where you can.
    - `purpose`: the impediment it removes, or the better way it delivers.
    - `ops`: its workflow operations. The tool's description lists them. Each change's operations

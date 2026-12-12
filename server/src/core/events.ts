@@ -154,6 +154,9 @@ export interface ChangeStaged extends StagingEvent {
   open_items?: OpenItems
   /** The workflow version the change was checked against: the staged change's base version. */
   on_version: string
+  /** Owner's words that asked for the edit, or said yes to it: the event of them, and the words, short. */
+  owner_words?: string
+  quote?: string
 }
 
 /** Agent moved the staged change onto the workflow as it is now, after fixing its references. */

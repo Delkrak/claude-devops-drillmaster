@@ -94,6 +94,9 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
     it touched, or **go through** it at the next step). `amend`, `remove` and `show` shape it. There is
     one staged change per project, shared by every machine, and **Owner** watches the workflow after
     it, marked, on the viewer's process page. Staging works outside a retrospective too.
+    **Drillmaster** stages a change only when it finds **Owner** asking for that change to the
+    workflow, or saying yes when **Agent** asked ("Do you want to change the workflow: ...?"), in
+    Owner's own words; "stage my changes" about files is git's, and stages nothing here.
 14. **Agent** hands it in with `workflow_stage(hand_in)`. **Drillmaster** reviews it (what it sees
     wrong or missing, the open work items it makes wait) and plans one workflow experiment for all
     its changes. **Owner** approves the hand-in in Owner's own words by naming it ("yes to hand-in
@@ -151,8 +154,10 @@ sequenceDiagram
     Rev-->>DM: findings
     Agent->>Owner: the findings
     loop the dialogue, over many turns
+        Agent->>Owner: Do you want to change the workflow: ...?
         Owner->>Agent: a change Owner agrees
         Agent->>DM: workflow_stage(add, change, purpose, ops, open_items)
+        DM->>Rev: did Owner ask for it, in Owner's own words?
         DM-->>Owner: the workflow after it, marked, live on the process page
     end
     Agent->>DM: workflow_stage(hand_in)
@@ -219,7 +224,7 @@ on different versions run side by side and know nothing of each other.
 | `work_deliver` | Delivers the work item, with a summary and artifacts. |
 | `work_post_mortem` | Agent's workflow post mortem. |
 | `workflow_retrospective` | `setup` creates workflow `0.0.0`. `run` returns Drillmaster's findings, at any time. |
-| `workflow_stage` | The staged change: `add`, `amend`, `remove` and `show` its changes, `hand_in` for Drillmaster's review and Owner's approval, `rebase` onto a workflow that moved, `apply` the approved hand-in, `drop` it once Owner says so. |
+| `workflow_stage` | The staged change: `add`, `amend`, `remove` (each only on Owner's own words asking for it) and `show` its changes, `hand_in` for Drillmaster's review and Owner's approval, `rebase` onto a workflow that moved, `apply` the approved hand-in, `drop` it once Owner says so. |
 | `work_status` | Shows where a work item is, with its work reports, work traces, and what waits for Owner; reads Owner's words and records Owner's decisions. |
 | `viewer_open` | Opens the project's read-only viewer in Owner's browser and gives its address, starting the project's server when it isn't running. |
 

@@ -184,6 +184,7 @@ describe('a project kept in its Drillmaster repository', () => {
     await machineB.idle()
     // The change main didn't take is still staged on machine A, and machine B sees it.
     expect((await machineB.state(second)).staged?.changes.map((change) => change.change)).toEqual(['time it'])
+    await machineB.hook(second, 'UserPromptSubmit', { session_id: 'b3', prompt: 'change the workflow so' })
     const added = await machineB.callTool(second, 'workflow_stage', { action: 'add', change: 'tag the release by hand', purpose: 'p', ops: [{ op: 'set_objective', text: 'ship it' }], open_items: 'go_through' })
     expect(added.isError).toBeUndefined()
     await machineB.idle()

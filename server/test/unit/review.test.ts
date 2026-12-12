@@ -121,6 +121,13 @@ describe("Drillmaster reading Owner's words", () => {
     expect(() => readOwnerWordsAnswer(questions, 'no idea')).toThrow(InvalidAnswer)
   })
 
+  it("reads a decision that names the only question asked by the last part of its key", () => {
+    const one = [{ ...questions[0]!, key: 'staged_edit add-ce91aac9' }]
+    expect(readOwnerWordsAnswer(one, { decided: [{ question: 'add-ce91aac9', decision: 'accepted', event: 'w1' }] })).toMatchObject([{ key: 'staged_edit add-ce91aac9', decision: 'accepted' }])
+    expect(readOwnerWordsAnswer(one, { decided: [{ question: 'ce91aac9', decision: 'accepted', event: 'w1' }] })).toEqual([])
+    expect(readOwnerWordsAnswer([...one, questions[1]!], { decided: [{ question: 'add-ce91aac9', decision: 'accepted', event: 'w1' }] })).toEqual([])
+  })
+
   it('reads rejections as well as acceptances; an input is never rejected', () => {
     expect(buildOwnerWordsPrompt(questions)).toContain('- Rejected: Owner said no to it, or asked for a change to it')
     expect(

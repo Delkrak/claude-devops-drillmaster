@@ -69,7 +69,7 @@ async function create(dir, { worktree, plain, objective, seed, reviewer }) {
 
 /**
  * Gives the sandbox project the seed workflow the way Owner and Agent would: the change staged with
- * workflow_stage, handed in for the reviewer's review, approved in Owner's words naming the hand-in
+ * workflow_stage once Owner asked for it in Owner's words, handed in for the reviewer's review, approved in Owner's words naming the hand-in
  * (through the UserPromptSubmit hook, marked as the seed's), and applied. Then the server stops, so
  * the first session starts it with its own settings.
  */
@@ -92,7 +92,9 @@ async function seedWorkflow(dir, reviewer) {
     }
     const { change } = JSON.parse(readFileSync(SEED, 'utf8'))
     console.log('Seeding workflow 1.0.0: staging it, and asking the reviewer to review the hand-in...')
-    ownerSays('Sandbox seed: set up a starting workflow of plan, build and deliver.')
+    // The first tool call starts the session's server; Owner's words reach it only once it runs.
+    await stage({ action: 'show' })
+    ownerSays('Sandbox seed: yes, change the workflow to a starting workflow of plan, build and deliver.')
     await stage({ action: 'add', ...change })
     const { hand_in } = await stage({ action: 'hand_in' })
     ownerSays(`Sandbox seed: yes to hand-in ${hand_in.n}.`)

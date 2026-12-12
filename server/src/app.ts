@@ -33,7 +33,7 @@ import {
 } from './core/retro.js'
 import { applyStagedChanges, checkEdit, goThroughSteps } from './core/stage.js'
 import { ownerWordsIn } from './core/ownerWords.js'
-import { decideOwnerQuestion, pendingOwnerQuestions, stagedDropQuestion, wordsKeyOf, wordsWindowOf, type OwnerQuestion } from './core/questions.js'
+import { decideOwnerQuestion, pendingOwnerQuestions, stagedDropQuestion, stagedEditKey, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
 import { InvalidReference, parseRef, refOfGuid, resolveRef, stepPosition } from './core/refs.js'
 import * as render from './core/render.js'
 import {
@@ -403,8 +403,10 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'workflow_stage',
     description: [
+      "Only for changes to Drillmaster's workflow (its stages, steps, gates, policies, rules, inputs). When Owner says \"stage\" about files, code or a commit, Owner means git: use git, not this tool. When it is unclear which Owner means, ask.",
       "The staged change: the changes to the workflow Owner and Agent agree, staged one by one in a dialogue (usually after a retrospective's findings, but at any time), then applied together as one workflow version measured as one workflow experiment. One staged change per project, kept between sessions and machines; Owner sees the workflow after it, marked, on the viewer's process page.",
       '- add {change, purpose, ops, open_items}: stage one change, in Owner\'s words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), its workflow operations, and what it means for open work items: "redo" (they go back through the steps it touched, at a step that allows the update) or "go_through" (they take it at their next step and keep the steps they passed). Ask Owner which, when it is not clear.',
+      "  A change is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change to the workflow, or said yes when you asked (\"Do you want to change the workflow: <change>?\"). Without that, add, amend and remove are refused and give you the question to ask; ask it, let Owner answer, and stage it again. Never stage a change you thought of yourself before Owner said yes to it.",
       '- amend {n, change?, purpose?, ops?, open_items?}: change change n; the others stay exactly as they are. remove {n}: take change n out.',
       '  Each change\'s operations see the workflow as the changes before it leave it. An edit that makes a later change point at another stage, step or rule than before is refused, naming the changes to fix.',
       '- show: the staged change, each change with its level, the hand-in and where Owner\'s approval stands. It reads Owner\'s words on a hand-in first.',
@@ -1308,36 +1310,52 @@ export class Drillmaster {
     }
   }
 
-  private editStaged(projectDir: string, args: Extract<StageArgs, { action: 'add' | 'amend' | 'remove' }>) {
-    return this.withProjectLock(projectDir, async (_projectId, project) => {
-      const events = await this.events(projectDir)
-      const state = foldState(events)
+  /**
+   * One edit of the staged change, staged only on Owner's own words: Drillmaster reads whether Owner
+   * asked for it, or said yes when Agent asked, and stages it then. Without that it stays unstaged,
+   * and Agent gets the question to ask Owner.
+   */
+  private async editStaged(projectDir: string, args: Extract<StageArgs, { action: 'add' | 'amend' | 'remove' }>) {
+    const edit = args as StagedEdit
+    const key = `staged_edit ${stagedEditKey(edit)}`
+    const before = await this.withProjectLock(projectDir, async () => {
+      const state = foldState(await this.events(projectDir))
       if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
       const staged = state.staged
-      const baseVersion = staged?.base_version ?? state.workflow.version
-      const base = findVersion(state, baseVersion) ?? state.workflow
-      const before = staged?.changes ?? []
-      if (args.action !== 'add' && !before[args.n - 1]) throw new UserError(before.length ? `There is no change ${args.n}: the staged change has ${before.length}.` : 'Nothing is staged yet.')
+      const base = findVersion(state, staged?.base_version ?? state.workflow.version) ?? state.workflow
+      const changes = staged?.changes ?? []
+      if (args.action !== 'add' && !changes[args.n - 1]) throw new UserError(changes.length ? `There is no change ${args.n}: the staged change has ${changes.length}.` : 'Nothing is staged yet.')
       // An added change takes its GUIDs from its own event, which doesn't exist yet; it comes last, so nothing is checked after it.
       const after =
         args.action === 'add'
-          ? [...before, { change: args.change, purpose: args.purpose, ops: args.ops, open_items: args.open_items, added_by: 'new' }]
+          ? [...changes, { change: args.change, purpose: args.purpose, ops: args.ops, open_items: args.open_items, added_by: 'new' }]
           : args.action === 'remove'
-            ? before.filter((_change, index) => index !== args.n - 1)
-            : before.map((change, index) =>
+            ? changes.filter((_change, index) => index !== args.n - 1)
+            : changes.map((change, index) =>
                 index === args.n - 1
                   ? { ...change, ...(args.change ? { change: args.change } : {}), ...(args.purpose ? { purpose: args.purpose } : {}), ...(args.ops ? { ops: args.ops } : {}), ...(args.open_items ? { open_items: args.open_items } : {}) }
                   : change,
               )
-      checkEdit(base, before, after, args.action === 'add' ? after.length : args.action === 'remove' ? args.n - 1 : args.n)
-      const { action, ...edit } = args
-      await this.appendEvent(project, { type: 'change_staged', base: state.latestStagingEvent, edit: action, ...edit, on_version: baseVersion })
-      const withdrawn = staged?.hand_in ? ` Hand-in ${staged.hand_in.n} is withdrawn: hand it in again when Owner is happy with it.` : ''
-      return {
-        ...this.stagedView(await this.events(projectDir)),
-        note: `Staged. Owner sees the workflow after the staged changes on the viewer's process page.${withdrawn} When Owner is happy with it, hand it in (workflow_stage hand_in).`,
-      }
+      checkEdit(base, changes, after, args.action === 'add' ? after.length : args.action === 'remove' ? args.n - 1 : args.n)
+      return { latestStagingEvent: state.latestStagingEvent, handIn: staged?.hand_in?.n, ask: `Do you want to ${stagedEditWords(state, edit)}?` }
     })
+    const decided = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_edit' && question.edit === stagedEditKey(edit), (state) => [stagedEditQuestion(state, edit)].filter((question) => question !== undefined))
+    const events = await this.events(projectDir)
+    const state = foldState(events)
+    if (state.latestStagingEvent === before.latestStagingEvent) {
+      if (decided.length) throw new UserError(decided.join(' '), 403)
+      const why = state.ownerWordsUndecided[key]
+      throw new UserError(
+        `Not staged: Drillmaster did not find Owner asking for this change to the workflow, or saying yes to it.${why ? ` ${why}` : ''} Ask Owner: "${before.ask}" Stage it again once Owner has answered in Owner's own words; Owner's words about files, commits or code are about git, not about the workflow.`,
+        403,
+      )
+    }
+    const withdrawn = before.handIn ? ` Hand-in ${before.handIn} is withdrawn: hand it in again when Owner is happy with it.` : ''
+    return {
+      ...this.stagedView(events),
+      decided_in_chat: decided,
+      note: `Staged. Owner sees the workflow after the staged changes on the viewer's process page.${withdrawn} When Owner is happy with it, hand it in (workflow_stage hand_in).`,
+    }
   }
 
   private rebaseStaged(projectDir: string, rewritten: readonly { n: number; ops: unknown[] }[]) {

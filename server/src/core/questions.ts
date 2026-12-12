@@ -25,9 +25,54 @@ export type OwnerQuestion = {
   | { kind: 'owner_gate'; work_item_id: string; stage: number; step: number }
   | { kind: 'staged_change'; hand_in: number }
   | { kind: 'staged_drop'; edit: string }
+  | { kind: 'staged_edit'; edit: string; staging: StagedEdit; on_version: string }
   | { kind: 'owner_input'; work_item_id: string; stage: number | null; step: number | null; input: string; options: QuestionOption[] }
   | { kind: 'step_skip'; work_item_id: string; stage: number; step: number }
 )
+
+/** One edit of the staged change, as Agent asks for it: a change added, amended or taken out. */
+export type StagedEdit =
+  | { action: 'add'; change: string; purpose: string; ops: unknown[]; open_items: 'redo' | 'go_through' }
+  | { action: 'amend'; n: number; change?: string; purpose?: string; ops?: unknown[]; open_items?: 'redo' | 'go_through' }
+  | { action: 'remove'; n: number }
+
+/** A short, stable name for an edit, so Owner's words are read once for each edit and not for another. */
+export function stagedEditKey(edit: StagedEdit) {
+  let hash = 0x811c9dc5
+  for (const char of JSON.stringify(edit)) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0
+  return `${edit.action}${'n' in edit ? `-${edit.n}` : ''}-${hash.toString(16).padStart(8, '0')}`
+}
+
+const MAX_OPS_SHOWN_LENGTH = 1500
+
+/** What an edit does to the staged change, in words Agent can ask Owner with. */
+export function stagedEditWords(state: ProjectState, edit: StagedEdit) {
+  const named = 'n' in edit ? state.staged?.changes[edit.n - 1]?.change : undefined
+  if (edit.action === 'add') return `change the workflow: ${edit.change}`
+  if (edit.action === 'remove') return `take the staged change "${named ?? `number ${edit.n}`}" out again`
+  return `change the staged change "${named ?? `number ${edit.n}`}"${edit.change && edit.change !== named ? ` to: ${edit.change}` : ''}`
+}
+
+/** Whether Owner asked for this edit of the staged change, or said yes to it: read when Agent stages it. */
+export function stagedEditQuestion(state: ProjectState, edit: StagedEdit): OwnerQuestion | undefined {
+  if (!state.workflow) return undefined
+  const words = stagedEditWords(state, edit)
+  const ops = 'ops' in edit && edit.ops ? JSON.stringify(edit.ops) : ''
+  return {
+    kind: 'staged_edit',
+    edit: stagedEditKey(edit),
+    staging: edit,
+    on_version: state.staged?.base_version ?? state.workflow.version,
+    question: `Did Owner ask to ${words}, or say yes when Agent asked whether to? Accepted only when Owner's own words ask for, or agree to, this change to the workflow itself: its stages, steps, gates, policies, rules or inputs. Words about staging, adding or committing files or code (git) are not about the workflow: leave it undecided. Rejected only when Owner said no to this edit; when Owner just did not ask for it, leave it undecided and say so.`,
+    header: 'Stage it',
+    decides_on: [
+      `## The edit: ${words}`,
+      ...('purpose' in edit && edit.purpose ? ['', `Its purpose: ${edit.purpose}`] : []),
+      ...('open_items' in edit && edit.open_items ? [`Open work items: ${edit.open_items === 'go_through' ? 'go through' : 'redo'}`] : []),
+      ...(ops ? ['', '## Its workflow operations', ops.length > MAX_OPS_SHOWN_LENGTH ? `${ops.slice(0, MAX_OPS_SHOWN_LENGTH)}...` : ops] : []),
+    ].join('\n'),
+  }
+}
 
 const header = (text: string) => text.slice(0, MAX_HEADER_LENGTH)
 
@@ -243,6 +288,15 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
       return accepted
         ? { events: [{ type: 'stage_dropped', base: state.latestStagingEvent, quote: chat.quote, owner_words: chat.owner_words }], lines: [`Owner had the staged change dropped${inChat(chat)}. Nothing is staged now.`] }
         : { events: [], lines: [] }
+    case 'staged_edit': {
+      const { action, ...edit } = question.staging
+      return accepted
+        ? {
+            events: [{ type: 'change_staged', base: state.latestStagingEvent, edit: action, ...edit, on_version: question.on_version, owner_words: chat.owner_words, quote: chat.quote }],
+            lines: [`Owner agreed to it${inChat(chat)}. ${action === 'remove' ? 'The change is taken out.' : 'It is staged.'}`],
+          }
+        : { events: [], lines: [`Owner said no to it in chat: "${quote(chat.quote)}". It is not staged.`] }
+    }
     case 'step_skip': {
       const item = state.workItems[question.work_item_id]!
       const decided = decideSkip(state, item, { accepted, by: 'owner', ...decidedVia(chat), why: chatWhy(chat) })
@@ -286,11 +340,13 @@ export const wordsKeyOf = (question: OwnerQuestion) => (question.kind === 'owner
 /**
  * Where Owner's words for a question start counting: since its step began, and for an Owner gate or
  * a skip since Owner last decided there; for an input set at the start, since the work item started;
- * for a hand-in, since it was handed in; for a drop, since the staged change's last edit.
+ * for a hand-in, since it was handed in; for a drop, since the staged change's last edit; for an
+ * edit of the staged change, since the workflow last changed or the staged change was last dropped.
  */
 export function wordsWindowOf(state: ProjectState, question: OwnerQuestion): WordsWindow {
   if (question.kind === 'staged_change') return { since: 'event', event: state.staged!.hand_in!.event }
   if (question.kind === 'staged_drop') return { since: 'event', event: question.edit }
+  if (question.kind === 'staged_edit') return { since: 'event', event: state.stagingWordsSince }
   if (question.stage === null || question.step === null) return { since: 'start', work_item_id: question.work_item_id }
   const workflow = workflowOfWorkItem(state, state.workItems[question.work_item_id]!)
   const guid = stepGuidAt(workflow, question.stage, question.step)
