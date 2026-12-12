@@ -189,11 +189,11 @@ by name. Owner chose the recommendation on each open point.
   would hit another step is refused; new operations on the same version are refused; a rebase
   onto a version that added a rule to the same step passes.
 
-### 4. 🟧 The viewer
-- 🟧 `core/workflowPage.ts`: `asked` on the process page's data, with what its operations
+### 4. 🟩 The viewer
+- 🟩 `core/workflowPage.ts`: `asked` on the process page's data, with what its operations
   do. `viewer/src/types.ts`,
   `views/ProcessPage.tsx`, `views/workflow/StagedBand.tsx` (or a sibling): the band.
-- 🟧 Tests: `test/unit/workflow-page.test.ts` (`asked` and what it does),
+- 🟩 Tests: `test/unit/workflow-page.test.ts` (`asked` and what it does),
   `test/viewer/viewer.spec.ts` (the question and what it does show, in sand, with nothing staged).
 
 ### 5. 🟧 Words, sandbox, docs, version
