@@ -278,8 +278,9 @@ test('the process page shows a change staged while it is open, marked, with its 
   try {
     const band = page.getByTestId('staged-band')
     await expect(band).toContainText('Staged: 1 change to workflow 1.0.0, making 2.0.0 (major)')
+    await expect(band.getByTestId('staged-approval')).toHaveText('Not handed in yet')
+    await band.getByRole('button', { name: 'the changes' }).click()
     await expect(band.getByTestId('staged-change')).toHaveText('lint first: Owner fixed lint by hand (major; open work items go through)')
-    await expect(band.getByTestId('staged-approval')).toHaveText('Not handed in yet: Owner decides once Agent hands it in.')
     const step = (name: string) => page.getByTestId('step-line').filter({ hasText: name })
     await expect(step('lint').getByTestId('step-mark')).toHaveText('new')
     await expect(step('run the tests').getByTestId('step-mark')).toHaveText('moved from 1.1')
