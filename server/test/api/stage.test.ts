@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { folderKey } from '../../src/adapters/projects.js'
+import { UnavailableReviewer } from '../../src/adapters/reviewers.js'
 import { Drillmaster } from '../../src/app.js'
 import { stagedEditKey, type StagedEdit } from '../../src/core/questions.js'
 import { applyWorkflowOps, WorkflowOp } from '../../src/core/retro.js'
@@ -212,5 +213,120 @@ describe('one yes, one change, unless Owner names each', () => {
     readerSays(purposeAgain, yes, 'make the purpose flaky tests')
     expect(await call(purposeAgain)).toMatch(/Not staged.*not in it word for word/)
     expect(await staged()).toEqual(['lint before the PR', 'describe the PR better', 'run the tests twice'])
+  })
+})
+
+describe("Agent's question waits for Owner", () => {
+  const DIR = '/projects/asks'
+  let asks: Drillmaster
+  let asksPorts: ReturnType<typeof testPorts>
+  const lastTrace = async () => ((await asksPorts.store.read(folderKey(DIR))) as any[]).findLast((event) => event.type === 'work_trace')!.id as string
+  const says = async (prompt: string) => {
+    await asks.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt })
+    return lastTrace()
+  }
+  const call = async (args: Record<string, unknown>) => {
+    const result = await asks.callTool(DIR, 'workflow_stage', args)
+    return result.isError ? (result.content[0] as { text: string }).text : (result.structuredContent as any)
+  }
+  const staged = async () => ((await asks.state(DIR)).staged?.changes ?? []).map((change) => change.change)
+  const keyOf = (edit: Record<string, unknown>) => `staged_edit ${stagedEditKey(edit as StagedEdit)}`
+  const add = (change: Record<string, unknown>) => ({ action: 'add', ...change })
+  /** The reader finds nothing about this edit in Owner's words (the test's reader would take Owner's last no for it). */
+  const readerFindsNothing = () => asksPorts.reviewer.enqueue('owner_words', { decided: [] })
+
+  beforeAll(async () => {
+    asksPorts = testPorts()
+    await seedWorkflow(asksPorts, DIR, WORKFLOW_3)
+    asks = new Drillmaster(asksPorts)
+  })
+
+  it('keeps a refused edit as the question, and show gives it with what it would do', async () => {
+    expect(await call(add(LINT))).toMatch(/^Not staged: Drillmaster did not find Owner asking.*It waits as your question: workflow_stage show and the viewer's process page show it/)
+    expect(await call({ action: 'show' })).toMatchObject({
+      staged: null,
+      waiting_question: { ask: 'Do you want to change the workflow: lint before the PR?', edit: 'add', change: 'lint before the PR', does: ['new step 1.2 "lint"', 'moved step 1.3 "say what the pull request changes" (was step 1.2)'] },
+    })
+  })
+
+  it("stages it on Owner's yes at the next workflow_stage call, and it waits no more", async () => {
+    await says(OWNER_ASKS_TO_STAGE)
+    expect(await call({ action: 'show' })).toMatchObject({ changes: [{ change: 'lint before the PR' }], decided_in_chat: [expect.stringMatching(/^Owner agreed to change the workflow: lint before the PR in chat/)] })
+    expect((await call({ action: 'show' })).waiting_question).toBeUndefined()
+  })
+
+  it("ends it on Owner's no, said back", async () => {
+    expect(await call(add(TWICE))).toMatch(/^Not staged/)
+    await says(OWNER_REFUSES_TO_STAGE)
+    expect(await call({ action: 'show' })).toMatchObject({ decided_in_chat: [expect.stringMatching(/^Owner said no to it in chat/)] })
+    expect((await call({ action: 'show' })).waiting_question).toBeUndefined()
+    expect(await staged()).toEqual(['lint before the PR'])
+  })
+
+  it('keeps it waiting through a hand-in; staging it then withdraws the hand-in, and says so', async () => {
+    const twice = { ...TWICE, purpose: 'flaky tests slip through, Owner said' }
+    readerFindsNothing()
+    expect(await call(add(twice))).toMatch(/^Not staged/)
+    asksPorts.reviewer.enqueue('stage_review', reviewOf())
+    expect(await call({ action: 'hand_in' })).toMatchObject({ hand_in: { n: 1 }, waiting_question: { change: 'run the tests twice' } })
+    await says(OWNER_ASKS_TO_STAGE)
+    expect(await call({ action: 'show' })).toMatchObject({ hand_in: null, decided_in_chat: [expect.stringMatching(/It is staged\. Hand-in 1 is withdrawn/)] })
+    expect(await staged()).toEqual(['lint before the PR', 'run the tests twice'])
+  })
+
+  it("reports the waiting edit Owner's yes staged, not the one Agent stages, and asks for that one", async () => {
+    readerFindsNothing()
+    expect(await call(add(DESCRIBE))).toMatch(/^Not staged/)
+    await says(OWNER_ASKS_TO_STAGE)
+    const other = { change: 'name the PR after the issue', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', name: 'test it' }], open_items: 'redo' }
+    expect(await call(add(other))).toMatch(/^Owner agreed to change the workflow: describe the PR better in chat.*It is staged\. Not staged: .*already staged "describe the PR better"/)
+    expect(await staged()).toEqual(['lint before the PR', 'run the tests twice', 'describe the PR better'])
+    expect((await call({ action: 'show' })).waiting_question).toMatchObject({ change: 'name the PR after the issue' })
+  })
+
+  it('stages the waiting edit and the one Agent stages in one call, when Owner named both', async () => {
+    const other = { change: 'name the PR after the issue', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', name: 'test it' }], open_items: 'redo' }
+    const ask = (await asks.state(DIR)).stageAsk!
+    const third = { change: 'number the PR', purpose: 'p', ops: [{ op: 'change_step', step: '1.2', name: 'lint it' }], open_items: 'redo' }
+    const line = await says('name the PR after the issue, and number the PR')
+    asksPorts.reviewer.enqueue('owner_words', {
+      decided: [
+        { question: `staged_edit ${ask.key}`, decision: 'accepted', event: line, quote: 'name the PR after the issue' },
+        { question: keyOf(add(third)), decision: 'accepted', event: line, quote: 'number the PR' },
+      ],
+    })
+    asksPorts.reviewer.enqueue('owner_words', { decided: [{ question: keyOf(add(third)), decision: 'accepted', event: line, quote: 'number the PR' }] })
+    const both = await call(add(third))
+    expect(both.decided_in_chat).toEqual([expect.stringMatching(/name the PR after the issue in chat/), expect.stringMatching(/number the PR in chat/)])
+    expect(await staged()).toEqual(['lint before the PR', 'run the tests twice', 'describe the PR better', other.change, 'number the PR'])
+  })
+
+  it("names what an amend changes, shows its operations whole, and refuses operations too long to show", async () => {
+    const ops = [{ op: 'change_step', step: '1.1', instruction: `Run npm test twice. ${'x'.repeat(9_000)}` }]
+    expect(await call({ action: 'amend', n: 2, ops })).toMatch(/Ask Owner: "Do you want to change the staged change "run the tests twice": its workflow operations, to the ones below\?"/)
+    expect((await asks.state(DIR)).stageAsk!.staging.ops).toEqual(ops)
+    const tooLong = [{ op: 'change_step', step: '1.1', instruction: 'x'.repeat(10_001) }]
+    expect(await call({ action: 'amend', n: 2, ops: tooLong })).toMatch(/longer than 10000 characters.*Split it/)
+    await says('yes, those operations')
+    await call({ action: 'show' })
+    const shown = asksPorts.reviewer.requests.findLast((request) => request.kind === 'owner_words')!.prompt
+    expect(shown).toContain('## Its workflow operations, whole')
+    expect(shown).toContain('x'.repeat(9_000))
+  })
+})
+
+describe('staging with the reviewer off', () => {
+  it('refuses, saying the reviewer is off and how to turn it on, and keeps the question', async () => {
+    const DIR = '/projects/no-reviewer'
+    const off = testPorts()
+    await seedWorkflow(off, DIR, WORKFLOW_3)
+    const app = new Drillmaster({ ...off, reviewer: new UnavailableReviewer() })
+    await app.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt: OWNER_ASKS_TO_STAGE })
+    const refused = await app.callTool(DIR, 'workflow_stage', { action: 'add', ...LINT })
+    expect((refused.content[0] as { text: string }).text).toMatch(
+      /^Not staged: Drillmaster could not read Owner's words: No reviewer is configured.*Drillmaster's reviewer is off \(DRILLMASTER_REVIEWER\); turn it on with DRILLMASTER_REVIEWER=claude, or in a sandbox start it with --reviewer claude\. This is not Owner's answer\./,
+    )
+    expect((await app.state(DIR)).stageAsk).toMatchObject({ staging: { change: 'lint before the PR' } })
+    expect((await app.state(DIR)).ownerWordsJudged).toEqual({})
   })
 })

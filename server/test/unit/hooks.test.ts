@@ -46,6 +46,15 @@ describe('handling hooks', () => {
     expect(briefOf([INIT, retro, staged, handedIn])).toContain("A staged change of 1 change to workflow 0.0.0 is open (staged in retro_1), hand-in 1 waits for Owner. workflow_stage show shows it; Owner sees the workflow after it on the viewer's process page.")
   })
 
+  it("counts Agent's question to stage an edit among Owner's decisions, read by workflow_stage show", () => {
+    const asked = { id: 'q', at, type: 'stage_asked', staging: { action: 'add', change: 'lint', purpose: 'p', ops: [], open_items: 'redo' }, key: 'add-1', ask: 'Do you want to change the workflow: lint?', on_version: '0.0.0' } as DrillmasterEvent
+    const reminder = (handleHook(foldState([INIT, asked]), 'UserPromptSubmit', { session_id: 's1', prompt: 'yes' }, false).output as any).hookSpecificOutput.additionalContext as string
+    expect(reminder).toContain('1 decision waits for Owner (agent asks to stage)')
+    expect(reminder).toMatch(/when workflow_stage show is called\.$/)
+    const brief = (handleHook(foldState([INIT, asked]), 'SessionStart', { session_id: 's1', source: 'startup' }, false).output as any).hookSpecificOutput.additionalContext as string
+    expect(brief).toContain('your question to stage a change, workflow_stage show')
+  })
+
   it('registers a session it sees first in a later hook as implicit', () => {
     const outcome = handleHook(foldState([INIT]), 'PreToolUse', { session_id: 's9', tool_name: 'Bash', tool_input: { command: 'ls' } }, false)
     expect(outcome.events[0]).toEqual({ type: 'session_registered', session_id: 's9', source: 'implicit' })

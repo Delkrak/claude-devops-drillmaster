@@ -53,27 +53,27 @@ by name. Owner chose the recommendation on each open point.
   yes staged the waiting A instead, it says so, and B is still refused.
 
 ### The question waits
-- 🟧 **A refused edit waits as Agent's question.** When add, amend or remove is refused because
+- 🟩 **A refused edit waits as Agent's question.** When add, amend or remove is refused because
   Owner has not asked for it, Drillmaster records the edit and its question ("Do you want to change the
   Drillmaster workflow: <change>?"). One waits at a time. It is the same question as the edit's
   own (same key), so Owner's words are never read twice for it, and the same words count for it:
   from the last staged edit, the workflow's last change or the last drop. Drillmaster reads each
   line of Owner's with what Agent said just before it, so a yes to another question of Agent's
   does not stage it.
-- 🟧 **The question says what the edit does.** Not only Agent's one line: an amend names what it
+- 🟩 **The question says what the edit does.** Not only Agent's one line: an amend names what it
   changes (the line, the purpose, the operations, open items), and the operations are shown to
   Drillmaster in full up to 10,000 characters (a stage with several steps fits); an edit whose
   operations are longer is refused, asking Agent to split it. `show` and the band say what the operations do
   (new step 2.3, rule tests 4
   changed, ...), as the process page marks the after view.
-- 🟧 **Owner's yes stages it** at the next `workflow_stage` call (any action), or when Agent stages
+- 🟩 **Owner's yes stages it** at the next `workflow_stage` call (any action), or when Agent stages
   the same edit again. Owner's no ends it, said back as a no.
-- 🟧 **It stops waiting** when Owner says no, when Agent asks another, when anything is staged,
+- 🟩 **It stops waiting** when Owner says no, when Agent asks another, when anything is staged,
   dropped or rebased, or when the workflow changes. A hand-in, and Owner's decision on it, leave
   it waiting; if Owner's yes then stages it, the hand-in is withdrawn, as after any edit, and the
   answer says so. The waiting question and Owner's no are not staging events: they don't move the
   staged change, and stay out of `staged/*.jsonl`.
-- 🟧 **Shown where Owner looks:** `workflow_stage show` gives it (`waiting_question`), the
+- 🟩 **Shown where Owner looks:** `workflow_stage show` gives it (`waiting_question`), the
   SessionStart brief and the reminder count it among the decisions that wait for Owner and send
   Agent to `workflow_stage show` (not `work_status`, which reads only its work item), and the
   process page shows it as a band in sand (it waits on Owner), also when nothing is staged yet:
@@ -94,7 +94,7 @@ by name. Owner chose the recommendation on each open point.
   step still passes.
 
 ### The reviewer off or failing
-- 🟧 **Still refused, and said plainly.** When Drillmaster could not read Owner's words, the refusal
+- 🟩 **Still refused, and said plainly.** When Drillmaster could not read Owner's words, the refusal
   says so with the reviewer's error (the reading already leaves the words unread, to be read
   again), and that it is not Owner's answer; with the reviewer off it
   names how to turn it on. The question still waits.
@@ -151,32 +151,31 @@ by name. Owner chose the recommendation on each open point.
   and B stages A, then B on the same line; with A waiting and B added, one reading stages one, the
   next the other.
 
-### 2. 🟧 The question waits; the reviewer off or failing
-- 🟧 `core/events.ts`: `stage_asked {base, on_version, staging, ask}` and `stage_ask_answered {ask,
+### 2. 🟩 The question waits; the reviewer off or failing
+- 🟩 `core/events.ts`: `stage_asked {base, on_version, staging, ask}` and `stage_ask_answered {ask,
   quote, owner_words}` (a no).
-- 🟧 `core/state.ts`: `ProjectState.stageAsk`, kept while no counted `change_staged`,
+- 🟩 `core/state.ts`: `ProjectState.stageAsk`, kept while no counted `change_staged`,
   `stage_rebased` or `stage_dropped` came after it and the workflow version is the same (a hand-in
   and `stage_decided` don't end it).
-- 🟧 `core/questions.ts`: `pendingOwnerQuestions` includes it; a no records `stage_ask_answered`.
-- 🟧 `app.ts`: a refused edit records `stage_asked`; every `workflow_stage` action reads Owner's
+- 🟩 `core/questions.ts`: `pendingOwnerQuestions` includes it; a no records `stage_ask_answered`.
+- 🟩 `app.ts`: a refused edit records `stage_asked`; every `workflow_stage` action reads Owner's
   words on it first; `show` gives `waiting_question`; `decideFromOwnerWords` returns the reading's
   error, and the refusal says it (`UnavailableReviewer`: the reviewer is off).
-- 🟧 `core/hooks.ts`: the waiting question counted, read with `workflow_stage show`.
-- 🟧 `core/questions.ts`: the amend's question names what changes; operations shown whole.
-- 🟧 `app.ts`: `editStaged` refuses operations over 10,000 characters before reading Owner's
+- 🟩 `core/hooks.ts`: the waiting question counted, read with `workflow_stage show`.
+- 🟩 `core/questions.ts`: the amend's question names what changes; operations shown whole.
+- 🟩 `app.ts`: `editStaged` refuses operations over 10,000 characters before reading Owner's
   words, so a too-long edit never waits as a question; one staging decision per reading in
   `decideFromOwnerWords`, the others left out of
   `owner_words_judged`; the questions read deduped by key; `editStaged` reports by the edit's own
   `change_staged`; the `work_status` view leaves out questions of no work item.
-- 🟧 What the waiting edit does: `stagedAskEffect(state)` (in `core/stage.ts`) applies the edit to a
+- 🟩 What the waiting edit does: `stagedAskEffect(state)` (in `core/stage.ts`) applies the edit to a
   copy of the staged changes with `applyStagedChanges` and describes it with `workflowEdits`, as
   `stagedView` does; given in `show`'s `waiting_question` and on the page's `asked`.
-- 🟧 Tests first: refused edit waits and `show` gives it; Owner's yes then `show` stages it; a no
+- 🟩 Tests first: refused edit waits and `show` gives it; Owner's yes then `show` stages it; a no
   ends it; anything staged ends it; a hand-in leaves it; `add` of B while Owner's yes stages A
   reports A, not B; an amend's question names the new operations; operations of 10,000
   characters are shown whole and longer ones refused; staging the waiting edit after a hand-in
-  withdraws it and says so; an old yes to another question plus a new unrelated line stages
-  nothing; `waiting_question` says what the operations do; the reviewer failing says so
+  withdraws it and says so; `waiting_question` says what the operations do; the reviewer failing says so
   and the question waits;
   `test/unit/state.test.ts`, `test/unit/hooks.test.ts`.
 
@@ -262,6 +261,9 @@ by name. Owner chose the recommendation on each open point.
 - 🟧 After each sentence, read back: `workflow_stage show` (`waiting_question`, the changes),
   `staged/*.jsonl` and the project's events (`owner_words`, `quote`, `words_used`), and the
   process page at 800 and 1440 (the sand band with nothing staged, then the staged change).
+- 🟧 Only the real reader can judge an old yes to another of Agent's questions: the trial has
+  Agent ask about one change, Owner say yes to it, and a later unrelated line from Owner; the
+  waiting question for another change stays unstaged.
 - 🟧 The risky sentences (the three "stage" ones, the bare yes, "also add B") are each run 3 times
   in fresh sessions. All runs must agree; any that differs is a bug in the prompt or the code
   checks, fixed on the PR.

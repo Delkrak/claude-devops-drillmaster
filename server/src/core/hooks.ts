@@ -204,9 +204,11 @@ const OWNER_DECIDES =
 function questionsWaiting(state: ProjectState, workItemId: string | null) {
   const waiting = pendingOwnerQuestions(state).filter((question) => ('work_item_id' in question ? question.work_item_id === workItemId : true))
   if (waiting.length === 0) return undefined
-  const plan = waiting.some((question) => question.kind === 'staged_change')
-  const work = waiting.some((question) => question.kind !== 'staged_change')
-  const call = work ? `work_status${plan ? ' (for a hand-in, workflow_stage show)' : ''}` : 'workflow_stage show'
+  // The staged change's questions (a hand-in, Agent's question to stage an edit) are read by workflow_stage, not work_status.
+  const ofStaging = (question: (typeof waiting)[number]) => question.kind === 'staged_change' || question.kind === 'staged_edit'
+  const plan = waiting.some(ofStaging)
+  const work = waiting.some((question) => !ofStaging(question))
+  const call = work ? `work_status${plan ? ' (for the staged change, workflow_stage show)' : ''}` : 'workflow_stage show'
   const asks = waiting.map((question) => question.header.toLowerCase()).join(', ')
   return {
     hookSpecificOutput: {
@@ -288,7 +290,7 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
   }
   const ownerQuestions = pendingOwnerQuestions(state)
   if (ownerQuestions.length) {
-    lines.push(`${ownerQuestions.length} decision${ownerQuestions.length > 1 ? 's wait' : ' waits'} for Owner (${ownerQuestions.map((question) => question.header.toLowerCase()).join(', ')}); work_status shows what Owner decides on (a hand-in, workflow_stage show).`)
+    lines.push(`${ownerQuestions.length} decision${ownerQuestions.length > 1 ? 's wait' : ' waits'} for Owner (${ownerQuestions.map((question) => question.header.toLowerCase()).join(', ')}); work_status shows what Owner decides on (for a hand-in, or your question to stage a change, workflow_stage show).`)
   }
   lines.push(OWNER_DECIDES)
   const staging = stagingLine(state)

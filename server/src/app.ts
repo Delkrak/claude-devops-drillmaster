@@ -31,10 +31,10 @@ import {
   WORKFLOW_OP_REFERENCE,
   WorkflowOp,
 } from './core/retro.js'
-import { applyStagedChanges, checkEdit, goThroughSteps } from './core/stage.js'
+import { applyStagedChanges, checkEdit, goThroughSteps, stagedAskEffect } from './core/stage.js'
 import { ownerWordsIn } from './core/ownerWords.js'
 import { placeOfQuote } from './core/stagingWords.js'
-import { decideOwnerQuestion, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
+import { decideOwnerQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
 import { InvalidReference, parseRef, refOfGuid, resolveRef, stepPosition } from './core/refs.js'
 import * as render from './core/render.js'
 import {
@@ -1282,16 +1282,25 @@ export class Drillmaster {
   }
 
   private async stage(projectDir: string, args: StageArgs) {
+    if (args.action === 'add' || args.action === 'amend' || args.action === 'remove') return this.editStaged(projectDir, args)
+    // Agent's waiting question first, whatever Agent calls: Owner's yes to it stages it.
+    const asked = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_edit')
+    try {
+      const result: Record<string, unknown> = await this.stageAction(projectDir, args)
+      return asked.length ? { ...result, decided_in_chat: [...asked, ...((result.decided_in_chat as string[] | undefined) ?? [])] } : result
+    } catch (error) {
+      if (asked.length && error instanceof UserError) throw new UserError(`${asked.join(' ')} ${error.message}`, error.status)
+      throw error
+    }
+  }
+
+  private async stageAction(projectDir: string, args: Exclude<StageArgs, { action: 'add' | 'amend' | 'remove' }>) {
     switch (args.action) {
       case 'show': {
         const decidedInChat = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_change')
         const view = this.stagedView(await this.events(projectDir))
         return decidedInChat.length ? { decided_in_chat: decidedInChat, ...view } : view
       }
-      case 'add':
-      case 'amend':
-      case 'remove':
-        return this.editStaged(projectDir, args)
       case 'rebase':
         return this.rebaseStaged(projectDir, args.changes ?? [])
       case 'hand_in':
@@ -1311,7 +1320,8 @@ export class Drillmaster {
     const state = foldState(events)
     const staged = state.staged
     const ignored = state.ignoredStaging.length ? { ignored_from_other_machines: state.ignoredStaging } : {}
-    if (!staged || !state.workflow) return { staged: null, ...ignored, note: 'Nothing is staged. Stage a change Owner agrees with workflow_stage add.' }
+    const asking = this.waitingQuestion(state)
+    if (!staged || !state.workflow) return { staged: null, ...asking, ...ignored, note: 'Nothing is staged. Stage a change Owner agrees with workflow_stage add.' }
     const base = findVersion(state, staged.base_version) ?? state.workflow
     const moved = staged.base_version !== state.workflow.version
     let after: { version: string; level: string } | { error: string }
@@ -1339,7 +1349,25 @@ export class Drillmaster {
         : {}),
       hand_in: staged.hand_in ? { n: staged.hand_in.n, review: staged.hand_in.review, experiment: staged.hand_in.experiment, ...(staged.hand_in.experiment_problem ? { experiment_problem: staged.hand_in.experiment_problem } : {}), decided: staged.hand_in.decided } : null,
       ...(waiting.length ? { waiting_for_owner: waitingForOwner(state, waiting) } : {}),
+      ...asking,
       ...ignored,
+    }
+  }
+
+  /** Agent's question that waits for Owner, and what the edit would do: shown until Owner answers. */
+  private waitingQuestion(state: ProjectState) {
+    const ask = state.stageAsk
+    if (!ask) return {}
+    const { action, ...edit } = ask.staging
+    return {
+      waiting_question: {
+        ask: ask.ask,
+        edit: action,
+        ...edit,
+        does: stagedAskEffect(state),
+        asked_at: ask.at,
+        note: "Agent asked Owner this, and it waits: Owner's yes stages it at the next workflow_stage call, and Owner's no ends it.",
+      },
     }
   }
 
@@ -1351,6 +1379,9 @@ export class Drillmaster {
   private async editStaged(projectDir: string, args: Extract<StageArgs, { action: 'add' | 'amend' | 'remove' }>) {
     const edit = args as StagedEdit
     const key = `staged_edit ${stagedEditKey(edit)}`
+    if ('ops' in args && args.ops && JSON.stringify(args.ops).length > MAX_EDIT_OPS_LENGTH) {
+      throw new UserError(`Not staged: this change's workflow operations are longer than ${MAX_EDIT_OPS_LENGTH} characters, too long for Drillmaster to show Owner whole. Split it into smaller changes, and ask Owner about each.`)
+    }
     const before = await this.withProjectLock(projectDir, async () => {
       const state = foldState(await this.events(projectDir))
       if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
@@ -1379,7 +1410,8 @@ export class Drillmaster {
     let error: string | undefined
     // A reading stages one edit: when it staged another, this one is read again on what is left.
     for (let reading = 0; reading < 2; reading++) {
-      const read = await this.readOwnerWords(projectDir, (question) => question.kind === 'staged_edit' && question.edit === editKey, (state) => [stagedEditQuestion(state, edit)].filter((question) => question !== undefined))
+      // This edit, and Agent's waiting question: Owner's yes to it stages it at any workflow_stage call.
+      const read = await this.readOwnerWords(projectDir, (question) => question.kind === 'staged_edit', (state) => [stagedEditQuestion(state, edit)].filter((question) => question !== undefined))
       decided.push(...read.lines)
       saidNo ||= read.rejected.includes(key)
       error = read.error
@@ -1389,10 +1421,18 @@ export class Drillmaster {
     const state = foldState(events)
     if (!stagedHere(events)) {
       if (saidNo) throw new UserError(decided.join(' '), 403)
+      // It waits as Agent's question to Owner, shown where Owner looks, until Owner answers.
+      await this.withProjectLock(projectDir, async (_projectId, project) => {
+        const now = foldState(await this.events(projectDir))
+        if (now.stageAsk?.key !== editKey) await this.appendEvent(project, { type: 'stage_asked', staging: edit, key: editKey, ask: before.ask, on_version: now.staged?.base_version ?? now.workflow!.version })
+      })
       const others = decided.length ? `${decided.join(' ')} ` : ''
       const why = state.ownerWordsUndecided[key]
+      const found = error
+        ? `Drillmaster could not read Owner's words: ${error}${/No reviewer is configured/.test(error) ? " Drillmaster's reviewer is off (DRILLMASTER_REVIEWER); turn it on with DRILLMASTER_REVIEWER=claude, or in a sandbox start it with --reviewer claude." : ''} This is not Owner's answer.`
+        : `Drillmaster did not find Owner asking for this change to the workflow, or saying yes to it.${why ? ` ${why}` : ''}`
       throw new UserError(
-        `${others}Not staged: Drillmaster did not find Owner asking for this change to the workflow, or saying yes to it.${why ? ` ${why}` : ''} Ask Owner: "${before.ask}" Stage it again once Owner has answered in Owner's own words; Owner's words about files, commits or code are about git, not about the workflow.`,
+        `${others}Not staged: ${found} Ask Owner: "${before.ask}" It waits as your question: workflow_stage show and the viewer's process page show it, and Owner's yes stages it at your next workflow_stage call. Owner's words about files, commits or code are about git, not about the workflow.`,
         403,
       )
     }
@@ -1599,7 +1639,8 @@ export class Drillmaster {
     }
     const verdicts = events.filter((event) => event.type === 'gate_verdict' && event.work_item_id === item.work_item_id)
     status.last_verdict = verdicts.at(-1) ?? null
-    const ownerQuestions = pendingOwnerQuestions(state).filter((question) => !('work_item_id' in question) || question.work_item_id === item.work_item_id)
+    // Agent's question to stage an edit is read by workflow_stage: work_status would show it without reading it.
+    const ownerQuestions = pendingOwnerQuestions(state).filter((question) => question.kind !== 'staged_edit' && (!('work_item_id' in question) || question.work_item_id === item.work_item_id))
     if (ownerQuestions.length) status.waiting_for_owner = waitingForOwner(state, ownerQuestions)
     if (args.last !== undefined) status.last_reports = workReportsOf(events, item.work_item_id).slice(-args.last)
     if (args.stage !== undefined || args.step !== undefined) {

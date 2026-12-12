@@ -204,6 +204,39 @@ export interface StageDropped extends StagingEvent {
 
 export type StagingEventOf = ChangeStaged | StageRebased | StageHandedIn | StageDecided | StageDropped
 
+/** An edit of the staged change, as Agent asks for it: add, amend or remove one change. */
+export interface AskedEdit {
+  action: 'add' | 'amend' | 'remove'
+  n?: number
+  change?: string
+  purpose?: string
+  ops?: unknown[]
+  open_items?: OpenItems
+}
+
+/**
+ * Agent wanted to stage an edit Owner had not asked for: it waits as Agent's question to Owner, and
+ * Owner's yes stages it. Not a staging event: it doesn't move the staged change.
+ */
+export interface StageAsked extends EventEnvelope {
+  type: 'stage_asked'
+  staging: AskedEdit
+  /** The edit's key, as its question names it. */
+  key: string
+  /** The question, as Agent asks it. */
+  ask: string
+  on_version: string
+}
+
+/** Owner said no to Agent's waiting question: it waits no more. */
+export interface StageAskAnswered extends EventEnvelope {
+  type: 'stage_ask_answered'
+  /** The stage_asked event. */
+  ask: string
+  quote: string
+  owner_words?: string
+}
+
 export interface OwnerDecided extends EventEnvelope {
   type: 'owner_decided'
   retro_id: string
@@ -545,6 +578,8 @@ export type DrillmasterEvent =
   | StageHandedIn
   | StageDecided
   | StageDropped
+  | StageAsked
+  | StageAskAnswered
 
 export type NewEvent = DrillmasterEvent extends infer E
   ? E extends DrillmasterEvent

@@ -1,6 +1,8 @@
 import { z } from 'zod'
+import { workflowEdits } from './changesPage.js'
 import type { StagedChange } from './events.js'
 import { guidFromSeed } from './refs.js'
+import { findVersion, type ProjectState } from './state.js'
 import { applyWorkflowOps, InvalidChange, levelOfOps, WorkflowOp } from './retro.js'
 import { canonicalJson, stepUnchanged } from './updates.js'
 import { bumpVersion, type VersionLevel, type WorkflowDocument } from './workflow.js'
@@ -109,4 +111,30 @@ export function checkEdit(base: WorkflowDocument, before: readonly StagedChange[
 export function goThroughSteps(changes: readonly Pick<StagedChange, 'open_items'>[], effects: readonly ChangeEffect[]) {
   const redone = new Set(effects.flatMap((effect, index) => (changes[index]!.open_items === 'redo' ? effect.steps : [])))
   return [...new Set(effects.flatMap((effect, index) => (changes[index]!.open_items === 'go_through' ? effect.steps : [])))].filter((guid) => !redone.has(guid)).sort()
+}
+
+/**
+ * What Agent's waiting question would do to the workflow, in words: the edit applied to a copy of
+ * the staged change, and the workflow after it compared with the workflow after the staged change.
+ */
+export function stagedAskEffect(state: ProjectState): string[] | { error: string } {
+  const ask = state.stageAsk
+  if (!ask || !state.workflow) return []
+  const base = findVersion(state, state.staged?.base_version ?? ask.on_version) ?? state.workflow
+  const changes = state.staged?.changes ?? []
+  const edit = ask.staging
+  const asked =
+    edit.action === 'add'
+      ? [...changes, { change: edit.change ?? '', purpose: edit.purpose ?? '', ops: edit.ops ?? [], open_items: edit.open_items ?? 'redo', added_by: ask.event }]
+      : edit.action === 'remove'
+        ? changes.filter((_change, index) => index !== (edit.n ?? 0) - 1)
+        : changes.map((change, index) => (index === (edit.n ?? 0) - 1 ? { ...change, ...(edit.ops ? { ops: edit.ops } : {}) } : change))
+  try {
+    const before = changes.length ? applyStagedChanges(base, changes).workflow : base
+    const after = applyStagedChanges(base, asked).workflow
+    const edits = workflowEdits(before, after).map((edited) => `${edited.what} ${edited.ref}${edited.name ? ` "${edited.name}"` : ''}${edited.was ? ` (was ${edited.was})` : ''}`)
+    return edits.length ? edits : ['changes no stage, step or rule (only the objective, inputs or captures, or the words about it)']
+  } catch (error) {
+    return { error: (error as Error).message }
+  }
 }
