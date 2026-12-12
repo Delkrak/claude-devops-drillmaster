@@ -15,12 +15,77 @@ export interface WorkflowPageStep {
   alternative: { input: string; value: string } | null
   here_now: WorkItemRef[]
   reviews: { passed: number; sent_back: number }
+  process: StepProcess
+}
+
+/** What a step asks: the work, how it is checked, and what it sets. */
+export interface StepProcess {
+  instruction: string
+  gate: 'self' | 'drillmaster' | 'owner'
+  report: string[]
+  skippable: 'self' | 'drillmaster' | 'owner' | null
+  update: 'patch' | 'minor' | 'major' | 'none' | null
+  when: string | null
+  inputs: { name: string; by: string; instruction: string; options: { value: string; description: string }[] }[]
+  rules: { ref: string; policy: string; id: string; rule: string; verified_by: string }[]
+}
+
+/** A stage the staged change takes out, as it is now, with its steps. */
+export interface RemovedStage {
+  n: number
+  name: string
+  steps: { ref: string; name: string }[]
+}
+
+/** A step of the workflow after the staged change, marked by how the staged change made it. */
+export interface AfterStep extends Omit<WorkflowPageStep, 'here_now' | 'reviews'> {
+  mark: 'new' | 'changed' | 'moved' | null
+  was_at: string | null
+  was: (StepProcess & { name: string }) | null
+}
+
+export interface AfterStage {
+  n: number
+  guid: string
+  name: string
+  purpose: string
+  if: string | null
+  when: string | null
+  mark: 'new' | 'changed' | null
+  steps: AfterStep[]
+  removed: { ref: string; name: string }[]
+}
+
+export interface ToolCaptureLine {
+  name: string
+  command: string
+  keep: string
+}
+
+/** The staged change, as the band at the top of the process page names it. */
+export interface StagedBand {
+  base_version: string
+  after_version: string | null
+  level: string | null
+  does_not_apply: string | null
+  workflow_moved: { from: string; to: string } | null
+  retro_ids: string[]
+  changes: { n: number; change: string; purpose: string; open_items: 'redo' | 'go_through'; level: string }[]
+  hand_in: {
+    n: number
+    review: string
+    experiment: { measure: string; purpose: string; hypothesis?: string; target?: number | null; judge_after?: number }
+    experiment_problem: string | null
+    decided: 'approved' | 'declined' | null
+    waiting_for_owner: boolean
+  } | null
 }
 
 export interface WorkflowPageStage {
   n: number
   guid: string
   name: string
+  purpose: string
   if: string | null
   when: string | null
   here_now: WorkItemRef[]
@@ -52,6 +117,9 @@ export interface WorkflowPage {
   waiting_to_deliver: WorkItemRef[]
   measures: ShownMeasure[]
   no_step: MarkCount[]
+  tool_captures: ToolCaptureLine[]
+  staged: StagedBand | null
+  after: { workflow_version: string; stages: AfterStage[]; removed_stages: RemovedStage[]; tool_captures: ToolCaptureLine[] } | null
 }
 
 /** One occurrence of a shown measure on a work item. */
@@ -142,6 +210,7 @@ export interface ChangeRow {
   judge_after: number | null
   outcome: 'significant' | 'below target' | 'not significant' | 'insufficient data' | null
   edits: WorkflowEdit[]
+  staged: { hand_in: number; retro_ids: string[]; changes: { change: string; purpose: string; open_items: 'redo' | 'go_through' }[] } | null
 }
 
 export interface Complaint {

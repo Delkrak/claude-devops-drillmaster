@@ -32,6 +32,8 @@ export interface ChangeRow {
   judge_after: number | null
   outcome: 'significant' | 'below target' | 'not significant' | 'insufficient data' | null
   edits: WorkflowEdit[]
+  /** The staged change it applied: each change with its purpose, and what it meant for open work items. Null for a version from before staging. */
+  staged: { hand_in: number; retro_ids: string[]; changes: { change: string; purpose: string; open_items: 'redo' | 'go_through' }[] } | null
 }
 
 const stepsOf = (workflow: WorkflowDocument) => workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ ref: stepName(stage.n, step.n), step })))
@@ -59,10 +61,6 @@ export function workflowEdits(from: WorkflowDocument, to: WorkflowDocument): Wor
   return edits
 }
 
-/** The plan a change applied, as Drillmaster wrote it: the plan-th retrospective_planned of its retrospective. */
-const plannedOf = (events: readonly DrillmasterEvent[], change: WorkflowChanged) =>
-  events.filter((event): event is Extract<DrillmasterEvent, { type: 'retrospective_planned' }> => event.type === 'retrospective_planned' && event.retro_id === change.retro_id)[change.plan! - 1]
-
 export function changesView(events: readonly DrillmasterEvent[], at?: string): ChangeRow[] {
   const eventsUntilAt = at ? events.filter((event) => event.at <= at) : events
   const state = foldState(eventsUntilAt)
@@ -86,7 +84,7 @@ export function changesView(events: readonly DrillmasterEvent[], at?: string): C
         from_version: change.workflow_version ?? null,
         version: to.version,
         change: change.reason,
-        purpose: proposal?.purpose ?? (change.plan !== undefined ? (experiment?.purpose ?? plannedOf(eventsUntilAt, change)?.experiment.purpose ?? null) : null),
+        purpose: proposal?.purpose ?? (change.staged ? (experiment?.purpose ?? change.staged.experiment_purpose ?? (change.staged.changes.length === 1 ? change.staged.changes[0]!.purpose : null)) : null),
         hypothesis: experiment?.hypothesis || proposal?.hypothesis || null,
         measure: experiment?.measure ?? null,
         before: verdict?.baseline ?? null,
@@ -97,6 +95,7 @@ export function changesView(events: readonly DrillmasterEvent[], at?: string): C
         judge_after: verdict?.judge_after ?? null,
         outcome: !verdict ? null : verdict.status === 'running' ? 'insufficient data' : !verdict.null_rejected ? 'not significant' : verdict.target_met ? 'significant' : 'below target',
         edits: workflowEdits(from, to),
+        staged: change.staged ? { hand_in: change.staged.hand_in, retro_ids: change.staged.retro_ids, changes: change.staged.changes } : null,
       }]
     })
     .reverse()

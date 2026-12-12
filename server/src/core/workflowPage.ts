@@ -1,10 +1,15 @@
 import { conditionInWords, parseCondition } from './conditions.js'
-import type { DrillmasterEvent } from './events.js'
+import type { DrillmasterEvent, PlanExperiment } from './events.js'
 import { marksOf, type Mark, type ShownMeasure } from './marks.js'
 import { stepGuidAt } from './refs.js'
-import { foldState } from './state.js'
+import { z } from 'zod'
+import { pendingOwnerQuestions } from './questions.js'
+import { levelOfOps, WorkflowOp } from './retro.js'
+import { applyStagedChanges } from './stage.js'
+import { findVersion, foldState, type ProjectState } from './state.js'
+import { stepUnchanged } from './updates.js'
 import { firstApplyingPosition, inputValuesOf, workflowOfWorkItem } from './work.js'
-import type { WorkStep } from './workflow.js'
+import { AT_START, findRule, type ToolCapture, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
 
 export interface WorkItemRef {
   work_item_id: string
@@ -18,6 +23,20 @@ export interface MarkCount {
   items: WorkItemRef[]
 }
 
+/** What a step asks: the work, how it is checked, and what it sets. */
+export interface StepProcess {
+  instruction: string
+  gate: WorkStep['gate']
+  report: string[]
+  skippable: WorkStep['skippable'] | null
+  update: WorkStep['update'] | null
+  when: string | null
+  /** The work item inputs set at this step, with their options and who sets them. */
+  inputs: { name: string; by: string; instruction: string; options: { value: string; description: string }[] }[]
+  /** Its rules in full. */
+  rules: { ref: string; policy: string; id: string; rule: string; verified_by: string }[]
+}
+
 export interface WorkflowPageStep {
   n: number
   guid: string
@@ -28,12 +47,55 @@ export interface WorkflowPageStep {
   alternative: { input: string; value: string } | null
   here_now: WorkItemRef[]
   reviews: { passed: number; sent_back: number }
+  process: StepProcess
+}
+
+/** A step of the workflow after the staged change, marked by how the staged change made it. */
+export interface AfterStep extends Omit<WorkflowPageStep, 'here_now' | 'reviews'> {
+  mark: 'new' | 'changed' | 'moved' | null
+  /** Where a moved or changed step was, as a step number. */
+  was_at: string | null
+  /** A changed step's process as it is now. */
+  was: (StepProcess & { name: string }) | null
+}
+
+export interface AfterStage {
+  n: number
+  guid: string
+  name: string
+  purpose: string
+  if: string | null
+  when: string | null
+  mark: 'new' | 'changed' | null
+  steps: AfterStep[]
+  /** The steps the staged change takes out of this stage, as they are now. */
+  removed: { ref: string; name: string }[]
+}
+
+/** A stage the staged change takes out, as it is now, with its steps. */
+export interface RemovedStage {
+  n: number
+  name: string
+  steps: { ref: string; name: string }[]
+}
+
+/** The staged change, as the band at the top of the page names it. */
+export interface StagedBand {
+  base_version: string
+  after_version: string | null
+  level: string | null
+  does_not_apply: string | null
+  workflow_moved: { from: string; to: string } | null
+  retro_ids: string[]
+  changes: { n: number; change: string; purpose: string; open_items: 'redo' | 'go_through'; level: string }[]
+  hand_in: { n: number; review: string; experiment: PlanExperiment; experiment_problem: string | null; decided: 'approved' | 'declined' | null; waiting_for_owner: boolean } | null
 }
 
 export interface WorkflowPageStage {
   n: number
   guid: string
   name: string
+  purpose: string
   if: string | null
   when: string | null
   here_now: WorkItemRef[]
@@ -51,6 +113,119 @@ export interface WorkflowPage {
   measures: ShownMeasure[]
   /** The shown measures that happened where no step covers them. */
   no_step: MarkCount[]
+  tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[]
+  /** The staged change, when something is staged. */
+  staged: StagedBand | null
+  /** The workflow after the staged change, marked; null when nothing is staged or it doesn't apply. */
+  after: { workflow_version: string; stages: AfterStage[]; removed_stages: RemovedStage[]; tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[] } | null
+}
+
+function processOf(workflow: WorkflowDocument, stage: WorkStage, step: WorkStep): StepProcess {
+  const at = `${stage.n}.${step.n}`
+  return {
+    instruction: step.instruction,
+    gate: step.gate,
+    report: step.report,
+    skippable: step.skippable ?? null,
+    update: step.update ?? null,
+    when: conditionTextInWords(step.if),
+    inputs: workflow.inputs.filter((input) => input.set_at !== AT_START && input.set_at === at).map((input) => ({ name: input.name, by: input.by, instruction: input.instruction, options: input.options })),
+    rules: step.rules.map((ref) => {
+      const rule = findRule(workflow, ref)
+      return rule ? { ref, policy: rule.policy, id: rule.id, rule: rule.rule, verified_by: rule.verified_by } : { ref, policy: ref.split(' ')[0] ?? ref, id: ref.split(' ')[1] ?? '', rule: '(no such rule)', verified_by: '' }
+    }),
+  }
+}
+
+const capturesOf = (workflow: WorkflowDocument) => workflow.tool_captures.map(({ name, command, keep }) => ({ name, command, keep }))
+
+function stepsOf(workflow: WorkflowDocument) {
+  return workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ stage, step, ref: `${stage.n}.${step.n}` })))
+}
+
+/** The workflow after the staged change, each stage and step marked against the workflow it is staged on. */
+function afterView(base: WorkflowDocument, after: WorkflowDocument): NonNullable<WorkflowPage['after']> {
+  const before = stepsOf(base)
+  const afterSteps = new Set(stepsOf(after).map(({ step }) => step.guid))
+  return {
+    workflow_version: after.version,
+    tool_captures: capturesOf(after),
+    removed_stages: base.stages
+      .filter((stage) => !after.stages.some((candidate) => candidate.guid === stage.guid))
+      .map((stage) => ({ n: stage.n, name: stage.name, steps: stage.steps.map((step) => ({ ref: `${stage.n}.${step.n}`, name: step.name })) })),
+    stages: after.stages.map((stage) => {
+      const earlierStage = base.stages.find((candidate) => candidate.guid === stage.guid)
+      return {
+        n: stage.n,
+        guid: stage.guid,
+        name: stage.name,
+        purpose: stage.purpose,
+        if: stage.if ?? null,
+        when: conditionTextInWords(stage.if),
+        mark: !earlierStage ? 'new' : earlierStage.name !== stage.name || earlierStage.purpose !== stage.purpose || earlierStage.if !== stage.if ? 'changed' : null,
+        removed: earlierStage ? earlierStage.steps.filter((step) => !afterSteps.has(step.guid)).map((step) => ({ ref: `${earlierStage.n}.${step.n}`, name: step.name })) : [],
+        steps: stage.steps.map((step): AfterStep => {
+          const earlier = before.find((candidate) => candidate.step.guid === step.guid)
+          const ref = `${stage.n}.${step.n}`
+          const changed = earlier !== undefined && !stepUnchanged(base, after, step.guid)
+          return {
+            n: step.n,
+            guid: step.guid,
+            name: step.name,
+            gate: step.gate,
+            if: step.if ?? null,
+            when: conditionTextInWords(step.if),
+            alternative: alternativeOf(step.if),
+            process: processOf(after, stage, step),
+            mark: !earlier ? 'new' : changed ? 'changed' : earlier.ref !== ref ? 'moved' : null,
+            was_at: earlier && earlier.ref !== ref ? earlier.ref : null,
+            was: changed ? { name: earlier.step.name, ...processOf(base, earlier.stage, earlier.step) } : null,
+          }
+        }),
+      }
+    }),
+  }
+}
+
+/** The band and the after view of the staged change, if something is staged. */
+function stagedViews(state: ProjectState): Pick<WorkflowPage, 'staged' | 'after'> {
+  const staged = state.staged
+  const workflow = state.workflow
+  if (!staged || !workflow) return { staged: null, after: null }
+  const base = findVersion(state, staged.base_version) ?? workflow
+  let applied: ReturnType<typeof applyStagedChanges> | undefined
+  let problem: string | null = null
+  try {
+    applied = applyStagedChanges(base, staged.changes)
+  } catch (error) {
+    problem = (error as Error).message
+  }
+  const handIn = staged.hand_in
+  const waiting = pendingOwnerQuestions(state).some((question) => question.kind === 'staged_change')
+  return {
+    staged: {
+      base_version: staged.base_version,
+      after_version: applied?.workflow.version ?? null,
+      level: applied?.level ?? null,
+      does_not_apply: problem,
+      workflow_moved: staged.base_version !== workflow.version ? { from: staged.base_version, to: workflow.version } : null,
+      retro_ids: staged.retro_ids,
+      changes: staged.changes.map((change, index) => ({
+        n: index + 1,
+        change: change.change,
+        purpose: change.purpose,
+        open_items: change.open_items,
+        level: (() => {
+          const ops = z.array(WorkflowOp).safeParse(change.ops)
+          return ops.success ? levelOfOps(ops.data) : '?'
+        })(),
+      })),
+      hand_in: handIn
+        ? { n: handIn.n, review: handIn.review, experiment: handIn.experiment, experiment_problem: handIn.experiment_problem ?? null, decided: handIn.decided, waiting_for_owner: waiting }
+        : null,
+    },
+    after: applied ? afterView(base, applied.workflow) : null,
+  }
 }
 
 export function alternativeOf(condition: string | undefined): WorkflowPageStep['alternative'] {
@@ -71,6 +246,7 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
     n: stage.n,
     guid: stage.guid,
     name: stage.name,
+    purpose: stage.purpose,
     if: stage.if ?? null,
     when: conditionTextInWords(stage.if),
     here_now: [],
@@ -85,6 +261,7 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
       alternative: alternativeOf(step.if),
       here_now: [],
       reviews: { passed: 0, sent_back: 0 },
+      process: processOf(workflow, stage, step),
     })),
   }))
   const stepByGuid = new Map(stages.flatMap((stage) => stage.steps.map((step) => [step.guid, { stage, step }] as const)))
@@ -140,5 +317,7 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
     waiting_to_deliver: waitingToDeliver,
     measures,
     no_step: inKeyOrder(noStep),
+    tool_captures: capturesOf(workflow),
+    ...stagedViews(state),
   }
 }

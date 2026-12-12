@@ -111,8 +111,9 @@ Workflow page, by clicking a step, a row or a mark everywhere else, one level at
 zooms, snaps or animates for show. Every claim on screen traces back to the events it came from.
 
 Five pages share the header and the language: the Workflow (the pipeline, where the work items are,
-where the measures say it went wrong), a work item's route, the work items, the changes to the workflow, and the
-complaints about Drillmaster itself.
+where the measures say it went wrong), the Process (the workflow to read, stage by stage and step by
+step), a work item's route, the work items, the changes to the workflow, and the complaints about
+Drillmaster itself.
 
 **Key Characteristics:**
 - One line through the work: stages and steps on it, splits only where steps are alternatives.
@@ -185,6 +186,19 @@ scales to the column; its line runs down the middle (450 of 900 drawing units).
 - **The Workflow page** opens on the overview alone, centred on the first screen: one row per stage,
   then delivery, then after delivery. Scrolling brings in each stage's steps until the end of the
   line reaches the middle of the screen; the page stops there. A stage row jumps to its stage.
+- **The Process page** uses the same single 900px centred column, everything stacked. At the top:
+  a one-line staged change bar when a change is staged (with "the changes" disclosure and a
+  "now" / "after the change" switch; sand only when a hand-in waits for Owner), then a numbered
+  "Stages" contents list holding each stage's number, name and purpose (no steps), then one bordered
+  box per stage separated by at least 3× the step spacing. Each stage opens with a filled band (the
+  only filled surface on the page) and an "open all steps" control. Under the band, steps sit as
+  three-line closed entries separated by hairlines: gate symbol, number, name, marks, icons and
+  chevron; plain-text first-sentence caption cut to one line; and dim policy counts ("no policy"
+  when none). Opening a step reveals two stacked blocks (`max-width: 65ch`): "What it does"
+  (markdown instruction) and "Policies its work must meet" (sentence-case 15px bold policy names,
+  rules numbered like clauses in the left margin with weight-600 first sentence and a dim "Checked
+  by ..." line underneath). While a long open step is scrolled through, a single opaque reading line
+  ("2 build > 2.2 run the tests") stays pinned under the 52px header.
 - **A work item's route** fits its whole route on the first screen, a 46-unit row per step. What a
   step opens sits right of the line under the step's name (from 53% of the column, 43% wide); the
   line keeps running beside it.
@@ -232,7 +246,9 @@ ground, still without shadow.
 ### Key
 - **Style:** key ground, a hairline rule border, 12px radius, 12px 16px padding; one swatch and word
   per symbol, sand and measure entries in their colour; a measure's entry shows its pill and name, and
-  its definition on hover.
+  its definition on hover. On the Process page, the key lists the drawn gate symbols and the four
+  step icons (reports, sets an input, may be skipped, takes a newer workflow), floating in the
+  bottom-right margin on wide screens and flowing inline below "Stages" on narrower viewports.
 - **Rule:** a page lists only the symbols it draws.
 
 ### Header and navigation

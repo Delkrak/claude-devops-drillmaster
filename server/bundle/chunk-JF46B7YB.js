@@ -9,7 +9,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-PGDHIOWT.js";
+} from "./chunk-AGM43G4D.js";
 
 // src/projectServer.ts
 import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
@@ -19,48 +19,6 @@ import { fileURLToPath } from "node:url";
 
 // src/adapters/repositoryPublisher.ts
 import path2 from "node:path";
-
-// src/core/repositoryLayout.ts
-var itemBranch = (workItemId) => `drillmaster/${workItemId}`;
-var pinFile = (folder) => `${folder}/drillmaster.json`;
-var workflowFile = (folder) => `${folder}/workflow.json`;
-var itemFolder = (folder, workItemId) => `${folder}/items/${workItemId}`;
-var projectFile = (folder, writer) => `${folder}/project/${writer}.jsonl`;
-var itemFile = (folder, workItemId, writer) => `${itemFolder(folder, workItemId)}/${writer}.jsonl`;
-var artifactFile = (folder, workItemId, name) => `${itemFolder(folder, workItemId)}/artifacts/${name}`;
-var isComplete = (item) => item.status === "delivered" && item.post_mortems.includes("agent") && item.post_mortems.includes("drillmaster");
-var toJsonl = (events) => events.map((event) => JSON.stringify(event)).join("\n") + (events.length ? "\n" : "");
-function filesOfWriter(events, state, folder, writer) {
-  const ours = events.filter((event) => (event.writer ?? writer) === writer);
-  const projectEvents = ours.filter((event) => !("work_item_id" in event) || !event.work_item_id);
-  const items = Object.values(state.workItems).map((item) => ({
-    item,
-    branch: itemBranch(item.work_item_id),
-    folder: itemFolder(folder, item.work_item_id),
-    files: { [itemFile(folder, item.work_item_id, writer)]: toJsonl(ours.filter((event) => "work_item_id" in event && event.work_item_id === item.work_item_id)) },
-    artifacts: ours.some((event) => event.type === "work_item_delivered" && event.work_item_id === item.work_item_id) ? item.artifacts : [],
-    complete: isComplete(item)
-  }));
-  return { project: { [projectFile(folder, writer)]: toJsonl(projectEvents) }, items: items.filter((entry) => Object.values(entry.files)[0] !== "") };
-}
-function isPublishMoment(event) {
-  switch (event.type) {
-    case "gate_verdict":
-    case "step_skip_decided":
-      return event.accepted && (event.done || event.next.stage !== event.stage);
-    case "project_initialized":
-    case "workflow_changed":
-    case "retrospective_ran":
-    case "owner_decided":
-    case "work_item_delivered":
-    case "post_mortem_written":
-    case "work_item_updated":
-      return true;
-    default:
-      return false;
-  }
-}
-var mergeMessage = (item) => `${item.work_item_id} (${item.issue}): delivered as ${item.pr ?? "no PR"} on workflow ${item.workflow_version}, ${item.rejections} gate rejection${item.rejections === 1 ? "" : "s"}`;
 
 // src/core/refs.ts
 import { createHash, randomUUID } from "node:crypto";
@@ -20179,7 +20137,7 @@ function runPipeline(stages, output2) {
 
 // src/core/ownerInputs.ts
 var TAKE_UP_TOOL = /(?:^|__)(work_start|work_resume)$/;
-var RETROSPECTIVE_TOOL = /(?:^|__)workflow_retrospective$/;
+var RETROSPECTIVE_TOOL = /(?:^|__)(workflow_retrospective|workflow_stage)$/;
 var ACTING_DRILLMASTER_TOOL = /(?:^|__)(?!workflow_get$|work_status$)(work_\w+|workflow_\w+)$/;
 var WORK_CHANGING_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell)$/;
 function ownerInputsOf(events) {
@@ -20680,7 +20638,31 @@ function migrateWorkflow(raw, previous) {
 }
 
 // src/core/state.ts
-var questionKeyOf = (question) => question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`;
+var questionKeyOf = (question) => question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : question.kind === "staged_change" ? `staged_change hand-in ${question.hand_in}` : question.kind === "staged_drop" ? `staged_drop ${question.edit}` : question.kind === "staged_edit" ? `staged_edit ${question.edit}` : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`;
+function inStagingOrder(events) {
+  const ids = new Set(events.map((event) => event.id));
+  const waitingFor = /* @__PURE__ */ new Map();
+  const emitted = /* @__PURE__ */ new Set();
+  const ordered = [];
+  const emit = (event) => {
+    ordered.push(event);
+    emitted.add(event.id);
+    const waiting = waitingFor.get(event.id);
+    if (!waiting) return;
+    waitingFor.delete(event.id);
+    for (const next of waiting) emit(next);
+  };
+  for (const event of events) {
+    const base = isStagingEvent(event) ? event.base : null;
+    if (base && ids.has(base) && !emitted.has(base) && base !== event.id) {
+      waitingFor.set(base, [...waitingFor.get(base) ?? [], event]);
+      continue;
+    }
+    emit(event);
+  }
+  for (const waiting of waitingFor.values()) for (const event of waiting) if (!emitted.has(event.id)) emit(event);
+  return ordered;
+}
 function foldState(events) {
   const state = {
     initialized: false,
@@ -20695,11 +20677,26 @@ function foldState(events) {
     ownerWordsJudged: {},
     ownerWordsUndecided: {},
     traceCount: 0,
-    eventCount: 0
+    eventCount: 0,
+    staged: null,
+    latestStagingEvent: null,
+    stagingWordsSince: null,
+    ignoredStaging: [],
+    handIns: 0,
+    openRetroId: null,
+    goThrough: {},
+    goThroughVersions: []
   };
-  for (const event of events) {
+  for (const event of inStagingOrder(events)) {
     state.eventCount++;
     switch (event.type) {
+      case "change_staged":
+      case "stage_rebased":
+      case "stage_handed_in":
+      case "stage_decided":
+      case "stage_dropped":
+        foldStaging(state, event);
+        break;
       case "project_initialized": {
         const workflow = migrateWorkflow(event.workflow);
         state.initialized = true;
@@ -20710,7 +20707,15 @@ function foldState(events) {
       case "workflow_changed": {
         const workflow = migrateWorkflow(event.workflow, state.workflow);
         state.workflow = workflow;
+        state.stagingWordsSince = event.id;
         state.versions.push(workflow);
+        if (event.go_through?.length) state.goThrough[workflow.version] = event.go_through;
+        if (event.staged?.changes.length && event.staged.changes.every((change) => change.open_items === "go_through")) state.goThroughVersions.push(workflow.version);
+        if (event.staged) {
+          state.staged = null;
+          state.latestStagingEvent = event.id;
+          state.openRetroId = null;
+        }
         if (event.retro_id && event.proposal !== void 0) state.retros[event.retro_id]?.applied.push(event.proposal);
         if (event.retro_id && event.plan !== void 0) {
           const plan = state.retros[event.retro_id]?.plan;
@@ -20721,6 +20726,8 @@ function foldState(events) {
       case "retrospective_ran":
         state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null };
         state.latestRetroId = event.retro_id;
+        state.openRetroId = event.retro_id;
+        if (state.staged && !state.staged.retro_ids.includes(event.retro_id)) state.staged.retro_ids.push(event.retro_id);
         break;
       case "owner_decided": {
         const retro = state.retros[event.retro_id];
@@ -20937,6 +20944,65 @@ function foldState(events) {
   }
   return state;
 }
+var STAGING_TYPES = /* @__PURE__ */ new Set(["change_staged", "stage_rebased", "stage_handed_in", "stage_decided", "stage_dropped"]);
+var isStagingEvent = (event) => STAGING_TYPES.has(event.type);
+function foldStaging(state, event) {
+  if (event.base !== state.latestStagingEvent) {
+    state.ignoredStaging.push({ event: event.id, at: event.at, type: event.type, why: `made on ${event.base ?? "nothing staged"}, but the staged change had moved on to ${state.latestStagingEvent ?? "nothing staged"}` });
+    return;
+  }
+  if (event.type === "stage_dropped") state.stagingWordsSince = event.id;
+  const staged = state.staged;
+  if (event.type === "change_staged") {
+    const edited = staged ?? { changes: [], base_version: event.on_version, retro_ids: state.openRetroId ? [state.openRetroId] : [], began_at: event.at, last_edit: { event: event.id, at: event.at }, hand_in: null };
+    if (event.edit === "add") {
+      edited.changes.push({ change: event.change ?? "", purpose: event.purpose ?? "", ops: event.ops ?? [], open_items: event.open_items ?? "redo", added_by: event.id });
+    } else {
+      const index = (event.n ?? 0) - 1;
+      const old = edited.changes[index];
+      if (!old) return;
+      if (event.edit === "remove") edited.changes.splice(index, 1);
+      else
+        edited.changes[index] = {
+          ...old,
+          ...event.change !== void 0 ? { change: event.change } : {},
+          ...event.purpose !== void 0 ? { purpose: event.purpose } : {},
+          ...event.ops !== void 0 ? { ops: event.ops } : {},
+          ...event.open_items !== void 0 ? { open_items: event.open_items } : {}
+        };
+    }
+    edited.last_edit = { event: event.id, at: event.at };
+    edited.hand_in = null;
+    state.staged = edited.changes.length ? edited : null;
+  } else if (event.type === "stage_rebased") {
+    if (!staged) return;
+    staged.base_version = event.version;
+    for (const rewritten of event.ops ?? []) {
+      const change = staged.changes[rewritten.n - 1];
+      if (change) change.ops = rewritten.ops;
+    }
+    staged.last_edit = { event: event.id, at: event.at };
+    staged.hand_in = null;
+  } else if (event.type === "stage_handed_in") {
+    if (!staged) return;
+    state.handIns = Math.max(state.handIns, event.hand_in);
+    staged.hand_in = {
+      n: event.hand_in,
+      event: event.id,
+      at: event.at,
+      review: event.review,
+      experiment: event.experiment,
+      ...event.experiment_problem ? { experiment_problem: event.experiment_problem } : {},
+      decided: null
+    };
+  } else if (event.type === "stage_decided") {
+    if (staged?.hand_in?.n === event.hand_in) Object.assign(staged.hand_in, { decided: event.approved ? "approved" : "declined", quote: event.quote });
+  } else {
+    state.staged = null;
+    state.openRetroId = null;
+  }
+  state.latestStagingEvent = event.id;
+}
 function stepGuidOfItem(state, item, stage, step) {
   const workflow = findVersion(state, item.workflow_version);
   return workflow ? stepGuidAt(workflow, stage, step) : void 0;
@@ -20999,6 +21065,56 @@ function viewWorkflow(state, query) {
     experiments: workflow.experiments
   };
 }
+
+// src/core/repositoryLayout.ts
+var itemBranch = (workItemId) => `drillmaster/${workItemId}`;
+var pinFile = (folder) => `${folder}/drillmaster.json`;
+var workflowFile = (folder) => `${folder}/workflow.json`;
+var itemFolder = (folder, workItemId) => `${folder}/items/${workItemId}`;
+var projectFile = (folder, writer) => `${folder}/project/${writer}.jsonl`;
+var stagedFile = (folder, writer) => `${folder}/staged/${writer}.jsonl`;
+var itemFile = (folder, workItemId, writer) => `${itemFolder(folder, workItemId)}/${writer}.jsonl`;
+var artifactFile = (folder, workItemId, name) => `${itemFolder(folder, workItemId)}/artifacts/${name}`;
+var isComplete = (item) => item.status === "delivered" && item.post_mortems.includes("agent") && item.post_mortems.includes("drillmaster");
+var toJsonl = (events) => events.map((event) => JSON.stringify(event)).join("\n") + (events.length ? "\n" : "");
+function filesOfWriter(events, state, folder, writer) {
+  const ours = events.filter((event) => (event.writer ?? writer) === writer);
+  const stagingEvents = ours.filter(isStagingEvent);
+  const projectEvents = ours.filter((event) => !isStagingEvent(event) && (!("work_item_id" in event) || !event.work_item_id));
+  const items = Object.values(state.workItems).map((item) => ({
+    item,
+    branch: itemBranch(item.work_item_id),
+    folder: itemFolder(folder, item.work_item_id),
+    files: { [itemFile(folder, item.work_item_id, writer)]: toJsonl(ours.filter((event) => "work_item_id" in event && event.work_item_id === item.work_item_id)) },
+    artifacts: ours.some((event) => event.type === "work_item_delivered" && event.work_item_id === item.work_item_id) ? item.artifacts : [],
+    complete: isComplete(item)
+  }));
+  const staged = stagingEvents.length ? { [stagedFile(folder, writer)]: toJsonl(stagingEvents) } : {};
+  return { project: { [projectFile(folder, writer)]: toJsonl(projectEvents), ...staged }, items: items.filter((entry) => Object.values(entry.files)[0] !== "") };
+}
+function isPublishMoment(event) {
+  switch (event.type) {
+    case "gate_verdict":
+    case "step_skip_decided":
+      return event.accepted && (event.done || event.next.stage !== event.stage);
+    case "project_initialized":
+    case "workflow_changed":
+    case "retrospective_ran":
+    case "owner_decided":
+    case "work_item_delivered":
+    case "post_mortem_written":
+    case "work_item_updated":
+    case "change_staged":
+    case "stage_rebased":
+    case "stage_handed_in":
+    case "stage_decided":
+    case "stage_dropped":
+      return true;
+    default:
+      return false;
+  }
+}
+var mergeMessage = (item) => `${item.work_item_id} (${item.issue}): delivered as ${item.pr ?? "no PR"} on workflow ${item.workflow_version}, ${item.rejections} gate rejection${item.rejections === 1 ? "" : "s"}`;
 
 // src/adapters/gitRepository.ts
 import { execFile } from "node:child_process";
@@ -21660,7 +21776,6 @@ export {
   ACCEPTED_ARTIFACTS,
   InvalidArtifact,
   readArtifactFromWorkFolder,
-  isPublishMoment,
   InvalidReference,
   stepName,
   parseRef,
@@ -21669,6 +21784,7 @@ export {
   refOfGuid,
   stepGuidAt,
   newGuid,
+  guidFromSeed,
   parseCondition,
   evaluateCondition,
   conditionInWords,
@@ -21722,6 +21838,7 @@ export {
   findVersion,
   WorkflowQueryError,
   viewWorkflow,
+  isPublishMoment,
   RepositoryConflict,
   RepositoryPublisher,
   repositoryOptionsFromEnv,

@@ -14,13 +14,14 @@ export interface OwnerWords {
 
 /**
  * Where Owner's words for a question start counting: since the work item started; since it last
- * reached a step (for an Owner gate or a skip, also since Owner last decided there); or since a
- * retrospective's plan was proposed.
+ * reached a step (for an Owner gate or a skip, also since Owner last decided there); or since an
+ * event (a hand-in, or the staged change's last edit), in every session.
  */
 export type WordsWindow =
   | { since: 'start'; work_item_id: string }
   | { since: 'step'; work_item_id: string; stage: number; step: number; step_guid?: string; afterOwnerDecision: boolean }
-  | { since: 'plan'; retro_id: string }
+  /** Since an event (a hand-in, or the staged change's last edit), in every session. */
+  | { since: 'event'; event: string | null }
 
 /** At most this many of Owner's latest lines are read, each with what Agent said just before it. */
 export const MAX_OWNER_WORDS = 40
@@ -56,9 +57,11 @@ const isAtStep = (event: AtStep, window: Extract<WordsWindow, { since: 'step' }>
 /** The index of the first event in the window; events.length when it hasn't opened. */
 function windowStart(events: readonly DrillmasterEvent[], window: WordsWindow) {
   if (window.since === 'start') return 0
-  if (window.since === 'plan') {
-    const proposed = events.findLastIndex((event) => event.type === 'retrospective_planned' && event.retro_id === window.retro_id)
-    return proposed < 0 ? events.length : proposed + 1
+  if (window.since === 'event') {
+    // No event to count from: every word so far counts.
+    if (window.event === null) return 0
+    const index = events.findIndex((event) => event.id === window.event)
+    return index < 0 ? events.length : index + 1
   }
   let start = events.length
   let wasAtStep = false
@@ -75,25 +78,14 @@ function windowStart(events: readonly DrillmasterEvent[], window: WordsWindow) {
   return start
 }
 
-const RETROSPECTIVE_TOOL = /(?:^|__)workflow_retrospective$/
-
-/** The session that proposed the plan: the last to call workflow_retrospective before it was planned. */
-function planSession(events: readonly DrillmasterEvent[], retroId: string) {
-  const proposed = events.findLastIndex((event) => event.type === 'retrospective_planned' && event.retro_id === retroId)
-  const call = events.slice(0, Math.max(proposed, 0)).findLast((event): event is WorkTrace => event.type === 'work_trace' && RETROSPECTIVE_TOOL.test(event.tool ?? ''))
-  return call?.session_id
-}
-
 /**
  * The conversation in a question's window, oldest first: Owner's latest MAX_OWNER_WORDS lines, each
  * after the Agent lines just before it, which show what Owner answered. Agent lines after Owner's
- * last line answer nothing and are left out. A work item's lines are those on it; a plan's are those
- * in the session that proposed it.
+ * last line answer nothing and are left out. A work item's lines are those on it; since an event,
+ * every session's.
  */
 export function ownerWordsIn(events: readonly DrillmasterEvent[], window: WordsWindow): OwnerWords[] {
-  // A plan's words are those in the session that proposed it; with no trace of that call, every session's.
-  const session = window.since === 'plan' ? planSession(events, window.retro_id) : undefined
-  const ofWorkItem = (trace: WorkTrace) => (window.since === 'plan' ? !session || trace.session_id === session : trace.work_item_id === window.work_item_id)
+  const ofWorkItem = (trace: WorkTrace) => window.since === 'event' || trace.work_item_id === window.work_item_id
   const turns: OwnerWords[][] = []
   let agentLines: OwnerWords[] = []
   for (const event of events.slice(windowStart(events, window))) {

@@ -52,7 +52,7 @@ export const OWNER_APPROVED_ONCE =
   'Owner approved this gate before a workflow update sent the work item back through it, so Drillmaster judges it for Owner this time: hand it in with one self check per rule, and Owner is not asked.'
 
 /** An update as a tool's answer tells it. */
-export const describeUpdate = (update: ItemUpdate) => ({ from_version: update.from.version, to_version: update.to.version, kept: update.kept, changes: update.changes })
+export const describeUpdate = (update: ItemUpdate) => ({ from_version: update.from.version, to_version: update.to.version, kept: update.kept, ...(update.went_through.length ? { went_through: update.went_through } : {}), changes: update.changes })
 
 export function stepAt(workflow: WorkflowDocument, stage: number, step: number): WorkStep | undefined {
   return workflow.stages.find((candidate) => candidate.n === stage)?.steps.find((candidate) => candidate.n === step)

@@ -23,7 +23,12 @@ export const REFRESH_MS = 4000
 
 export type Loaded<T> = { status: 'loading' } | { status: 'error'; error: string } | { status: 'ready'; data: T }
 
-export function usePolled<T>(load: () => Promise<T>, reloadKey: string, refreshMs: number | null = REFRESH_MS): Loaded<T> {
+/**
+ * Loads a page, and loads it again when it changes: at once when the server pushes that an event of
+ * `projectId` was stored, or every `refreshMs` while the push stream is down. A null `refreshMs` (a
+ * page at a past moment) loads once.
+ */
+export function usePolled<T>(load: () => Promise<T>, reloadKey: string, refreshMs: number | null = REFRESH_MS, projectId: string | null = null): Loaded<T> {
   const [state, setState] = useState<Loaded<T>>({ status: 'loading' })
   useEffect(() => {
     let mounted = true
@@ -34,12 +39,28 @@ export function usePolled<T>(load: () => Promise<T>, reloadKey: string, refreshM
         // A failed refresh keeps what the page showed; only a first load that fails shows the error.
         .catch((error: unknown) => mounted && setState((shownState) => (shownState.status === 'ready' ? shownState : { status: 'error', error: error instanceof Error ? error.message : String(error) })))
     void refresh()
-    const timer = refreshMs === null ? undefined : setInterval(refresh, refreshMs)
+    let pushed = false
+    let openedBefore = false
+    const stream = refreshMs !== null && projectId !== null && typeof EventSource !== 'undefined' ? new EventSource(`/api/projects/${encodeURIComponent(projectId)}/stream`) : undefined
+    if (stream) {
+      stream.onopen = () => {
+        // Anything stored while the stream was down shows now; the first open follows the first load.
+        if (openedBefore && !pushed) void refresh()
+        openedBefore = true
+        pushed = true
+      }
+      stream.onerror = () => {
+        pushed = false
+      }
+      stream.addEventListener('stored', () => void refresh())
+    }
+    const timer = refreshMs === null ? undefined : setInterval(() => pushed || refresh(), refreshMs)
     return () => {
       mounted = false
       clearInterval(timer)
+      stream?.close()
     }
     // `load` changes identity on every render; `reloadKey` says when it really changed.
-  }, [reloadKey, refreshMs])
+  }, [reloadKey, refreshMs, projectId])
   return state
 }

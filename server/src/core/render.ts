@@ -267,7 +267,7 @@ export function renderDecidedInChat(lines: readonly string[]) {
 /** What waits for Owner's decision, as information: Agent asks Owner in its own words. */
 export function renderWaitingForOwner(waiting: readonly { header: string; question: string; still_waiting_because?: string }[]) {
   return [
-    `**Waiting for Owner's decision.** Owner decides in Owner's own words, in chat or in your own question; Drillmaster reads Owner's answer when work_status is called (for a plan, workflow_retrospective apply).`,
+    `**Waiting for Owner's decision.** Owner decides in Owner's own words, in chat or in your own question; Drillmaster reads Owner's answer when work_status is called (for a hand-in of the staged change, workflow_stage show).`,
     ...waiting.map(
       (question) => `- ${question.header}: ${question.question}${question.still_waiting_because ? `\n  Drillmaster read Owner's latest words and did not decide it: ${question.still_waiting_because}` : ''}`,
     ),
@@ -278,13 +278,15 @@ export interface UpdateSummary {
   from_version: string
   to_version: string
   kept: string[]
+  went_through?: string[]
   changes: string[]
 }
 
 export function renderUpdate(update: UpdateSummary) {
   return [
     `**The work item updated from workflow ${update.from_version} to ${update.to_version}** before this step, as the step allows.`,
-    `Kept as done, unchanged: ${update.kept.length ? `step ${update.kept.join(', ')}` : 'no step'}. It resumes at the first step that changed or is still to do.`,
+    `Kept as done: ${update.kept.length ? `step ${update.kept.join(', ')}` : 'no step'}. It resumes at the first step that changed or is still to do.`,
+    ...(update.went_through?.length ? [`Gone through, as Owner agreed for these changes: step ${update.went_through.join(', ')} (kept as done though changed, or added behind the work item).`] : []),
     '',
     'What changed:',
     ...update.changes,

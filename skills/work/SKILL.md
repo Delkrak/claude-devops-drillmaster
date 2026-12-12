@@ -85,8 +85,8 @@ Call `work_start({issue, description, stages, inputs})` before you touch anythin
 
 ## Asking Owner
 
-Owner decides Owner gates, skips Owner decides, Owner's inputs and a retrospective's plan in Owner's
-own words. Drillmaster never writes the question for you: a result's `waiting_for_owner` lists what
+Owner decides Owner gates, skips Owner decides, Owner's inputs and hand-ins of the staged change in
+Owner's own words. Drillmaster never writes the question for you: a result's `waiting_for_owner` lists what
 waits for Owner, each with `decides_on`, what Owner decides on.
 
 - **Ask Owner in your own words**, in chat or in your own AskUserQuestion, from the main
@@ -95,15 +95,17 @@ waits for Owner, each with `decides_on`, what Owner decides on.
   never as Owner's.
 - **Name a step by its number and its name** whenever you mention one to Owner: `step 2.2
   "README"`, not "step 2.2". Owner knows steps by name. The same goes for a stage.
-- **When Owner has answered, call `work_status`** (for a plan, `workflow_retrospective` apply).
+- **When Owner has answered, call `work_status`** (for a hand-in, `workflow_stage` show or apply).
   Drillmaster reads what Owner said since the step began, chat and answers to your questions, next
   to what you said, and records Owner's decision; the result lists it under `decided_in_chat`.
   - An acceptance ("yes", "A is good to go", option A in your question) passes the gate, skips the
-    step, approves the plan, or sets the input to the option Owner chose.
+    step, or sets the input to the option Owner chose. A hand-in is approved only by a yes that
+    names it ("yes to hand-in 3").
   - A rejection or a change request ("no, also print the file path") sends the gate back: do what
     Owner asks and hand it in again. The assumptions you reported at that step are dropped with
     the version Owner sent back: report again the ones that still hold. A rejected skip means: do
-    the step. A declined plan stays as it is.
+    the step. A hand-in sent back goes back to the dialogue: change what Owner asks, and hand it in
+    again.
   - A question back, or words that decide something else, leave it waiting: talk it through.
   - When Drillmaster read Owner's words and did not decide, `waiting_for_owner` says why
     (`still_waiting_because`), for example that what you showed Owner differs from what you handed
@@ -144,10 +146,16 @@ Ask Owner first, in one line: **"Fix it now, or create a separate issue?"**
 
 ## When the workflow changes under you
 
-A retrospective can change the workflow while a work item is open. The work item stays on its own
-version until it reaches a step that allows an update. Then it moves to the latest version, keeps
-the steps it did that are unchanged, and resumes at the first step that changed or is still to do,
-which can be an earlier one. The result says what changed and shows that step in full. Do it.
+The workflow can change while a work item is open. Each change says what it means for open work
+items:
+- **Redo:** the work item stays on its own version until it reaches a step that allows an update.
+  Then it moves to the latest version, keeps the steps it did that are unchanged, and resumes at the
+  first step that changed or is still to do, which can be an earlier one.
+- **Go through:** it takes the change at its next step, unless that step is marked `update: none`.
+  It keeps the steps it passed, even changed ones, and doesn't go back for a step added behind it.
+  Any redo version since its own makes it wait for a step that allows the update, as above.
+
+The result says what changed and what was gone through, and shows the next step in full. Do it.
 An Owner gate Owner already approved is then judged by Drillmaster for Owner: the step says so, and
 you hand it in with one self check per rule, as at any Drillmaster gate. Don't ask Owner.
 

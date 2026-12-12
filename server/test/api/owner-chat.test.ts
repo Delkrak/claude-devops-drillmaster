@@ -266,34 +266,38 @@ describe("Owner's rejection in Owner's own words", () => {
   })
 })
 
-describe("Owner's acceptance of a retrospective's plan", () => {
-  it('applies the plan when Owner accepted it in chat after it was proposed', async () => {
-    // The store keeps events in time order: these come just after the latest one.
-    const justAfterTheLatest = async () => new Date(Date.parse((await events()).at(-1).at) + 500).toISOString()
-    const project = folderKey(PROJECT)
-    await ports.store.append(project, { id: 'r1', at: await justAfterTheLatest(), type: 'retrospective_ran', retro_id: 'retro_1', work_items: [], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] } as any)
-    await ownerSays('add the lint policy')
-    await hook('PreToolUse', { tool_name: 'mcp__x__workflow_retrospective', tool_input: { action: 'propose' } })
-    await ports.store.append(project, {
-      id: 'r2',
-      at: await justAfterTheLatest(),
-      type: 'retrospective_planned',
-      retro_id: 'retro_1',
-      agreed: 'add the lint policy',
-      changes: [{ id: 1, change: 'add a lint policy', purpose: 'Owner fixed lint', ops: [{ op: 'add_policy', name: 'lint', rules: [{ id: '1.1', rule: 'lint is clean', verified_by: 'the lint output' }] }] }],
-      experiment: { measure: 'gate_rejections_per_item', purpose: 'fewer fixes' },
-      dropped: [],
-    } as any)
-    accepting.push({ key: /^retro_plan /, phrase: 'add the lint policy' })
-    expect((await tool('workflow_retrospective', { action: 'apply' })).value).toMatch(/has not approved plan 1/)
+describe("Owner's approval of a hand-in of the staged change", () => {
+  const LINT = { op: 'add_policy', name: 'lint', rules: [{ id: '1.1', rule: 'lint is clean', verified_by: 'the lint output' }] }
 
-    accepting.unshift({ key: /^retro_plan /, phrase: 'apply that plan' })
-    await post(`/hooks/UserPromptSubmit`, { project: PROJECT, payload: { session_id: 'another-session', prompt: 'yes, apply that plan for wi_7' } })
-    expect((await tool('workflow_retrospective', { action: 'apply' })).value).toMatch(/has not approved plan 1/)
+  it("applies a hand-in only once Owner's yes names it, in any session", async () => {
+    accepting.unshift({ key: /^staged_edit /, phrase: 'add a lint policy to the workflow' })
+    await ownerSays('add a lint policy to the workflow')
+    await tool('workflow_stage', { action: 'add', change: 'add a lint policy', purpose: 'Owner fixed lint', ops: [LINT], open_items: 'go_through' })
+    scripted.enqueue('stage_review', { review: 'Nothing to add.', experiment: { measure: 'gate_rejections_per_item', purpose: 'fewer fixes' } })
+    expect((await tool('workflow_stage', { action: 'hand_in' })).value).toMatchObject({ hand_in: { n: 1 } })
 
-    await ownerSays('yes, apply that plan')
-    const applied = (await tool('workflow_retrospective', { action: 'apply' })).value
-    expect(applied).toMatchObject({ decided_in_chat: [expect.stringMatching(/^Owner approved plan 1 in chat \("apply that plan"\)\.$/)], plan: 1, workflow_version: '1.1.0' })
-    expect((await events()).find((event) => event.type === 'plan_decided')).toMatchObject({ approved: true, via: 'chat', prompt: 'apply that plan', owner_words: expect.any(String) })
+    accepting.unshift({ key: /^staged_change /, phrase: 'yes, apply it' })
+    await ownerSays('yes, apply it')
+    const unnamed = await tool('workflow_stage', { action: 'apply' })
+    expect(unnamed.value).toMatch(/has not approved hand-in 1.*did not name hand-in 1/)
+
+    accepting.unshift({ key: /^staged_change /, phrase: 'yes to hand-in 1.' })
+    await post('/hooks/UserPromptSubmit', { project: PROJECT, payload: { session_id: 'another-session', prompt: 'yes to hand-in 1.' } })
+    const applied = (await tool('workflow_stage', { action: 'apply' })).value
+    expect(applied).toMatchObject({ decided_in_chat: [expect.stringMatching(/^Owner approved hand-in 1 in chat \("yes to hand-in 1\."\)/)], hand_in: 1, workflow_version: '1.1.0' })
+    expect((await events()).find((event) => event.type === 'stage_decided')).toMatchObject({ approved: true, via: 'chat', quote: 'yes to hand-in 1.', owner_words: expect.any(String) })
+    expect((await events()).findLast((event) => event.type === 'workflow_changed')).toMatchObject({ staged: { hand_in: 1 } })
+  })
+
+  it("drops the staged change only when Owner said so since its last edit", async () => {
+    await ownerSays('drop the staged change')
+    accepting.unshift({ key: /^staged_edit /, phrase: 'the workflow needs a format rule' })
+    await ownerSays('the workflow needs a format rule')
+    await tool('workflow_stage', { action: 'add', change: 'a format rule', purpose: 'p', ops: [{ op: 'add_policy', name: 'format', rules: [] }], open_items: 'redo' })
+    accepting.unshift({ key: /^staged_drop /, phrase: 'drop the staged change' })
+    expect((await tool('workflow_stage', { action: 'drop' })).value).toMatch(/did not find Owner saying to drop the staged change since its last edit/)
+    await ownerSays('ok, drop the staged change after all')
+    expect((await tool('workflow_stage', { action: 'drop' })).value).toMatchObject({ dropped: true })
+    expect((await app.state(PROJECT)).staged).toBeNull()
   })
 })

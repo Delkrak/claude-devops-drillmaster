@@ -12,25 +12,28 @@ import { handleHook, HOOK_EVENTS, type HookPayload } from './core/hooks.js'
 import { buildLateMeasuresPrompt, itemsToJudgeLate, LATE_MEASURES_REVIEW_KIND, readLateMeasuresAnswer } from './core/judgedMeasures.js'
 import { averageMeasure, COUNTED_MEASURES, currentMeasureName, eventsOfWorkItem, lastItemsWithMeasure, measureDeliveredItems, OWNER_FRICTION } from './core/measures.js'
 import {
-  applyPlan,
-  buildPlanPrompt,
   buildPostMortemPrompt,
   buildRetroPrompt,
+  buildStageReviewPrompt,
   deliveredSinceLastRetro,
   InvalidChange,
-  planTitle,
-  PLAN_REVIEW_KIND,
+  levelOfOps,
   POST_MORTEM_REVIEW_KIND,
-  readPlanAnswer,
   readPostMortemAnswer,
   readRetroAnswer,
+  readStageReviewAnswer,
   retrospectiveDue,
   RETRO_REVIEW_KIND,
-  toPlanView,
+  STAGE_REVIEW_KIND,
+  stagedTitle,
   toRetroView,
+  withExperiment,
+  WORKFLOW_OP_REFERENCE,
+  WorkflowOp,
 } from './core/retro.js'
+import { applyStagedChanges, checkEdit, goThroughSteps } from './core/stage.js'
 import { ownerWordsIn } from './core/ownerWords.js'
-import { decideOwnerQuestion, pendingOwnerQuestions, wordsKeyOf, wordsWindowOf, type OwnerQuestion } from './core/questions.js'
+import { decideOwnerQuestion, pendingOwnerQuestions, stagedDropQuestion, stagedEditKey, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
 import { InvalidReference, parseRef, refOfGuid, resolveRef, stepPosition } from './core/refs.js'
 import * as render from './core/render.js'
 import {
@@ -58,11 +61,10 @@ import {
   workReportsOf,
   workTracesOf,
   type ProjectState,
-  type RetroState,
 } from './core/state.js'
 import { componentHistory } from './core/history.js'
 import * as views from './core/views.js'
-import { changesView } from './core/changesPage.js'
+import { changesView, workflowEdits } from './core/changesPage.js'
 import { buildComplaintGroupingPrompt, COMPLAINT_GROUPING_REVIEW_KIND, complaintsByTool, drillmasterPageView, readComplaintGroupingAnswer } from './core/drillmasterPage.js'
 import { workItemPageView, workItemsListView } from './core/workItemPage.js'
 import { workflowPageView } from './core/workflowPage.js'
@@ -169,9 +171,22 @@ const RetroArgs = z.discriminatedUnion('action', [
     })
     .strict(),
   z.object({ action: z.literal('run') }).strict(),
-  z.object({ action: z.literal('propose'), agreed: z.string().min(1) }).strict(),
-  z.object({ action: z.literal('apply') }).strict(),
 ])
+
+const OpenItemsArg = z.enum(['redo', 'go_through'])
+const ChangeNumber = z.number().int().positive()
+const OpsArg = z.array(z.unknown()).min(1)
+const StageArgs = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('add'), change: z.string().min(1), purpose: z.string().min(1), ops: OpsArg, open_items: OpenItemsArg }).strict(),
+  z.object({ action: z.literal('amend'), n: ChangeNumber, change: z.string().min(1).optional(), purpose: z.string().min(1).optional(), ops: OpsArg.optional(), open_items: OpenItemsArg.optional() }).strict(),
+  z.object({ action: z.literal('remove'), n: ChangeNumber }).strict(),
+  z.object({ action: z.literal('show') }).strict(),
+  z.object({ action: z.literal('hand_in') }).strict(),
+  z.object({ action: z.literal('rebase'), changes: z.array(z.object({ n: ChangeNumber, ops: OpsArg }).strict()).optional() }).strict(),
+  z.object({ action: z.literal('apply') }).strict(),
+  z.object({ action: z.literal('drop') }).strict(),
+])
+type StageArgs = z.infer<typeof StageArgs>
 
 const WorkStatusArgs = z
   .object({
@@ -354,16 +369,14 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'workflow_retrospective',
     description: [
-      'The only place the workflow changes. Owner calls for it, and Drillmaster carries it out.',
+      "Owner calls for it, and Drillmaster carries it out. A retrospective opens the dialogue in which Owner and Agent agree what to change; Agent stages each change with workflow_stage, which is where the workflow changes.",
       `- setup {objective, measures, define_measures, drillmaster_repository, folder}: once per project, when Owner sets the objective. Creates workflow 0.0.0, which holds only the objective and its measures, in the Drillmaster repository, and writes .drillmaster in the work folder. A measure is one Drillmaster counts (${Object.keys(COUNTED_MEASURES).join(', ')}) or one in define_measures, which Drillmaster judges for each delivered work item from its definition.`,
-      "- run: Drillmaster's findings (should, did, why, and keep and improve as lists that name what each is about), from the post mortems, work reports, Owner's inputs, the measures and the experiments' verdicts. No changes yet: show them to Owner as they are, and discuss them with Owner until Owner agrees what to change.",
-      '- propose {agreed}: Drillmaster plans the changes Owner agreed, given in Owner\'s words: every change, in order, applied together as one workflow version and measured as one workflow experiment. Owner approves or declines the plan as a whole in Owner\'s own words. Calling it again replaces a plan Owner has not approved.',
-      "- apply: applies the plan Owner approved as one workflow version, and opens its workflow experiment with the measure's baseline.",
+      "- run: Drillmaster's findings (should, did, why, and keep and improve as lists that name what each is about), from the post mortems, work reports, Owner's inputs, the measures and the experiments' verdicts. No changes: show them to Owner as they are, and discuss them with Owner. Stage what Owner agrees, change by change, with workflow_stage. It can run at any time; a staged change stays, and the new findings join the dialogue.",
     ].join('\n'),
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['setup', 'run', 'propose', 'apply'] },
+        action: { type: 'string', enum: ['setup', 'run'] },
         objective: { type: 'string', description: 'setup: what Owner wants Drillmaster to achieve with the workflow.' },
         measures: { type: 'array', items: { type: 'string' }, description: 'setup: the names of the measures of the objective: counted ones, and ones in define_measures.' },
         define_measures: {
@@ -383,7 +396,41 @@ export const TOOLS: ToolDefinition[] = [
         },
         drillmaster_repository: { type: 'string', description: "setup: the private git repository (URL or path) that keeps the project's workflow and history: the Drillmaster repository." },
         folder: { type: 'string', description: "setup: the project's folder in the Drillmaster repository (default: the work folder's name). One repository can hold several projects." },
-        agreed: { type: 'string', description: "propose: what Owner agreed to change after discussing the findings, in Owner's words: every change, and anything Owner wants left out." },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'workflow_stage',
+    description: [
+      "Only for changes to Drillmaster's workflow (its stages, steps, gates, policies, rules, inputs). When Owner says \"stage\" about files, code or a commit, Owner means git: use git, not this tool. When it is unclear which Owner means, ask.",
+      "The staged change: the changes to the workflow Owner and Agent agree, staged one by one in a dialogue (usually after a retrospective's findings, but at any time), then applied together as one workflow version measured as one workflow experiment. One staged change per project, kept between sessions and machines; Owner sees the workflow after it, marked, on the viewer's process page.",
+      '- add {change, purpose, ops, open_items}: stage one change, in Owner\'s words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), its workflow operations, and what it means for open work items: "redo" (they go back through the steps it touched, at a step that allows the update) or "go_through" (they take it at their next step and keep the steps they passed). Ask Owner which, when it is not clear.',
+      "  A change is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change to the workflow, or said yes when you asked (\"Do you want to change the workflow: <change>?\"). Without that, add, amend and remove are refused and give you the question to ask; ask it, let Owner answer, and stage it again. Never stage a change you thought of yourself before Owner said yes to it.",
+      '- amend {n, change?, purpose?, ops?, open_items?}: change change n; the others stay exactly as they are. remove {n}: take change n out.',
+      '  Each change\'s operations see the workflow as the changes before it leave it. An edit that makes a later change point at another stage, step or rule than before is refused, naming the changes to fix.',
+      '- show: the staged change, each change with its level, the hand-in and where Owner\'s approval stands. It reads Owner\'s words on a hand-in first.',
+      "- hand_in: when Owner is happy with it, hand it to Owner as hand-in N. Drillmaster reviews it (what it sees wrong or missing, the open work items it makes wait) and plans the experiment. Show Owner both. Owner approves it in Owner's own words by naming it (\"yes to hand-in 3\"); a no or a change request sends it back. Any edit after it withdraws it.",
+      '- rebase {changes?: [{n, ops}]}: when the workflow changed under the staged change (another machine applied a version first), give the operations of every change whose references moved; every change is checked against the workflow as it is now.',
+      '- apply: applies the hand-in Owner approved as one workflow version, and opens its workflow experiment.',
+      '- drop: throws the staged change away, once Owner said so in Owner\'s own words since its last edit.',
+      '',
+      WORKFLOW_OP_REFERENCE,
+    ].join('\n'),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['add', 'amend', 'remove', 'show', 'hand_in', 'rebase', 'apply', 'drop'] },
+        n: { type: 'integer', minimum: 1, description: 'amend, remove: the change, counted from 1.' },
+        change: { type: 'string', description: 'add, amend: the change in one line, in Owner\'s words where you can.' },
+        purpose: { type: 'string', description: 'add, amend: the impediment it removes or the better way it delivers.' },
+        ops: { type: 'array', items: { type: 'object' }, description: 'add, amend: the workflow operations that make the change, in order.' },
+        open_items: { type: 'string', enum: ['redo', 'go_through'], description: 'add, amend: what the change means for open work items.' },
+        changes: {
+          type: 'array',
+          description: 'rebase: the changes whose operations you rewrote for the workflow as it is now.',
+          items: { type: 'object', properties: { n: { type: 'integer', minimum: 1 }, ops: { type: 'array', items: { type: 'object' } } }, required: ['n', 'ops'] },
+        },
       },
       required: ['action'],
     },
@@ -476,6 +523,18 @@ export class Drillmaster {
     return known
   }
 
+  private readonly storedListeners = new Set<(projectKey: string) => void>()
+
+  /** Calls `listener` with the project's key each time an event of it is stored or imported. Returns how to stop. */
+  onStored(listener: (projectKey: string) => void) {
+    this.storedListeners.add(listener)
+    return () => void this.storedListeners.delete(listener)
+  }
+
+  private tellStored(projectKey: string) {
+    for (const listener of this.storedListeners) listener(projectKey)
+  }
+
   private async appendEvent(project: ProjectRef, newEvent: NewEvent): Promise<DrillmasterEvent> {
     const known = await this.versionsOf(project.key)
     const workItemId = 'work_item_id' in newEvent && typeof newEvent.work_item_id === 'string' ? newEvent.work_item_id : undefined
@@ -494,6 +553,7 @@ export class Drillmaster {
     if (storedEvent.type === 'work_item_started') known.items.set(storedEvent.work_item_id, toSemver(storedEvent.workflow_version))
     if (storedEvent.type === 'work_item_updated') known.items.set(storedEvent.work_item_id, storedEvent.to_version)
     this.takeDrillmasterInputsAfter(project, storedEvent)
+    this.tellStored(project.key)
     return storedEvent
   }
 
@@ -568,7 +628,10 @@ export class Drillmaster {
       const knownIds = new Set((await this.ports.store.read(projectId)).map((event) => event.id))
       const unseen = [...new Map(imported.filter((event) => !knownIds.has(event.id)).map((event) => [event.id, event])).values()].sort((a, b) => a.at.localeCompare(b.at))
       for (const event of unseen) await this.ports.store.append(projectId, event)
-      if (unseen.length) this.knownVersionsByProject.delete(projectId)
+      if (unseen.length) {
+        this.knownVersionsByProject.delete(projectId)
+        this.tellStored(projectId)
+      }
     })
   }
 
@@ -731,12 +794,10 @@ export class Drillmaster {
               note: 'Workflow 0.0.0 holds only the objective. Agent does its best, Owner steps in where needed, and the workflow grows from that. Commit .drillmaster with the code: it is how Drillmaster knows this folder.',
             })
           }
-          if (retroArgs.action === 'run') return jsonResult(await this.runRetrospective(projectDir))
-          if (retroArgs.action === 'propose') return jsonResult(await this.planRetrospective(projectDir, retroArgs.agreed))
-          const decidedInChat = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'retro_plan')
-          const applied = await this.applyApprovedPlan(projectDir)
-          return jsonResult(decidedInChat.length ? { decided_in_chat: decidedInChat, ...applied } : applied)
+          return jsonResult(await this.runRetrospective(projectDir))
         }
+        case 'workflow_stage':
+          return jsonResult(await this.stage(projectDir, parseToolArgs(StageArgs, toolArgs)))
         default:
           throw new UserError(`Unknown tool: ${toolName}`, 404)
       }
@@ -1008,10 +1069,11 @@ export class Drillmaster {
    * said something it hasn't read yet, and decides each question Owner already accepted or rejected,
    * as Owner's decision in chat. If the judge fails, nothing is decided: the question keeps waiting.
    */
-  private async decideFromOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean): Promise<string[]> {
+  private async decideFromOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean, extraQuestions: (state: ProjectState) => OwnerQuestion[] = () => []): Promise<string[]> {
+    const questionsOf = (state: ProjectState) => [...pendingOwnerQuestions(state), ...extraQuestions(state)]
     const events = await this.events(projectDir)
     const state = foldState(events)
-    const toRead = pendingOwnerQuestions(state)
+    const toRead = questionsOf(state)
       .filter(isOfInterest)
       .flatMap((question) => {
         const key = wordsKeyOf(question)
@@ -1034,8 +1096,13 @@ export class Drillmaster {
       const lines: string[] = []
       for (const decision of decisions) {
         const current = foldState(await this.ports.store.read(projectId))
-        const question = pendingOwnerQuestions(current).find((candidate) => wordsKeyOf(candidate) === decision.key)
+        const question = questionsOf(current).find((candidate) => wordsKeyOf(candidate) === decision.key)
         if (!question || (decision.decision === 'rejected' && saidBeforeHandIn(events, question, decision.owner_words))) continue
+        // Owner approves a hand-in by naming it, so a yes about something else can't approve it.
+        if (question.kind === 'staged_change' && decision.decision === 'accepted' && !namesHandIn(toRead, decision, question.hand_in)) {
+          undecided[decision.key] = `Owner's yes ("${decision.quote}") did not name hand-in ${question.hand_in}; it counts only when it does ("yes to hand-in ${question.hand_in}").`
+          continue
+        }
         const decided = decideOwnerQuestion(current, question, decision)
         for (const newEvent of decided.events) await this.appendEvent(project, newEvent)
         lines.push(...decided.lines)
@@ -1150,11 +1217,6 @@ export class Drillmaster {
   }
 
   private async runRetrospective(projectDir: string) {
-    const before = foldState(await this.events(projectDir))
-    const latestPlan = before.latestRetroId ? before.retros[before.latestRetroId]?.plan : undefined
-    if (latestPlan?.decided === 'approved' && !latestPlan.applied) {
-      throw new UserError(`Owner approved plan ${latestPlan.n} of ${before.latestRetroId}, and it is not applied yet. Apply it first (workflow_retrospective apply); a new retrospective would leave it behind.`, 409)
-    }
     // Drillmaster's own post mortems are written in the background; the retrospective needs them, and the measures they judge.
     await this.idle()
     const withoutPostMortem = Object.values(foldState(await this.events(projectDir)).workItems).filter((item) => item.status === 'delivered' && !item.post_mortems.includes('drillmaster'))
@@ -1181,80 +1243,223 @@ export class Drillmaster {
       })
       return {
         ...toRetroView(storedEvent as Extract<DrillmasterEvent, { type: 'retrospective_ran' }>),
-        note: "Show Owner the findings as they are. Then discuss them with Owner: what to change, and what not. Change nothing yourself. When Owner has agreed what to change, call workflow_retrospective({action: 'propose', agreed: '<what Owner agreed, in Owner's words>'}).",
+        note: "Show Owner the findings as they are. Then discuss them with Owner: what to change, and what not. As Owner agrees a change, stage it: workflow_stage({action: 'add', ...}). Owner sees the workflow after the staged changes on the viewer's process page. When Owner is happy with it, hand it in (workflow_stage hand_in).",
       }
     })
   }
 
-  /** Drillmaster's plan of the changes Owner agreed after discussing the latest retrospective's findings. */
-  private async planRetrospective(projectDir: string, agreed: string) {
+  private async stage(projectDir: string, args: StageArgs) {
+    switch (args.action) {
+      case 'show': {
+        const decidedInChat = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_change')
+        const view = this.stagedView(await this.events(projectDir))
+        return decidedInChat.length ? { decided_in_chat: decidedInChat, ...view } : view
+      }
+      case 'add':
+      case 'amend':
+      case 'remove':
+        return this.editStaged(projectDir, args)
+      case 'rebase':
+        return this.rebaseStaged(projectDir, args.changes ?? [])
+      case 'hand_in':
+        return this.handInStaged(projectDir)
+      case 'apply': {
+        const decidedInChat = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_change')
+        const applied = await this.applyStaged(projectDir)
+        return decidedInChat.length ? { decided_in_chat: decidedInChat, ...applied } : applied
+      }
+      case 'drop':
+        return this.dropStaged(projectDir)
+    }
+  }
+
+  /** The staged change as Agent shows it to Owner. */
+  private stagedView(events: readonly DrillmasterEvent[]) {
+    const state = foldState(events)
+    const staged = state.staged
+    const ignored = state.ignoredStaging.length ? { ignored_from_other_machines: state.ignoredStaging } : {}
+    if (!staged || !state.workflow) return { staged: null, ...ignored, note: 'Nothing is staged. Stage a change Owner agrees with workflow_stage add.' }
+    const base = findVersion(state, staged.base_version) ?? state.workflow
+    const moved = staged.base_version !== state.workflow.version
+    let after: { version: string; level: string } | { error: string }
+    try {
+      const applied = applyStagedChanges(base, staged.changes)
+      after = { version: applied.workflow.version, level: applied.level }
+    } catch (error) {
+      after = { error: (error as Error).message }
+    }
+    const waiting = pendingOwnerQuestions(state).filter((question) => question.kind === 'staged_change')
+    return {
+      changes: staged.changes.map((change, index) => ({ n: index + 1, change: change.change, purpose: change.purpose, open_items: change.open_items, level: levelOf(change.ops), ops: change.ops })),
+      staged_on: staged.base_version,
+      ...('error' in after ? { does_not_apply: after.error } : { after_version: after.version, level: after.level }),
+      retrospectives: staged.retro_ids.length ? staged.retro_ids : 'staged outside a retrospective',
+      ...(moved
+        ? {
+            workflow_moved: {
+              from: staged.base_version,
+              to: state.workflow.version,
+              edits: workflowEdits(base, state.workflow),
+              note: "The workflow changed under the staged change. Check every change's references against the workflow as it is now (workflow_get), and rebase, giving the operations of each change whose references moved.",
+            },
+          }
+        : {}),
+      hand_in: staged.hand_in ? { n: staged.hand_in.n, review: staged.hand_in.review, experiment: staged.hand_in.experiment, ...(staged.hand_in.experiment_problem ? { experiment_problem: staged.hand_in.experiment_problem } : {}), decided: staged.hand_in.decided } : null,
+      ...(waiting.length ? { waiting_for_owner: waitingForOwner(state, waiting) } : {}),
+      ...ignored,
+    }
+  }
+
+  /**
+   * One edit of the staged change, staged only on Owner's own words: Drillmaster reads whether Owner
+   * asked for it, or said yes when Agent asked, and stages it then. Without that it stays unstaged,
+   * and Agent gets the question to ask Owner.
+   */
+  private async editStaged(projectDir: string, args: Extract<StageArgs, { action: 'add' | 'amend' | 'remove' }>) {
+    const edit = args as StagedEdit
+    const key = `staged_edit ${stagedEditKey(edit)}`
+    const before = await this.withProjectLock(projectDir, async () => {
+      const state = foldState(await this.events(projectDir))
+      if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
+      const staged = state.staged
+      const base = findVersion(state, staged?.base_version ?? state.workflow.version) ?? state.workflow
+      const changes = staged?.changes ?? []
+      if (args.action !== 'add' && !changes[args.n - 1]) throw new UserError(changes.length ? `There is no change ${args.n}: the staged change has ${changes.length}.` : 'Nothing is staged yet.')
+      // An added change takes its GUIDs from its own event, which doesn't exist yet; it comes last, so nothing is checked after it.
+      const after =
+        args.action === 'add'
+          ? [...changes, { change: args.change, purpose: args.purpose, ops: args.ops, open_items: args.open_items, added_by: 'new' }]
+          : args.action === 'remove'
+            ? changes.filter((_change, index) => index !== args.n - 1)
+            : changes.map((change, index) =>
+                index === args.n - 1
+                  ? { ...change, ...(args.change ? { change: args.change } : {}), ...(args.purpose ? { purpose: args.purpose } : {}), ...(args.ops ? { ops: args.ops } : {}), ...(args.open_items ? { open_items: args.open_items } : {}) }
+                  : change,
+              )
+      checkEdit(base, changes, after, args.action === 'add' ? after.length : args.action === 'remove' ? args.n - 1 : args.n)
+      return { latestStagingEvent: state.latestStagingEvent, handIn: staged?.hand_in?.n, ask: `Do you want to ${stagedEditWords(state, edit)}?` }
+    })
+    const decided = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_edit' && question.edit === stagedEditKey(edit), (state) => [stagedEditQuestion(state, edit)].filter((question) => question !== undefined))
     const events = await this.events(projectDir)
     const state = foldState(events)
-    const retro = state.latestRetroId ? state.retros[state.latestRetroId] : undefined
-    if (!retro) throw new UserError('There is no workflow retrospective yet. Run one first (workflow_retrospective run).')
-    refuseToReplacePlan(retro)
-    const findings = events.find((event): event is Extract<DrillmasterEvent, { type: 'retrospective_ran' }> => event.type === 'retrospective_ran' && event.retro_id === retro.retro_id)!.findings
-    const { answer } = await this.ports.reviewer
-      .review({ kind: PLAN_REVIEW_KIND, prompt: buildPlanPrompt(state, events, findings, agreed, TOOLS), minTimeoutMs: RETROSPECTIVE_TIMEOUT_MS })
-      .catch((error: unknown) => {
-        throw new UserError(`Drillmaster could not plan the changes: ${error instanceof Error ? error.message : String(error)}`)
-      })
-    const plan = readPlanAnswer(state.workflow!, answer, measureDeliveredItems(events))
-    if (plan.changes.length === 0) {
-      throw new UserError(`Drillmaster planned no change that applies to the workflow.${plan.dropped.length ? ` Left out: ${plan.dropped.map((left) => `${left.change} (${left.error})`).join('; ')}.` : ''} Talk it through with Owner, and propose again in other words.`, 409)
+    if (state.latestStagingEvent === before.latestStagingEvent) {
+      if (decided.length) throw new UserError(decided.join(' '), 403)
+      const why = state.ownerWordsUndecided[key]
+      throw new UserError(
+        `Not staged: Drillmaster did not find Owner asking for this change to the workflow, or saying yes to it.${why ? ` ${why}` : ''} Ask Owner: "${before.ask}" Stage it again once Owner has answered in Owner's own words; Owner's words about files, commits or code are about git, not about the workflow.`,
+        403,
+      )
     }
-    return this.withProjectLock(projectDir, async (projectId, project) => {
-      const now = foldState(await this.ports.store.read(projectId))
-      if (now.latestRetroId !== retro.retro_id) throw new UserError(`A new retrospective (${now.latestRetroId}) ran while Drillmaster planned. Discuss its findings with Owner, and propose again.`, 409)
-      refuseToReplacePlan(now.retros[retro.retro_id]!)
-      await this.appendEvent(project, { type: 'retrospective_planned', retro_id: retro.retro_id, agreed, ...plan })
-      const planned = foldState(await this.ports.store.read(projectId))
-      const question = pendingOwnerQuestions(planned).filter((candidate) => candidate.kind === 'retro_plan')
+    const withdrawn = before.handIn ? ` Hand-in ${before.handIn} is withdrawn: hand it in again when Owner is happy with it.` : ''
+    return {
+      ...this.stagedView(events),
+      decided_in_chat: decided,
+      note: `Staged. Owner sees the workflow after the staged changes on the viewer's process page.${withdrawn} When Owner is happy with it, hand it in (workflow_stage hand_in).`,
+    }
+  }
+
+  private rebaseStaged(projectDir: string, rewritten: readonly { n: number; ops: unknown[] }[]) {
+    return this.withProjectLock(projectDir, async (_projectId, project) => {
+      const state = foldState(await this.events(projectDir))
+      const staged = state.staged
+      if (!staged || !state.workflow) throw new UserError('Nothing is staged.')
+      if (staged.base_version === state.workflow.version && rewritten.length === 0) return { ...this.stagedView(await this.events(projectDir)), note: `The staged change is already on workflow ${state.workflow.version}.` }
+      for (const change of rewritten) if (!staged.changes[change.n - 1]) throw new UserError(`There is no change ${change.n}: the staged change has ${staged.changes.length}.`)
+      const changes = staged.changes.map((change, index) => ({ ...change, ops: rewritten.find((candidate) => candidate.n === index + 1)?.ops ?? change.ops }))
+      applyStagedChanges(state.workflow, changes)
+      await this.appendEvent(project, { type: 'stage_rebased', base: state.latestStagingEvent, version: state.workflow.version, ...(rewritten.length ? { ops: rewritten.map((change) => ({ n: change.n, ops: change.ops })) } : {}) })
+      return { ...this.stagedView(await this.events(projectDir)), note: `The staged change is now on workflow ${state.workflow.version}. Hand it in again when Owner is happy with it.` }
+    })
+  }
+
+  private async handInStaged(projectDir: string) {
+    const events = await this.events(projectDir)
+    const state = foldState(events)
+    const staged = state.staged
+    if (!staged || !state.workflow) throw new UserError('Nothing is staged. Stage what Owner agrees first (workflow_stage add).')
+    if (staged.base_version !== state.workflow.version) throw new UserError(`The workflow changed under the staged change (${staged.base_version} to ${state.workflow.version}). Check each change's references, and rebase first (workflow_stage show says what changed).`, 409)
+    const after = applyStagedChanges(state.workflow, staged.changes)
+    const ops = staged.changes.flatMap((change) => z.array(WorkflowOp).parse(change.ops))
+    const { answer } = await this.ports.reviewer
+      .review({ kind: STAGE_REVIEW_KIND, prompt: buildStageReviewPrompt(state, events, staged, after.workflow, TOOLS), minTimeoutMs: RETROSPECTIVE_TIMEOUT_MS })
+      .catch((error: unknown) => {
+        throw new UserError(`Drillmaster could not review the staged change: ${error instanceof Error ? error.message : String(error)}`)
+      })
+    const reviewed = readStageReviewAnswer(state.workflow, after.workflow, ops, answer, measureDeliveredItems(events))
+    return this.withProjectLock(projectDir, async (_projectId, project) => {
+      const now = foldState(await this.events(projectDir))
+      if (now.latestStagingEvent !== state.latestStagingEvent) throw new UserError('The staged change changed while Drillmaster reviewed it. Show it to Owner again (workflow_stage show), and hand it in again.', 409)
+      const handIn = now.handIns + 1
+      await this.appendEvent(project, { type: 'stage_handed_in', base: now.latestStagingEvent, hand_in: handIn, ...reviewed })
       return {
-        ...toPlanView(retro.retro_id, planned.retros[retro.retro_id]!.plan!),
-        waiting_for_owner: waitingForOwner(planned, question),
-        note: "Owner decides the plan in Owner's own words: show Owner the plan as it is, every change with its level, and how the plan is measured. workflow_retrospective apply reads Owner's answer, and applies the plan once Owner approved it.",
+        ...this.stagedView(await this.events(projectDir)),
+        note: `Handed in as hand-in ${handIn}. Show Owner every change, Drillmaster's review and how it is measured, and say it is hand-in ${handIn}. Owner decides in Owner's own words: a yes counts only when it names hand-in ${handIn}. workflow_stage show or apply reads Owner's answer.`,
       }
     })
   }
 
-  /** The plan Owner approved, applied as one workflow version with one workflow experiment. */
-  private applyApprovedPlan(projectDir: string) {
-    return this.withProjectLock(projectDir, async (projectId, project) => {
-      const events = await this.ports.store.read(projectId)
+  /** The hand-in Owner approved, applied as one workflow version with one workflow experiment. */
+  private applyStaged(projectDir: string) {
+    return this.withProjectLock(projectDir, async (_projectId, project) => {
+      const events = await this.events(projectDir)
       const state = foldState(events)
-      const retro = state.latestRetroId ? state.retros[state.latestRetroId] : undefined
-      if (!retro) throw new UserError('There is no workflow retrospective yet. Run one first.')
-      const plan = retro.plan
-      if (!plan) {
-        const unapplied = retro.proposals.filter((proposal) => !retro.applied.includes(proposal.id) && !retro.declined.includes(proposal.id))
-        if (unapplied.length) {
-          throw new UserError(`${retro.retro_id} was made before retrospectives made one plan; its proposals ${unapplied.map((proposal) => proposal.id).join(', ')} are not applied, and no longer can be. Run a new retrospective, and agree with Owner again what to change.`, 409)
-        }
-        throw new UserError(`${retro.retro_id} has no plan yet. Discuss the findings with Owner, then propose what Owner agreed.`, 409)
+      const staged = state.staged
+      if (!staged || !state.workflow) throw new UserError('Nothing is staged.', 409)
+      const handIn = staged.hand_in
+      if (!handIn) throw new UserError('The staged change is not handed in. Hand it in first (workflow_stage hand_in), and let Owner decide it.', 409)
+      if (handIn.decided !== 'approved') {
+        const undecidedWhy = state.ownerWordsUndecided[`staged_change hand-in ${handIn.n}`]
+        throw new UserError(
+          handIn.decided === 'declined'
+            ? `Owner sent hand-in ${handIn.n} back. Change what Owner asks, and hand it in again.`
+            : `Owner has not approved hand-in ${handIn.n}. Owner decides it in Owner's own words, naming it ("yes to hand-in ${handIn.n}"); apply reads Owner's answer.${undecidedWhy ? ` Drillmaster read Owner's latest words and did not decide it: ${undecidedWhy}` : ''}`,
+          403,
+        )
       }
-      if (plan.applied) throw new UserError(`Plan ${plan.n} of ${retro.retro_id} is already applied.`, 409)
-      const waitingPlan = pendingOwnerQuestions(state).find((question) => question.kind === 'retro_plan' && question.retro_id === retro.retro_id)
-      const undecidedWhy = waitingPlan && state.ownerWordsUndecided[wordsKeyOf(waitingPlan)]
-      if (plan.decided !== 'approved') {
-        throw new UserError(plan.decided === 'declined' ? `Owner declined plan ${plan.n}.` : `Owner has not approved plan ${plan.n}. Owner decides it in Owner's own words; apply reads Owner's answer.${undecidedWhy ? ` Drillmaster read Owner's latest words and did not decide it: ${undecidedWhy}` : ''}`, 403)
-      }
-      const workflow = state.workflow!
-      const title = planTitle(retro.retro_id, plan)
-      const changed = applyPlan(workflow, plan, measureDeliveredItems(events), this.ports.clock.now().slice(0, 10), title)
-      await this.pushWorkflowFirst(project, workflow, changed.workflow, [`workflow ${changed.workflow.version}: ${title}`, ...(plan.changes.length > 1 ? ['', ...plan.changes.map((planned) => `- ${planned.change}`)] : [])].join('\n'))
-      await this.appendEvent(project, { type: 'workflow_changed', workflow: changed.workflow, reason: title, level: changed.level, retro_id: retro.retro_id, plan: plan.n })
-      const openedExperiment = changed.workflow.experiments.find((experiment) => !workflow.experiments.some((earlier) => earlier.id === experiment.id))
+      const workflow = state.workflow
+      if (staged.base_version !== workflow.version) throw new UserError(`The workflow changed under the staged change (${staged.base_version} to ${workflow.version}). Check each change's references, rebase, and hand it in again.`, 409)
+      const after = applyStagedChanges(workflow, staged.changes)
+      const ops = staged.changes.flatMap((change) => z.array(WorkflowOp).parse(change.ops))
+      const title = stagedTitle(staged.retro_ids, staged.changes)
+      const next = withExperiment(workflow, after.workflow, ops, handIn, measureDeliveredItems(events), this.ports.clock.now().slice(0, 10), title)
+      const goThrough = goThroughSteps(staged.changes, after.effects)
+      const openedExperiment = next.experiments.find((experiment) => !workflow.experiments.some((earlier) => earlier.id === experiment.id))
+      await this.pushWorkflowFirst(project, workflow, next, [`workflow ${next.version}: ${title}`, ...(staged.changes.length > 1 ? ['', ...staged.changes.map((change) => `- ${change.change}`)] : [])].join('\n'))
+      await this.appendEvent(project, {
+        type: 'workflow_changed',
+        workflow: next,
+        reason: title,
+        level: after.level,
+        staged: {
+          hand_in: handIn.n,
+          retro_ids: staged.retro_ids,
+          changes: staged.changes.map((change) => ({ change: change.change, purpose: change.purpose, open_items: change.open_items })),
+          ...(openedExperiment ? { experiment_purpose: openedExperiment.purpose } : {}),
+        },
+        ...(goThrough.length ? { go_through: goThrough } : {}),
+      })
       const openItems = Object.values(state.workItems).filter((item) => item.status === 'active').map((item) => item.work_item_id)
       return {
-        plan: plan.n,
-        workflow_version: changed.workflow.version,
-        level: changed.level,
-        changes: plan.changes.map((planned) => planned.change),
+        hand_in: handIn.n,
+        workflow_version: next.version,
+        level: after.level,
+        changes: staged.changes.map((change) => ({ change: change.change, open_items: change.open_items })),
         experiment: openedExperiment ?? null,
-        ...(openItems.length ? { note: `Open work items (${openItems.join(', ')}) stay on their workflow version; each moves to ${changed.workflow.version} at the next step that allows an update.` } : {}),
+        ...(openItems.length ? { note: `Open work items (${openItems.join(', ')}) stay on their workflow version until their next step that allows the update; go-through changes reach them at their next step.` } : {}),
       }
     })
+  }
+
+  private async dropStaged(projectDir: string) {
+    const before = foldState(await this.events(projectDir))
+    if (!before.staged) throw new UserError('Nothing is staged.')
+    const decided = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_drop', (state) => [stagedDropQuestion(state)].filter((question) => question !== undefined))
+    const state = foldState(await this.events(projectDir))
+    if (state.staged) {
+      const why = state.ownerWordsUndecided[`staged_drop ${state.staged.last_edit.event}`]
+      throw new UserError(`Drillmaster did not find Owner saying to drop the staged change since its last edit, so it stays.${why ? ` ${why}` : ''} Owner decides it in Owner's own words.`, 403)
+    }
+    return { dropped: true, decided_in_chat: decided }
   }
 
   /** A workflow change applies only once main of the Drillmaster repository has it. */
@@ -1385,10 +1590,16 @@ function parseToolArgs<T>(schema: z.ZodType<T>, toolArgs: unknown): T {
   return parsed.data
 }
 
-/** A plan stays while Owner has approved it or it is applied: propose replaces only an undecided or declined one. */
-function refuseToReplacePlan(retro: RetroState) {
-  if (retro.plan?.applied) throw new UserError(`The plan of ${retro.retro_id} is applied. Run a new retrospective for further changes.`, 409)
-  if (retro.plan?.decided === 'approved') throw new UserError(`Owner approved plan ${retro.plan.n} of ${retro.retro_id}: apply it (workflow_retrospective apply). Changes after that come from a new retrospective.`, 409)
+/** A staged change's version level, or '?' for operations this version can't read. */
+function levelOf(ops: unknown[]) {
+  const parsed = z.array(WorkflowOp).safeParse(ops)
+  return parsed.success ? levelOfOps(parsed.data) : '?'
+}
+
+/** Whether Owner's words that approved a hand-in name its number. */
+function namesHandIn(read: readonly { key: string; words: readonly { event_id: string; by: string; words: string }[] }[], decision: { key: string; owner_words: string }, handIn: number) {
+  const words = read.find((question) => question.key === decision.key)?.words.find((line) => line.by === 'owner' && line.event_id === decision.owner_words)?.words ?? ''
+  return new RegExp(`hand[\\s-]?in\\s*(?:#|no\\.?\\s*|number\\s*)?${handIn}(?!\\d|\\.\\d)`, 'i').test(words)
 }
 
 const jsonResult = (value: unknown): ToolResult => ({

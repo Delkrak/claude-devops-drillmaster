@@ -40,6 +40,29 @@ describe('the changes page', () => {
     ])
   })
 
+  it('lists each change of a staged version with its purpose, and whether open work items redo it or go through', () => {
+    const next = { ...WORKFLOW_3, version: '3.1.0' }
+    const events = [
+      { id: 'i', at: '2026-11-01T00:00:00Z', type: 'project_initialized', dir: '/p', workflow: WORKFLOW_3 },
+      {
+        id: 'c',
+        at: '2026-11-02T00:00:00Z',
+        type: 'workflow_changed',
+        workflow: next,
+        reason: 'staged in retro_1: 2 changes',
+        staged: { hand_in: 2, retro_ids: ['retro_1'], changes: [{ change: 'lint', purpose: 'Owner fixed lint', open_items: 'redo' }, { change: 'time it', purpose: 'see speed', open_items: 'go_through' }], experiment_purpose: 'fewer lint fixes' },
+      },
+    ] as DrillmasterEvent[]
+    expect(changesView(events)).toEqual([
+      expect.objectContaining({
+        version: '3.1.0',
+        change: 'staged in retro_1: 2 changes',
+        purpose: 'fewer lint fixes',
+        staged: { hand_in: 2, retro_ids: ['retro_1'], changes: [{ change: 'lint', purpose: 'Owner fixed lint', open_items: 'redo' }, { change: 'time it', purpose: 'see speed', open_items: 'go_through' }] },
+      }),
+    ])
+  })
+
   it('names a step that moved, and a step or rule that went away', () => {
     const [build, review] = WORKFLOW_3.stages
     const moved = { ...WORKFLOW_3, stages: [{ ...build!, steps: [{ ...build!.steps[1]!, n: 1 }] }, review!], policies: WORKFLOW_3.policies.slice(1) }

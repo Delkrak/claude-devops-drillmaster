@@ -3,7 +3,7 @@ import type { DrillmasterEvent, MeasureJudgement } from '../../src/core/events.j
 import { averageMeasure, measureBaseline, measureDeliveredItems } from '../../src/core/measures.js'
 import { judgeExperiment } from '../../src/core/experiments.js'
 import { itemsToJudgeLate, readLateMeasuresAnswer } from '../../src/core/judgedMeasures.js'
-import { buildPlanPrompt, buildPostMortemPrompt, buildRetroPrompt, readPostMortemAnswer } from '../../src/core/retro.js'
+import { buildPostMortemPrompt, buildRetroPrompt, buildStageReviewPrompt, readPostMortemAnswer } from '../../src/core/retro.js'
 import { foldState } from '../../src/core/state.js'
 import { WORKFLOW_3 } from '../helpers.js'
 
@@ -103,9 +103,9 @@ describe('the retrospective', () => {
     expect(prompt).toContain('- "policy friction" (judged): Owner caught what a rule should have caught.')
     expect(prompt).toContain('- wi_1 (#wi_1), policy friction, step 1.1: the test rule should have caught the missing tests')
     expect(prompt).toContain('- wi_1 (#wi_1), process friction, no step covers it: Owner wanted a button, not a file')
-    const planPrompt = buildPlanPrompt(foldState(events), events, { should: '', did: '', why: '', keep: [], improve: [] }, 'measure policy friction', [])
-    expect(planPrompt).toContain('{"op":"add_measure"')
-    expect(planPrompt).toContain('- policy friction: judged on 1 delivered work items')
+    const staged = { changes: [], base_version: workflow.version, retro_ids: [], began_at: '', last_edit: { event: 'ev', at: '' }, hand_in: null }
+    const reviewPrompt = buildStageReviewPrompt(foldState(events), events, staged, workflow, [])
+    expect(reviewPrompt).toContain('- policy friction: judged on 1 delivered work items')
   })
 })
 

@@ -1,14 +1,20 @@
-import type { Artifact, DrillmasterEvent, PlanChange, PlanExperiment, Proposal, WorkTrace } from './events.js'
+import type { Artifact, DrillmasterEvent, PlanChange, PlanExperiment, Proposal, StagedChange, StagingEventOf, WorkTrace } from './events.js'
 import { stepGuidAt } from './refs.js'
 import { findRule, migrateWorkflow, toSemver, type WorkflowDocument } from './workflow.js'
 
 /** A question of Drillmaster's to Owner by its key, the same each time it is asked, for Owner's words on it. */
-export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; retro_id: string; proposal: number; plan: number }>) =>
+export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; retro_id: string; proposal: number; plan: number; hand_in: number; edit: string }>) =>
   question.kind === 'proposal'
     ? `proposal ${question.retro_id} ${question.proposal}`
     : question.kind === 'retro_plan'
       ? `retro_plan ${question.retro_id} ${question.plan}`
-      : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`
+      : question.kind === 'staged_change'
+        ? `staged_change hand-in ${question.hand_in}`
+        : question.kind === 'staged_drop'
+          ? `staged_drop ${question.edit}`
+          : question.kind === 'staged_edit'
+            ? `staged_edit ${question.edit}`
+            : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`
 
 export interface WorkItemState {
   work_item_id: string
@@ -82,6 +88,33 @@ export interface RetroState {
   plan: RetroPlan | null
 }
 
+/** A hand-in of the staged change: what Owner decides on, and Owner's decision. */
+export interface HandIn {
+  n: number
+  event: string
+  at: string
+  review: string
+  experiment: PlanExperiment
+  experiment_problem?: string
+  decided: 'approved' | 'declined' | null
+  /** Owner's words it was decided on. */
+  quote?: string
+}
+
+/** The one staged change of the project: the changes so far, in order, and where Owner's approval stands. */
+export interface StagedState {
+  changes: StagedChange[]
+  /** The workflow version the changes are checked against. */
+  base_version: string
+  /** The retrospectives whose findings were open while it was staged; empty when it began outside one. */
+  retro_ids: string[]
+  began_at: string
+  /** The last edit (add, amend, remove or rebase): Owner's words on dropping it count from there. */
+  last_edit: { event: string; at: string }
+  /** The latest hand-in; null before the first, and after an edit withdrew it. */
+  hand_in: HandIn | null
+}
+
 export interface ProjectState {
   initialized: boolean
   retros: Record<string, RetroState>
@@ -102,6 +135,53 @@ export interface ProjectState {
   ownerWordsUndecided: Record<string, string>
   traceCount: number
   eventCount: number
+  /** The staged change, or null when nothing is staged. */
+  staged: StagedState | null
+  /** The latest staging event that counted: the base the next one must name. */
+  latestStagingEvent: string | null
+  /** Owner's words about staging a change count from here: the workflow's last change, or the last drop of the staged change. */
+  stagingWordsSince: string | null
+  /** Staging events made on an older staged change, on another machine, and so ignored. */
+  ignoredStaging: { event: string; at: string; type: string; why: string }[]
+  /** How many hand-ins there have been: the next is numbered one more. */
+  handIns: number
+  /** The retrospective whose findings are open: from run until a staged change is applied or dropped, or the next run. */
+  openRetroId: string | null
+  /** For each workflow version, the steps its changes let open work items go through. */
+  goThrough: Record<string, string[]>
+  /** The workflow versions whose every change lets open work items go through: they update at their next step. */
+  goThroughVersions: string[]
+}
+
+/**
+ * The events in time order, except that a staging event comes after the event it was made on. Two
+ * machines' clocks never agree exactly: an edit made on another machine's latest staging event can
+ * carry an earlier time than that event, and in time order it would look stale.
+ */
+function inStagingOrder(events: readonly DrillmasterEvent[]): readonly DrillmasterEvent[] {
+  const ids = new Set(events.map((event) => event.id))
+  const waitingFor = new Map<string, DrillmasterEvent[]>()
+  const emitted = new Set<string>()
+  const ordered: DrillmasterEvent[] = []
+  const emit = (event: DrillmasterEvent) => {
+    ordered.push(event)
+    emitted.add(event.id)
+    const waiting = waitingFor.get(event.id)
+    if (!waiting) return
+    waitingFor.delete(event.id)
+    for (const next of waiting) emit(next)
+  }
+  for (const event of events) {
+    const base = isStagingEvent(event) ? event.base : null
+    if (base && ids.has(base) && !emitted.has(base) && base !== event.id) {
+      waitingFor.set(base, [...(waitingFor.get(base) ?? []), event])
+      continue
+    }
+    emit(event)
+  }
+  // A base that never came (a cycle can't, as a base is made first): keep the rest in time order.
+  for (const waiting of waitingFor.values()) for (const event of waiting) if (!emitted.has(event.id)) emit(event)
+  return ordered
 }
 
 export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
@@ -119,10 +199,25 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
     ownerWordsUndecided: {},
     traceCount: 0,
     eventCount: 0,
+    staged: null,
+    latestStagingEvent: null,
+    stagingWordsSince: null,
+    ignoredStaging: [],
+    handIns: 0,
+    openRetroId: null,
+    goThrough: {},
+    goThroughVersions: [],
   }
-  for (const event of events) {
+  for (const event of inStagingOrder(events)) {
     state.eventCount++
     switch (event.type) {
+      case 'change_staged':
+      case 'stage_rebased':
+      case 'stage_handed_in':
+      case 'stage_decided':
+      case 'stage_dropped':
+        foldStaging(state, event)
+        break
       case 'project_initialized': {
         const workflow = migrateWorkflow(event.workflow)
         state.initialized = true
@@ -133,7 +228,15 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
       case 'workflow_changed': {
         const workflow = migrateWorkflow(event.workflow, state.workflow)
         state.workflow = workflow
+        state.stagingWordsSince = event.id
         state.versions.push(workflow)
+        if (event.go_through?.length) state.goThrough[workflow.version] = event.go_through
+        if (event.staged?.changes.length && event.staged.changes.every((change) => change.open_items === 'go_through')) state.goThroughVersions.push(workflow.version)
+        if (event.staged) {
+          state.staged = null
+          state.latestStagingEvent = event.id
+          state.openRetroId = null
+        }
         if (event.retro_id && event.proposal !== undefined) state.retros[event.retro_id]?.applied.push(event.proposal)
         if (event.retro_id && event.plan !== undefined) {
           const plan = state.retros[event.retro_id]?.plan
@@ -144,6 +247,8 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
       case 'retrospective_ran':
         state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null }
         state.latestRetroId = event.retro_id
+        state.openRetroId = event.retro_id
+        if (state.staged && !state.staged.retro_ids.includes(event.retro_id)) state.staged.retro_ids.push(event.retro_id)
         break
       case 'owner_decided': {
         const retro = state.retros[event.retro_id]
@@ -362,6 +467,70 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
   }
   return state
 }
+/** A staging event counts only when it was made on the latest one; otherwise it was made on an older staged change. */
+const STAGING_TYPES: ReadonlySet<string> = new Set(['change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped'])
+
+/** An event of the staged change, which the repository keeps apart from the project's events. */
+export const isStagingEvent = (event: DrillmasterEvent): event is Extract<DrillmasterEvent, StagingEventOf> => STAGING_TYPES.has(event.type)
+
+function foldStaging(state: ProjectState, event: StagingEventOf) {
+  if (event.base !== state.latestStagingEvent) {
+    state.ignoredStaging.push({ event: event.id, at: event.at, type: event.type, why: `made on ${event.base ?? 'nothing staged'}, but the staged change had moved on to ${state.latestStagingEvent ?? 'nothing staged'}` })
+    return
+  }
+  if (event.type === 'stage_dropped') state.stagingWordsSince = event.id
+  const staged = state.staged
+  if (event.type === 'change_staged') {
+    const edited = staged ?? { changes: [], base_version: event.on_version, retro_ids: state.openRetroId ? [state.openRetroId] : [], began_at: event.at, last_edit: { event: event.id, at: event.at }, hand_in: null }
+    if (event.edit === 'add') {
+      edited.changes.push({ change: event.change ?? '', purpose: event.purpose ?? '', ops: event.ops ?? [], open_items: event.open_items ?? 'redo', added_by: event.id })
+    } else {
+      const index = (event.n ?? 0) - 1
+      const old = edited.changes[index]
+      if (!old) return
+      if (event.edit === 'remove') edited.changes.splice(index, 1)
+      else
+        edited.changes[index] = {
+          ...old,
+          ...(event.change !== undefined ? { change: event.change } : {}),
+          ...(event.purpose !== undefined ? { purpose: event.purpose } : {}),
+          ...(event.ops !== undefined ? { ops: event.ops } : {}),
+          ...(event.open_items !== undefined ? { open_items: event.open_items } : {}),
+        }
+    }
+    edited.last_edit = { event: event.id, at: event.at }
+    edited.hand_in = null
+    state.staged = edited.changes.length ? edited : null
+  } else if (event.type === 'stage_rebased') {
+    if (!staged) return
+    staged.base_version = event.version
+    for (const rewritten of event.ops ?? []) {
+      const change = staged.changes[rewritten.n - 1]
+      if (change) change.ops = rewritten.ops
+    }
+    staged.last_edit = { event: event.id, at: event.at }
+    staged.hand_in = null
+  } else if (event.type === 'stage_handed_in') {
+    if (!staged) return
+    state.handIns = Math.max(state.handIns, event.hand_in)
+    staged.hand_in = {
+      n: event.hand_in,
+      event: event.id,
+      at: event.at,
+      review: event.review,
+      experiment: event.experiment,
+      ...(event.experiment_problem ? { experiment_problem: event.experiment_problem } : {}),
+      decided: null,
+    }
+  } else if (event.type === 'stage_decided') {
+    if (staged?.hand_in?.n === event.hand_in) Object.assign(staged.hand_in, { decided: event.approved ? 'approved' : 'declined', quote: event.quote })
+  } else {
+    state.staged = null
+    state.openRetroId = null
+  }
+  state.latestStagingEvent = event.id
+}
+
 function stepGuidOfItem(state: ProjectState, item: WorkItemState, stage: number, step: number) {
   const workflow = findVersion(state, item.workflow_version)
   return workflow ? stepGuidAt(workflow, stage, step) : undefined

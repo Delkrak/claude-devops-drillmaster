@@ -124,8 +124,20 @@ describe("a retrospective's opening", () => {
     const prompt = buildRetroPrompt(foldState(events), events, [{ name: 'work_deliver', description: 'Delivers. artifacts: images or text, at most 5 MB each.' }])
     expect(prompt).toContain('- work_deliver: Delivers. artifacts: images or text, at most 5 MB each.')
     expect(prompt).toContain("Open by judging the last retrospective's actions")
-    expect(prompt).toContain('- proposal 1 "add pr 1.1" (purpose: Owner corrected PR descriptions; hypothesis: A PR rule stops the corrections): applied as workflow 2.0.0')
-    expect(prompt).toContain('- proposal 2 "time it" (purpose: see speed): declined by Owner')
+    expect(prompt).toContain('- no change: Owner agreed none after retro_1')
+  })
+
+  it('lists what the last retrospective applied, and what is still staged from it', () => {
+    const applied: DrillmasterEvent = {
+      ...grown,
+      staged: { hand_in: 2, retro_ids: ['retro_1'], changes: [{ change: 'add pr 1.1', purpose: 'Owner corrected PR descriptions', open_items: 'go_through' }], experiment_purpose: 'fewer PR corrections' },
+    } as DrillmasterEvent
+    const events = [init, retro, applied, ...delivered(1)]
+    expect(buildRetroPrompt(foldState(events), events, [])).toContain(`- applied as workflow ${WORKFLOW_2.version} (its experiment's purpose: fewer PR corrections):\n  - "add pr 1.1" (purpose: Owner corrected PR descriptions; open work items: go through)`)
+    // Applying closes the retrospective's findings; this one is staged while they are still open.
+    const stillStaged: DrillmasterEvent = { id: 's', at: at(2), type: 'change_staged', base: null, edit: 'add', change: 'time it', purpose: 'see speed', ops: [], open_items: 'redo', on_version: WORKFLOW_2.version }
+    const staging = [init, grown, retro, stillStaged, ...delivered(1)]
+    expect(buildRetroPrompt(foldState(staging), staging, [])).toContain('- staged, not applied yet (not handed in):\n  - "time it" (purpose: see speed)')
   })
 
   it('reads the opening with the findings', () => {
