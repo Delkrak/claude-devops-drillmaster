@@ -219,9 +219,14 @@ in too.
        (repository `Delkrak/claude-drillmaster`), `enabledPlugins` holds
        `drillmaster@claude-drillmaster: true`, and no `devops-drillmaster@...` is left. Commit it
        on the main branch.
-  - **Any other project on the machine** that had an install in step 2 lost it in step 4: in its
-    root, steps 5 to 7 (its committed settings still declare the old marketplace), and its
-    worktrees as below. Keeper is Owner's only project today.
+  - **Any other project on the machine** that had an install in step 2 lost it in step 4, but its
+    committed `.claude/settings.json` still declares the old marketplace and holds
+    `devops-drillmaster@claude-devops-drillmaster: true` (step 4 only sees the settings of the
+    folder it runs in, and the user's). In its root: step 4 again, to remove its own declaration;
+    then the old `enabledPlugins` key goes, by the command the rehearsal shows works without an
+    install, or else by deleting that line from `settings.json` by hand; then steps 5 to 7, whose
+    check now passes. Its worktrees follow as below. The rehearsal proves this with a second
+    throwaway project. Keeper is Owner's only project today.
   - **Then every worktree of the project merges the main branch before its next session** (if
     `.claude/settings.json` there shows a change, discard it first). A CLI session in a worktree
     reads that worktree's own settings, so one that hasn't merged has the new plugin disabled and
@@ -270,8 +275,10 @@ in too.
   - **It starts** from round 17's build as `devops-drillmaster@claude-devops-drillmaster`,
     installed at project scope in the project and in its worktree; under a second
     `CLAUDE_CONFIG_DIR` ("another machine"), the same marketplace added and the old plugin
-    installed at project scope in the same project; and a second marketplace of another name
-    (standing in for `claude-coach`) with the old plugin installed from it in the worktree, then
+    installed at project scope in the same project; a second throwaway project with the old
+    marketplace declared and the old plugin installed at project scope ("another project"); and a second marketplace of another name
+    (standing in for `claude-coach`) with the old plugin installed from it in a second worktree
+    (as Keeper's four are in worktrees of their own), then
     its catalog emptied, as `claude-coach`'s no longer lists it. Then the first repository is moved
     in place to this build, and the section's steps run, including the uninstall of the
     delisted install.
