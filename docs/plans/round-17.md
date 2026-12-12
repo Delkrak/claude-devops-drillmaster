@@ -1,4 +1,4 @@
-# Round 17: a work item has a title and a key; the key is how it is found (issue #39)
+# Round 17: the API cleaned up; a work item is found by its key (issue #39)
 
 Legend: 🟥 not built, already in a version of the plan Owner has seen; 🟧 not built, new or
 changed since the version Owner last saw; 🟩 built.
@@ -9,173 +9,190 @@ Owner: "issue, agent used long name, like "new: CI runner speed switch" - we nee
 key like "KEE-2132" there must be a standard for this, lets fix it :)"
 
 `work_start` and `work_resume` take one free-text `issue`, described only as `e.g. "#12"`. It
-names the work item everywhere: the commit subjects in the Drillmaster repository
-(`wi_1454a89a (new: current headlines stay at the top while scrolling) at work step 2.1`), the
-result headings, the viewer, the questions to Owner, the prompts of the gates, post mortems and
-retrospectives, and `work_resume`'s lookup. Folders and branches use the work item id.
+names the work item everywhere: commit subjects in the Drillmaster repository, result headings,
+the viewer, the questions to Owner, the gate, post mortem and retrospective prompts, and
+`work_resume`'s lookup. A copy of Keeper's Drillmaster repository holds six items named
+`new: ...` next to `KEE-n` and one `#118`: Keeper's workflow creates the Linear ticket at its own
+step 1.1, after `work_start`. Today `issue` is not unique.
 
-A copy of Keeper's Drillmaster repository holds six items named `new: ...` next to `KEE-n` and
-one `#118`. They come from Keeper's own workflow: its step 1.1 "capture the issue" creates the
-Linear ticket inside the work item, after `work_start`, so no key exists when the item starts.
+Four reviews of the key-only plan were happy. Then Owner went through every tool with Agent, one
+question at a time ("we are going though the entire api, cleaning it up"). This version is the
+result: the key rule, and the API cleanup around it. All of it is new or changed.
 
-Today `issue` is not unique: `work_start` accepts an issue an open item already holds, and
-`work_resume` takes the newest open item with exactly that text.
+## The API, as Owner agreed it
 
-Review agents read four versions against the code; their findings are folded in below, and the
-fourth review approved it.
+```
+workflow_get({stage?, full?, version?})                                      unchanged
+workflow_setup({objective, measures, define_measures?, drillmaster_repository, folder?})
+workflow_retrospective({})
+workflow_stage({action, n?, change?, purpose?, ops?, open_items?, patch?, changes?})
+    action: add | patch | remove | show | hand_in | rebase | apply | drop
 
-## What changes for Owner
+work_item_start({key, title, description, target_stage?})
+work_item_resume({key | work_item_id, target_stage?})
+work_item_update({token, patch: {key?, title?, description?, labels?}, why?})
+work_item_skip({token, step, why})
+work_item_report({token, kind, text, step?, why?, artifacts?})
+work_item_gate({token, step, text, self_check_report?, append_labels?, artifacts?})
+work_item_deliver({token, post_mortem: {keep, change, experiment_reflections}})
+work_item_status({token, stage?, step?})
+```
 
-- 🟥 A work item has a **title** (a short name, "CI runner speed switch") and a **key**
-  (`KEE-2132`, `#12`, `owner/repo#12`), next to the description it has today. The key is how
-  Owner and Agent refer to it fast; the title says what it is.
-- 🟥 Agent starts with a title, and with the key when the ticket exists. When it doesn't yet,
-  Agent creates the ticket in the work item (as Keeper's step 1.1 does) and then sets the key with
-  the new `work_edit`, a patch: `work_edit({token, patch: {key: "KEE-2132"}})`. A work item can't
-  be delivered without a key; with no ticket, Agent asks Owner for one.
-- 🟥 Where an item is named next to its id, the brackets read the key and title:
-  `wi_1454a89a (KEE-2132 CI runner speed switch)`, or `wi_1454a89a (CI runner speed switch)`
-  before it has a key. Where only the name is shown (the viewer's lists and headings), the key is
-  shown, or the id when there is none, with the title beside it.
-- 🟥 A project can set its own key pattern in its workflow, for example `^KEE-\d+$`.
-- 🟥 Keeper's open items keep working: an old issue that is exactly a key becomes the key, one
-  that starts with `#n` and then text (`#1 CSV export`) becomes key and title, and any other
-  becomes the title, with no key yet. "UTF-8 handling" stays a title.
+- 🟧 Gone: `work_input` (`work_item_update` does it), `work_post_mortem` (in `work_item_deliver`),
+  `workflow_retrospective`'s `setup` action (now `workflow_setup`), and `workflow_stage`'s
+  `amend` (now `patch`).
+- 🟧 Gone fields: `issue`, `stages`, `inputs` (start, gate), `chosen`, `by`, `asked`, `answer`
+  (report), `pr`, `summary`, `artifacts` (deliver), `last` (status).
+- 🟧 Every work tool is `work_item_*`. No old name stays as an alias: the plugin ships the server,
+  the skill and the hooks together.
 
 ## Decisions
 
-- 🟥 **Key formats.** Built in, matched whole after trimming:
-  - tracker key `^[A-Z][A-Z0-9_]*-[1-9]\d*$` (Linear, Jira), stored uppercased, so `kee-12` is
-    `KEE-12`;
-  - GitHub `^#[1-9]\d*$`;
-  - `^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}#[1-9]\d*$`.
+### The key (issue #39)
 
-  `#12` and `owner/repo#12` are different keys. A URL is refused like any non-key. Owner's word:
-  no special case for projects without a tracker: a key is needed, and Agent asks Owner for one.
-- 🟥 **A project's own pattern.** The workflow gets an optional `key_pattern`, a regular
-  expression, set like any workflow change: a new workflow op `set_key_pattern {pattern}` (an
-  empty pattern removes the field, as `if: ""` does on `change_stage`), staged with Owner's words and
-  applied as a version. Owner's word: it is a **patch** level change and opens no workflow
-  experiment. When it is set, new keys must match it instead of the built-in formats, whole
-  (`new RegExp('^(?:' + pattern + ')$')`, no flags) after trimming, with no change of case; keys already on items are never
-  re-checked. The pattern that counts is always the project's latest workflow's, also for an open
-  item on an older version. The workflow document refuses a pattern that doesn't compile, so
-  every path that parses a workflow does. `workflow_get`, the workflow page (now and staged) and
-  the staged change's comparison and rebase check show it, and the viewer's workflow page and
-  changes page show it as an edit ("key pattern set to ..." / "removed"). The texts that say a
-  change opens no experiment because it "only ends experiments or changes what is measured" also
-  name setting the key pattern.
-- 🟥 **The refusal of a non-key** shows the formats (or the project's pattern), says the title goes
-  in `title`, and says: when no ticket exists yet, start without a key, create the ticket, and
-  set its key with `work_edit`; or ask Owner for its key. Never invent a key. The refusal texts
-  live in `core/issueKey.ts`, pinned by tests.
-- 🟧 **`work_start({title, key?, description, stages, inputs})`.** `title` is required: trimmed,
-  one line, at most 80 characters. It may not be exactly a key, nor start with the key given
-  (or, in `work_edit`, the item's key): its first word, cut at whitespace or `:`, is `sameKey` to
-  it. When a `work_edit` patch sets the key, the item's resulting title is checked against it as
-  well, so a name never reads `KEE-2132 KEE-2132 ...`. A title may not contain `work_item_id:`.
-  It refuses nothing else, so "UTF-8 handling" is a title. These checks apply only to titles given in a
-  call, never to old titles folded from events. `issue` is gone from `work_start` and `work_resume`; a
-  call that still passes it is refused before the strict parse, naming `title` and `key`, or `key`
-  and `work_item_id`.
-- 🟥 **Starting is a publish moment** (Owner's word), as `work_edit` is: the new item and its key
-  reach the other machines at once. The server publishes once after the whole start (the started,
-  input and move events), not on the first event.
-- 🟥 **`work_edit({token, patch: {key?, title?, description?}, why?})`**, a patch: only the fields
-  given change, each with the checks of `work_start`; an empty patch is refused, and a key can be
-  replaced but not cleared. It works while the item is open (active, or delivered without Agent's
-  post mortem). Each edit is one `work_item_edited` event with the old and new values, and a
-  publish moment, so a key set on one machine reaches the others. Inputs stay with `work_input`.
-- 🟥 **"Open" is what `work_resume` already means by it:** active, or delivered without Agent's
-  post mortem. That keeps a key pointing at one resumable item. (Owner: whether a ticket may
-  start again while its delivered item waits for the post mortem is not this issue.)
-- 🟧 **A key is unique among open items, as far as this server knows.** `work_start` and
-  `work_edit` refuse a key another open item holds (compared by one function, `sameKey`: trimmed,
-  without case), naming each open item that holds it and saying
-  to resume it instead. The hook binds a session to the item a `work_start`/`work_resume` result
-  names by matching `work_item_id:` in its text, and a refused call can't be told apart by its
-  shape in every case, so both hold: the hook skips a result it can see is an error
-  (`toolResponseIsError`), and no refusal text of these tools contains `work_item_id:` (it says
-  "the work item wi_..."), nor the titles it lists in a form that could; a test checks every
-  refusal text against the hook's pattern. The sandbox records a
-  refused call's hook payload to see how it arrives.
-  Two machines can still start the same key before they see each other's events, and old data may
-  already hold duplicates, so nothing assumes uniqueness.
-- 🟧 **`work_resume({key} or {work_item_id}, stages)`**, exactly one of the two, checked by the
-  server (the tool schema lists both as optional, with no `oneOf`, which tool schemas can't
-  have). A key is compared with `sameKey` and never checked against the formats, so the old
-  `#118` item resumes by key after a project sets `^KEE-\d+$`; by id works for
-  any open item, with or without a key, and a closed item's id is refused as today. A key that matches several open items is refused, listing each one's id, title and step,
-  to resume by id. A key or id that matches nothing is refused with the list of open items (id,
-  key or "no key", title, where each stands). The start result and the "go on later" line
-  (render.ts:89, in every result that renders the next move, so the item's key and id are a
-  required argument; and the same words in questions.ts `nextLine` and work.ts's refusal of a
-  step outside the session's stages) say plainly how to resume: by key X, or by the work item id
-  wi_..., never "the issue".
-- 🟧 **`work_deliver` refuses an item without a key**, telling Agent to set the ticket's key with
-  `work_edit` first. When every gate has passed and the item has no key, the "deliver with
-  `work_deliver`" line says to set the key first (render.ts, including the start of a workflow
-  with no work stages yet, and questions.ts).
-- 🟥 **A key Owner supplies in chat counts as Owner friction**, as any other step-in does today
-  (Owner's word): the measure shows how often an item starts without a ticket.
-- 🟥 **Old events stay as they are, and new ones stay readable by an older server.** New
-  `work_item_started` events carry `title` and `key`, and `issue` too (the name at start), so a
-  0.14 server that imports them still works. An event is new when it has `title` (checked as
-  `title !== undefined`), and then its `title`/`key` count; an old event's `issue` is split as
-  above: exactly a built-in key (tracker keys only in capitals), or a `#n` prefix followed by
-  whitespace or `:`, with `[\s:-]+` stripped from the title. Never by the project's pattern, so
-  state and measures always agree. An old item whose issue was a bare key has an empty title; it shows the
-  key alone. A server behind the project's pin writes nothing until Owner runs the upgrade, as
+- 🟧 **`key` is required at start** (Owner's word). Agent creates the ticket, or asks Owner for its
+  key, before `work_item_start`. Never invents one. Keeper's step 1.1 becomes "check the ticket"
+  (a workflow change for Keeper, not part of this round).
+- 🟥 **Key formats**, matched whole after trimming: tracker `^[A-Z][A-Z0-9_]*-[1-9]\d*$`
+  (stored uppercased, so `kee-12` is `KEE-12`), GitHub `^#[1-9]\d*$`, and
+  `^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}#[1-9]\d*$`. `#12` and `owner/repo#12` are
+  different keys; a URL is refused like any non-key.
+- 🟥 **A project's own pattern:** the workflow's optional `key_pattern`, set with a new op
+  `set_key_pattern {pattern}` (empty removes it, as `if: ""` does on `change_stage`). Patch level,
+  no experiment (both lists in retro.ts; the "nothing to measure" texts name it). New keys must
+  match `new RegExp('^(?:' + pattern + ')$')` after trimming, with no change of case, instead of
+  the built-in formats; keys on items are never re-checked. The project's latest workflow's
+  pattern counts. `WorkflowDocument` refuses a pattern that doesn't compile. `workflow_get`, the
+  workflow page (now and staged), the staged change's parts (comparison and rebase), the version
+  edits (`workflowEdits`, a new edit kind) and the viewer's workflow and changes pages show it.
+- 🟥 **The refusal of a non-key** shows the formats (or the pattern), says the title goes in
+  `title`, and says to create the ticket first or ask Owner for its key. Refusal texts live in
+  `core/issueKey.ts`, pinned by tests.
+- 🟧 **Title:** required, trimmed, one line, at most 80 characters, not containing
+  `work_item_id:`. It may not be exactly a key, nor have the item's key as its first word (cut at
+  whitespace or `:`, compared with `sameKey`); "UTF-8 handling" is a title. When an update sets
+  the key, the resulting title is checked against it too. Titles folded from old events are never
+  checked.
+- 🟧 **Unique among open items** (open now means: not delivered), as far as this server knows,
+  compared with `sameKey` (trimmed, without case). Start and update refuse a key another open item
+  holds, naming each such item and saying to resume it. Old data and two machines can still hold
+  duplicates, so nothing assumes uniqueness.
+- 🟧 **`work_item_resume`** takes exactly one of `key` and `work_item_id` (both optional in the
+  schema, no `oneOf`; the server checks). A key is compared with `sameKey` and never format-checked,
+  so `#118` resumes after a project sets `^KEE-\d+$`. A key matching several open items is refused
+  with each one's id, title and step; one matching nothing with the list of open items. By id
+  works for any open item; a delivered item's id is refused. A call that still passes `issue` or
+  `stages` (or calls an old tool name) gets a refusal naming the new call.
+- 🟧 **Starting is a publish moment:** the server publishes once after the whole start.
+  `work_item_update` is one too.
+- 🟥 **A key Owner supplies in chat counts as Owner friction**, as any step-in does.
+
+### Session target
+
+- 🟧 **`target_stage`** (number or name) replaces the `stages` list on start and resume: the
+  session works from where the item is through the end of that stage, then Drillmaster stops it
+  (the result says so, and work tools refuse steps past it). Left out, the whole item. Starting at
+  a step past `target_stage` is refused. Stored as today's `stage_guids` (every stage up to the
+  target), so the stop logic stays.
+
+### Labels (were inputs)
+
+- 🟧 **Labels are plain names:** an item has `bug`, `ui`, `build`. The workflow lists its labels
+  (`labels: [{guid, name, description, set_at, by}]`, `set_at` "start" or a step, `by` agent,
+  drillmaster or owner), as it lists inputs today.
+- 🟧 **Conditions** read names joined by `and`, `or`, `not` and parentheses: `if: "ui and not
+  build"`. A name is true when the item has the label.
+- 🟧 **Deciding due labels:** at start, Agent's start labels are due before the first step; the
+  start result lists them and Agent sets them with `work_item_update({patch: {labels}})` (the item
+  waits before its first step, as it does for Owner's start inputs today). At a step, Agent's due
+  labels come with that step's hand-in: `append_labels` names the due labels that apply, and a due
+  label left out doesn't apply. Either way the item records that each due label was decided, so
+  absent never means forgotten. Drillmaster's and Owner's labels are decided as their inputs are
   today.
-- 🟥 **One name, in one function.** `nameOf(item)` gives key and title, or the title alone; the
-  state's `issue` field holds it, so the places that print `${id} (${issue})` keep their shape.
-  Measures fold `work_item_edited` with the same function. The viewer API gets `key` and `title`
-  as well; the viewer's find box matches a key (all three forms) and the `wi_` id. The trace
-  label of a start or resume call uses `key`, then `title`, then `work_item_id`, then the old
-  `issue`; of a `work_edit` call, `patch.key`, then `patch.title`.
+- 🟧 **`work_item_update`'s `labels`** is the item's whole list: it replaces the labels, and every
+  label added or removed is recorded with `why` (required when labels change). When passed steps
+  depended on a changed label, the item moves back as `work_input` moves it today.
+- 🟧 **Old workflows and events convert on read:**
+  - an input whose options are exactly `yes`/`no` becomes a label of its name; any other input
+    becomes one label per option (`kind: bug | feature` gives `bug` and `feature`);
+  - `input_set` folds to the label (`ui: yes` adds `ui`, `ui: no` adds nothing but marks it
+    decided, `kind: bug` adds `bug`);
+  - conditions: `x == 'yes'` is `x`, `x == 'no'` is `not x`, `kind == 'bug'` is `bug`,
+    `kind != 'bug'` is `not bug`, `kind in ['a', 'b']` is `a or b`, `&&`, `||`, `!` are `and`,
+    `or`, `not`;
+  - input ops (`add_input`, `change_input`, `remove_input`) in staged changes become label ops,
+    as the metric ops became input ops before (retro.ts:86).
+  A workflow version written from now on is in labels. Conversion is one function, tested on
+  Keeper's shape (`ui`, `build`, `build == 'no'`).
+
+### Reports, gates, delivery
+
+- 🟧 **`work_item_report`:** `chosen`, `by`, `asked`, `answer` are gone; a decision's text says
+  what was chosen and by whom, a question's what was asked and answered. `why` stays for decision
+  and added_step. Old events keep their fields.
+- 🟧 **Artifacts** (files from the work folder: screenshots, diffs, reports) go on any report and
+  any gate hand-in, kept with that report or hand-in and its step; the viewer shows them there.
+  Same limits as today.
+- 🟧 **`self_check_report`** is `self_check` renamed; nothing else changes.
+- 🟧 **Delivery:** when the last gate passes, its text is the item's summary and its result says
+  to deliver with the post mortem. `work_item_deliver({token, post_mortem})` delivers the item and
+  records Agent's post mortem in one event pair, and the item is closed: its branch merges, the
+  measures count it, Drillmaster's post mortem and the retrospective check run, as at today's
+  delivery. It refuses before the last gate passed, and an item without a key (old items).
+  Owner's corrections after delivery still go in as `added_step` reports. A workflow with no
+  stages yet has one built-in step, "do the work", handed in with `work_item_gate`.
+- 🟧 **Old items delivered without a post mortem** (today's "delivered, waiting for the post
+  mortem") can still be resumed by key or id to write it with `work_item_deliver`.
+
+### The rest
+
+- 🟧 **`work_item_status({token, stage?, step?})`:** `last` is gone.
+- 🟧 **`workflow_setup`** is today's setup action; **`workflow_retrospective({})`** today's run.
+- 🟧 **`workflow_stage`'s `patch`:** `{action: "patch", n, patch: {change?, purpose?, ops?,
+  open_items?}}` changes only the fields given, with Owner's words as `amend` needs today.
+- 🟥 **One name, in one function.** `nameOf(item)` gives key and title; the state's display name
+  keeps the places that print `${id} (${name})`. Old events: an `issue` that is exactly a
+  built-in key (tracker keys in capitals only) is the key; one starting with `#n` and then
+  whitespace or `:` is key and title; any other is the title with no key. New events carry
+  `title` and `key`, and `issue` too, so a 0.14 server that imports them still works.
+- 🟧 **Hooks and texts:** every place that names a tool (hooks binding a session by
+  `work_item_id:`, skipping results that are errors; render and question texts; tool captures'
+  refs; the "go on later" lines, which say "by key X, or by the work item id wi_...") uses the
+  new names. No refusal text contains `work_item_id:`; a test checks them all.
 
 ## Build order
 
 Tests first in each phase.
 
-1. 🟥 Core: `core/issueKey.ts` (formats, the project pattern, trimming and case, the title check,
-   splitting an old issue, `nameOf`, the refusal texts). State folding of old and new
-   `work_item_started` and of `work_item_edited`; measures likewise.
-1b. 🟥 The workflow's `key_pattern`: the field and its compile check in `WorkflowDocument`, the
-   `set_key_pattern` op at patch level without an experiment (both lists in retro.ts), its line
-   in the op reference, the "nothing to measure" texts, the staged change's parts (comparison and
-   rebase), the version edits (`workflowEdits`) and the staged-change fallback text,
-   `workflow_get`'s overview and the workflow page.
-2. 🟥 Tools: `work_start` (title, key, the leftover `issue` refusal, uniqueness), `work_edit` and
-   its publish moment, `work_resume` by key or id with its refusals, `work_deliver`'s refusal, the
-   hook skipping refused calls, the trace label, the resume line. Tool descriptions say what a
-   key is. Starting is a publish moment. A test that no refusal text matches the hook's
-   `work_item_id` pattern. Title and split tests include "UTF-8 handling". A committed fixture shaped like Keeper's history: open items with `KEE-n`, `#118`,
-   `new: ...` and `#1 CSV export`, one delivered awaiting the post mortem, and two open items
-   with the same old issue. Update the tool lists in `test/api/api.test.ts`,
-   `test/mcp/shim.test.ts` and `test/mcp/marketplace-install.test.ts`, and the field lists of
-   `test/unit/markdown-descriptions.test.ts` (`title`, `key`, `work_item_id` and `patch.key`,
-   `patch.title` literal; `patch.description`, `why` markdown; `work_edit` among prose tools).
-2b. 🟥 Server tests: the about 40 calls that pass `issue` start through one helper with a title and
-   a key unique per project; tests that resume use the key or id; the tests that pin the old
-   "No open work item has issue" text pin the new refusals.
-3. 🟥 Viewer: key and title on the item page and list, the filter and the find box, measure trends,
-   complaints; the key pattern on the workflow page and changes page; the API types; fixtures and specs (`test/viewer/global-setup.ts`, `viewer.spec.ts`,
-   `screens.spec.ts`) start items with a title and a key.
-4. 🟥 Skill and README: `skills/work/SKILL.md` section 1 (title, key, no ticket yet,
-   `work_edit`), the resume line, "separate issue"; the README's work loop and its tools table.
-5. 🟥 Version 0.15.0, typecheck, full suite, viewer tests, `npm run bundle`.
-6. 🟥 Sandbox with `--reviewer claude` and a test guide: "work on the CI runner speed switch" with
-   no ticket starts with that title and no key, can't deliver, and Agent asks Owner for a key;
-   Owner gives `KEE-2132` and Agent sets it with `work_edit`; starting with `KEE-2132` works; a
-   second start with `KEE-2132` while the first is open is refused. Record the hook payload of a
-   refused `work_start` as a fixture.
+1. 🟧 Core: `core/issueKey.ts` (formats, pattern, `sameKey`, title check, old-issue split,
+   `nameOf`, refusal texts); state and measures folding of old and new start events and of updates.
+2. 🟧 Labels: the workflow document's `labels`, the condition grammar, the conversion of old
+   workflows, events, conditions and ops, label ops, due labels at start and at a step, and the
+   viewer's tag/label display.
+3. 🟧 Workflow: `key_pattern` and `set_key_pattern`; `workflow_setup`, `workflow_retrospective({})`,
+   `workflow_stage`'s `patch`.
+4. 🟧 Work tools: the `work_item_*` tools as above, `target_stage`, reports and gates with
+   artifacts, delivery with the post mortem, status; refusals for old names and fields; hooks;
+   publish moments.
+5. 🟧 Viewer: key and title, labels, artifacts on reports and hand-ins, the key pattern on the
+   workflow and changes pages, the find box (keys and `wi_` ids); the API types; fixtures and
+   specs.
+6. 🟧 Tests: a helper that starts items with a key and title; every test on the new names; a
+   committed Keeper-shaped fixture (open items `KEE-n`, `#118`, `new: ...`, `#1 CSV export`, one
+   delivered without a post mortem, two open with the same old issue, Keeper's `ui`/`build`
+   inputs and conditions); the tool lists and the markdown field lists.
+7. 🟧 Skill, concept and README: `skills/work/SKILL.md` rewritten for the new calls, the concept's
+   tool names, the README's work loop, diagrams and tools table.
+8. 🟧 Version 0.15.0 (Drillmaster is below 1.0, so a breaking API is a minor bump), typecheck,
+   full suite, viewer tests, `npm run bundle`.
+9. 🟧 Sandbox with `--reviewer claude` and a test guide: "work on the CI runner speed switch" with
+   no ticket doesn't start, and Agent asks Owner for the key; starting with `KEE-2132` works; a
+   second start with `KEE-2132` is refused; labels at start and at a gate; delivery with the post
+   mortem.
 
 ## Done when
 
-- 🟥 No new work item can be named by a title in the key's place, and no item is delivered
-  without a key.
-- 🟥 The Keeper-shaped fixture's items resume by key or id, its duplicate is refused with the
-  list, and its keyless item delivers only after `work_edit`. The copy of Keeper's repository is
-  an extra manual check, outside the suite.
-- 🟥 The suite, viewer tests, typecheck and bundle pass, and the sandbox shows the guide's steps.
+- 🟧 No work item starts without a key, and Keeper-shaped history (old issues, inputs, conditions)
+  reads as keys, titles and labels.
+- 🟧 Agent's tools are exactly the list above, and the skill teaches them.
+- 🟧 The suite, viewer tests, typecheck and bundle pass, and the sandbox shows the guide's steps.
