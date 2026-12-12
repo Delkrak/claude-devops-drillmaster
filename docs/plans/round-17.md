@@ -21,7 +21,7 @@ review read it against the code; their findings and Owner's answers are folded i
 review read the label check, an eighth and a ninth its revisions; a tenth was happy. Then Owner
 made an item's labels one dictionary, reported as patches; an eleventh and a twelfth review read
 that. After a thirteenth, Owner moved the patches onto start, gate and skip; a fourteenth and a
-fifteenth review read that. 🟧 marks everything changed since the
+fifteenth review read that, and a sixteenth was happy. 🟧 marks everything changed since the
 version Owner approved for building (after the fifth review).
 
 ## The API, as Owner agreed it
@@ -173,7 +173,8 @@ work_item_status({token, stage?, step?})
     skipped as a step whose condition is false (Owner's word: "its skipped"), as `moveOn` skips one
     today: no skip reason, no skip review; the call stores only its labels, the item moves on with
     the walk starting at that step (`alreadyThere`), and the result says the step no longer
-    applied. This holds for a gate whose own labels turn its step false, too: its `text` and
+    applied (for a skip, also that its `why` was not kept: an argument goes in a decision
+    report). This holds for a gate whose own labels turn its step false, too: its `text` and
     artifacts are neither stored nor saved, and the result says the hand-in was not kept. A gate of
     that step still pending after `review_failed` is closed by the move: the fold of the condition
     skip at the pending gate's position sets `pending_gate` to null. That walk gets the move test
@@ -205,7 +206,9 @@ work_item_status({token, stage?, step?})
     step carries the labels and is judged by the current-step rule above. The refusal,
     `waiting_for_labels` and the work skill say which call: when the labels make the step not
     apply, send them with `work_item_skip` (the step need not be skippable for that); when they
-    make it apply, do the step's work and send them with its gate;
+    make it apply, do the step's work and send them with its gate. While a gate is pending after
+    `review_failed`, a skip stays refused (no second exception) and its refusal says to send the
+    labels with `work_item_gate`;
   - a refusal stores none of the call's events. It names the labels with their descriptions and
     the step or stage that needs them, and says to send them with the call. It is logged (Owner's
     word: "a stage needs to know for logging reasons") as a `labels_needed` event naming the
@@ -261,8 +264,11 @@ work_item_status({token, stage?, step?})
     retrospective read them through that join. `foldState`, `measureDeliveredItems` and a 0.14
     fold ignore records of no item. A start's `labels_checked` carries the start position, its
     `labels_needed` the step that can't be told; a gate's or skip's records carry the item's
-    position (null once its gates are done, as for phase 2's `work_input`), `needed_by` the
-    blocker.
+    position, `needed_by` the blocker. `stage` and `step` are `number | null`; null happens only
+    for phase 2's `work_input` once the gates are done, since a gate or skip is refused then
+    before the label test. A start's records that no item ever joins (a start given up, or retried
+    under another key) show in the retrospective's report lines as "start refused, no work
+    item".
 - 🟧 **Labels are followed by GUID.** The dictionary is shown by name, and stored and folded by
   label GUID, so a rename keeps an item's reports. Readers resolve a GUID in the item's version,
   else the latest, else the name stored on the event. When two versions give one name different
@@ -350,7 +356,7 @@ work_item_status({token, stage?, step?})
   - `labels_reported` (new), a patch of the dictionary, written with the start, gate or skip that
     carries it (and in phase 2 by `work_input`): `{work_item_id, stage, step, step_guid?, labels:
     [{guid, name, value}]}` (`name` as the defining version gave it then), at the item's position
-    when the call is made. It is a publish moment only when stored alone (phase 2's
+    when the call is made (a start's at the start position the label test gives). It is a publish moment only when stored alone (phase 2's
     `work_input`); with a call it is published with that call's events. Old `input_set` folds into the same dictionary. Every text says "reported" and
     "not reported".
   - `labels_checked` (new): `{work_item_id?, key?, stage, step, step_guid?, labels (as in
@@ -364,9 +370,9 @@ work_item_status({token, stage?, step?})
   - `work_item_delivered`: `summary` as above; `pr` and `artifacts` only on old events.
   - `change_staged` for `patch` is stored as today's amend, fields at the top level.
   - Workflow events hold labels-form documents from now on.
-- 🟥 **What 0.14 can do:** a 0.15 pin stops new 0.14 servers. One already running folds labels-form
-  workflows but can't evaluate their conditions; Owner upgrades every machine first, as the
-  README's "Upgrading" says.
+- 🟧 **What 0.14 can do:** a 0.15 pin stops new 0.14 servers. One already running folds labels-form
+  workflows but can't evaluate their conditions, nor clears a pending gate on a condition skip;
+  Owner upgrades every machine first, as the README's "Upgrading" says.
 
 ### History stays as it was
 
