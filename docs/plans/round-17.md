@@ -20,8 +20,8 @@ question at a time ("we are going though the entire api, cleaning it up"). A fif
 review read it against the code; their findings and Owner's answers are folded in. A seventh
 review read the label check, an eighth and a ninth its revisions; a tenth was happy. Then Owner
 made an item's labels one dictionary, reported as patches; an eleventh and a twelfth review read
-that. After a thirteenth, Owner moved the patches onto start, gate and skip; a fourteenth review
-read that. 🟧 marks everything changed since the
+that. After a thirteenth, Owner moved the patches onto start, gate and skip; a fourteenth and a
+fifteenth review read that. 🟧 marks everything changed since the
 version Owner approved for building (after the fifth review).
 
 ## The API, as Owner agreed it
@@ -92,8 +92,8 @@ work_item_status({token, stage?, step?})
   items is refused with each one's id, title and step; one matching nothing with the list of open
   items. A closed item's id is refused.
 - 🟧 **Starting is a publish moment:** the server publishes explicitly once the whole start is
-  stored (after the start's second lock, the one after the label check), not through the
-  per-event `isPublishMoment`.
+  stored (after the last run of its refusals and the label test: the second lock when a check
+  ran), not through the per-event `isPublishMoment`.
   `work_item_update` is a publish moment: its `work_item_edited` event is added to
   `isPublishMoment`.
 - 🟧 **A key Owner supplies in chat counts as Owner friction** (Owner's word), when Agent had to ask
@@ -171,13 +171,18 @@ work_item_status({token, stage?, step?})
     call, an earlier rejected call, phase 2's `work_input`, a workflow update, a verdict's later
     move, old data). True: the call goes on. Unknown: refused, `labels_needed`. False: the step is
     skipped as a step whose condition is false (Owner's word: "its skipped"), as `moveOn` skips one
-    today: no skip reason, no skip review, no hand-in stored; the call stores only its labels,
-    the item moves on with the walk below starting at that step, and the result says the step no
-    longer applied. This holds for a gate whose own labels turn its step false, too.
+    today: no skip reason, no skip review; the call stores only its labels, the item moves on with
+    the walk starting at that step (`alreadyThere`), and the result says the step no longer
+    applied. This holds for a gate whose own labels turn its step false, too: its `text` and
+    artifacts are neither stored nor saved, and the result says the hand-in was not kept. A gate of
+    that step still pending after `review_failed` is closed by the move: the fold of the condition
+    skip at the pending gate's position sets `pending_gate` to null. That walk gets the move test
+    below: a stop it can't tell refuses the call (`labels_needed`) and nothing is stored.
     `refuseUnlessStepApplies` loses its "applies only when" refusal. The step's own refusals (a
-    skip of a step that can't be skipped, self checks for its rules) run only once it applies, and
-    the move test below too. Tested: a gate turning its own step false, a step left false by an
-    earlier call, and resume;
+    skip of a step that can't be skipped, self checks for its rules) and the move test from
+    `nextPosition` run only once it applies. Tested: a gate turning its own step false, a gate
+    still pending after `review_failed` turning its step false, a false step whose walk stops at a
+    step it can't tell, a step left false by an earlier call, and resume;
   - a start is refused when its first step can't be told: the walk from the first step, past steps
     whose stage or step `if` is false, stops at a step whose stage `if` (read first) or step `if`
     can't be told (Owner's word: start takes labels too). Order at start: its own refusals, this
@@ -194,10 +199,13 @@ work_item_status({token, stage?, step?})
     needing a missing label is refused, though that stage is another session's (Owner's word);
   - an item can still rest at a step it can't tell: an old open item that already rests there (as
     in Keeper's data), one a workflow update on resume places there, or one an Owner or
-    Drillmaster verdict (an Owner gate decided in chat included) moves there later, against the
-    version that is latest then (`updateOnReaching`), though the hand-in's test passed; that
-    verdict's result carries `waiting_for_labels`, tested. The gate or skip at that step carries
-    the labels and is judged by the current-step rule above;
+    Drillmaster verdict on a gate or a skip (an Owner decision in chat included) moves there
+    later, against the version that is latest then (`updateOnReaching`), though the hand-in's test
+    passed; that verdict's result carries `waiting_for_labels`, tested. The gate or skip at that
+    step carries the labels and is judged by the current-step rule above. The refusal,
+    `waiting_for_labels` and the work skill say which call: when the labels make the step not
+    apply, send them with `work_item_skip` (the step need not be skippable for that); when they
+    make it apply, do the step's work and send them with its gate;
   - a refusal stores none of the call's events. It names the labels with their descriptions and
     the step or stage that needs them, and says to send them with the call. It is logged (Owner's
     word: "a stage needs to know for logging reasons") as a `labels_needed` event naming the
@@ -247,11 +255,14 @@ work_item_status({token, stage?, step?})
     report the impediment and tell Owner (at start, with no item to report on, only to tell
     Owner).
   - A start's records (`labels_checked`, `labels_needed`) have `key` and no `work_item_id`. They
-    join the item started with that key (`sameKey`) next, after the previous start with that key:
+    join the item whose `work_item_started.key` is that key (`sameKey`, not the key after a later
+    `work_item_update`), started next, after the previous start with that key:
     the item page's timeline, the next check's earlier disagreements, the post mortem and the
     retrospective read them through that join. `foldState`, `measureDeliveredItems` and a 0.14
     fold ignore records of no item. A start's `labels_checked` carries the start position, its
-    `labels_needed` the step that can't be told.
+    `labels_needed` the step that can't be told; a gate's or skip's records carry the item's
+    position (null once its gates are done, as for phase 2's `work_input`), `needed_by` the
+    blocker.
 - 🟧 **Labels are followed by GUID.** The dictionary is shown by name, and stored and folded by
   label GUID, so a rename keeps an item's reports. Readers resolve a GUID in the item's version,
   else the latest, else the name stored on the event. When two versions give one name different
@@ -300,8 +311,8 @@ work_item_status({token, stage?, step?})
   and added_step. Old events keep their fields.
 - 🟧 **Artifacts** go on any report and any gate hand-in. Each is stored under its event
   (`<event id>-<name>`, the event id allocated before the files are saved, and saved only after
-  the second lock's re-run of the refusals and the label test, just before the events are
-  stored, so a call refused by them or by the label check leaves no files), collected from report and gate
+  the last run of the refusals and the label test (the second lock when a check ran), just
+  before the events are stored, so a call refused by them or by the label check leaves no files), collected from report and gate
   events in the fold, shown with that report or hand-in and its step, and published with this
   writer's events. Old delivery artifacts show
   with the delivery. Same limits as today.
@@ -427,8 +438,9 @@ Tests first in each phase; each phase leaves the suite green.
    phase 4); `MovedOn.waitingFor` gains each label's GUID, version and the stage or step that
    stops. `work_input({name, value, why})`, which goes in phase 4, writes a `labels_reported`
    alone, checked like any, counting only for steps ahead; it keeps today's refusals (an empty
-   change, a pending gate or skip), and an item at a step it leaves false or that it lets be told
-   moves on by the current-step rule, as `changeInput` moves it today. Results keep the field name
+   change, a pending gate or skip). It is never refused for the current step staying unknown and
+   gets no move test, as it sets one name at a time; the item moves only when its step turns
+   false, by the current-step rule, as `changeInput` moves it today. Results keep the field name
    `waiting_for_inputs`, holding labels, until phase 4 renames it `waiting_for_labels`. Tests that rest on Owner- or Drillmaster-set inputs are rewritten as
    Agent-label and check tests; `testPorts` and the viewer's global setup answer the label check
    "agrees" by default, as `withOwnerWordsJudge` does for Owner's words; the sim scenarios with
