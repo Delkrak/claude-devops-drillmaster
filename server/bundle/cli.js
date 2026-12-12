@@ -82,7 +82,6 @@ import {
   readArtifactFromWorkFolder,
   record,
   refOfGuid,
-  refusesPinMove,
   rejectionsByRule,
   repositoryOptionsFromEnv,
   resolveRef,
@@ -102,7 +101,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-AXFQ5PTZ.js";
+} from "./chunk-XHHCF7Q4.js";
 import {
   VERSION,
   __commonJS,
@@ -10787,6 +10786,8 @@ var Drillmaster = class {
   repositoryProblemByProject = /* @__PURE__ */ new Map();
   /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
   pinByProject = /* @__PURE__ */ new Map();
+  /** What the last import from the repository couldn't do; kept apart, so a publish doesn't clear it. */
+  importProblemByProject = /* @__PURE__ */ new Map();
   projectDirsSeen = /* @__PURE__ */ new Set();
   backgroundWork = /* @__PURE__ */ new Set();
   ports;
@@ -10895,13 +10896,16 @@ var Drillmaster = class {
     return reason ? { reason, problem: false } : void 0;
   }
   /**
-   * What session start tells Owner about the project's pin, when it holds this server's writes. A
-   * first read of the pin (a fetch) gets a moment; one that takes longer is told at the next session.
+   * What session start tells Owner about the project's pin, when it holds this server's writes. The
+   * read of the pin (a fetch) gets a moment; one that takes longer is told at the next session.
    */
   async pinNoticeOf(project) {
     const publisher = this.publisherFor(project);
     if (!publisher) return void 0;
-    const read = this.inRepositoryChain(project, () => this.repositoryHoldOf(project, publisher));
+    const read = this.inRepositoryChain(project, () => {
+      this.pinByProject.delete(project.key);
+      return this.repositoryHoldOf(project, publisher);
+    });
     this.runInBackground(read);
     await Promise.race([read, new Promise((resolve) => setTimeout(resolve, PIN_READ_AT_SESSION_START_MS).unref())]);
     const pin = this.pinByProject.get(project.key);
@@ -10946,8 +10950,9 @@ var Drillmaster = class {
     }
     return this.inRepositoryChain(project, async () => {
       const from = await publisher.readPin() ?? null;
-      const backwards = refusesPinMove(from ?? void 0, VERSION);
-      if (backwards) throw new UserError(`${backwards} Update the plugin as the Drillmaster README says ("Upgrading").`, 409);
+      await publisher.checkPin(VERSION).catch((error) => {
+        throw new UserError(`${error instanceof Error ? error.message : String(error)} Nothing moved. Update the plugin as the Drillmaster README says ("Upgrading").`, 409);
+      });
       if (from !== VERSION) await publisher.pushPin(VERSION);
       this.pinByProject.set(project.key, VERSION);
       let published = true;
@@ -10977,8 +10982,11 @@ var Drillmaster = class {
     try {
       imported = await publisher.importEvents();
       this.pinByProject.delete(project.key);
+      if (publisher.waitingFor.length) {
+        this.importProblemByProject.set(project.key, `main doesn't have ${publisher.waitingFor.join(", ")} yet, so the import holds back the events from the first workflow change that names one`);
+      } else this.importProblemByProject.delete(project.key);
     } catch (error) {
-      this.repositoryProblemByProject.set(project.key, error instanceof Error ? error.message : String(error));
+      this.importProblemByProject.set(project.key, error instanceof Error ? error.message : String(error));
       return;
     }
     await this.withProjectLock(projectDir, async (projectId, project2) => {
@@ -10990,6 +10998,10 @@ var Drillmaster = class {
         this.tellStored(projectId);
       }
     });
+  }
+  repositoryProblemOf(projectId) {
+    const problems = [this.repositoryProblemByProject.get(projectId), this.importProblemByProject.get(projectId)].filter((problem) => problem !== void 0);
+    return problems.length ? [...new Set(problems)].join("; ") : void 0;
   }
   runInBackground(task) {
     const tracked = task.catch((error) => console.error("Drillmaster background work failed:", error));
@@ -11090,7 +11102,7 @@ var Drillmaster = class {
     return this.withProjectLock(projectDir, async (projectId, project) => {
       const events = await this.ports.store.read(projectId);
       const state = foldState(events);
-      const context = hookEvent === "SessionStart" ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemByProject.get(projectId), pinNotice: notice } : {};
+      const context = hookEvent === "SessionStart" ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemOf(projectId), pinNotice: notice } : {};
       if (hookEvent === "SessionStart") this.runInBackground(this.importFromRepository(projectDir));
       this.projectDirsSeen.add(projectDir);
       const outcome = handleHook(state, hookEvent, payload, this.options.recordRawHookPayloads ?? false, context);

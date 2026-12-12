@@ -5,9 +5,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { projectKey } from '../../src/adapters/projects.js'
-import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { VERSION } from '../../src/version.js'
-import { OBJECTIVE, tempDir } from '../helpers.js'
+import { OBJECTIVE, pinByHand, tempDir } from '../helpers.js'
 
 const SERVER_DIR = path.resolve(import.meta.dirname, '../..')
 let home: Awaited<ReturnType<typeof tempDir>>
@@ -116,7 +115,7 @@ describe('stdio MCP shim', () => {
 
 describe("the upgrade tool, answered by the plugin's own shim", () => {
   const place = () => ({ url: drillmasterRepository, folder: 'shim' })
-  const pin = (version: string) => RepositoryPublisher.forProject(path.join(home.dir, 'pin-clones'), projectKey(place()), place(), 'w_pin').pushPin(version)
+  const pin = (version: string) => pinByHand(drillmasterRepository, 'shim', version, home.dir)
   const pinOnMain = () => JSON.parse(execFileSync('git', ['show', 'main:shim/drillmaster.json'], { cwd: drillmasterRepository, encoding: 'utf8' })) as { drillmaster_version: string }
   const ownerTypes = async (prompt: string) => {
     const { url } = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string }

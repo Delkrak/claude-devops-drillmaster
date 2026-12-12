@@ -9,7 +9,7 @@ import { workflowZero } from '../../src/core/workflow.js'
 import { projectServerInfoFile, runningProjectServerOf } from '../../src/projectLocator.js'
 import { CannotServeProject, findOrStartProjectServer, ownBuildServes, pinStanding, serverCommandFor, stopProjectServer, upgradeProject, type StartCommand } from '../../src/projectServer.js'
 import { VERSION } from '../../src/version.js'
-import { OBJECTIVE, tempDir } from '../helpers.js'
+import { OBJECTIVE, pinByHand, tempDir } from '../helpers.js'
 
 const SERVER_DIR = path.resolve(import.meta.dirname, '../..')
 let root: Awaited<ReturnType<typeof tempDir>>
@@ -19,7 +19,6 @@ let place: { url: string; folder: string }
 let key: string
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 const [MAJOR, MINOR, PATCH] = VERSION.split('.').map(Number) as [number, number, number]
-const pin = (version: string) => RepositoryPublisher.forProject(path.join(root.dir, 'setup-clones'), key, place, 'w_setup').pushPin(version)
 
 /** This build's real server, run from the sources (vitest's own process has no tsx loader). */
 const fromSources: StartCommand = (version, projectKeyOfServer) => {
@@ -45,6 +44,8 @@ async function stopRealServer() {
     // None runs.
   }
 }
+
+const pin = (version: string) => pinByHand(place.url, 'shop', version, root.dir)
 
 beforeAll(async () => {
   root = await tempDir('project-server')
@@ -152,7 +153,7 @@ describe('drillmaster upgrade', () => {
     await pin('0.3.0')
     const old = await standInServer('0.3.0')
     expect(await upgradeProject(work, env)).toMatchObject({ from: '0.3.0', version: VERSION, stopped: true })
-    expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toEqual({ drillmaster_version: VERSION })
+    expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: VERSION })
     await old.exited
     expect(existsSync(projectServerInfoFile(key, env))).toBe(false)
   })
@@ -160,7 +161,7 @@ describe('drillmaster upgrade', () => {
   it('never moves a pin back', async () => {
     await pin(`${MAJOR}.${MINOR + 1}.0`)
     await expect(upgradeProject(work, env)).rejects.toThrow(/never moves back/)
-    expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toEqual({ drillmaster_version: `${MAJOR}.${MINOR + 1}.0` })
+    expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: `${MAJOR}.${MINOR + 1}.0` })
     await pin(VERSION)
   })
 })

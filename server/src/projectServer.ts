@@ -7,7 +7,7 @@ import { compareVersions, SEMVER } from './core/workflow.js'
 import { repositoryOptionsFromEnv } from './env.js'
 import type { DrillmasterRepositoryPlace } from './ports.js'
 import { projectServerInfoFile, projectToServe, readProjectServerInfo, runningProjectServer, runningProjectServerOf, type ProjectToServe } from './projectLocator.js'
-import { pinStanding, refusesPinMove, UPGRADE_SKILL } from './pins.js'
+import { pinStanding, UPGRADE_SKILL } from './pins.js'
 import { VERSION } from './version.js'
 
 export class CannotServeProject extends Error {}
@@ -114,8 +114,10 @@ export async function stopProjectServer(projectKeyOfServer: string, env: NodeJS.
 }
 
 /**
- * Pins this build's version for the project, from the CLI. The running server stops first, so
- * nothing else writes to the project's clone; the next session or tool call starts this build.
+ * Pins this build's version for the project, from the CLI. The pin is checked first, reading only
+ * (never back, never below the repository's layout), so a refused pin leaves the server running.
+ * Then the running server stops, so nothing else writes to the project's clone; the next session or
+ * tool call starts this build.
  */
 export async function upgradeProject(projectDir: string, env: NodeJS.ProcessEnv = process.env) {
   const project = projectToServe(projectDir)
@@ -123,8 +125,9 @@ export async function upgradeProject(projectDir: string, env: NodeJS.ProcessEnv 
   const { writer, projectsRoot } = repositoryOptionsFromEnv(env)
   const publisher = RepositoryPublisher.forProject(projectsRoot, project.key, project.place, writer)
   const from = await publisher.readPin()
-  const backwards = refusesPinMove(from, VERSION)
-  if (backwards) throw new CannotServeProject(`${backwards} This plugin is ${VERSION}: update it as the Drillmaster README says ("Upgrading").`)
+  await publisher.checkPin(VERSION).catch((error: unknown) => {
+    throw new CannotServeProject(`${error instanceof Error ? error.message : String(error)} This plugin is ${VERSION}: update it as the Drillmaster README says ("Upgrading").`)
+  })
   const stopped = await stopProjectServer(project.key, env)
   await publisher.pushPin(VERSION)
   return { project, from: from ?? null, version: VERSION, stopped }

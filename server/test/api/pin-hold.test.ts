@@ -3,10 +3,9 @@ import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DotDrillmasterResolver, projectKey } from '../../src/adapters/projects.js'
-import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { Drillmaster } from '../../src/app.js'
 import { VERSION } from '../../src/version.js'
-import { OBJECTIVE, reviewOf, stageAndApply, tempDir, testPorts } from '../helpers.js'
+import { OBJECTIVE, pinByHand, reviewOf, stageAndApply, tempDir, testPorts } from '../helpers.js'
 
 // A server whose pin is behind its build (Keeper: pinned 0.4.0, served by a newer plugin) serves
 // and records, but writes nothing to the Drillmaster repository: older builds can't read what it
@@ -23,7 +22,7 @@ const textOf = (result: { content: { text?: string }[] }) => result.content[0]!.
 const scripted = { enqueue: () => undefined }
 const [MAJOR, MINOR] = VERSION.split('.').map(Number) as [number, number]
 const timeIt = (n: number) => [{ change: `time it ${n}`, ops: [{ op: 'set_objective', measures: n % 2 ? ['minutes_per_item'] : ['gate_rejections_per_item'] }] }]
-const pin = (version: string) => RepositoryPublisher.forProject(path.join(root.dir, 'pin-clones'), projectKey(place()), place(), 'w_pin').pushPin(version)
+const pin = (version: string) => pinByHand(drillmasterRepository, folder, version, root.dir)
 
 const machine = (writer: string) => {
   const ports = { ...testPorts({ stage_review: [reviewOf(), reviewOf('minutes_per_item'), reviewOf(), reviewOf('minutes_per_item')] }), projects: new DotDrillmasterResolver() }
@@ -67,6 +66,26 @@ describe('a server whose pin is behind its build', () => {
     // A hold is no failure of the repository: the next session isn't told it couldn't be updated.
     const next = await behind.hook(work, 'SessionStart', { session_id: 's_b2', source: 'startup' })
     expect(JSON.stringify(next.output ?? session.output)).not.toMatch(/could not be updated/)
+  })
+
+  it("leaves a repository in an older layout as it is, until the pin moves (round 12's layout move waits too)", async () => {
+    await newProject('layout')
+    // As a 0.4.0 machine left it: layout 1, no layout in the pin.
+    await pin('0.4.0')
+    const pinOnMain = () => JSON.parse(git(drillmasterRepository, 'show', 'main:layout/drillmaster.json')) as Record<string, unknown>
+    expect(pinOnMain()).toEqual({ drillmaster_version: '0.4.0' })
+    const behind = machine('w_l')
+    await behind.hook(work, 'SessionStart', { session_id: 's_l', source: 'startup' })
+    await behind.idle()
+    const held = await stageAndApply(behind, scripted, work, timeIt(6), { sessionId: 's_l' })
+    await behind.idle()
+    expect(held.isError).toBe(true)
+    expect(pinOnMain()).toEqual({ drillmaster_version: '0.4.0' })
+    expect(filesOnMain().filter((file) => file.includes('w_l'))).toEqual([])
+    await behind.hook(work, 'UserPromptSubmit', { session_id: 's_l', prompt: '/devops-drillmaster:upgrade' })
+    expect(await behind.movePin(work)).toMatchObject({ from: '0.4.0', to: VERSION, moved: true, published: true })
+    expect(pinOnMain()).toEqual({ drillmaster_version: VERSION, layout: 2 })
+    expect(filesOnMain().some((file) => file.includes('w_l'))).toBe(true)
   })
 
   it('writes again once the pin is its version, read again at the next sync', async () => {
@@ -143,7 +162,7 @@ describe("moving the pin on Owner's words", () => {
     expect(filesOnMain().filter((file) => file.includes('w_g'))).toEqual([])
     await prompt(behind, 's_g', '/devops-drillmaster:upgrade')
     expect(await behind.movePin(work)).toEqual({ from: '0.4.0', to: VERSION, moved: true, published: true })
-    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:upgrade/drillmaster.json'))).toEqual({ drillmaster_version: VERSION })
+    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:upgrade/drillmaster.json'))).toMatchObject({ drillmaster_version: VERSION })
     expect(filesOnMain().some((file) => file.includes('w_g'))).toBe(true)
     // The approval stands: the held workflow change applies now.
     const applied = await behind.callTool(work, 'workflow_stage', { action: 'apply' })

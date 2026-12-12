@@ -3,11 +3,10 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DotDrillmasterResolver, projectKey } from '../../src/adapters/projects.js'
-import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { Drillmaster } from '../../src/app.js'
 import { listen, type RunningServer } from '../../src/daemon/http.js'
 import { VERSION } from '../../src/version.js'
-import { OBJECTIVE, tempDir, testPorts } from '../helpers.js'
+import { OBJECTIVE, pinByHand, tempDir, testPorts } from '../helpers.js'
 
 // What the session-start hook (scripts/hook.mjs, on the committed bundle) tells Owner and Agent
 // about the project's pin.
@@ -20,7 +19,7 @@ let work: string
 let place: { url: string; folder: string }
 const home = () => path.join(root.dir, 'home')
 const infoFile = () => path.join(home(), 'projects', projectKey(place), 'daemon.json')
-const pin = (version: string) => RepositoryPublisher.forProject(path.join(root.dir, 'pin-clones'), projectKey(place), place, 'w_pin').pushPin(version)
+const pin = (version: string) => pinByHand(place.url, place.folder, version, root.dir)
 
 function sessionStart() {
   return new Promise<{ code: number | null; output: { systemMessage?: string; hookSpecificOutput?: { additionalContext?: string } }; ms: number }>((resolve) => {
