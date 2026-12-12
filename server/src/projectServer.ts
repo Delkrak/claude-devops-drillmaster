@@ -105,7 +105,13 @@ export async function stopProjectServer(projectKeyOfServer: string, env: NodeJS.
   if (!info || (onlyPid !== undefined && info.pid !== onlyPid)) return false
   const running = await runningProjectServer(projectKeyOfServer, env)
   if (running) {
-    process.kill(info.pid)
+    try {
+      process.kill(info.pid)
+    } catch (error) {
+      // Another stop (the session's hook beside its MCP server) got there first: on Windows the
+      // process is gone at once, so the second kill finds none. That is the stop asked for.
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+    }
     const deadline = Date.now() + STOP_TIMEOUT_MS
     while (Date.now() < deadline && (await runningProjectServer(projectKeyOfServer, env))) await new Promise((resolve) => setTimeout(resolve, START_POLL_MS))
   }
