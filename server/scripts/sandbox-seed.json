@@ -5,28 +5,190 @@
     "purpose": "a workflow to test staging changes against",
     "open_items": "redo",
     "ops": [
-      { "op": "add_policy", "name": "tests", "rules": [
-        { "id": "1", "rule": "npm test runs green", "verified_by": "the captured npm test output" },
-        { "id": "2", "rule": "a bug fix comes with a test that failed before it", "verified_by": "the test and its first failing run" }
-      ] },
-      { "op": "add_policy", "name": "review", "rules": [
-        { "id": "1", "rule": "the PR description says what changed and why", "verified_by": "the PR description" }
-      ] },
-      { "op": "add_stage", "name": "plan", "purpose": "Owner and Agent agree what to build", "steps": [
-        { "name": "restate the issue", "instruction": "Restate the issue in your own words, with what done looks like.", "gate": "self", "rules": [], "report": ["restated issue"] },
-        { "name": "agree the plan", "instruction": "Show Owner the plan and get a yes.", "gate": "owner", "rules": [], "report": ["plan"], "update": "minor" }
-      ] },
-      { "op": "add_stage", "name": "build", "purpose": "the change works", "steps": [
-        { "name": "write the code", "instruction": "Make the change in small commits.", "gate": "self", "rules": [], "report": ["commits"], "update": "minor" },
-        { "name": "run the tests", "instruction": "Run npm test and fix what fails.", "gate": "drillmaster", "rules": ["tests 1", "tests 2"], "report": ["test result"], "update": "patch" },
-        { "name": "try it by hand", "instruction": "Run the app and try the change the way a user would.", "gate": "self", "rules": [], "report": ["what you saw"], "skippable": "owner" }
-      ] },
-      { "op": "add_stage", "name": "deliver", "purpose": "Owner has the change", "steps": [
-        { "name": "open the PR", "instruction": "Open a PR with a description of what changed and why.", "gate": "drillmaster", "rules": ["review 1"], "report": ["PR link"] },
-        { "name": "Owner reviews the PR", "instruction": "Ask Owner to review the PR.", "gate": "owner", "rules": [], "report": ["review outcome"], "update": "none" }
-      ] },
-      { "op": "add_input", "input": { "name": "kind", "options": [{ "value": "bug", "description": "something is broken" }, { "value": "feature", "description": "something new" }], "set_at": "1.1", "by": "agent", "instruction": "Is this a bug or a feature?" } },
-      { "op": "add_tool_capture", "capture": { "name": "test_failures", "command": "npm test", "keep": "|= \"FAIL\"" } }
+      {
+        "op": "add_policy",
+        "name": "tests",
+        "rules": [
+          {
+            "id": "1",
+            "rule": "npm test runs green. The whole suite counts, not only the tests near the change, and a skipped test is reported as skipped. A run from an earlier session does not count, however recent it is.",
+            "verified_by": "the captured npm test output"
+          },
+          {
+            "id": "2",
+            "rule": "A bug fix comes with a test that failed before it. The test must fail for the reason the bug was reported, not for a missing import or a typo. If the bug cannot be reproduced in a test, say why in the PR and show the manual steps instead.",
+            "verified_by": "the test and its first failing run"
+          },
+          {
+            "id": "3",
+            "rule": "A test says what it checks in its name. Someone who reads only the list of failing tests must be able to tell what broke, without opening the file. Names like `works` or `test 3` are sent back.",
+            "verified_by": "reading the test names in the diff"
+          },
+          {
+            "id": "4",
+            "rule": "No test is deleted or skipped to get a green run. If a test is wrong, fix it in a commit of its own and say in the PR what it was checking and why that was wrong. A flaky test is named as flaky in the report, with the run that showed it.",
+            "verified_by": "the diff of the test files"
+          },
+          {
+            "id": "5",
+            "rule": "The tests do not reach outside the machine. No network calls, no shared databases and no real credentials: use the project's fakes. A test that needs the clock takes it as an argument.",
+            "verified_by": "reading the new tests"
+          }
+        ]
+      },
+      {
+        "op": "add_policy",
+        "name": "review",
+        "rules": [
+          {
+            "id": "1",
+            "rule": "The PR description says what changed and why. The first sentence names the change as a user of the product would meet it, not the files that were touched. A reader who stops after that sentence still knows what they are approving.",
+            "verified_by": "the PR description"
+          },
+          {
+            "id": "2",
+            "rule": "The PR links what it answers. It names the issue or the complaint behind it, and says what would have happened without the change. \"Cleanup\" alone is not a reason.",
+            "verified_by": "the PR description"
+          },
+          {
+            "id": "3",
+            "rule": "The PR names what was left out and what was not verified. Anything Owner might assume is done but is not, is listed. An empty list is written as \"nothing left out\", so that it is a claim and not an omission.",
+            "verified_by": "the PR description against the issue"
+          },
+          {
+            "id": "4",
+            "rule": "The PR changes one thing. A second, unrelated change goes into a PR of its own, even when it is small. If two changes cannot be separated, the description says why.",
+            "verified_by": "the list of changed files"
+          }
+        ]
+      },
+      {
+        "op": "add_stage",
+        "name": "plan",
+        "purpose": "Owner and Agent agree what to build",
+        "steps": [
+          {
+            "name": "restate the issue",
+            "instruction": "Restate the issue in your own words, with what done looks like. Owner should be able to read your restatement and say \"yes, that is what I meant\" or \"no\" without reading the issue again.\n\n- Say who has the problem and what they cannot do today.\n- Say what they can do once it is fixed, as something that can be checked.\n- List what you will **not** do, if the issue could be read wider.\n\nIf the issue leaves a choice open, name the choice and your pick; do not hide it in the plan.",
+            "gate": "self",
+            "rules": [],
+            "report": [
+              "restated issue"
+            ]
+          },
+          {
+            "name": "agree the plan",
+            "instruction": "Show Owner the plan and get a yes. The plan is short: the steps you will take, in order, and what Owner will see at the end.\n\n1. Give the plan as a numbered list, five steps at most.\n2. Say what could go wrong and what you would do then.\n3. Wait for Owner's answer in Owner's own words.\n\nA plan Owner has not answered is not agreed. If the work turns out to need a different plan, come back here before you carry on.",
+            "gate": "owner",
+            "rules": [],
+            "report": [
+              "plan"
+            ],
+            "update": "minor"
+          }
+        ]
+      },
+      {
+        "op": "add_stage",
+        "name": "build",
+        "purpose": "the change works",
+        "steps": [
+          {
+            "name": "write the code",
+            "instruction": "Make the change in small commits. Each commit does one thing and leaves the project working, so that any of them can be undone on its own.\n\n- Follow the conventions of the file you are in before your own.\n- Do not fix unrelated things you notice: write them down for the PR instead.\n- Say in each commit message what changed for the user of the code.\n\nStop and go back to the plan if the change grows beyond what Owner agreed.",
+            "gate": "self",
+            "rules": [],
+            "report": [
+              "commits"
+            ],
+            "update": "minor"
+          },
+          {
+            "name": "run the tests",
+            "instruction": "Run npm test and fix what fails. A change that has not been run is not a change we can talk about, so nothing goes to Owner before this step has passed.\n\n1. Run `npm test` from the project's root.\n2. If a test fails, fix the cause, **not** the test.\n3. Run it again until it is green twice in a row: a test that passes once and fails once is a finding of its own.\n\nReport the last run's summary line. Never report a run you did not make in this session.",
+            "gate": "drillmaster",
+            "rules": [
+              "tests 1",
+              "tests 2",
+              "tests 3",
+              "tests 4",
+              "tests 5"
+            ],
+            "report": [
+              "test result"
+            ],
+            "update": "patch"
+          },
+          {
+            "name": "try it by hand",
+            "instruction": "Run the app and try the change the way a user would. Tests show the code does what you wrote; this step shows that what you wrote is what was asked for.\n\n- Start from where a user starts, not from the function you changed.\n- Try the case in the issue first, then one case next to it.\n- Note anything that surprised you, even if it is not part of the change.\n\nSay what you saw, in a sentence or two, with a screenshot when there is something to look at.",
+            "gate": "self",
+            "rules": [],
+            "report": [
+              "what you saw"
+            ],
+            "skippable": "owner"
+          }
+        ]
+      },
+      {
+        "op": "add_stage",
+        "name": "deliver",
+        "purpose": "Owner has the change",
+        "steps": [
+          {
+            "name": "open the PR",
+            "instruction": "Open a PR with a description of what changed and why. Owner reads the description before the diff, and often instead of it, so it has to stand on its own.\n\n- Start with one sentence that says what a user of the product can now do.\n- Then say why: the issue, the complaint or the measurement behind the change.\n- Name what you left out on purpose, and what you could not verify.\n\nKeep it under a screen, and link the issue with `Closes #n`.",
+            "gate": "drillmaster",
+            "rules": [
+              "review 1",
+              "review 2",
+              "review 3",
+              "review 4"
+            ],
+            "report": [
+              "PR link"
+            ]
+          },
+          {
+            "name": "Owner reviews the PR",
+            "instruction": "Ask Owner to review the PR. Owner's yes is the only thing that ends this stage, and it has to be Owner's own words in this conversation.\n\n1. Give the link and say in two sentences what to look at first.\n2. Say what you did not test, plainly.\n3. Wait. Do not merge, and do not read silence as a yes.\n\nIf Owner asks for a change, make it and show the PR again.",
+            "gate": "owner",
+            "rules": [],
+            "report": [
+              "review outcome"
+            ],
+            "update": "none"
+          }
+        ]
+      },
+      {
+        "op": "add_input",
+        "input": {
+          "name": "kind",
+          "options": [
+            {
+              "value": "bug",
+              "description": "something is broken"
+            },
+            {
+              "value": "feature",
+              "description": "something new"
+            }
+          ],
+          "set_at": "1.1",
+          "by": "agent",
+          "instruction": "Is this a bug or a feature?"
+        }
+      },
+      {
+        "op": "add_tool_capture",
+        "capture": {
+          "name": "test_failures",
+          "command": "npm test",
+          "keep": "|= \"FAIL\""
+        }
+      }
     ]
   }
 }

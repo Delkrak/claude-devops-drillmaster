@@ -245,8 +245,9 @@ test('the process page shows every step in full with its rules, and its index sc
   await expect(describePr.getByTestId('step-process')).toContainText('Write the PR description: what changed and why.')
   // What the step does and its policies, in words; the rest as glyphs, in words in their tips.
   const rule = describePr.getByTestId('rule')
-  await expect(rule).toHaveText(['the PR says what it changes'])
-  await expect(rule).toHaveAttribute('data-tip', 'pr 1.1. Checked by reading the PR description')
+  await expect(rule).toHaveCount(4)
+  await expect(rule.first()).toContainText('the PR says what it changes. The first sentence names the change')
+  await expect(rule.first()).toHaveAttribute('data-tip', 'pr 1.1. Checked by reading the PR description')
   await expect(describePr.getByTestId('policy-name')).toHaveText('pr')
   await expect(describePr.getByRole('img', { name: 'Drillmaster reviews it' })).toBeVisible()
   await expect(describePr.getByTestId('step-fact')).toHaveAttribute('data-tip', 'Reports PR text')
@@ -260,7 +261,7 @@ test('the process page answers what a stage does and how, what the other stages 
   const build = page.getByRole('region', { name: 'stage 1, build' })
   await expect(build.getByTestId('stage-purpose')).toHaveText('the change works and says what it does')
   await expect(build.getByTestId('step-line')).toHaveCount(2)
-  await expect(build.getByTestId('step-line').first().getByTestId('step-policies')).toHaveText('testthe tests run green before a PR')
+  await expect(build.getByTestId('step-line').first().getByTestId('step-policies')).toContainText('testthe tests run green before a PR. The whole suite counts')
   await expect(page.getByTestId('process-index')).toContainText('reviewOwner accepts the change')
 })
 

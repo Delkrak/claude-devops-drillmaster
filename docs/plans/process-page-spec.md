@@ -202,7 +202,7 @@ Opens in place, under its three lines, and stays open until closed. More than on
   hover, with a 2px bone focus ring (DESIGN.md). The stage is a `section` with
   `aria-label="stage 2, build"`; a step is a list item with `aria-label="step 2.2, run the tests"`.
 - All commands run in `server/`: `npm run typecheck`, `npm test` (vitest, 394 pass and 4 are
-  skipped today), `npm run test:viewer` (Playwright, 29 pass today), `npm run bundle` (builds and
+  skipped today), `npm run test:viewer` (Playwright, 29 pass today, on the wordy demo workflow), `npm run bundle` (builds and
   writes `server/bundle`, which is committed and which the plugin runs). All three test commands
   must be green at every commit. One test was flaky before this work: "answers on the second
   attempt when the first stalls" in `test/unit/claude-reviewer.test.ts`; name it if it fails.
@@ -210,13 +210,14 @@ Opens in place, under its three lines, and stays open until closed. More than on
 
 ## 6. Build steps (one commit each)
 
-1. 🟧 **Wordy content first.** Give the viewer tests' demo workflow
-   (`server/test/viewer/global-setup.ts`) and the sandbox seed
-   (`server/scripts/sandbox-seed.json`) realistic text: instructions of 3 to 6 sentences with a
-   list, and on at least two steps 4 to 8 rules of 2 to 5 sentences each, in markdown. Keep every
-   name, number, gate and rule id, and keep each instruction's and rule's first sentence as it is
-   today, so the other pages' tests keep passing. `test/unit/sandbox-script.test.ts` must still
-   pass.
+1. 🟩 **Wordy content first.** Built (do not redo it). The viewer tests' demo workflow
+   (`server/test/viewer/global-setup.ts`: `RUN_THE_TESTS`, `DESCRIBE_THE_PR`, `OWNER_APPROVES`,
+   `TEST_RULES` with 5 rules, `PR_RULES` with 4) and the sandbox seed
+   (`server/scripts/sandbox-seed.json`: 7 steps, `tests` with 5 rules, `review` with 4) carry
+   instructions of several sentences with a markdown list and rules of 2 to 4 sentences. Every
+   name, number, gate and rule id is as before, and each first sentence is the old short text, so
+   it is the caption. The page as built shows this text raw (no markdown yet) and breaks as
+   section 2 describes: that is the starting point.
 2. 🟧 **Markdown.** `viewer/src/ui/Markdown.tsx` and a unit test: a list, inline code, emphasis,
    a heading at label size, and an HTML tag shown as text.
 3. 🟧 **The page's frame.** `views/ProcessPage.tsx`: one 900px column; the "Stages" list; the

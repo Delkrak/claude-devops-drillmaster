@@ -325,8 +325,11 @@ list); nngroup.com/articles/gestalt-proximity.
   `blind-read.md` (three process screens).
 
 ### 6c. 🟧 The process page, from research and review
-- 🟧 Wordy content first: `server/scripts/sandbox-seed.json` and the viewer tests' demo workflow
-  (`test/viewer/`) get long markdown instructions and rules; the seed test still applies it.
+- 🟩 Wordy content first: `server/scripts/sandbox-seed.json` and the viewer tests' demo workflow
+  (`test/viewer/global-setup.ts`) have long markdown instructions and rules; the seed test still
+  applies it.
+- 🟧 The rest of this step is specified for another agent in `docs/plans/process-page-spec.md`
+  (Owner: the UI goes to Google Antigravity; Agent here keeps to what is not UI).
 - 🟧 `viewer/src/ui/Markdown.tsx`: markdown to React, no raw HTML, headings at label size; a unit
   test for lists, code, emphasis, a heading and an HTML tag shown as text.
 - 🟧 `views/ProcessPage.tsx`: one 900px column; the "Stages" list at the top; the key; no left
