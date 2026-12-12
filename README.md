@@ -11,6 +11,39 @@ traces and work reports feed the workflow retrospectives that keep it improving.
 /plugin install devops-drillmaster@claude-devops-drillmaster
 ```
 
+## Upgrading
+
+An upgrade moves two versions, in this order.
+
+**1. The plugin**, which Claude Code loads in each session. Claude Code keeps one install of it per
+folder: the project's root, and any worktree that got one of its own. `claude plugin update` may
+update another folder's install than the one it runs in, and then say the plugin is up to date
+(issue #7), so reinstall instead. From the project's root, in a terminal, or by asking Claude in a
+session of the project (this works in the Claude desktop app, which has no `/plugin`):
+
+```
+claude plugin marketplace update claude-devops-drillmaster
+claude plugin uninstall devops-drillmaster@claude-devops-drillmaster --scope project
+claude plugin install devops-drillmaster@claude-devops-drillmaster --scope project
+```
+
+`claude plugin list --json` shows every install of `devops-drillmaster@claude-devops-drillmaster`
+with its `projectPath`: run the same uninstall and install in each of those worktree folders, and on
+every machine that works on the project. `git status` afterwards shows `.claude/settings.json` as it
+was. Then close the sessions still on the older plugin, and start a new one.
+
+**2. The pin**, `drillmaster.json` in the Drillmaster repository: the Drillmaster version that runs
+the project. A plugin serves every older pin of its own major version (0.11.0 serves a project
+pinned to 0.4.0, and replaces a 0.4.0 server still running), but while the pin is behind it writes
+nothing to the Drillmaster repository: older plugins can't read what it writes. Session start says
+so. Once every install is updated, **Owner** types `/devops-drillmaster:upgrade`: the pin moves to
+the plugin's version, what was kept on the machine is pushed, and work goes on without a restart.
+Only Owner's typed command moves it; a pin never moves back.
+
+A pin newer than the plugin, or of another major version, isn't served: the tools say so at once,
+and what to do (update the plugin). From a terminal, `node "<plugin folder>/server/bundle/cli.js"
+upgrade --project <work folder>` also moves the pin, after stopping the project's server.
+
 ## How it is used
 
 The intended workflow, step by step. Who acts is in **bold**; the tool or hook is in `code`.
@@ -179,6 +212,7 @@ sequenceDiagram
 | `/devops-drillmaster:setup` | Owner sets the objective, its measures and the Drillmaster repository, and Drillmaster creates workflow `0.0.0`, which holds only that objective. |
 | `/devops-drillmaster:open` | Opens this project's viewer in your browser and gives its address as a link, starting the project's server when it isn't running. Works from the Claude desktop app's Code tab, in the work folder or a worktree of it. |
 | `/devops-drillmaster:work` | How Agent runs a work item with the drillmaster tools: start it, do each step, report, hand in each gate, ask Owner, deliver, then write the post mortem. |
+| `/devops-drillmaster:upgrade` | Owner types it to move the project's pin to the version of the plugin the session runs, after updating the plugin everywhere (see Upgrading). |
 | `/devops-drillmaster:retrospective` | Drillmaster's findings, talked through with Owner; each change Owner agrees is staged, handed in, approved by its hand-in number in Owner's own words, and applied as one workflow version with one workflow experiment. |
 
 The concept lives in [`skills/concept/SKILL.md`](skills/concept/SKILL.md). Everything else in
@@ -196,21 +230,25 @@ on different versions run side by side and know nothing of each other.
 
 - The MCP server and the hooks read `.drillmaster`, and find the project's server through
   `~/.drillmaster/projects/<project>/daemon.json`.
-- When none runs, they start one. First they fetch the Drillmaster repository's main and read the
-  pin. Then they start the plugin's own build if the pin is its version or an earlier patch of it
-  (0.3.1 serves a project pinned to 0.3.0), or
-  `npx -y claude-devops-drillmaster@<pin> daemon` if it isn't. A pin that can't run (not a
-  version, or older than 0.3.0, the first with a server per project) is refused, with a message.
-- When one runs at another version than the plugin's, as after a plugin update, the MCP server and
-  the session's first hook read the pin: if the plugin's own build serves it, they stop the running
-  server and start their own. A server they couldn't replace keeps running.
-- `drillmaster upgrade [--to <version>]` pushes a new pin to main first, then stops the running
-  server, so the next session starts the pinned version.
+- When none runs, or one of another version than the plugin's (as after a plugin update), they
+  fetch the Drillmaster repository's main and read the pin. The plugin's own build serves every pin
+  of its major version that isn't newer than it (0.11.0 serves 0.4.0), and replaces a running
+  server of another version. A pin it can't serve (newer, another major, not a version, or older
+  than 0.3.0, the first with a server per project) is refused at once, with what to do; no older
+  server is used for it. A server that exits while starting is said within seconds.
+- While the pin is behind the server's version, the server serves and records, but writes nothing
+  to the Drillmaster repository, and workflow changes wait. It reads the pin when it first needs it
+  and again after each sync, so a pin another machine moves past it holds its writes too.
+- `/devops-drillmaster:upgrade` (the `drillmaster_upgrade` tool) moves the pin to the server's
+  version when Owner's latest message is that command; the server pushes what it kept and serves
+  on. `drillmaster upgrade` does the same from a terminal, stopping the server first.
 - In a folder without `.drillmaster`, setup is all Drillmaster does. It runs on the plugin's own
   version, and writes `.drillmaster`.
 - The REST line between the plugin and the server stays the same across versions. Tool lists and
-  results come from the server, so the skills stay generic. Only `viewer_open` is answered by the
-  plugin's own MCP server, so it works whatever version the project pins.
+  results come from the server, so the skills stay generic. Only `viewer_open` and
+  `drillmaster_upgrade` are answered by the plugin's own MCP server, so they work whatever version
+  the project pins. When no server can serve the project, the plugin's own tool list is given, and
+  each tool says why when called.
 
 | MCP tool | What it does |
 |---|---|
@@ -227,6 +265,7 @@ on different versions run side by side and know nothing of each other.
 | `workflow_stage` | The staged change: `add`, `amend`, `remove` (each only on Owner's own words asking for it) and `show` its changes, `hand_in` for Drillmaster's review and Owner's approval, `rebase` onto a workflow that moved, `apply` the approved hand-in, `drop` it once Owner says so. |
 | `work_status` | Shows where a work item is, with its work reports, work traces, and what waits for Owner; reads Owner's words and records Owner's decisions. |
 | `viewer_open` | Opens the project's read-only viewer in Owner's browser and gives its address, starting the project's server when it isn't running. |
+| `drillmaster_upgrade` | Moves the project's pin to the plugin's version when Owner's latest message is `/devops-drillmaster:upgrade`; says what moved or what stands in the way. Answered by the plugin itself. |
 
 Every work tool answers in markdown, for Agent, and with the same data as `structuredContent`.
 
@@ -350,7 +389,7 @@ The CLI:
 
 ```
 drillmaster open      # this project's viewer in your browser (in Claude: /devops-drillmaster:open)
-drillmaster upgrade [--to <version>]   # pin the project to a Drillmaster version
+drillmaster upgrade   # pin the project to this Drillmaster (in Claude: Owner types /devops-drillmaster:upgrade)
 drillmaster init --objective "<Owner's objective>" --measure gate_rejections_per_item --repository <git url> [--folder <name>]
 drillmaster inspect [--json]
 ```

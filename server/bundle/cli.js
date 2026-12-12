@@ -19,6 +19,7 @@ import {
   RepositoryPublisher,
   SkipDecider,
   ToolCapture,
+  UPGRADE_SKILL,
   UpdateLevel,
   WorkItemInput,
   WorkflowDocument,
@@ -29,6 +30,7 @@ import {
   averageMeasure,
   boolean,
   bumpVersion,
+  cannotServeReason,
   compareVersions,
   conditionInWords,
   currentMeasureName,
@@ -52,6 +54,7 @@ import {
   isFriction,
   isMeasureOf,
   isPublishMoment,
+  isUpgradeCommand,
   iso_exports,
   itemsWithMeasure,
   judgedMeasuresOf,
@@ -71,12 +74,15 @@ import {
   parseRef,
   parseWorkflowZero,
   pinNotice,
+  pinStanding,
+  pinnedVersion,
   portsFromEnv,
   preprocess,
   questionKeyOf,
   readArtifactFromWorkFolder,
   record,
   refOfGuid,
+  refusesPinMove,
   rejectionsByRule,
   repositoryOptionsFromEnv,
   resolveRef,
@@ -96,7 +102,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-WGYOALSM.js";
+} from "./chunk-T462G3PD.js";
 import {
   VERSION,
   __commonJS,
@@ -109,7 +115,7 @@ import {
   requestJson,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-AGM43G4D.js";
+} from "./chunk-UYNVTTMJ.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -10922,6 +10928,39 @@ var Drillmaster = class {
       })
     );
   }
+  /**
+   * Moves the project's pin to this build's version, on Owner's own words: Owner's latest message
+   * is the upgrade command, as typed (Agent calling the skill by itself is no message of Owner's).
+   * Never back. What the hold kept is published at once, and this server serves on.
+   */
+  async movePin(projectDir) {
+    const project = this.projectOf(projectDir);
+    const publisher = this.publisherFor(project);
+    if (!publisher) throw new UserError("This project has no Drillmaster repository to pin a version in.", 409);
+    const events = await this.ports.store.read(project.key);
+    const latest = events.findLast((event) => event.type === "work_trace" && event.hook === "UserPromptSubmit");
+    const words = latest?.type === "work_trace" ? wordsOfTrace(latest) : void 0;
+    if (!words || !isUpgradeCommand(words)) {
+      const said = words ? `; Owner's latest message is "${words.length > 80 ? `${words.slice(0, 80)}...` : words}"` : "";
+      throw new UserError(`Drillmaster moves the pin only when Owner's latest message is the command ${UPGRADE_SKILL}${said}. Nothing moved. Ask Owner to type it (again, if Owner just did: a message can be missed).`, 403);
+    }
+    return this.inRepositoryChain(project, async () => {
+      const from = await publisher.readPin() ?? null;
+      const backwards = refusesPinMove(from ?? void 0, VERSION);
+      if (backwards) throw new UserError(`${backwards} Update the plugin as the Drillmaster README says ("Upgrading").`, 409);
+      if (from !== VERSION) await publisher.pushPin(VERSION);
+      this.pinByProject.set(project.key, VERSION);
+      let published = true;
+      try {
+        await publisher.publish(await this.ports.store.read(project.key), (workItemId, name) => this.ports.artifacts.read(project.key, workItemId, name));
+        this.repositoryProblemByProject.delete(project.key);
+      } catch (error) {
+        published = false;
+        this.repositoryProblemByProject.set(project.key, error instanceof Error ? error.message : String(error));
+      }
+      return { from, to: VERSION, moved: from !== VERSION, published };
+    });
+  }
   /** Fetches what other machines pushed, for every project this server has seen, every `intervalMs`. */
   syncRepositoriesEvery(intervalMs) {
     const timer = setInterval(() => {
@@ -12037,6 +12076,10 @@ function createRequestHandler(app, servedProject, streams = /* @__PURE__ */ new 
             ...typeof body.folder === "string" ? { folder: body.folder } : {}
           }, body.define_measures ?? []);
           return sendJson(response, 201, { workflow, project: project.key });
+        }
+        case "POST /projects/pin": {
+          const body = await readJsonBody(request);
+          return sendJson(response, 200, await app.movePin(requireServedProjectDir(body.project)));
         }
         case "GET /tools":
           return sendJson(response, 200, { tools: app.tools() });
@@ -15502,6 +15545,40 @@ var StdioServerTransport = class {
   }
 };
 
+// src/upgrade.ts
+var UPGRADE_TOOL = {
+  name: "drillmaster_upgrade",
+  description: `Moves this project's Drillmaster pin (drillmaster.json in its Drillmaster repository) to this plugin's version, ${VERSION}: only when Owner's latest message is the command ${UPGRADE_SKILL}, as only Owner moves it. Says what moved, or what stands in the way. Call it only from the ${UPGRADE_SKILL} skill.`,
+  inputSchema: { type: "object", properties: {} }
+};
+async function upgradeInSession(projectDir, env, serverUrlOf) {
+  const project = projectToServe(projectDir);
+  if (!project) return { text: NOT_A_PROJECT, isError: true };
+  let pin;
+  try {
+    pin = await pinnedVersion(project.key, project.place, env);
+  } catch (error) {
+    return { text: `Drillmaster could not read the pin in ${project.place.url}: ${error instanceof Error ? error.message : String(error)}. Nothing moved.`, isError: true };
+  }
+  const cannotServe = cannotServeReason(pin);
+  if (cannotServe) return { text: `Nothing moved. ${cannotServe}`, isError: true };
+  if (pinStanding(pin) === "current") return { text: `This project is already pinned to Drillmaster ${VERSION}, this plugin's version. Nothing to move.` };
+  try {
+    const move = await requestJson(await serverUrlOf(project), "POST", "/projects/pin", { project: projectDir });
+    const where = `${project.place.url} (${project.place.folder}/drillmaster.json)`;
+    if (!move.moved) return { text: `This project is already pinned to Drillmaster ${move.to} in ${where}. Nothing to move.` };
+    return {
+      text: [
+        `Moved this project's pin from Drillmaster ${move.from ?? "(none)"} to ${move.to}, in ${where}. Drillmaster ${move.to} serves it; no restart is needed.`,
+        move.published ? "What Drillmaster kept on this machine while the pin was behind is now in the Drillmaster repository." : "What Drillmaster kept on this machine while the pin was behind could not be pushed yet; it tries again at the next stage end.",
+        'Sessions and machines still on an older plugin can no longer serve this project: update the plugin there (Drillmaster README, "Upgrading").'
+      ].join(" ")
+    };
+  } catch (error) {
+    return { text: error instanceof Error ? error.message : String(error), isError: true };
+  }
+}
+
 // src/viewer.ts
 import { spawn } from "node:child_process";
 var VIEWER_OPEN_TOOL = {
@@ -15565,14 +15642,26 @@ async function runShim(env = process.env) {
       return errorResult(`Drillmaster could not open the viewer: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  mcp.setRequestHandler(ListToolsRequestSchema, async () => {
+  const upgrade = async () => {
+    const { text, isError } = await upgradeInSession(projectDir, env, serverUrlOf);
     const project = projectToServe(projectDir);
-    if (!project) return { tools: [...TOOLS, VIEWER_OPEN_TOOL] };
-    const { tools } = await requestJson(await serverUrlOf(project), "GET", "/tools");
-    return { tools: [...tools, VIEWER_OPEN_TOOL] };
+    if (project) serverUrlByProject.delete(project.key);
+    return { content: [{ type: "text", text }], ...isError ? { isError } : {} };
+  };
+  mcp.setRequestHandler(ListToolsRequestSchema, async () => {
+    const ownTools = [VIEWER_OPEN_TOOL, UPGRADE_TOOL];
+    const project = projectToServe(projectDir);
+    if (!project) return { tools: [...TOOLS, ...ownTools] };
+    try {
+      const { tools } = await requestJson(await serverUrlOf(project), "GET", "/tools");
+      return { tools: [...tools, ...ownTools] };
+    } catch {
+      return { tools: [...TOOLS, ...ownTools] };
+    }
   });
   mcp.setRequestHandler(CallToolRequestSchema, async (request) => {
     if (request.params.name === VIEWER_OPEN_TOOL.name) return viewerOpen();
+    if (request.params.name === UPGRADE_TOOL.name) return upgrade();
     const toolArgs = request.params.arguments ?? {};
     const project = projectToServe(projectDir, setupPlaceOf(projectDir, request.params.name, toolArgs));
     if (!project) return errorResult(NOT_A_PROJECT);

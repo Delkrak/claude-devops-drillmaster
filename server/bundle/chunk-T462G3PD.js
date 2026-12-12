@@ -9,7 +9,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-AGM43G4D.js";
+} from "./chunk-UYNVTTMJ.js";
 
 // src/projectServer.ts
 import { spawn as spawn2 } from "node:child_process";
@@ -21685,6 +21685,11 @@ function heldBecause(pinnedVersion2) {
   if (standing === "newer") return `the project is pinned to Drillmaster ${pinnedVersion2}, newer than this ${VERSION}: update the plugin as the Drillmaster README says ("Upgrading")`;
   return `the project is pinned to Drillmaster ${pinnedVersion2}, and this server is ${VERSION}: Owner moves the pin by typing ${UPGRADE_SKILL}`;
 }
+function refusesPinMove(from, to) {
+  if (from && SEMVER.test(from) && compareVersions(to, from) < 0) return `The project is pinned to Drillmaster ${from}; a pin never moves back, so not to ${to}.`;
+  return void 0;
+}
+var isUpgradeCommand = (words) => /^\/(devops-drillmaster:)?upgrade(\s|$)/.test(words.trim());
 
 // src/projectServer.ts
 var CannotServeProject = class extends Error {
@@ -21757,10 +21762,6 @@ async function stopProjectServer(projectKeyOfServer, env = process.env) {
   }
   await rm2(projectServerInfoFile(projectKeyOfServer, env), { force: true });
   return running !== void 0;
-}
-function refusesPinMove(from, to) {
-  if (from && SEMVER.test(from) && compareVersions(to, from) < 0) return `The project is pinned to Drillmaster ${from}; a pin never moves back, so not to ${to}.`;
-  return void 0;
 }
 async function upgradeProject(projectDir, env = process.env) {
   const project = projectToServe(projectDir);
@@ -21869,6 +21870,8 @@ export {
   pinStanding,
   pinNotice,
   heldBecause,
+  refusesPinMove,
+  isUpgradeCommand,
   repositoryOptionsFromEnv,
   portsFromEnv,
   CannotServeProject,
@@ -21880,6 +21883,5 @@ export {
   pinnedVersion,
   findOrStartProjectServer,
   stopProjectServer,
-  refusesPinMove,
   upgradeProject
 };

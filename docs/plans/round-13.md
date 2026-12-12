@@ -145,11 +145,11 @@ bundle:
   it joins `pushPin`'s refusal.
 - 🟩 `skills/upgrade/SKILL.md`: call the tool, tell Owner what moved.
 
-### 5. 🟧 Docs, version, bundle
-- 🟧 `README.md`: an "Upgrading" section (the plugin commands, every worktree and machine first,
+### 5. 🟩 Docs, version, bundle
+- 🟩 `README.md`: an "Upgrading" section (the plugin commands, every worktree and machine first,
   close older sessions, then the skill);
   the server section's pin and replace text; the Skills table; the CLI help.
-- 🟧 0.11.0 (or the next free minor) in `.claude-plugin/{marketplace,plugin}.json`,
+- 🟩 0.11.0 (or the next free minor) in `.claude-plugin/{marketplace,plugin}.json`,
   `server/package.json`, `server/package-lock.json`, `server/src/version.ts`; `npm run bundle`.
 
 ## Verification
