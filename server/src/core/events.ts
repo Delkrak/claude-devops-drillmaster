@@ -263,7 +263,13 @@ export interface SessionRegistered extends EventEnvelope {
 export interface WorkItemStarted extends EventEnvelope {
   type: 'work_item_started'
   work_item_id: string
+  /** The work item's name (`nameOf`), for servers before 0.15; before 0.15, the issue Agent gave. */
   issue: string
+  /** From 0.15: the work item's key and title. Absent on older events, whose issue is split. */
+  key?: string
+  title?: string
+  /** From 0.15: the last stage the session works on; the session stops after it. */
+  target_stage_guid?: string
   description?: string
   workflow_version: string
   token_hash: string
@@ -278,7 +284,16 @@ export interface WorkItemResumed extends EventEnvelope {
   type: 'work_item_resumed'
   work_item_id: string
   token_hash: string
+  target_stage_guid?: string
   stage_guids?: string[]
+}
+
+/** Agent changed a work item's key, title or description (work_item_update). */
+export interface WorkItemEdited extends EventEnvelope {
+  type: 'work_item_edited'
+  work_item_id: string
+  changes: { key?: { from: string | null; to: string }; title?: { from: string; to: string }; description?: { from: string; to: string } }
+  why?: string
 }
 
 /** A work item moved to a newer workflow version at an update step, keeping the steps it had done that are unchanged. */
@@ -561,6 +576,7 @@ export type DrillmasterEvent =
   | ReviewFailed
   | InputSet
   | WorkItemDelivered
+  | WorkItemEdited
   | PostMortemWritten
   | LateMeasuresJudged
   | OwnerInputsJudged

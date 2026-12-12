@@ -1,4 +1,5 @@
 import type { DrillmasterEvent, MeasureJudgement } from './events.js'
+import { nameOf, namedOf, type Named } from './issueKey.js'
 import { frictionJudgementsOf, isFriction, ownerInputsOf } from './ownerInputs.js'
 import { compareVersions, toSemver } from './versions.js'
 
@@ -89,6 +90,7 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
     string,
     {
       issue: string
+      named: Named
       workflowVersion: string
       startedAt: string
       deliveredAt?: string
@@ -102,12 +104,21 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
   >()
   for (const event of events) {
     if (event.type === 'work_item_started') {
-      items.set(event.work_item_id, { issue: event.issue, workflowVersion: toSemver(event.workflow_version), startedAt: event.at, counts: zeroCounts(), oldFriction: 0, inputs: {}, passedSteps: [], rejectionsByRule: {} })
+      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, counts: zeroCounts(), oldFriction: 0, inputs: {}, passedSteps: [], rejectionsByRule: {} })
       continue
     }
     if (event.type === 'work_item_updated') {
       const updated = items.get(event.work_item_id)
       if (updated) updated.workflowVersion = event.to_version
+      continue
+    }
+    if (event.type === 'work_item_edited') {
+      const edited = items.get(event.work_item_id)
+      if (edited) {
+        if (event.changes.key) edited.named.key = event.changes.key.to
+        if (event.changes.title) edited.named.title = event.changes.title.to
+        edited.issue = nameOf(edited.named)
+      }
       continue
     }
     if (event.type === 'input_set') {

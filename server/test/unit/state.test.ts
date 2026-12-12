@@ -114,3 +114,50 @@ describe("Agent's question that waits for Owner", () => {
   })
 })
 
+
+describe('a work item key and title (issue #39)', () => {
+  const started = (id: string, at: string, fields: Record<string, unknown>): DrillmasterEvent =>
+    ({ id: `ev_${id}`, at, type: 'work_item_started', work_item_id: id, workflow_version: '2.0.0', token_hash: 'h', stage: 1, step: 1, ...fields }) as DrillmasterEvent
+
+  it('folds a key and title given at start, and splits the issue of an older item', () => {
+    const state = foldState([
+      ...EVENTS,
+      started('wi_new', '2026-11-10T10:00:00Z', { issue: 'KEE-2132: CI runner speed switch', key: 'KEE-2132', title: 'CI runner speed switch' }),
+      started('wi_key', '2026-11-10T10:01:00Z', { issue: 'KEE-53' }),
+      started('wi_both', '2026-11-10T10:02:00Z', { issue: '#1 CSV export' }),
+      started('wi_title', '2026-11-10T10:03:00Z', { issue: 'new: Ctrl+A selects all' }),
+    ])
+    const named = (id: string) => ({ key: state.workItems[id]!.key, title: state.workItems[id]!.title, issue: state.workItems[id]!.issue })
+    expect(named('wi_new')).toEqual({ key: 'KEE-2132', title: 'CI runner speed switch', issue: 'KEE-2132: CI runner speed switch' })
+    expect(named('wi_key')).toEqual({ key: 'KEE-53', title: '', issue: 'KEE-53' })
+    expect(named('wi_both')).toEqual({ key: '#1', title: 'CSV export', issue: '#1: CSV export' })
+    expect(named('wi_title')).toEqual({ key: null, title: 'new: Ctrl+A selects all', issue: 'new: Ctrl+A selects all' })
+  })
+
+  it('folds an edit of the key, title and description', () => {
+    const state = foldState([
+      ...EVENTS,
+      started('wi_title', '2026-11-10T10:03:00Z', { issue: 'new: Ctrl+A selects all' }),
+      {
+        id: 'ev_edit',
+        at: '2026-11-10T10:04:00Z',
+        type: 'work_item_edited',
+        work_item_id: 'wi_title',
+        changes: { key: { from: null, to: 'KEE-2140' }, title: { from: 'new: Ctrl+A selects all', to: 'Ctrl+A selects all' }, description: { from: '', to: 'In the list view.' } },
+        why: 'the ticket exists now',
+      },
+    ])
+    const item = state.workItems.wi_title!
+    expect([item.key, item.title, item.issue, item.description]).toEqual(['KEE-2140', 'Ctrl+A selects all', 'KEE-2140: Ctrl+A selects all', 'In the list view.'])
+  })
+
+  it('still folds work_item_updated as a move to a newer workflow version', () => {
+    const state = foldState([
+      ...EVENTS,
+      started('wi_key', '2026-11-10T10:01:00Z', { issue: 'KEE-53', workflow_version: '1.0.0' }),
+      { id: 'ev_up', at: '2026-11-10T10:05:00Z', type: 'work_item_updated', work_item_id: 'wi_key', from_version: '1.0.0', to_version: '2.0.0', kept: [], resumes_at: { stage: 1, step: 1 }, done: false },
+    ])
+    expect(state.workItems.wi_key!.workflow_version).toBe('2.0.0')
+    expect(state.workItems.wi_key!.key).toBe('KEE-53')
+  })
+})

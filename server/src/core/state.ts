@@ -1,6 +1,7 @@
 import type { Artifact, AskedEdit, ChangeStaged, DrillmasterEvent, PlanChange, PlanExperiment, Proposal, StagedChange, StagingEventOf, WorkTrace } from './events.js'
 import type { UsedQuote } from './ownerWords.js'
 import { stepGuidAt } from './refs.js'
+import { nameOf, namedOf } from './issueKey.js'
 import { findRule, migrateWorkflow, toSemver, type WorkflowDocument } from './workflow.js'
 
 /** A question of Drillmaster's to Owner by its key, the same each time it is asked, for Owner's words on it. */
@@ -19,6 +20,10 @@ export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_i
 
 export interface WorkItemState {
   work_item_id: string
+  /** The work item's key, such as KEE-12; null only for an item started before keys without one. */
+  key: string | null
+  title: string
+  /** How the work item is named everywhere: `nameOf` its key and title. */
   issue: string
   description: string
   workflow_version: string
@@ -313,10 +318,12 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
       case 'session_registered':
         state.sessions[event.session_id] ??= { session_id: event.session_id, work_item_id: null }
         break
-      case 'work_item_started':
+      case 'work_item_started': {
+        const named = namedOf(event)
         state.workItems[event.work_item_id] = {
           work_item_id: event.work_item_id,
-          issue: event.issue,
+          ...named,
+          issue: nameOf(named),
           description: event.description ?? '',
           workflow_version: toSemver(event.workflow_version),
           token_hash: event.token_hash,
@@ -347,6 +354,17 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
           post_mortems: [],
         }
         break
+      }
+      case 'work_item_edited': {
+        const item = state.workItems[event.work_item_id]
+        if (item) {
+          if (event.changes.key) item.key = event.changes.key.to
+          if (event.changes.title) item.title = event.changes.title.to
+          if (event.changes.description) item.description = event.changes.description.to
+          item.issue = nameOf(item)
+        }
+        break
+      }
       case 'work_reported': {
         const item = state.workItems[event.work_item_id]
         if (item) {
