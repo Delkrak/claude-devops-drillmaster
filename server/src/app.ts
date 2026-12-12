@@ -31,7 +31,7 @@ import {
   WORKFLOW_OP_REFERENCE,
   WorkflowOp,
 } from './core/retro.js'
-import { applyStagedChanges, checkEdit, goThroughSteps, stagedAskEffect } from './core/stage.js'
+import { applyStagedChanges, checkEdit, checkRebase, goThroughSteps, stagedAskEffect } from './core/stage.js'
 import { ownerWordsIn } from './core/ownerWords.js'
 import { placeOfQuote } from './core/stagingWords.js'
 import { decideOwnerQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
@@ -1452,7 +1452,8 @@ export class Drillmaster {
       if (staged.base_version === state.workflow.version && rewritten.length === 0) return { ...this.stagedView(await this.events(projectDir)), note: `The staged change is already on workflow ${state.workflow.version}.` }
       for (const change of rewritten) if (!staged.changes[change.n - 1]) throw new UserError(`There is no change ${change.n}: the staged change has ${staged.changes.length}.`)
       const changes = staged.changes.map((change, index) => ({ ...change, ops: rewritten.find((candidate) => candidate.n === index + 1)?.ops ?? change.ops }))
-      applyStagedChanges(state.workflow, changes)
+      // Every rebase is checked, also on the version it is on: it may move references, never change what a change does.
+      checkRebase(findVersion(state, staged.base_version) ?? state.workflow, staged.changes, state.workflow, changes)
       await this.appendEvent(project, { type: 'stage_rebased', base: state.latestStagingEvent, version: state.workflow.version, ...(rewritten.length ? { ops: rewritten.map((change) => ({ n: change.n, ops: change.ops })) } : {}) })
       return { ...this.stagedView(await this.events(projectDir)), note: `The staged change is now on workflow ${state.workflow.version}. Hand it in again when Owner is happy with it.` }
     })

@@ -84,15 +84,27 @@ describe('the staged change, edit by edit', () => {
     expect(await stage({ action: 'show' })).toMatchObject({ workflow_moved: { from: '3.0.0', to: '4.0.0' } })
     expect(await stage({ action: 'hand_in' })).toMatch(/rebase first/)
 
-    const rebased = await stage({
-      action: 'rebase',
-      changes: [
-        { n: 1, ops: [{ op: 'change_step', step: '1.1', instruction: 'Write the PR description, twice.' }] },
-        { n: 2, ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }] },
-        { n: 3, ops: [{ op: 'change_step', step: '1.2', instruction: 'Say what the PR changes and why.' }] },
-      ],
-    })
-    expect(rebased).toMatchObject({ staged_on: '4.0.0', hand_in: null })
+    // Re-pointing change 1 at the step that is now 1.1 would change what it does: refused.
+    expect(
+      await stage({
+        action: 'rebase',
+        changes: [
+          { n: 1, ops: [{ op: 'change_step', step: '1.1', instruction: 'Write the PR description, twice.' }] },
+          { n: 2, ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }] },
+          { n: 3, ops: [{ op: 'change_step', step: '1.2', instruction: 'Say what the PR changes and why.' }] },
+        ],
+      }),
+    ).toMatch(/^Not rebased: on workflow 4\.0\.0, change 1 \("run the tests twice, always"\), change 2 \("lint before the PR"\) would do something else than it did on 3\.0\.0\. A rebase only moves references\./)
+    expect((await stage({ action: 'show' })).staged_on).toBe('3.0.0')
+    // The way out: take them out (the last first, so none points elsewhere) and add them again on
+    // the new workflow, each with Owner's yes.
+    await stage({ action: 'remove', n: 3 })
+    await stage({ action: 'remove', n: 2 })
+    expect(await stage({ action: 'remove', n: 1 })).toMatchObject({ staged: null })
+    await stage({ action: 'add', ...DESCRIBE, ops: [{ op: 'change_step', step: '1.1', instruction: 'Say what the PR changes and why.' }] })
+    const lintFirst = { ...LINT, ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }] }
+    const rebased = await stage({ action: 'add', ...lintFirst })
+    expect(rebased).toMatchObject({ staged_on: '4.0.0', hand_in: null, changes: [{ change: 'describe the PR better' }, { change: 'lint before the PR' }] })
     expect(rebased).not.toHaveProperty('workflow_moved')
     ports.reviewer.enqueue('stage_review', reviewOf())
     expect(await stage({ action: 'hand_in' })).toMatchObject({ hand_in: { n: 3 } })

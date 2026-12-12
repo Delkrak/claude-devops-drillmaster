@@ -138,3 +138,87 @@ export function stagedAskEffect(state: ProjectState): string[] | { error: string
     return { error: (error as Error).message }
   }
 }
+
+type Part = Record<string, unknown>
+
+/** Everything in the workflow a change can touch, by GUID or name; a stage or step also says where it is. */
+function placedParts(workflow: WorkflowDocument) {
+  const parts = new Map<string, Part>()
+  workflow.stages.forEach((stage, stageIndex) => {
+    const { steps, n: _n, ...rest } = stage
+    parts.set(stage.guid, { ...rest, after: workflow.stages[stageIndex - 1]?.guid ?? null })
+    steps.forEach((step, stepIndex) => {
+      const { n: _stepN, ...stepRest } = step
+      parts.set(step.guid, { ...stepRest, in: stage.guid, after: steps[stepIndex - 1]?.guid ?? null })
+    })
+  })
+  for (const policy of workflow.policies) for (const rule of policy.rules) parts.set(rule.guid, { policy: policy.name, ...rule })
+  for (const input of workflow.inputs) parts.set(input.guid, { ...input })
+  for (const capture of workflow.tool_captures) parts.set(capture.guid, { ...capture })
+  parts.set('objective', { objective: workflow.objective })
+  for (const measure of workflow.measures ?? []) parts.set(`measure ${typeof measure === 'string' ? measure : (measure as { name: string }).name}`, typeof measure === 'string' ? { measure } : { ...(measure as object) })
+  for (const experiment of workflow.experiments ?? []) parts.set(`experiment ${(experiment as { id?: number }).id ?? canonicalJson(experiment)}`, { ...(experiment as object) })
+  return parts
+}
+
+/** Where a part already there sits moves when another is added or removed next to it: that is not what the change did to it. */
+const PLACE_KEYS = new Set(['in', 'after'])
+
+/**
+ * What a change did: what it added (whole, with where), what it took out, and for what it changed,
+ * each field it set and each list item it added or took out. Not the values after it, so a change
+ * still does the same where another version changed other fields or items of the same thing.
+ */
+export function whatChangeDid(before: WorkflowDocument, after: WorkflowDocument) {
+  const partsBefore = placedParts(before)
+  const partsAfter = placedParts(after)
+  const did: Record<string, unknown> = {}
+  for (const key of new Set([...partsBefore.keys(), ...partsAfter.keys()])) {
+    const was = partsBefore.get(key)
+    const is = partsAfter.get(key)
+    if (!was) did[key] = { added: is }
+    else if (!is) did[key] = { removed: true }
+    else {
+      const fields: Record<string, unknown> = {}
+      for (const field of new Set([...Object.keys(was), ...Object.keys(is)])) {
+        if (PLACE_KEYS.has(field) || canonicalJson(was[field] ?? null) === canonicalJson(is[field] ?? null)) continue
+        const [from, to] = [was[field], is[field]]
+        if (Array.isArray(from) && Array.isArray(to)) {
+          const fromItems = new Set(from.map((item) => canonicalJson(item)))
+          const toItems = new Set(to.map((item) => canonicalJson(item)))
+          fields[field] = { added: [...toItems].filter((item) => !fromItems.has(item)).sort(), removed: [...fromItems].filter((item) => !toItems.has(item)).sort() }
+        } else fields[field] = { set: to ?? null }
+      }
+      if (Object.keys(fields).length) did[key] = { changed: fields }
+    }
+  }
+  return did
+}
+
+/**
+ * Checks a rebase: every change must do on the new workflow exactly what it did on the one it was
+ * staged on (whatChangeDid), at the same level. A rebase only moves references; one that would
+ * change what a change does is refused, naming it. Returns the staged result on the new workflow.
+ */
+export function checkRebase(oldBase: WorkflowDocument, oldChanges: readonly StagedChange[], newBase: WorkflowDocument, newChanges: readonly StagedChange[]): StagedResult {
+  const result = applyStagedChanges(newBase, newChanges)
+  const didEach = (base: WorkflowDocument, changes: readonly StagedChange[]) => {
+    let workflow = base
+    return changes.map((change) => {
+      const ops = parseOps(change.ops)
+      const next = { ...applyWorkflowOps(workflow, ops, guidsOf(change)), version: base.version }
+      const did = { did: canonicalJson(whatChangeDid(workflow, next)), level: levelOfOps(ops) }
+      workflow = next
+      return did
+    })
+  }
+  const was = didEach(oldBase, oldChanges)
+  const is = didEach(newBase, newChanges)
+  const differ = newChanges.map((change, index) => ({ change, index })).filter(({ index }) => was[index]!.did !== is[index]!.did || was[index]!.level !== is[index]!.level)
+  if (differ.length) {
+    throw new InvalidChange(
+      `Not rebased: on workflow ${newBase.version}, ${differ.map(({ index, change }) => `change ${index + 1} ("${change.change}")`).join(', ')} would do something else than it did on ${oldBase.version}. A rebase only moves references. Take ${differ.length === 1 ? 'that change' : 'those changes'} out and add ${differ.length === 1 ? 'it' : 'them'} again on the new workflow, each with Owner's yes (workflow_stage remove, rebase, then add).`,
+    )
+  }
+  return result
+}

@@ -80,15 +80,15 @@ by name. Owner chose the recommendation on each open point.
   "Agent asks: Do you want to change the Drillmaster workflow: <change>?", with its purpose.
 
 ### Rebase
-- 🟧 **A rebase may only re-point references.** Each change must do on the new workflow exactly
+- 🟩 **A rebase may only re-point references.** Each change must do on the new workflow exactly
   what it did before: touch the same stages, steps, rules and inputs, set the same fields to the
   same values, add what it added in the same place, take out what it took out. Otherwise the
   rebase is refused, naming the change. Agent then removes that change and adds it again on the
   new workflow, each with Owner's yes. This also stops a rebase without new operations from
   silently pointing a change at another step.
-- 🟧 **Every rebase is checked**, also one on the version the staged change is already on (today
+- 🟩 **Every rebase is checked**, also one on the version the staged change is already on (today
   that one rewrites a change's operations with no check: a free amend).
-- 🟧 **What is compared is what the change did**, not the values after it: fields it set, list
+- 🟩 **What is compared is what the change did**, not the values after it: fields it set, list
   items it added or took out, what it added and next to what (by GUID, not by number), what it
   took out, and the version level. A rebase onto a version that added another rule to the same
   step still passes.
@@ -179,12 +179,12 @@ by name. Owner chose the recommendation on each open point.
   and the question waits;
   `test/unit/state.test.ts`, `test/unit/hooks.test.ts`.
 
-### 3. 🟧 Rebase
-- 🟧 `core/stage.ts`: `checkRebase(oldBase, oldChanges, newBase, newChanges)`, comparing what
+### 3. 🟩 Rebase
+- 🟩 `core/stage.ts`: `checkRebase(oldBase, oldChanges, newBase, newChanges)`, comparing what
   each change did, not the values after it: the fields it set, the list items it added or took
   out, what it added and next to what (by GUID), what it took out, and the level.
-- 🟧 `app.ts`: `rebaseStaged` calls it.
-- 🟧 Tests first, `test/unit/stage.test.ts` and `test/api/stage.test.ts`: re-pointed references
+- 🟩 `app.ts`: `rebaseStaged` calls it.
+- 🟩 Tests first, `test/unit/stage.test.ts` and `test/api/stage.test.ts`: re-pointed references
   pass; new operations that do something else are refused; a rebase without new operations that
   would hit another step is refused; new operations on the same version are refused; a rebase
   onto a version that added a rule to the same step passes.
