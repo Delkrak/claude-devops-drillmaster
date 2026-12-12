@@ -108,27 +108,47 @@ test('the measures @screens', async ({ page }) => {
   await page.screenshot({ path: path.join(SCREENS, 'measures-4-list.png') })
 })
 
-// The process page, then with a staged change, on the demo project, for the blind read of the
-// process and the after view (blind-read.md).
-test('the Process page with a staged change @screens', async ({ page, request }) => {
+// The process page: closed, one step open (including pinned reading line), and with a staged change,
+// each at 800px and 1440px wide, on the wordy demo workflow (blind-read.md).
+test('the Process page closed, opened, and staged at 800 and 1440 @screens', async ({ page, request }) => {
   mkdirSync(SCREENS, { recursive: true })
   const { DEMO_DIR } = await import('./global-setup.js')
   const { VIEWER_PORT } = await import('./port.js')
   const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
+
+  for (const width of [1440, 800] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto(`http://127.0.0.1:${VIEWER_PORT}/`)
+    await page.getByRole('navigation', { name: 'pages' }).getByRole('link', { name: 'process' }).click()
+    await page.getByTestId('stages-list').waitFor()
+    await page.evaluate(() => document.fonts.ready)
+    await page.screenshot({ path: path.join(SCREENS, `process-closed-${width}.png`) })
+
+    const runTests = page.getByTestId('step-line').filter({ hasText: 'run the tests' })
+    await runTests.getByRole('button').click()
+    await runTests.getByTestId('step-process').waitFor()
+    await page.screenshot({ path: path.join(SCREENS, `process-open-${width}.png`) })
+
+    await runTests.getByTestId('rule').last().scrollIntoViewIfNeeded()
+    await page.getByTestId('reading-line').waitFor()
+    await page.screenshot({ path: path.join(SCREENS, `process-reading-${width}.png`) })
+  }
+
   await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'go_through' })
   await stage({ action: 'add', change: 'test twice', purpose: 'a flaky test slipped through', ops: [{ op: 'change_step', step: '1.2', instruction: 'Run npm test twice.' }], open_items: 'redo' })
   try {
-    await page.goto(`http://127.0.0.1:${VIEWER_PORT}/`)
-    await page.getByRole('navigation', { name: 'pages' }).getByRole('link', { name: 'process' }).click()
-    await page.getByTestId('staged-band').waitFor()
-    await page.evaluate(() => document.fonts.ready)
-    await page.screenshot({ path: path.join(SCREENS, 'staged-0-band.png') })
-    await page.getByTestId('stages-list').getByRole('button', { name: /build/ }).click()
-    await page.waitForTimeout(600)
-    await page.screenshot({ path: path.join(SCREENS, 'staged-1-step.png') })
-    await page.getByTestId('staged-band').getByRole('button', { name: 'now' }).click()
-    await page.evaluate(() => window.scrollTo(0, 0))
-    await page.screenshot({ path: path.join(SCREENS, 'process-0-now.png') })
+    for (const width of [1440, 800] as const) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(`http://127.0.0.1:${VIEWER_PORT}/`)
+      await page.getByRole('navigation', { name: 'pages' }).getByRole('link', { name: 'process' }).click()
+      await page.getByTestId('staged-band').waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      await page.screenshot({ path: path.join(SCREENS, `process-staged-${width}.png`) })
+    }
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.getByTestId('staged-band').getByRole('button', { name: 'the changes' }).click()
+    await page.getByTestId('step-line').filter({ hasText: 'run the tests' }).getByRole('button').click()
+    await page.screenshot({ path: path.join(SCREENS, 'process-staged-open-1440.png') })
   } finally {
     await stage({ action: 'remove', n: 2 })
     await stage({ action: 'remove', n: 1 })

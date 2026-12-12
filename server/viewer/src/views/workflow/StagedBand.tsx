@@ -3,6 +3,8 @@ import { useState } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { StagedBand as Band } from '../../types'
 
+const COMPACT = '@media (max-width: 900px)'
+
 const styles = stylex.create({
   bar: {
     borderWidth: shape.borderWidth,
@@ -10,7 +12,7 @@ const styles = stylex.create({
     borderColor: colors.panelRule,
     borderRadius: shape.radiusLg,
     paddingBlock: space.sm,
-    paddingInline: space.lg,
+    paddingInline: { default: space.lg, [COMPACT]: space.md },
     fontFamily: font.sans,
     color: colors.line,
     display: 'grid',
@@ -23,7 +25,7 @@ const styles = stylex.create({
     display: 'flex',
     flexWrap: 'wrap',
     alignItems: 'center',
-    columnGap: space.md,
+    columnGap: { default: space.md, [COMPACT]: space.sm },
     rowGap: space.xs,
     minHeight: '32px',
   },
@@ -38,16 +40,16 @@ const styles = stylex.create({
   },
   title: {
     margin: 0,
-    fontSize: font.sizeSm,
+    fontSize: { default: font.sizeSm, [COMPACT]: font.sizeXs },
     fontWeight: font.weightHeavy,
     color: colors.line,
   },
   sep: {
     color: colors.dim,
-    fontSize: font.sizeSm,
+    fontSize: { default: font.sizeSm, [COMPACT]: font.sizeXs },
   },
   approval: {
-    fontSize: font.sizeSm,
+    fontSize: { default: font.sizeSm, [COMPACT]: font.sizeXs },
     fontWeight: font.weightBold,
     color: colors.dim,
   },
@@ -111,7 +113,7 @@ const styles = stylex.create({
     borderWidth: 0,
     borderStyle: 'none',
     paddingBlock: space.xs,
-    paddingInline: space.md,
+    paddingInline: { default: space.md, [COMPACT]: space.sm },
     whiteSpace: 'nowrap',
     cursor: 'pointer',
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` },

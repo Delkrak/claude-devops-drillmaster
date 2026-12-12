@@ -241,8 +241,13 @@ const styles = stylex.create({
     overflow: 'hidden',
     textOverflow: 'ellipsis',
   },
+  stepHeadOpen: {
+    borderBottomWidth: shape.borderWidth,
+    borderBottomStyle: 'solid',
+    borderBottomColor: colors.rule,
+  },
   openedBody: {
-    paddingTop: space.sm,
+    paddingTop: space.lg,
     paddingBottom: space.xl,
     paddingLeft: '58px',
     paddingRight: space.xl,
@@ -757,7 +762,7 @@ function StepRow({
 
   return (
     <li id={stepAnchorId(step.guid)} {...stylex.props(styles.step)} data-testid="step-line" aria-label={`step ${stageN}.${step.n}, ${step.name}`}>
-      <div ref={headRef} role="button" tabIndex={0} aria-expanded={open} onClick={onToggle} onKeyDown={onKeyDown} {...stylex.props(styles.stepHeadButton)}>
+      <div ref={headRef} role="button" tabIndex={0} aria-expanded={open} onClick={onToggle} onKeyDown={onKeyDown} {...stylex.props(styles.stepHeadButton, open && styles.stepHeadOpen)}>
         <span {...stylex.props(styles.stopCell)}>
           <GateStop kind={kind} size={18} tip={`${STOP_TIPS[kind]}${step.process.when ? `: only when ${step.process.when}` : ''}${gateBefore}`} />
         </span>
