@@ -108,6 +108,7 @@ describe('the improvement loop', () => {
   })
 
   it('stages what Owner agrees change by change, refusing one that does not apply', async () => {
+    await hook('UserPromptSubmit', { prompt: 'change the workflow so' })
     const build = await tool('workflow_stage', { action: 'add', change: 'add a build stage whose first step runs the tests', purpose: 'Owner corrected missing test runs', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }, BUILD_STAGE], open_items: 'redo' })
     expect(build.value).toMatchObject({ changes: [{ n: 1, level: 'major', open_items: 'redo' }], staged_on: '0.0.0', after_version: '1.0.0', retrospectives: [expect.any(String)] })
     await tool('workflow_stage', { action: 'add', change: 'measure time too', purpose: 'see speed', ops: [{ op: 'set_objective', measures: ['owner friction', 'minutes_per_item'] }], open_items: 'go_through' })

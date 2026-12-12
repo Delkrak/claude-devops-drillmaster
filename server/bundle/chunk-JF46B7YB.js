@@ -20638,7 +20638,7 @@ function migrateWorkflow(raw, previous) {
 }
 
 // src/core/state.ts
-var questionKeyOf = (question) => question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : question.kind === "staged_change" ? `staged_change hand-in ${question.hand_in}` : question.kind === "staged_drop" ? `staged_drop ${question.edit}` : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`;
+var questionKeyOf = (question) => question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : question.kind === "staged_change" ? `staged_change hand-in ${question.hand_in}` : question.kind === "staged_drop" ? `staged_drop ${question.edit}` : question.kind === "staged_edit" ? `staged_edit ${question.edit}` : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`;
 function inStagingOrder(events) {
   const ids = new Set(events.map((event) => event.id));
   const waitingFor = /* @__PURE__ */ new Map();
@@ -20680,6 +20680,7 @@ function foldState(events) {
     eventCount: 0,
     staged: null,
     latestStagingEvent: null,
+    stagingWordsSince: null,
     ignoredStaging: [],
     handIns: 0,
     openRetroId: null,
@@ -20706,6 +20707,7 @@ function foldState(events) {
       case "workflow_changed": {
         const workflow = migrateWorkflow(event.workflow, state.workflow);
         state.workflow = workflow;
+        state.stagingWordsSince = event.id;
         state.versions.push(workflow);
         if (event.go_through?.length) state.goThrough[workflow.version] = event.go_through;
         if (event.staged?.changes.length && event.staged.changes.every((change) => change.open_items === "go_through")) state.goThroughVersions.push(workflow.version);
@@ -20949,6 +20951,7 @@ function foldStaging(state, event) {
     state.ignoredStaging.push({ event: event.id, at: event.at, type: event.type, why: `made on ${event.base ?? "nothing staged"}, but the staged change had moved on to ${state.latestStagingEvent ?? "nothing staged"}` });
     return;
   }
+  if (event.type === "stage_dropped") state.stagingWordsSince = event.id;
   const staged = state.staged;
   if (event.type === "change_staged") {
     const edited = staged ?? { changes: [], base_version: event.on_version, retro_ids: state.openRetroId ? [state.openRetroId] : [], began_at: event.at, last_edit: { event: event.id, at: event.at }, hand_in: null };

@@ -75,6 +75,30 @@ Owner's answers, against the code.
 - 🟥 **No backwards compatibility** (Owner: "its only us right now"). Old plan events still load but
   are ignored: an old plan waits for no one and blocks nothing.
 
+### Staging needs Owner's yes
+Owner, in the sandbox: "if only saying staging a change leads to suposed changes to the workflow,
+then i'm getting scared"; "i haven't said anything about drillmaster, only that a change should be
+staged"; "maybe we need a similar approval workflow as with approving applying a new stage";
+"do you want to change <x>? <then owner answers>". "Stage" also means `git add`.
+- 🟩 **A change is staged only on Owner's own words.** `workflow_stage` add, amend and remove are
+  refused unless Drillmaster finds Owner asking for, or saying yes to, that change to the
+  workflow, in Owner's own words since the workflow last changed (or the staged change was last
+  dropped). Agent's lines never count. Drillmaster reads the words next to the change, as it reads
+  a hand-in's approval; Owner does not say it twice: a yes given before Agent calls the tool counts.
+- 🟩 **A refusal gives Agent the question.** "Not staged. Ask Owner: Do you want to change the
+  workflow: <change>?" Agent asks, Owner answers, Agent stages it again, and Drillmaster reads the
+  answer. A no is said back as a no.
+- 🟩 **Words about files and commits are not about the workflow.** Drillmaster's reading, the tool's
+  description and the skills say so: "stage my changes" stages nothing in Drillmaster.
+- 🟩 **Nothing else moves.** A hand-in still needs Owner's yes naming it; apply still needs that
+  approval; drop still needs Owner's words. Rebase needs no new yes: it changes no change's intent.
+- 🟩 **Every staged edit records Owner's words** (the event's `owner_words` and `quote`).
+- 🟩 Build: `core/questions.ts` (the `staged_edit` question and its key), `core/state.ts` (where
+  the words start counting), `core/ownerWords.ts`, `core/review.ts` (the reading), `app.ts`
+  (`editStaged`, the tool's description), `core/events.ts`, the skills, `scripts/sandbox.mjs` (the
+  seed says it first), tests (`test/api/stage.test.ts`: staged on a yes, refused without one,
+  refused on words about git, a no said back, Agent's own line doesn't count; the helpers).
+
 ### Open work items: redo or go through
 - 🟥 **Each change carries one of two answers**, settled in the dialogue:
   - **redo** (as today): open items update at their next step whose update level allows it, and go

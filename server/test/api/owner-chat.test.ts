@@ -270,6 +270,8 @@ describe("Owner's approval of a hand-in of the staged change", () => {
   const LINT = { op: 'add_policy', name: 'lint', rules: [{ id: '1.1', rule: 'lint is clean', verified_by: 'the lint output' }] }
 
   it("applies a hand-in only once Owner's yes names it, in any session", async () => {
+    accepting.unshift({ key: /^staged_edit /, phrase: 'add a lint policy to the workflow' })
+    await ownerSays('add a lint policy to the workflow')
     await tool('workflow_stage', { action: 'add', change: 'add a lint policy', purpose: 'Owner fixed lint', ops: [LINT], open_items: 'go_through' })
     scripted.enqueue('stage_review', { review: 'Nothing to add.', experiment: { measure: 'gate_rejections_per_item', purpose: 'fewer fixes' } })
     expect((await tool('workflow_stage', { action: 'hand_in' })).value).toMatchObject({ hand_in: { n: 1 } })
@@ -289,6 +291,8 @@ describe("Owner's approval of a hand-in of the staged change", () => {
 
   it("drops the staged change only when Owner said so since its last edit", async () => {
     await ownerSays('drop the staged change')
+    accepting.unshift({ key: /^staged_edit /, phrase: 'the workflow needs a format rule' })
+    await ownerSays('the workflow needs a format rule')
     await tool('workflow_stage', { action: 'add', change: 'a format rule', purpose: 'p', ops: [{ op: 'add_policy', name: 'format', rules: [] }], open_items: 'redo' })
     accepting.unshift({ key: /^staged_drop /, phrase: 'drop the staged change' })
     expect((await tool('workflow_stage', { action: 'drop' })).value).toMatch(/did not find Owner saying to drop the staged change since its last edit/)

@@ -2,16 +2,19 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { folderKey } from '../../src/adapters/projects.js'
 import { Drillmaster } from '../../src/app.js'
 import { applyWorkflowOps, WorkflowOp } from '../../src/core/retro.js'
-import { FINDINGS, ownerDecides, reviewOf, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
+import { FINDINGS, OWNER_ASKS_TO_STAGE, OWNER_REFUSES_TO_STAGE, ownerAsksToStage, ownerDecides, reviewOf, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 const PROJECT = '/projects/stage'
 let app: Drillmaster
 let ports: ReturnType<typeof testPorts>
 
 const stage = async (args: Record<string, unknown>) => {
+  if (['add', 'amend', 'remove'].includes(args.action as string) && !ownerIsSilent) await ownerAsksToStage(app, PROJECT)
   const result = await app.callTool(PROJECT, 'workflow_stage', args)
   return result.isError ? (result.content[0] as { text: string }).text : (result.structuredContent as any)
 }
+/** Set while a test has Owner say nothing, or something else, before an edit. */
+let ownerIsSilent = false
 const events = async () => (await ports.store.read(folderKey(PROJECT))) as any[]
 /** An event another machine wrote, imported just after the latest one here. */
 const imported = async (event: Record<string, unknown>) => {
@@ -94,5 +97,51 @@ describe('the staged change, edit by edit', () => {
     await ownerDecides(app, PROJECT, (question) => (question.startsWith('Hand-in ') ? 'Approve' : undefined))
     expect(await stage({ action: 'apply' })).toMatchObject({ hand_in: 3, workflow_version: '5.0.0', level: 'major' })
     expect((await app.state(PROJECT)).staged).toBeNull()
+  })
+})
+
+describe("staging only on Owner's own words", () => {
+  const says = (prompt: string) => app.hook(PROJECT, 'UserPromptSubmit', { session_id: 's1', prompt })
+  const staged = async () => (await app.state(PROJECT)).staged
+
+  it('stages nothing Owner did not ask for, and gives Agent the question to ask', async () => {
+    ownerIsSilent = true
+    // Owner's yes to the changes applied above is from before the workflow changed: it counts no more.
+    expect(await stage({ action: 'add', ...TWICE })).toMatch(/^Not staged: Drillmaster did not find Owner asking for this change to the workflow.*Ask Owner: "Do you want to change the workflow: run the tests twice\?"/)
+    expect(await staged()).toBeNull()
+  })
+
+  it('stages nothing on words about files and commits, and tells the reader they are about git', async () => {
+    await says('stage my changes and commit them')
+    expect(await stage({ action: 'add', ...TWICE })).toMatch(/^Not staged/)
+    expect(await staged()).toBeNull()
+    const reading = ports.reviewer.requests.findLast((request) => request.kind === 'owner_words')!
+    expect(reading.prompt).toContain('"stage my changes and commit them"')
+    expect(reading.prompt).toMatch(/Words about staging, adding or committing files or code \(git\) are not about the workflow/)
+  })
+
+  it("does not count Agent's own line as Owner's yes", async () => {
+    await app.hook(PROJECT, 'Stop', { session_id: 's1', last_assistant_message: OWNER_ASKS_TO_STAGE })
+    expect(await stage({ action: 'add', ...TWICE })).toMatch(/^Not staged/)
+    expect(await staged()).toBeNull()
+  })
+
+  it("says Owner's no back, and stages nothing", async () => {
+    await says(OWNER_REFUSES_TO_STAGE)
+    expect(await stage({ action: 'add', ...TWICE })).toMatch(/^Owner said no to it in chat: "do not change the workflow so"\. It is not staged\./)
+    expect(await staged()).toBeNull()
+  })
+
+  it("stages it on Owner's yes, and records Owner's words with it", async () => {
+    await says(OWNER_ASKS_TO_STAGE)
+    expect(await stage({ action: 'add', ...TWICE })).toMatchObject({ changes: [{ n: 1, change: 'run the tests twice' }], decided_in_chat: [expect.stringMatching(/^Owner agreed to it in chat/)] })
+    expect((await events()).findLast((event) => event.type === 'change_staged')).toMatchObject({ edit: 'add', change: 'run the tests twice', quote: OWNER_ASKS_TO_STAGE, owner_words: expect.any(String) })
+  })
+
+  it("judges a further edit by Owner's latest words on it", async () => {
+    await says(OWNER_REFUSES_TO_STAGE)
+    expect(await stage({ action: 'remove', n: 1 })).toMatch(/^Owner said no to it in chat/)
+    expect((await staged())!.changes).toHaveLength(1)
+    ownerIsSilent = false
   })
 })

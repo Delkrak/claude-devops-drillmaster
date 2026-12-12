@@ -12,7 +12,9 @@ export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_i
         ? `staged_change hand-in ${question.hand_in}`
         : question.kind === 'staged_drop'
           ? `staged_drop ${question.edit}`
-          : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`
+          : question.kind === 'staged_edit'
+            ? `staged_edit ${question.edit}`
+            : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`
 
 export interface WorkItemState {
   work_item_id: string
@@ -137,6 +139,8 @@ export interface ProjectState {
   staged: StagedState | null
   /** The latest staging event that counted: the base the next one must name. */
   latestStagingEvent: string | null
+  /** Owner's words about staging a change count from here: the workflow's last change, or the last drop of the staged change. */
+  stagingWordsSince: string | null
   /** Staging events made on an older staged change, on another machine, and so ignored. */
   ignoredStaging: { event: string; at: string; type: string; why: string }[]
   /** How many hand-ins there have been: the next is numbered one more. */
@@ -197,6 +201,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
     eventCount: 0,
     staged: null,
     latestStagingEvent: null,
+    stagingWordsSince: null,
     ignoredStaging: [],
     handIns: 0,
     openRetroId: null,
@@ -223,6 +228,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
       case 'workflow_changed': {
         const workflow = migrateWorkflow(event.workflow, state.workflow)
         state.workflow = workflow
+        state.stagingWordsSince = event.id
         state.versions.push(workflow)
         if (event.go_through?.length) state.goThrough[workflow.version] = event.go_through
         if (event.staged?.changes.length && event.staged.changes.every((change) => change.open_items === 'go_through')) state.goThroughVersions.push(workflow.version)
@@ -472,6 +478,7 @@ function foldStaging(state: ProjectState, event: StagingEventOf) {
     state.ignoredStaging.push({ event: event.id, at: event.at, type: event.type, why: `made on ${event.base ?? 'nothing staged'}, but the staged change had moved on to ${state.latestStagingEvent ?? 'nothing staged'}` })
     return
   }
+  if (event.type === 'stage_dropped') state.stagingWordsSince = event.id
   const staged = state.staged
   if (event.type === 'change_staged') {
     const edited = staged ?? { changes: [], base_version: event.on_version, retro_ids: state.openRetroId ? [state.openRetroId] : [], began_at: event.at, last_edit: { event: event.id, at: event.at }, hand_in: null }

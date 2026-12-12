@@ -210,6 +210,9 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
     '  good to go", "yes" to Agent asking whether Owner approves, choosing option A in a question about the same thing): Owner',
     '  should not have to say the same thing twice. A hand-in is the exception: Owner approves it only by naming its number',
     '  ("yes to hand-in 3"); leave it undecided when Owner\'s yes does not name it.',
+    '  An edit of the staged change is accepted when Owner asked for that change to the workflow, or said yes when Agent',
+    '  asked whether to make it. Words about staging, adding or committing files or code are about git, never about the',
+    '  workflow: they accept no edit. An edit Owner just did not ask for is undecided, not rejected.',
     '- Rejected: Owner said no to it, or asked for a change to it ("no, also print the file path", "don\'t skip it", "change',
     '  the lint step first"). A gate then goes back to Agent, a skip is refused, a hand-in goes back to Agent. An input',
     '  cannot be rejected; a drop Owner did not ask for is rejected.',
@@ -237,6 +240,19 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
   ].join('\n')
 }
 
+/**
+ * The question an answer names: by its key, or by the one part of a key that only one question has
+ * (a judge sometimes shortens "staged_edit add-ce91aac9" to "add-ce91aac9").
+ */
+function askedBy<Question extends { key: string }>(questions: readonly Question[], named: unknown) {
+  if (typeof named !== 'string' || !named.trim()) return undefined
+  const name = named.trim()
+  const exact = questions.find((question) => question.key === name)
+  if (exact) return exact
+  const partOf = questions.filter((question) => question.key.split(' ').includes(name) || question.key.endsWith(` ${name}`))
+  return partOf.length === 1 && questions.length === 1 ? partOf[0] : undefined
+}
+
 type DecidedCandidate = { question?: unknown; decision?: unknown; event?: unknown; quote?: unknown; value?: unknown }
 
 /**
@@ -254,7 +270,7 @@ export function readOwnerWordsAnswer(questions: readonly QuestionWithWords[], an
   if (!candidates) throw new InvalidAnswer(`Drillmaster's answer is not a list of decisions: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR)}`)
   const seen = new Set<string>()
   return candidates.flatMap((candidate) => {
-    const asked = questions.find((question) => question.key === candidate.question)
+    const asked = askedBy(questions, candidate.question)
     const words = asked?.words.find((line) => line.by === 'owner' && line.event_id === candidate.event)
     const decision = candidate.decision === 'accepted' || candidate.decision === 'rejected' ? candidate.decision : undefined
     if (!asked || !words || !decision || seen.has(asked.key)) return []
@@ -277,7 +293,7 @@ export function readUndecidedReasons(questions: readonly QuestionWithWords[], an
   const candidates: { question?: unknown; why?: unknown }[] = Array.isArray(parsed?.undecided) ? parsed.undecided : []
   const reasons: Record<string, string> = {}
   for (const candidate of candidates) {
-    const asked = questions.find((question) => question.key === candidate?.question)
+    const asked = askedBy(questions, candidate?.question)
     if (!asked || decided.some((decision) => decision.key === asked.key) || typeof candidate.why !== 'string' || !candidate.why.trim()) continue
     reasons[asked.key] ??= candidate.why.trim().replace(/\s+/g, ' ').slice(0, MAX_UNDECIDED_WHY_LENGTH)
   }

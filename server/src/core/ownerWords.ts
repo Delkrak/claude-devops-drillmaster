@@ -21,7 +21,7 @@ export type WordsWindow =
   | { since: 'start'; work_item_id: string }
   | { since: 'step'; work_item_id: string; stage: number; step: number; step_guid?: string; afterOwnerDecision: boolean }
   /** Since an event (a hand-in, or the staged change's last edit), in every session. */
-  | { since: 'event'; event: string }
+  | { since: 'event'; event: string | null }
 
 /** At most this many of Owner's latest lines are read, each with what Agent said just before it. */
 export const MAX_OWNER_WORDS = 40
@@ -58,6 +58,8 @@ const isAtStep = (event: AtStep, window: Extract<WordsWindow, { since: 'step' }>
 function windowStart(events: readonly DrillmasterEvent[], window: WordsWindow) {
   if (window.since === 'start') return 0
   if (window.since === 'event') {
+    // No event to count from: every word so far counts.
+    if (window.event === null) return 0
     const index = events.findIndex((event) => event.id === window.event)
     return index < 0 ? events.length : index + 1
   }

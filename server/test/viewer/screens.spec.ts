@@ -115,6 +115,7 @@ test('the Process page closed, opened, and staged at 800 and 1440 @screens', asy
   const { DEMO_DIR } = await import('./global-setup.js')
   const { VIEWER_PORT } = await import('./port.js')
   const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
+  await request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
 
   for (const width of [1440, 800] as const) {
     await page.setViewportSize({ width, height: 900 })
