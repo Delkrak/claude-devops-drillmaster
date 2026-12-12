@@ -21540,11 +21540,11 @@ var RepositoryPublisher = class _RepositoryPublisher {
     const pin = await this.remotePin() ?? {};
     const layout = layoutOfPin(pinJson(pin));
     this.refuseNewer(layout);
-    const back = refusesPinMove(typeof pin.drillmaster_version === "string" ? pin.drillmaster_version : void 0, drillmasterVersion);
-    if (back) throw new RepositoryConflict(back);
     if (layout >= LAYOUT && compareVersions(drillmasterVersion, FIRST_VERSION_OF_LAYOUT) < 0) {
       throw new RepositoryConflict(`Drillmaster ${drillmasterVersion} doesn't know layout ${layout} of folder "${this.place.folder}": pin ${FIRST_VERSION_OF_LAYOUT} or later.`);
     }
+    const back = refusesPinMove(typeof pin.drillmaster_version === "string" ? pin.drillmaster_version : void 0, drillmasterVersion);
+    if (back) throw new RepositoryConflict(back);
   }
   /** Pins a Drillmaster version, keeping the layout; never one too old to know the repository's layout. */
   async pushPin(drillmasterVersion) {

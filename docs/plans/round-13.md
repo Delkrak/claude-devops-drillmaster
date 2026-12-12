@@ -155,7 +155,7 @@ bundle:
 ## Verification
 
 - 🟩 `npm run typecheck` and `npm test` in `server/` green (423 passed, 4 skipped as before); no
-  flaky test seen.
+  flaky test seen. On the build with round 12 merged: 452 passed, 4 skipped.
 - 🟩 The real upgrade, scripted in a scratch home: a project set up by the 0.4.0 build with its
   server running, then this PR's build serving it, the notice, and the skill's pin move. Then the
   same with a copy of Keeper's Drillmaster data in a scratch home (never Keeper or Owner's
@@ -164,7 +164,9 @@ bundle:
   session start, the notice shown, the pin moved by the typed command. On the copy of Keeper's
   data (65,371 events, workflow 20.1.0): session start 1.4 s, nothing written while behind, the
   move pushed the pin, the project events and a delivered work item that Keeper's own clone had
-  not pushed yet. Round 12 has not landed; to run again on the merged build.
+  not pushed yet. Again on the build with round 12 merged in, on a fresh copy: session start
+  1.7 s, nothing written while behind (Keeper's repository stays in layout 1), and the move
+  pushed the pin, then moved the repository to layout 2 with this machine's events.
 - 🟩 `/code-review` on the branch's diff; fixed: two starters at once stop only the server they
   saw; the session-start pin read runs in the repository chain; only `/devops-drillmaster:upgrade`
   counts (a bare `/upgrade` is Claude Code's own); the notice reaches Owner before the project is
@@ -172,3 +174,8 @@ bundle:
   test guide instead).
 - 🟩 PR against `main` with `Closes #7` (Delkrak/claude-devops-drillmaster#29), and Owner's test guide: a sandbox on plugin 0.4.0, upgraded
   with the README's steps and the skill, from the desktop app, also from a session in a worktree.
+- 🟩 Stacked on round 12 (PR #28), as Owner asked: its branch merged in. Its layout move happens only
+  in `publish` and `pushWorkflow`, which wait while the pin is behind, so a repository in layout 1
+  stays as it is until the pin moves (tested). "Never back" joins its `checkPin`, the one rule for
+  every pin, after its layout check. Session start reads the pin afresh. Tests pin old versions by
+  hand (`pinByHand`), as `pushPin` rightly refuses them.
