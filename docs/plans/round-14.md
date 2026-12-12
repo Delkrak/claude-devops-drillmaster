@@ -275,7 +275,7 @@ by name. Owner chose the recommendation on each open point.
 - 🟩 This plan's reviewer checks the build against each decision above and says what differs.
 
 ### Owner's turn
-- 🟧 A fresh sandbox made the same way, and a test guide in the PR that asks Owner to:
+- 🟩 A fresh sandbox made the same way, and a test guide in the PR that asks Owner to:
   - say "stage my changes": Owner should see nothing staged and no question;
   - ask Agent to suggest a change: the question in chat and as the sand band, nothing staged;
   - say yes: the change staged, on the process page;
@@ -283,8 +283,8 @@ by name. Owner chose the recommendation on each open point.
   - name two changes in one line: both staged;
   - stop the reviewer (`--reviewer none`) and ask for a change: the refusal says the reviewer
     is off, and how to turn it on.
-- 🟧 The guide ends with how to stop and remove the sandbox.
+- 🟩 The guide ends with how to stop and remove the sandbox.
 
 ### The issue
-- 🟧 PR with `Closes #27`, stacked on #29 (base `claude/issue-7-upgrade-2b3069`), as Dispatcher asked. Each of the issue's checkboxes is ticked with the commit
+- 🟩 PR with `Closes #27`, stacked on #29 (base `claude/issue-7-upgrade-2b3069`), as Dispatcher asked. Each of the issue's checkboxes is ticked with the commit
   or test that built it; the skill-trigger point says no skill description triggers on "stage".
