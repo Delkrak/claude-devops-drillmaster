@@ -32,49 +32,49 @@ in too.
 
 ## What changes for Owner
 
-- 🟧 Owner types `/drillmaster:setup`, `/drillmaster:work`, `/drillmaster:upgrade`, and so on.
+- 🟥 Owner types `/drillmaster:setup`, `/drillmaster:work`, `/drillmaster:upgrade`, and so on.
   Every hint Drillmaster gives names the new commands.
-- 🟧 Agent sees the tools as `mcp__plugin_drillmaster_drillmaster__<tool>`.
-- 🟧 Once per project (Keeper first) and machine, Owner moves the installs across as the README's
+- 🟥 Agent sees the tools as `mcp__plugin_drillmaster_drillmaster__<tool>`.
+- 🟥 Once per project (Keeper first) and machine, Owner moves the installs across as the README's
   new section "Moving from devops-drillmaster" says, then types `/drillmaster:upgrade`.
-- 🟧 Work traces, measures, friction and item pages of work done before the rename read exactly as
+- 🟥 Work traces, measures, friction and item pages of work done before the rename read exactly as
   before.
 
 ## Decisions
 
 ### Names
 
-- 🟧 **Plugin `drillmaster`** in `plugin.json` and in the marketplace's plugin entry.
-- 🟧 **The MCP server stays `drillmaster`.** The tool prefix becomes
+- 🟥 **Plugin `drillmaster`** in `plugin.json` and in the marketplace's plugin entry.
+- 🟥 **The MCP server stays `drillmaster`.** The tool prefix becomes
   `mcp__plugin_drillmaster_drillmaster__`.
-- 🟧 **The marketplace becomes `claude-drillmaster`** (Owner's answer 1), matching the repository,
+- 🟥 **The marketplace becomes `claude-drillmaster`** (Owner's answer 1), matching the repository,
   so the install id is `drillmaster@claude-drillmaster`. Claude Code documents a `renames` map
   that moves installs within one marketplace, but no way to rename a marketplace, so every install
   moves by hand, once (the migration below). The old registration can't update after the merge
   (its marketplace has no `devops-drillmaster` any more), so a project moves before its next
   upgrade; and the two plugins can be enabled side by side by mistake (below).
-- 🟧 **The npm package in `server/package.json` (and its lock) becomes `drillmaster`** (Owner's
+- 🟥 **The npm package in `server/package.json` (and its lock) becomes `drillmaster`** (Owner's
   answer 2), the name of its CLI (`bin`) and of the plugin; its description names the
   `drillmaster` plugin. It was never published (round 1, phase 7), nothing reads the name, and
   `drillmaster` is free on npm (checked 2026-12-12).
-- 🟧 **The README's title is `claude-drillmaster`**; its lines use the new plugin name, the new
+- 🟥 **The README's title is `claude-drillmaster`**; its lines use the new plugin name, the new
   repository `Delkrak/claude-drillmaster`, and the marketplace `claude-drillmaster`.
 
 ### Commands in Drillmaster's texts
 
-- 🟧 Every text that names a command names the new one: `NOT_A_PROJECT` and the retrospective hint
+- 🟥 Every text that names a command names the new one: `NOT_A_PROJECT` and the retrospective hint
   (`app.ts`), the CLI's help and its "not a project" error (`cli.ts`), the viewer's "not a
   project" text (`viewer.ts`), the session-start lines and the retrospective hint
   (`core/hooks.ts`), `UPGRADE_SKILL` (`pins.ts`, which feeds `app.ts`, `upgrade.ts`,
   `projectServer.ts` and the pin notices), and the skills (`open`, `setup`, `upgrade`, `work`).
-- 🟧 **Which files change is found, not listed by hand:** every file `git grep -l
+- 🟥 **Which files change is found, not listed by hand:** every file `git grep -l
   devops-drillmaster` lists on round 17's branch (as it stands at build time), outside the
   allow-list below. On round 17's branch today that includes the tests `pin-hold`, `shim`,
   `session-notice`, `session`, `worktrees`, `hooks`, `owner-inputs`, `retro`, `measures`,
   `phases`, `tool-capture`, `plugin`, `marketplace-install`, `sim/run.ts`, `record.md`, and
   round 17's `issue-key.test.ts` (which uses `Delkrak/claude-devops-drillmaster#39` as a sample
   key and moves to the new repository name).
-- 🟧 **A test keeps the old name out.** It scans every file git ships (listed as
+- 🟥 **A test keeps the old name out.** It scans every file git ships (listed as
   `marketplace-install.test.ts` lists them: tracked, and new files not ignored, so a stray scratch
   file can fail it too) for `devops-drillmaster`. Allowed:
   - `docs/plans/**` (history, and plans that discuss the rename);
@@ -96,12 +96,12 @@ in too.
 
 ### The upgrade command and the pin
 
-- 🟧 **`isUpgradeCommand` recognises only `/drillmaster:upgrade`.** The server that moves the pin is
+- 🟥 **`isUpgradeCommand` recognises only `/drillmaster:upgrade`.** The server that moves the pin is
   always the one the session runs, so after the move it is a `drillmaster` server reading the new
   command. The old command can't reach it: with the old plugin gone, `/devops-drillmaster:upgrade`
   is no command; while it is still enabled, it runs the old plugin's own skill and server. A bare
   `/upgrade` stays refused. (Owner's answer 3.)
-- 🟧 **Moving the pin across the rename needs nothing new.** The pin (`drillmaster.json` in the
+- 🟥 **Moving the pin across the rename needs nothing new.** The pin (`drillmaster.json` in the
   Drillmaster repository) is data. Keeper is pinned to 0.14.0 today (its installs are 0.14.0);
   if Owner merges round 17 and this round before moving it, the new 0.16.0 plugin finds a 0.14.0
   pin "behind": session start says Drillmaster writes nothing to the repository until the pin
@@ -110,20 +110,20 @@ in too.
   the same move. A session still on an older plugin then sees a newer pin and says to update the
   plugin as the README's "Upgrading" says, which opens with a line pointing to the migration
   section.
-- 🟧 **The version is 0.16.0**, a minor bump above round 17's 0.15.0, in `server/src/version.ts`
+- 🟥 **The version is 0.16.0**, a minor bump above round 17's 0.15.0, in `server/src/version.ts`
   (what pins, the shim and the hooks compare), `plugin.json`, `marketplace.json`,
   `server/package.json` and its lock. It stays major 0, so the new plugin serves every pin the old
   one could (`ownBuildServes`, `projectServer.ts:27`). A major bump would refuse Keeper's pin.
 
 ### Both plugins at once
 
-- 🟧 **Both enabled in one folder is the real hazard.** Each plugin's hooks fire, so every trace is
+- 🟥 **Both enabled in one folder is the real hazard.** Each plugin's hooks fire, so every trace is
   recorded twice, and at session start each replaces a project server of another version
   (`scripts/hook.mjs:49`, `findOrStartProjectServer` in `projectServer.ts:71-77`), so the two
   servers replace each other. The same holds across folders: a worktree not yet moved (0.14.0) and
   the moved main checkout (0.16.0) share the project's server and replace it in turn. So the
   migration closes every session first and moves every install before any new session starts.
-- 🟧 **The new plugin warns at session start while the old one also runs here** (part of Owner's
+- 🟥 **The new plugin warns at session start while the old one also runs here** (part of Owner's
   answer 1).
   - **What counts:** the old plugin runs in this folder when both hold:
     - *enabled:* some `devops-drillmaster@<any marketplace>` key (the four Keeper worktrees hold
@@ -191,13 +191,13 @@ in too.
 
 ### The one-time migration (README)
 
-- 🟧 **A new README section, "Moving from devops-drillmaster"**, after "Upgrading". "Upgrading"
+- 🟥 **A new README section, "Moving from devops-drillmaster"**, after "Upgrading". "Upgrading"
   opens with one line that doesn't name the old plugin: "Installed before 0.16.0? Move first, as
   the next section says."
-- 🟧 **Who and where:** the steps run in a terminal, in the folder each names. No session of the
+- 🟥 **Who and where:** the steps run in a terminal, in the folder each names. No session of the
   project may run while they do (in the desktop app, a session in an unrelated folder may run
   them, as today's "Upgrading" allows for its own steps).
-- 🟧 **Its steps** (the rehearsal may change the details, not the order):
+- 🟥 **Its steps** (the rehearsal may change the details, not the order):
   - **First, on the machine that commits (Keeper's main checkout):**
     1. Close every session of the project, in every folder.
     2. Note every install: `claude plugin list --json`, each `devops-drillmaster@...` entry with
@@ -251,12 +251,12 @@ in too.
     scripts) and commit. Start a session; Owner types `/drillmaster:upgrade`. Only then, with the
     pin moved (while it is behind, workflow changes wait, `pins.ts:23`), change the workflow's
     texts that name `/devops-drillmaster:` through a staged workflow change.
-- 🟧 **It also says:** Drillmaster's data lives in `~/.drillmaster`, which no `claude plugin` command
+- 🟥 **It also says:** Drillmaster's data lives in `~/.drillmaster`, which no `claude plugin` command
   touches, so events kept while the pin was behind survive; the old project server runs until the
   first new session replaces it; traces from before the rename carry the old prefix and read the
   same; and round 17's rule: every machine moves before the pin does. The section names the old
   plugin and marketplace freely (it is the allow-listed span).
-- 🟧 **The commands are proven before the README is written**, in a rehearsal with the real
+- 🟥 **The commands are proven before the README is written**, in a rehearsal with the real
   `claude plugin` CLI (Claude Code 2.1.346 here), with a throwaway `CLAUDE_CONFIG_DIR`, project and
   worktree of it, all in the scratchpad:
   - **The marketplace** is a local git repository, so it is cloned and cached as a GitHub one is
@@ -309,21 +309,21 @@ in too.
 
 ### History
 
-- 🟧 **Readers of old traces need no change, and none is made.** They already ignore the prefix:
+- 🟥 **Readers of old traces need no change, and none is made.** They already ignore the prefix:
   `isDrillmasterTool` (`core/hooks.ts:103`) matches `__<name>` at the end, the `ownerInputs.ts`
   patterns `(?:^|__)<name>$`, `workItemPage.ts:54` strips any `mcp__...__` prefix, and the
   Drillmaster page finds a tool name on its own in Agent's text. No reader reads the Skill tool's
   `devops-drillmaster:work`. A test pins this with both prefixes, and the README says it in one
   line. (Owner's answer 5.)
-- 🟧 **The recorded hook fixtures stay as they were recorded**, with the old prefix and the old
+- 🟥 **The recorded hook fixtures stay as they were recorded**, with the old prefix and the old
   skill name: real payloads, now the proof that old traces read. `reviewed-run.json` stays too, as
   round 17 keeps it. Tests that build their own payloads use the new prefix. `record.md` records
   with the new prefix next time. (Owner's answer 6.)
-- 🟧 **Old plans stay as they are.**
+- 🟥 **Old plans stay as they are.**
 
 ### Tests that run real Claude Code
 
-- 🟧 `test/plugin/plugin.test.ts` (run only with `DRILLMASTER_PLUGIN_TESTS=1`) and `test/sim/run.ts`
+- 🟥 `test/plugin/plugin.test.ts` (run only with `DRILLMASTER_PLUGIN_TESTS=1`) and `test/sim/run.ts`
   allow the tools by prefix; they move to the new prefix. The plugin test is run once before the
   PR, as the one automated check that real Claude Code accepts `mcp__plugin_drillmaster_drillmaster`.
   It also runs `claude plugin validate .` on the repository, as a test case that passes on exit
@@ -334,7 +334,7 @@ in too.
 
 ### The sandbox
 
-- 🟧 **`sandbox.mjs start` gets `--plugin <dir>`**, which overrides the build `create` recorded.
+- 🟥 **`sandbox.mjs start` gets `--plugin <dir>`**, which overrides the build `create` recorded.
   Today `start` always uses that build (`sandbox.mjs:165-171`), so a sandbox made by an older
   build couldn't be started on this one. The folder is resolved to an absolute path and must hold
   `.claude-plugin/plugin.json`, or `start` refuses with that reason. The default doesn't change.
@@ -343,71 +343,74 @@ in too.
 
 ## Order of the steps
 
-- 🟧 **1. Build** after Owner approves this plan and round 17 is built with its PR open: on a branch
+- 🟥 **1. Build** after Owner approves this plan and round 17 is built with its PR open: on a branch
   off `claude/issue-key-only-112464`, its PR stacked on round 17's with `gh stack link`. When round
   17 changes, it is merged up here (never rebased).
-- 🟧 **2. Owner tests** the sandbox and the rehearsal (test guide). Then the GitHub check's
+- 🟥 **2. Owner tests** the sandbox and the rehearsal (test guide). Then the GitHub check's
   starting state is made (above).
-- 🟧 **3. Owner merges** round 17's PR, then this one.
-- 🟧 **4. Right after, Owner renames the GitHub repository** to `claude-drillmaster` (Settings, or
+- 🟥 **3. Owner merges** round 17's PR, then this one.
+- 🟥 **4. Right after, Owner renames the GitHub repository** to `claude-drillmaster` (Settings, or
   `gh repo rename`): until then main's README names a repository that doesn't exist yet. GitHub
   redirects the old URL, so registrations by the old URL still fetch. No session runs
   `gh repo rename`. Then the last rehearsal against GitHub.
-- 🟧 **5. Owner moves Keeper** with the README section, then types `/drillmaster:upgrade`.
-- 🟧 Owner agreed this order (answer 7).
+- 🟥 **5. Owner moves Keeper** with the README section, then types `/drillmaster:upgrade`.
+- 🟥 Owner agreed this order (answer 7).
 
 ## Not in this round (Owner's own steps, listed in the test guide)
 
-- 🟧 The local clone `C:\repo\claude-devops-drillmaster` keeps its folder name: running sessions'
+- 🟥 The local clone `C:\repo\claude-devops-drillmaster` keeps its folder name: running sessions'
   worktrees live inside it. Owner may move it once no session works there (`git worktree repair`
   after), and point `origin` at the new URL (`git remote set-url`). Nothing needs either.
   (Owner's answer 8.)
-- 🟧 Owner's `~/.claude/skills/sandbox-test/SKILL.md` names the old name at line 3 (the repository)
+- 🟥 Owner's `~/.claude/skills/sandbox-test/SKILL.md` names the old name at line 3 (the repository)
   and line 57 (`/devops-drillmaster:setup`). This session doesn't edit it.
-- 🟧 The stale `devops-drillmaster@claude-coach` installs in four Keeper worktrees: the guide gives
+- 🟥 The stale `devops-drillmaster@claude-coach` installs in four Keeper worktrees: the guide gives
   the uninstall lines; this session runs none.
-- 🟧 Keeper's own texts: a review agent found `/devops-drillmaster:retrospective` in Keeper's
+- 🟥 Keeper's own texts: a review agent found `/devops-drillmaster:retrospective` in Keeper's
   `CLAUDE.md` (line 376) and the old marketplace in its `.claude/settings.json`; its workflow's
   texts may name old commands too. The migration's search step covers them; this session changes
   nothing in Keeper.
-- 🟧 The texts of open issues #39, #41 and #42 stay as written; branches in flight get the new
+- 🟥 The texts of open issues #39, #41 and #42 stay as written; branches in flight get the new
   names when this round is merged up into them.
 
 ## Owner's answers
 
-1. 🟧 **Marketplace:** renamed to `claude-drillmaster`, installs moved by hand, with the warning
+Owner approved this plan on 2026-12-13 ("approve round 19"), after seven reviews; the last
+reviewer was happy.
+
+1. 🟥 **Marketplace:** renamed to `claude-drillmaster`, installs moved by hand, with the warning
    while the old plugin is still enabled. (Recommended was keeping the name with a `renames` map;
    Owner chose the clean name.)
-2. 🟧 **npm package:** `drillmaster`. (Owner asked whether it could be `drillmaster`; it can.)
-3. 🟧 **Upgrade command:** only `/drillmaster:upgrade` moves the pin.
-4. 🟧 **Warning:** yes, as part of answer 1.
-5. 🟧 **History readers:** no code change, a test with both prefixes, a README line.
-6. 🟧 **Recorded hook fixtures:** stay as recorded.
-7. 🟧 **Order:** build on round 17, test, merge both, rename the repository, move Keeper.
-8. 🟧 **Local clone folder:** keeps its name for now.
+2. 🟥 **npm package:** `drillmaster`. (Owner asked whether it could be `drillmaster`; it can.)
+3. 🟥 **Upgrade command:** only `/drillmaster:upgrade` moves the pin.
+4. 🟥 **Warning:** yes, as part of answer 1.
+5. 🟥 **History readers:** no code change, a test with both prefixes, a README line.
+6. 🟥 **Recorded hook fixtures:** stay as recorded.
+7. 🟥 **Order:** build on round 17, test, merge both, rename the repository, move Keeper.
+8. 🟥 **Local clone folder:** keeps its name for now.
 
 ## Build order
 
 Tests first, then the code.
 
-1. 🟧 Tests:
-   - 🟧 Manifests, in a new `server/test/plugin/manifests.test.ts`: `plugin.json` names
+1. 🟥 Tests:
+   - 🟥 Manifests, in a new `server/test/plugin/manifests.test.ts`: `plugin.json` names
      `drillmaster`; `marketplace.json` names `claude-drillmaster` and holds one plugin
      `drillmaster`; the versions in both manifests, `server/package.json`, its lock and `VERSION`
      agree (both `name`/`version` pairs in the lock: `drillmaster`, the version); the README's
      Install names `Delkrak/claude-drillmaster` and
      `drillmaster@claude-drillmaster`.
-   - 🟧 `isUpgradeCommand`: `/drillmaster:upgrade` and `/drillmaster:upgrade please` pass;
+   - 🟥 `isUpgradeCommand`: `/drillmaster:upgrade` and `/drillmaster:upgrade please` pass;
      `/devops-drillmaster:upgrade`, `/upgrade`, `/drillmaster:upgrader` and
      `say /drillmaster:upgrade` don't. `UPGRADE_SKILL` is `/drillmaster:upgrade`.
-   - 🟧 The pin moves from a 0.14.0 pin and from a 0.15.0 pin to this build's version on
+   - 🟥 The pin moves from a 0.14.0 pin and from a 0.15.0 pin to this build's version on
      `/drillmaster:upgrade`, and not on `/devops-drillmaster:upgrade` (`pin-hold`, `shim`).
-   - 🟧 Hints name the new commands: the not-a-project texts (app, CLI, viewer, shim), the pin
+   - 🟥 Hints name the new commands: the not-a-project texts (app, CLI, viewer, shim), the pin
      notices, the session-start lines and the retrospective hint.
-   - 🟧 Both prefixes: take-up, friction and decisions (`ownerInputsOf`), the item page's calls and
+   - 🟥 Both prefixes: take-up, friction and decisions (`ownerInputsOf`), the item page's calls and
      captures, and the Drillmaster page read a trace the same with either prefix.
-   - 🟧 The scan for `devops-drillmaster` outside the allow-list.
-   - 🟧 The warning: shown when `devops-drillmaster@<any>` is effectively `true` from the
+   - 🟥 The scan for `devops-drillmaster` outside the allow-list.
+   - 🟥 The warning: shown when `devops-drillmaster@<any>` is effectively `true` from the
      project's settings, its local settings or the user's (`CLAUDE_CONFIG_DIR` honoured) and
      installed for this folder, for its repository's main checkout, or at user scope (paths
      compared with a lower-case drive letter and forward slashes too); not when absent, `false`, `true` in project but
@@ -424,34 +427,34 @@ Tests first, then the code.
      showed, with the old id from `oldNames.ts` and every path the test's temporary folder (no
      rehearsal file is committed: they name the old plugin and the scratchpad's user path), so
      these tests are written right after it, still before their code in step 3.
-   - 🟧 `sandbox.mjs start --plugin <dir>` passes that folder, absolute, to `--plugin-dir`, and
+   - 🟥 `sandbox.mjs start --plugin <dir>` passes that folder, absolute, to `--plugin-dir`, and
      refuses a folder without `.claude-plugin/plugin.json`.
-2. 🟧 Manifests, `server/package.json` and its lock, with the version 0.16.0 in all of them and in
+2. 🟥 Manifests, `server/package.json` and its lock, with the version 0.16.0 in all of them and in
    `version.ts` (so the rehearsal shows 0.15.0 to 0.16.0, as Keeper will see 0.14.0 to 0.16.0);
    then the rehearsal (it needs only the renamed
    manifests), whose `installed_plugins.json` and settings files give the shape of the warning's
    fixtures (templates in the tests, not copies) before its tests are written.
-3. 🟧 `pins.ts`, `app.ts`, `cli.ts`, `viewer.ts`, `core/hooks.ts`, whatever round 17 added that names
+3. 🟥 `pins.ts`, `app.ts`, `cli.ts`, `viewer.ts`, `core/hooks.ts`, whatever round 17 added that names
    a command; `oldPlugin.ts`, its export from `projectLocator.ts`, and the warning in `hook.mjs`
    with `withNotice` taking a list and appending to the server's own notice; `npm run bundle`, so
    the hook-level tests run on it.
-4. 🟧 Skills; the tests and files the grep lists; `sandbox.mjs --plugin`.
-5. 🟧 The README, as the rehearsal showed: title, Install, the pointer at the top of "Upgrading", the new
+4. 🟥 Skills; the tests and files the grep lists; `sandbox.mjs --plugin`.
+5. 🟥 The README, as the rehearsal showed: title, Install, the pointer at the top of "Upgrading", the new
    section, the command table and every command line.
-6. 🟧 `docs/plans/README.md`: this round's row.
-7. 🟧 Check the version 0.16.0 from step 2 (`version.ts`, `plugin.json`, `marketplace.json`,
+6. 🟥 `docs/plans/README.md`: this round's row.
+7. 🟥 Check the version 0.16.0 from step 2 (`version.ts`, `plugin.json`, `marketplace.json`,
    `server/package.json`, and both `name`/`version` pairs in `package-lock.json`); typecheck, full suite, viewer tests, the plugin test with
    `DRILLMASTER_PLUGIN_TESTS=1`, `npm run bundle` so `server/bundle/SOURCES.sha256` matches. PR
    stacked on round 17's with `gh stack link`, "Closes #43".
-8. 🟧 Sandbox (`--reviewer claude`) and a test guide for Owner:
-   - 🟧 Made with main's build (pinned 0.14.0, from a `git archive` of main in the scratchpad,
+8. 🟥 Sandbox (`--reviewer claude`) and a test guide for Owner:
+   - 🟥 Made with main's build (pinned 0.14.0, from a `git archive` of main in the scratchpad,
      `create` without `--seed`, since the archive has no `node_modules`), and started with this
      build (`start --plugin`): session start says the pin is behind and names
      `/drillmaster:upgrade`; Owner types it and the pin moves to 0.16.0; on workflow 0.0.0, which
      has no stages, `/drillmaster:work` starts a work item with a key the guide gives (`KEE-1`, as
      round 17 requires one) and delivers it, and its traces show the new prefix.
-   - 🟧 The rehearsal's commands, for Owner to repeat.
-   - 🟧 The warning in real Claude Code (optional, Owner's choice, as it touches Owner's real plugin
+   - 🟥 The rehearsal's commands, for Owner to repeat.
+   - 🟥 The warning in real Claude Code (optional, Owner's choice, as it touches Owner's real plugin
      records): before the merge, Owner runs `claude plugin install
      devops-drillmaster@claude-devops-drillmaster --scope local` in the sandbox's project, starts
      it with this build, sees the warning, and runs `claude plugin uninstall ... --scope local`
@@ -459,9 +462,9 @@ Tests first, then the code.
 
 ## Done when
 
-- 🟧 The plugin is `drillmaster`, its commands are `/drillmaster:*`, and no shipped file outside the
+- 🟥 The plugin is `drillmaster`, its commands are `/drillmaster:*`, and no shipped file outside the
   allow-list names `devops-drillmaster`.
-- 🟧 A project pinned to 0.14.0 moves to the new version with `/drillmaster:upgrade`, and its
+- 🟥 A project pinned to 0.14.0 moves to the new version with `/drillmaster:upgrade`, and its
   history reads as before.
-- 🟧 The README's migration steps are the ones the rehearsal ran.
-- 🟧 Typecheck, the suite, the viewer tests, the plugin test and the bundle pass.
+- 🟥 The README's migration steps are the ones the rehearsal ran.
+- 🟥 Typecheck, the suite, the viewer tests, the plugin test and the bundle pass.
