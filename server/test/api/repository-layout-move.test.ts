@@ -90,9 +90,9 @@ describe('an existing repository moves to the new layout on its own', () => {
     ])
     expect(JSON.parse(show('shop/drillmaster.json'))).toEqual({ drillmaster_version: '0.9.0', layout: 2 })
     const log = git(remote, 'log', '--format=%s', 'main').split('\n')
-    expect(log.slice(0, 4)).toEqual(['wi_1: after delivery', 'Drillmaster: project events, moved to layout 2', 'shop: layout 2', 'layout 1'])
-    const moved = git(remote, 'show', '--name-status', '--no-renames', '--format=', 'main~1').split('\n').sort()
-    expect(moved).toEqual(expect.arrayContaining(['D\tshop/project/w_a.jsonl', 'D\tshop/workflow.json', 'A\tshop/workflows/0.0.0.json', 'A\tshop/workflow/w_a.jsonl']))
+    expect(log).toEqual(['Drillmaster: project events, moved to layout 2', 'shop: layout 2', 'layout 1'])
+    const moved = git(remote, 'show', '--name-status', '--no-renames', '--format=', 'main').split('\n').sort()
+    expect(moved).toEqual(expect.arrayContaining(['D\tshop/project/w_a.jsonl', 'D\tshop/workflow.json', 'D\tshop/items/wi_1/w_a.jsonl', 'A\tshop/workflows/0.0.0.json', 'A\tshop/workflow/w_a.jsonl', 'A\tshop/items/wi_1/traces/w_a.jsonl']))
 
     const after = await publisher('w_c').importEvents()
     expect(ids(after)).toEqual(ids([...ours, ...theirs]))
@@ -140,7 +140,9 @@ describe('the workflow versions on main', () => {
     const changed = { ...(event('w_b', { type: 'workflow_changed', reason: 'r' }) as object), workflow_file: 'workflows/1.0.0.json' }
     const later = event('w_b', { type: 'session_registered', session_id: 's2', source: 'startup' })
     await commitByHand({ 'shop/workflow/w_b.jsonl': JSON.stringify(changed) + '\n', 'shop/sessions/w_b.jsonl': jsonl([early, later]) }, 'b, before its version file')
-    expect(ids(await publisher('w_c').importEvents())).toEqual([early.id])
+    const waiting = publisher('w_c')
+    expect(ids(await waiting.importEvents())).toEqual([early.id])
+    expect(waiting.waitingFor).toEqual(['workflows/1.0.0.json'])
     await commitByHand({ 'shop/workflows/1.0.0.json': workflowJson(workflow('1.0.0')) }, 'the version file')
     const second = await publisher('w_c').importEvents()
     expect(second.map((one) => one.id)).toEqual(expect.arrayContaining([early.id, (changed as unknown as DrillmasterEvent).id, later.id]))

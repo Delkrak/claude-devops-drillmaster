@@ -210,4 +210,27 @@ describe('a project kept in its Drillmaster repository', () => {
     await app.idle()
     expect((await app.state(work)).staged?.changes.map((change) => change.change)).toEqual(['time it', 'tag the release by hand'])
   })
+
+  it('tells Agent when the repository is in a newer layout, and writes nothing there, keeping the events on the machine', async () => {
+    const newer = path.join(root.dir, 'newer-layout')
+    git(root.dir, 'clone', '--quiet', drillmasterRepository, newer)
+    const pin = JSON.parse(await readFile(path.join(newer, 'shop', 'drillmaster.json'), 'utf8'))
+    await writeFile(path.join(newer, 'shop', 'drillmaster.json'), JSON.stringify({ ...pin, layout: 3 }, null, 2) + '\n')
+    git(newer, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-am', 'layout 3 by a newer Drillmaster')
+    git(newer, 'push', '--quiet', 'origin', 'main')
+    const tip = git(drillmasterRepository, 'rev-parse', 'main')
+
+    await app.hook(work, 'SessionStart', { session_id: 'a10', source: 'startup' })
+    await app.idle()
+    const { token } = await startItem('#3')
+    await app.callTool(work, 'work_gate', { token, step: '1.1', self_check: check('test 1.1'), text: 'green' })
+    await app.idle()
+    const brief = await app.hook(work, 'SessionStart', { session_id: 'a11', source: 'startup' })
+    await app.idle()
+
+    expect(JSON.stringify(brief.output)).toMatch(/layout 3, newer than layout 2 this Drillmaster knows/)
+    expect(git(drillmasterRepository, 'rev-parse', 'main')).toBe(tip)
+    expect(branchesOf(drillmasterRepository).filter((branch) => branch.startsWith('drillmaster/'))).toHaveLength(1)
+    expect(Object.values((await app.state(work)).workItems).map((item) => item.issue)).toContain('#3')
+  })
 })

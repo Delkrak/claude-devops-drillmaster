@@ -21292,16 +21292,16 @@ var GitRepository = class {
     return ids;
   }
   /**
-   * Writes files on a branch (new branches start from main), and deletes the branch's files that
-   * `stale` matches and that aren't written. Returns false when nothing changed.
+   * Writes files on a branch (new branches start from main), and deletes the branch's files under
+   * `under` that `stale` matches and that aren't written. Returns false when nothing changed.
    */
-  async writeFiles(branch, files, message, stale) {
+  async writeFiles(branch, files, message, deleting) {
     const branchTip = await this.tip(`refs/heads/${branch}`);
     const parent = branchTip ?? await this.tip(`refs/heads/${MAIN}`);
     const paths = Object.keys(files);
     const blobs = await this.blobsOf(Object.values(files));
     const entries = paths.map((filePath, index) => ({ path: filePath, blob: blobs[index] }));
-    const removed = stale && parent ? (await this.filesUnder(parent)).map((file2) => file2.path).filter((filePath) => stale(filePath) && !(filePath in files)) : [];
+    const removed = deleting && parent ? (await this.filesUnder(parent, deleting.under)).map((file2) => file2.path).filter((filePath) => deleting.stale(filePath) && !(filePath in files)) : [];
     const tree = await this.buildTree(parent, entries, removed);
     if (parent && branchTip && tree === await this.treeOf(parent)) return false;
     await this.commit(branch, tree, parent, message);
@@ -21524,14 +21524,18 @@ var RepositoryPublisher = class _RepositoryPublisher {
     }
     throw new RepositoryConflict(`Main kept moving on another machine while workflow ${next.version} was pushed; try again.`);
   }
-  /** Pins a Drillmaster version, keeping the layout; never one too old to know the repository's layout. */
-  async pushPin(drillmasterVersion) {
+  /** Refuses a pin too old to know the repository's layout, or a repository this Drillmaster doesn't know, writing nothing. */
+  async checkPin(drillmasterVersion) {
     await this.mainAsTheRemoteHasIt();
     const layout = layoutOfPin(pinJson(await this.remotePin() ?? {}));
     this.refuseNewer(layout);
     if (layout >= LAYOUT && compareVersions(drillmasterVersion, FIRST_VERSION_OF_LAYOUT) < 0) {
       throw new RepositoryConflict(`Drillmaster ${drillmasterVersion} doesn't know layout ${layout} of folder "${this.place.folder}": pin ${FIRST_VERSION_OF_LAYOUT} or later.`);
     }
+  }
+  /** Pins a Drillmaster version, keeping the layout; never one too old to know the repository's layout. */
+  async pushPin(drillmasterVersion) {
+    await this.checkPin(drillmasterVersion);
     await this.changePin((pin) => ({ ...pin, drillmaster_version: drillmasterVersion }), `${this.place.folder}: Drillmaster ${drillmasterVersion}`);
   }
   /** The pin on the remote's main: fetched now, or as last fetched when the remote can't be reached. */
@@ -21542,14 +21546,13 @@ var RepositoryPublisher = class _RepositoryPublisher {
     const version2 = (await this.remotePin())?.drillmaster_version;
     return typeof version2 === "string" ? version2 : void 0;
   }
-  /** The version files main has (local and fetched), by path, with their blob ids. */
+  /**
+   * The version files the remote's main has, by path, with their blob ids. Only the remote's count:
+   * a version file that never reached it may differ from one another machine pushed there.
+   */
   async versionBlobs() {
-    const blobs = /* @__PURE__ */ new Map();
-    for (const ref of [REMOTE_MAIN, `refs/heads/${MAIN2}`]) {
-      if (!await this.git.tip(ref)) continue;
-      for (const file2 of await this.git.filesUnder(ref, versionsFolder(this.place.folder))) blobs.set(file2.path, file2.blob);
-    }
-    return blobs;
+    if (!await this.git.tip(REMOTE_MAIN)) return /* @__PURE__ */ new Map();
+    return new Map((await this.git.filesUnder(REMOTE_MAIN, versionsFolder(this.place.folder))).map((file2) => [file2.path, file2.blob]));
   }
   /**
    * Writes this writer's events in the repository's layout, with the version files main lacks. A
@@ -21563,26 +21566,33 @@ var RepositoryPublisher = class _RepositoryPublisher {
     if (!await this.layoutKnown()) return;
     const folder = this.place.folder;
     const files = filesOfWriter(events, foldState(events), folder, this.writer, await this.versionBlobs());
-    const staleOnMain = isStaleOnMain(folder, this.writer, files.project);
+    const itemFilesOf = async (entry) => {
+      const itemFiles = { ...entry.files };
+      for (const artifact of entry.artifacts) {
+        const bytes = await readArtifact(entry.item.work_item_id, artifact.name);
+        if (bytes) itemFiles[artifactFile(folder, entry.item.work_item_id, artifact.name)] = bytes;
+      }
+      return itemFiles;
+    };
+    const merged = [];
+    for (const entry of files.items) if (await this.git.hasPath(MAIN2, entry.folder)) merged.push(entry);
+    const onMain = { ...files.project, ...files.versions };
+    for (const entry of merged) Object.assign(onMain, await itemFilesOf(entry));
+    const staleOfItem = merged.map((entry) => isStaleInItem(entry.folder, this.writer, entry.files));
+    const staleOfProject = isStaleOnMain(folder, this.writer, files.project);
+    const staleOnMain = (filePath) => staleOfProject(filePath) || staleOfItem.some((stale) => stale(filePath));
     const moving = await this.git.tip(`refs/heads/${MAIN2}`) !== null && (await this.git.filesUnder(`refs/heads/${MAIN2}`, folder)).some((file2) => staleOnMain(file2.path));
     const message = moving ? `Drillmaster: project events, moved to layout ${LAYOUT}` : "Drillmaster: project events";
-    if (await this.git.writeFiles(MAIN2, { ...files.project, ...files.versions }, message, staleOnMain)) {
+    if (await this.git.writeFiles(MAIN2, onMain, message, { under: folder, stale: staleOnMain })) {
       await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile, stale: staleOnMain });
     }
     for (const entry of files.items) {
+      if (merged.includes(entry)) continue;
       const workItemId = entry.item.work_item_id;
-      const itemFiles = { ...entry.files };
-      for (const artifact of entry.artifacts) {
-        const bytes = await readArtifact(workItemId, artifact.name);
-        if (bytes) itemFiles[artifactFile(folder, workItemId, artifact.name)] = bytes;
-      }
+      const itemFiles = await itemFilesOf(entry);
       const stale = isStaleInItem(entry.folder, this.writer, entry.files);
-      if (await this.git.hasPath(MAIN2, entry.folder)) {
-        if (await this.git.writeFiles(MAIN2, itemFiles, `${workItemId}: after delivery`, stale)) await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile, stale });
-        continue;
-      }
       const where = entry.item.stage === null ? "past its last work step" : `at work step ${entry.item.stage}.${entry.item.step}`;
-      if (await this.git.writeFiles(entry.branch, itemFiles, `${workItemId} (${entry.item.issue}) ${where}`, stale)) await this.git.push(entry.branch, this.ownsEventFile, { stale });
+      if (await this.git.writeFiles(entry.branch, itemFiles, `${workItemId} (${entry.item.issue}) ${where}`, { under: entry.folder, stale })) await this.git.push(entry.branch, this.ownsEventFile, { stale });
       if (!entry.complete) continue;
       await this.git.squashMerge(entry.branch, entry.folder, mergeMessage(entry.item));
       await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile });
@@ -21613,6 +21623,7 @@ var RepositoryPublisher = class _RepositoryPublisher {
     };
     const events = [];
     let waitFrom;
+    const waitingFor = /* @__PURE__ */ new Set();
     for (const line of lines) {
       if (line.workflow_file === void 0) {
         events.push(line);
@@ -21621,10 +21632,16 @@ var RepositoryPublisher = class _RepositoryPublisher {
       const { workflow_file: workflowFile, ...event } = line;
       const workflow = await workflowIn(workflowFile);
       if (workflow) events.push({ ...event, workflow });
-      else if (waitFrom === void 0 || line.at < waitFrom) waitFrom = line.at;
+      else {
+        waitingFor.add(workflowFile);
+        if (waitFrom === void 0 || line.at < waitFrom) waitFrom = line.at;
+      }
     }
+    this.waitingFor = waitingFor.size ? [...waitingFor].sort() : [];
     return waitFrom === void 0 ? events : events.filter((event) => event.at < waitFrom);
   }
+  /** The version files the last import waited for: the events from the first that names one on wait. */
+  waitingFor = [];
 };
 
 // src/env.ts
@@ -21977,9 +21994,11 @@ async function upgradeProject(projectDir, version2, env = process.env, published
   if (!ownBuildServes(version2) && !await published(version2)) {
     throw new CannotServeProject(`npm has no ${NPM_PACKAGE}@${version2}, so no machine could start it. Pin a published version, or this one (${VERSION}).`);
   }
-  const stopped = await stopProjectServer(project.key, env);
   const { writer, projectsRoot } = repositoryOptionsFromEnv(env);
-  await RepositoryPublisher.forProject(projectsRoot, project.key, project.place, writer).pushPin(version2);
+  const publisher = RepositoryPublisher.forProject(projectsRoot, project.key, project.place, writer);
+  await publisher.checkPin(version2);
+  const stopped = await stopProjectServer(project.key, env);
+  await publisher.pushPin(version2);
   return { project, version: version2, stopped };
 }
 

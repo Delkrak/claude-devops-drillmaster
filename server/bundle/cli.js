@@ -94,7 +94,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-MJRRGZ3H.js";
+} from "./chunk-ZDQFCB2V.js";
 import {
   VERSION,
   __commonJS,
@@ -10896,6 +10896,7 @@ var Drillmaster = class {
     let imported;
     try {
       imported = await publisher.importEvents();
+      if (publisher.waitingFor.length) this.repositoryProblemByProject.set(project.key, `the import waits for ${publisher.waitingFor.join(", ")}, which main doesn't have yet, so events from the first workflow change that names one on wait`);
     } catch (error) {
       this.repositoryProblemByProject.set(project.key, error instanceof Error ? error.message : String(error));
       return;

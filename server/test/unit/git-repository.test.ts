@@ -67,7 +67,7 @@ describe('the Drillmaster repository, through git plumbing', () => {
     await first.fetch()
     await first.adoptRemote('main')
     const stale = (filePath: string) => filePath === 'p/project/a.jsonl'
-    expect(await first.writeFiles('main', { 'p/owner/a.jsonl': '{"id":"e1"}\n' }, 'a moves', stale)).toBe(true)
+    expect(await first.writeFiles('main', { 'p/owner/a.jsonl': '{"id":"e1"}\n' }, 'a moves', { under: 'p', stale })).toBe(true)
     expect(git(path.join(root.dir, 'clone-a'), 'show', '--name-status', '--no-renames', '--format=', 'main').split('\n').sort()).toEqual(['A\tp/owner/a.jsonl', 'D\tp/project/a.jsonl'])
     await second.fetch()
     await second.adoptRemote('main')

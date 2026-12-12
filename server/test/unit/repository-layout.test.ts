@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
-import { dayOf, eventFolder, filesOfWriter, gitBlobId, highestVersion, isStaleInItem, isStaleOnMain, layoutOfPin, versionFile, workflowJson } from '../../src/core/repositoryLayout.js'
+import { compareVersions } from '../../src/core/versions.js'
+import { VERSION } from '../../src/version.js'
+import { dayOf, eventFolder, FIRST_VERSION_OF_LAYOUT, filesOfWriter, gitBlobId, highestVersion, isStaleInItem, isStaleOnMain, layoutOfPin, versionFile, workflowJson } from '../../src/core/repositoryLayout.js'
 import { foldState } from '../../src/core/state.js'
 
 const at = '2026-12-11T10:00:00.000Z'
@@ -99,6 +101,10 @@ describe('what a publish deletes', () => {
     expect(stale('shop/items/wi_1/w_b.jsonl')).toBe(false)
     expect(stale('shop/items/wi_1/artifacts/w_a.jsonl.png')).toBe(false)
     expect(stale('shop/items/wi_2/w_a.jsonl')).toBe(false)
+  })
+
+  it('names a first version of the layout that this build is, or follows', () => {
+    expect(compareVersions(FIRST_VERSION_OF_LAYOUT, VERSION)).toBeLessThanOrEqual(0)
   })
 
   it('reads the layout from the pin file, 1 when it names none', () => {

@@ -171,14 +171,19 @@ export class RepositoryPublisher {
     throw new RepositoryConflict(`Main kept moving on another machine while workflow ${next.version} was pushed; try again.`)
   }
 
-  /** Pins a Drillmaster version, keeping the layout; never one too old to know the repository's layout. */
-  async pushPin(drillmasterVersion: string) {
+  /** Refuses a pin too old to know the repository's layout, or a repository this Drillmaster doesn't know, writing nothing. */
+  async checkPin(drillmasterVersion: string) {
     await this.mainAsTheRemoteHasIt()
     const layout = layoutOfPin(pinJson((await this.remotePin()) ?? {}))!
     this.refuseNewer(layout)
     if (layout >= LAYOUT && compareVersions(drillmasterVersion, FIRST_VERSION_OF_LAYOUT) < 0) {
       throw new RepositoryConflict(`Drillmaster ${drillmasterVersion} doesn't know layout ${layout} of folder "${this.place.folder}": pin ${FIRST_VERSION_OF_LAYOUT} or later.`)
     }
+  }
+
+  /** Pins a Drillmaster version, keeping the layout; never one too old to know the repository's layout. */
+  async pushPin(drillmasterVersion: string) {
+    await this.checkPin(drillmasterVersion)
     await this.changePin((pin) => ({ ...pin, drillmaster_version: drillmasterVersion }), `${this.place.folder}: Drillmaster ${drillmasterVersion}`)
   }
 
@@ -190,14 +195,13 @@ export class RepositoryPublisher {
     return typeof version === 'string' ? version : undefined
   }
 
-  /** The version files main has (local and fetched), by path, with their blob ids. */
+  /**
+   * The version files the remote's main has, by path, with their blob ids. Only the remote's count:
+   * a version file that never reached it may differ from one another machine pushed there.
+   */
   private async versionBlobs() {
-    const blobs = new Map<string, string>()
-    for (const ref of [REMOTE_MAIN, `refs/heads/${MAIN}`]) {
-      if (!(await this.git.tip(ref))) continue
-      for (const file of await this.git.filesUnder(ref, versionsFolder(this.place.folder))) blobs.set(file.path, file.blob)
-    }
-    return blobs
+    if (!(await this.git.tip(REMOTE_MAIN))) return new Map<string, string>()
+    return new Map((await this.git.filesUnder(REMOTE_MAIN, versionsFolder(this.place.folder))).map((file) => [file.path, file.blob]))
   }
 
   /**
@@ -211,27 +215,35 @@ export class RepositoryPublisher {
     if (!(await this.layoutKnown())) return
     const folder = this.place.folder
     const files = filesOfWriter(events, foldState(events), folder, this.writer, await this.versionBlobs())
-    const staleOnMain = isStaleOnMain(folder, this.writer, files.project)
+    const itemFilesOf = async (entry: (typeof files.items)[number]) => {
+      const itemFiles: Record<string, string | Buffer> = { ...entry.files }
+      for (const artifact of entry.artifacts) {
+        const bytes = await readArtifact(entry.item.work_item_id, artifact.name)
+        if (bytes) itemFiles[artifactFile(folder, entry.item.work_item_id, artifact.name)] = bytes
+      }
+      return itemFiles
+    }
+    // Merged items are on main: what comes after (a fix-now added step, a late correction) goes on
+    // main with the project's events, in one commit, so a move to this layout is one commit too.
+    const merged: typeof files.items = []
+    for (const entry of files.items) if (await this.git.hasPath(MAIN, entry.folder)) merged.push(entry)
+    const onMain: Record<string, string | Buffer> = { ...files.project, ...files.versions }
+    for (const entry of merged) Object.assign(onMain, await itemFilesOf(entry))
+    const staleOfItem = merged.map((entry) => isStaleInItem(entry.folder, this.writer, entry.files))
+    const staleOfProject = isStaleOnMain(folder, this.writer, files.project)
+    const staleOnMain = (filePath: string) => staleOfProject(filePath) || staleOfItem.some((stale) => stale(filePath))
     const moving = (await this.git.tip(`refs/heads/${MAIN}`)) !== null && (await this.git.filesUnder(`refs/heads/${MAIN}`, folder)).some((file) => staleOnMain(file.path))
     const message = moving ? `Drillmaster: project events, moved to layout ${LAYOUT}` : 'Drillmaster: project events'
-    if (await this.git.writeFiles(MAIN, { ...files.project, ...files.versions }, message, staleOnMain)) {
+    if (await this.git.writeFiles(MAIN, onMain, message, { under: folder, stale: staleOnMain })) {
       await this.git.push(MAIN, this.ownsEventFile, { addOnly: this.isVersionFile, stale: staleOnMain })
     }
     for (const entry of files.items) {
+      if (merged.includes(entry)) continue
       const workItemId = entry.item.work_item_id
-      const itemFiles: Record<string, string | Buffer> = { ...entry.files }
-      for (const artifact of entry.artifacts) {
-        const bytes = await readArtifact(workItemId, artifact.name)
-        if (bytes) itemFiles[artifactFile(folder, workItemId, artifact.name)] = bytes
-      }
+      const itemFiles = await itemFilesOf(entry)
       const stale = isStaleInItem(entry.folder, this.writer, entry.files)
-      if (await this.git.hasPath(MAIN, entry.folder)) {
-        // Merged already: what comes after (a fix-now added step, a late correction) goes on main.
-        if (await this.git.writeFiles(MAIN, itemFiles, `${workItemId}: after delivery`, stale)) await this.git.push(MAIN, this.ownsEventFile, { addOnly: this.isVersionFile, stale })
-        continue
-      }
       const where = entry.item.stage === null ? 'past its last work step' : `at work step ${entry.item.stage}.${entry.item.step}`
-      if (await this.git.writeFiles(entry.branch, itemFiles, `${workItemId} (${entry.item.issue}) ${where}`, stale)) await this.git.push(entry.branch, this.ownsEventFile, { stale })
+      if (await this.git.writeFiles(entry.branch, itemFiles, `${workItemId} (${entry.item.issue}) ${where}`, { under: entry.folder, stale })) await this.git.push(entry.branch, this.ownsEventFile, { stale })
       if (!entry.complete) continue
       await this.git.squashMerge(entry.branch, entry.folder, mergeMessage(entry.item))
       await this.git.push(MAIN, this.ownsEventFile, { addOnly: this.isVersionFile })
@@ -266,6 +278,7 @@ export class RepositoryPublisher {
     }
     const events: DrillmasterEvent[] = []
     let waitFrom: string | undefined
+    const waitingFor = new Set<string>()
     for (const line of lines) {
       if (line.workflow_file === undefined) {
         events.push(line)
@@ -274,8 +287,15 @@ export class RepositoryPublisher {
       const { workflow_file: workflowFile, ...event } = line
       const workflow = await workflowIn(workflowFile)
       if (workflow) events.push({ ...event, workflow } as DrillmasterEvent)
-      else if (waitFrom === undefined || line.at < waitFrom) waitFrom = line.at
+      else {
+        waitingFor.add(workflowFile)
+        if (waitFrom === undefined || line.at < waitFrom) waitFrom = line.at
+      }
     }
+    this.waitingFor = waitingFor.size ? [...waitingFor].sort() : []
     return waitFrom === undefined ? events : events.filter((event) => event.at < waitFrom)
   }
+
+  /** The version files the last import waited for: the events from the first that names one on wait. */
+  waitingFor: string[] = []
 }

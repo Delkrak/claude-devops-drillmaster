@@ -128,16 +128,16 @@ export class GitRepository {
   }
 
   /**
-   * Writes files on a branch (new branches start from main), and deletes the branch's files that
-   * `stale` matches and that aren't written. Returns false when nothing changed.
+   * Writes files on a branch (new branches start from main), and deletes the branch's files under
+   * `under` that `stale` matches and that aren't written. Returns false when nothing changed.
    */
-  async writeFiles(branch: string, files: Record<string, string | Buffer>, message: string, stale?: (filePath: string) => boolean): Promise<boolean> {
+  async writeFiles(branch: string, files: Record<string, string | Buffer>, message: string, deleting?: { under: string; stale: (filePath: string) => boolean }): Promise<boolean> {
     const branchTip = await this.tip(`refs/heads/${branch}`)
     const parent = branchTip ?? (await this.tip(`refs/heads/${MAIN}`))
     const paths = Object.keys(files)
     const blobs = await this.blobsOf(Object.values(files))
     const entries = paths.map((filePath, index) => ({ path: filePath, blob: blobs[index]! }))
-    const removed = stale && parent ? (await this.filesUnder(parent)).map((file) => file.path).filter((filePath) => stale(filePath) && !(filePath in files)) : []
+    const removed = deleting && parent ? (await this.filesUnder(parent, deleting.under)).map((file) => file.path).filter((filePath) => deleting.stale(filePath) && !(filePath in files)) : []
     const tree = await this.buildTree(parent, entries, removed)
     if (parent && branchTip && tree === (await this.treeOf(parent))) return false
     await this.commit(branch, tree, parent, message)

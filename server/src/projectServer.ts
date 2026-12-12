@@ -120,8 +120,11 @@ export async function upgradeProject(projectDir: string, version: string, env: N
   if (!ownBuildServes(version) && !(await published(version))) {
     throw new CannotServeProject(`npm has no ${NPM_PACKAGE}@${version}, so no machine could start it. Pin a published version, or this one (${VERSION}).`)
   }
-  const stopped = await stopProjectServer(project.key, env)
   const { writer, projectsRoot } = repositoryOptionsFromEnv(env)
-  await RepositoryPublisher.forProject(projectsRoot, project.key, project.place, writer).pushPin(version)
+  const publisher = RepositoryPublisher.forProject(projectsRoot, project.key, project.place, writer)
+  // Refused before the server stops, so a pin the repository can't take leaves the project running.
+  await publisher.checkPin(version)
+  const stopped = await stopProjectServer(project.key, env)
+  await publisher.pushPin(version)
   return { project, version, stopped }
 }
