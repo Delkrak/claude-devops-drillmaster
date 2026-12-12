@@ -22016,7 +22016,11 @@ async function stopProjectServer(projectKeyOfServer, env = process.env, onlyPid)
   if (!info || onlyPid !== void 0 && info.pid !== onlyPid) return false;
   const running = await runningProjectServer(projectKeyOfServer, env);
   if (running) {
-    process.kill(info.pid);
+    try {
+      process.kill(info.pid);
+    } catch (error62) {
+      if (error62.code !== "ESRCH") throw error62;
+    }
     const deadline = Date.now() + STOP_TIMEOUT_MS;
     while (Date.now() < deadline && await runningProjectServer(projectKeyOfServer, env)) await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
   }
