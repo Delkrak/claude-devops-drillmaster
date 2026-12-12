@@ -200,6 +200,9 @@ const WorkStatusArgs = z
   })
   .strict()
 
+/** Said in each tool that takes text: every Drillmaster text field is markdown. */
+const MARKDOWN_FIELDS = 'Text fields are markdown: paragraphs, lists, `code` for paths, commands and names, **bold** for what matters.'
+const MARKDOWN = 'Markdown.'
 const tokenProperty = { token: { type: 'string', description: 'Your agent_token from work_start.' } }
 const sessionStagesProperty = {
   type: 'array',
@@ -209,11 +212,11 @@ const sessionStagesProperty = {
 const inputAnswersProperty = (where: string) => ({
   type: 'array',
   description: `The work item inputs that are yours to set ${where}, one option each (workflow_get lists the inputs). Work can't go on without them.`,
-  items: { type: 'object', properties: { name: { type: 'string' }, value: { type: 'string' }, explanation: { type: 'string' } }, required: ['name', 'value'] },
+  items: { type: 'object', properties: { name: { type: 'string' }, value: { type: 'string' }, explanation: { type: 'string', description: `Why this option. ${MARKDOWN}` } }, required: ['name', 'value'] },
 })
 const feedbackItemSchema = {
   type: 'object',
-  properties: { refs: { type: 'array', items: { type: 'string' }, description: 'What it is about, e.g. "step 1.2", "rule pr 1.1", "tool work_deliver".' }, text: { type: 'string' } },
+  properties: { refs: { type: 'array', items: { type: 'string' }, description: 'What it is about, e.g. "step 1.2", "rule pr 1.1", "tool work_deliver".' }, text: { type: 'string', description: MARKDOWN } },
   required: ['refs', 'text'],
 }
 const selfCheckProperty = {
@@ -221,7 +224,7 @@ const selfCheckProperty = {
   description: 'Exactly one entry per rule the gate checks.',
   items: {
     type: 'object',
-    properties: { rule: { type: 'string', description: 'The rule reference, e.g. "test 1.1".' }, accepted: { type: 'boolean' }, evidence: { type: 'string' } },
+    properties: { rule: { type: 'string', description: 'The rule reference, e.g. "test 1.1".' }, accepted: { type: 'boolean' }, evidence: { type: 'string', description: `What shows it, e.g. a command and its output. ${MARKDOWN}` } },
     required: ['rule', 'accepted', 'evidence'],
   },
 }
@@ -243,12 +246,12 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'work_start',
     description:
-      'Starts a work item at the first work step that applies to it. Returns its id, your agent_token for every later work tool, and that work step in full: what to do, the gate, its rules, and what to report. stages: the work stages this session works on, as Owner asked (e.g. ["1"]); the session stops when the last of them is done. Leave it out to work every stage. inputs: the work item inputs set at start that are yours to set.',
+      'Starts a work item at the first work step that applies to it. Returns its id, your agent_token for every later work tool, and that work step in full: what to do, the gate, its rules, and what to report. stages: the work stages this session works on, as Owner asked (e.g. ["1"]); the session stops when the last of them is done. Leave it out to work every stage. inputs: the work item inputs set at start that are yours to set. ' + MARKDOWN_FIELDS,
     inputSchema: {
       type: 'object',
       properties: {
         issue: { type: 'string', description: 'The issue the work item delivers, e.g. "#12".' },
-        description: { type: 'string', description: 'What the work item is about, in a few sentences: the problem and the expected result.' },
+        description: { type: 'string', description: `What the work item is about: the problem and the expected result. ${MARKDOWN}` },
         stages: sessionStagesProperty,
         inputs: inputAnswersProperty('at start'),
       },
@@ -271,13 +274,13 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'work_skip',
     description:
-      "Skips the work step you are at, when the workflow marks it as skippable and this work item doesn't need it. The step says who decides: you (skipped at once), Drillmaster (judged from your reason and the work traces), or Owner (in Owner's own words, read by Drillmaster). Returns the decision and the step to do next.",
+      "Skips the work step you are at, when the workflow marks it as skippable and this work item doesn't need it. The step says who decides: you (skipped at once), Drillmaster (judged from your reason and the work traces), or Owner (in Owner's own words, read by Drillmaster). Returns the decision and the step to do next. " + MARKDOWN_FIELDS,
     inputSchema: {
       type: 'object',
       properties: {
         ...tokenProperty,
         step: { type: 'string', description: 'The step you are at, e.g. "2.3".' },
-        why: { type: 'string', description: "Why this work item doesn't need the step." },
+        why: { type: 'string', description: `Why this work item doesn't need the step. ${MARKDOWN}` },
       },
       required: ['token', 'step', 'why'],
     },
@@ -285,14 +288,14 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'work_input',
     description:
-      "Sets or changes a work item input that is yours to set, once its place has passed: for example when the work shows that a 'feature' is a bug. why: what showed it. When the change makes a step that was skipped by its if apply, the work item goes back to the first such step, keeping the steps before it that were done. Returns where the work item is.",
+      "Sets or changes a work item input that is yours to set, once its place has passed: for example when the work shows that a 'feature' is a bug. why: what showed it. When the change makes a step that was skipped by its if apply, the work item goes back to the first such step, keeping the steps before it that were done. Returns where the work item is. " + MARKDOWN_FIELDS,
     inputSchema: {
       type: 'object',
       properties: {
         ...tokenProperty,
         name: { type: 'string', description: 'The input, e.g. "kind".' },
         value: { type: 'string', description: 'One of its options.' },
-        why: { type: 'string' },
+        why: { type: 'string', description: `What showed it. ${MARKDOWN}` },
       },
       required: ['token', 'name', 'value', 'why'],
     },
@@ -304,19 +307,20 @@ export const TOOLS: ToolDefinition[] = [
       'kind: impediment | better_way | decision (+ chosen, by, why) | question (+ asked, answer) | assumption | required | added_step (+ why).',
       'step: the work step it is about, e.g. "1.2"; it defaults to where the work item is.',
       "added_step is the only report after delivery: a fix Owner asked for and chose to have done right away. text: what you did; why: Owner's correction.",
+      MARKDOWN_FIELDS,
     ].join('\n'),
     inputSchema: {
       type: 'object',
       properties: {
         ...tokenProperty,
         kind: { type: 'string', enum: [...REPORT_KINDS] },
-        text: { type: 'string' },
+        text: { type: 'string', description: MARKDOWN },
         step: { type: 'string', description: 'The work step, e.g. "1.2".' },
-        chosen: { type: 'string' },
-        by: { type: 'string' },
-        why: { type: 'string' },
-        asked: { type: 'string' },
-        answer: { type: 'string' },
+        chosen: { type: 'string', description: `decision: what was chosen. ${MARKDOWN}` },
+        by: { type: 'string', description: 'decision: who decided.' },
+        why: { type: 'string', description: MARKDOWN },
+        asked: { type: 'string', description: `question: what was asked. ${MARKDOWN}` },
+        answer: { type: 'string', description: `question: the answer. ${MARKDOWN}` },
       },
       required: ['token', 'kind', 'text'],
     },
@@ -324,14 +328,14 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'work_gate',
     description:
-      "Hands in the work gate of the current work step (step, e.g. \"1.2\"), once its work is done. self_check holds exactly one {rule, accepted, evidence} per rule the gate checks, and is left out at an Owner gate, which Owner judges; text is what the step requires reporting, and at an Owner gate what Owner should look at; inputs sets the work item inputs that are yours to set at this step. Returns the verdict and the next work step in full.",
+      "Hands in the work gate of the current work step (step, e.g. \"1.2\"), once its work is done. self_check holds exactly one {rule, accepted, evidence} per rule the gate checks, and is left out at an Owner gate, which Owner judges; text is what the step requires reporting, and at an Owner gate what Owner should look at; inputs sets the work item inputs that are yours to set at this step. Returns the verdict and the next work step in full. " + MARKDOWN_FIELDS,
     inputSchema: {
       type: 'object',
       properties: {
         ...tokenProperty,
         step: { type: 'string', description: 'The work step, e.g. "1.2".' },
         self_check: selfCheckProperty,
-        text: { type: 'string' },
+        text: { type: 'string', description: `What the step requires reporting; at an Owner gate, what Owner should look at. ${MARKDOWN}` },
         inputs: inputAnswersProperty('at this step'),
       },
       required: ['token', 'step', 'text'],
@@ -340,13 +344,13 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'work_deliver',
     description:
-      `Delivers the work item, once every work gate has passed (or the workflow has none). summary: what was delivered and how it was verified. artifacts: paths of files in the work folder that show the result, such as screenshots, the changed source and tests, or a diff: ${ACCEPTED_ARTIFACTS}, at most ${MAX_ARTIFACT_BYTES / 1024 / 1024} MB each, not ignored by git.`,
+      `Delivers the work item, once every work gate has passed (or the workflow has none). summary: what was delivered and how it was verified. artifacts: paths of files in the work folder that show the result, such as screenshots, the changed source and tests, or a diff: ${ACCEPTED_ARTIFACTS}, at most ${MAX_ARTIFACT_BYTES / 1024 / 1024} MB each, not ignored by git. ${MARKDOWN_FIELDS}`,
     inputSchema: {
       type: 'object',
       properties: {
         ...tokenProperty,
         pr: { type: 'string', description: 'The pull request or branch that holds the work.' },
-        summary: { type: 'string' },
+        summary: { type: 'string', description: `What was delivered and how it was verified. ${MARKDOWN}` },
         artifacts: { type: 'array', items: { type: 'string' }, maxItems: MAX_ARTIFACTS },
       },
       required: ['token', 'pr', 'summary'],
@@ -354,7 +358,7 @@ export const TOOLS: ToolDefinition[] = [
   },
   {
     name: 'work_post_mortem',
-    description: `Your workflow post mortem, after delivery: lists of what in the workflow helped (keep), what got in the way and how to change it (change), and how each running experiment did (experiment_reflections). In each keep and change entry, ${FEEDBACK_REFS_HELP}`,
+    description: `Your workflow post mortem, after delivery: lists of what in the workflow helped (keep), what got in the way and how to change it (change), and how each running experiment did (experiment_reflections). In each keep and change entry, ${FEEDBACK_REFS_HELP} ${MARKDOWN_FIELDS}`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -363,7 +367,7 @@ export const TOOLS: ToolDefinition[] = [
         change: { type: 'array', items: feedbackItemSchema },
         experiment_reflections: {
           type: 'array',
-          items: { type: 'object', properties: { experiment: { type: 'integer', minimum: 1 }, text: { type: 'string' } }, required: ['experiment', 'text'] },
+          items: { type: 'object', properties: { experiment: { type: 'integer', minimum: 1 }, text: { type: 'string', description: MARKDOWN } }, required: ['experiment', 'text'] },
         },
       },
       required: ['token', 'keep', 'change', 'experiment_reflections'],
@@ -375,12 +379,13 @@ export const TOOLS: ToolDefinition[] = [
       "Owner calls for it, and Drillmaster carries it out. A retrospective opens the dialogue in which Owner and Agent agree what to change; Agent stages each change with workflow_stage, which is where the workflow changes.",
       `- setup {objective, measures, define_measures, drillmaster_repository, folder}: once per project, when Owner sets the objective. Creates workflow 0.0.0, which holds only the objective and its measures, in the Drillmaster repository, and writes .drillmaster in the work folder. A measure is one Drillmaster counts (${Object.keys(COUNTED_MEASURES).join(', ')}) or one in define_measures, which Drillmaster judges for each delivered work item from its definition.`,
       "- run: Drillmaster's findings (should, did, why, and keep and improve as lists that name what each is about), from the post mortems, work reports, Owner's inputs, the measures and the experiments' verdicts. No changes: show them to Owner as they are, and discuss them with Owner. Stage what Owner agrees, change by change, with workflow_stage. It can run at any time; a staged change stays, and the new findings join the dialogue.",
+      MARKDOWN_FIELDS,
     ].join('\n'),
     inputSchema: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['setup', 'run'] },
-        objective: { type: 'string', description: 'setup: what Owner wants Drillmaster to achieve with the workflow.' },
+        objective: { type: 'string', description: `setup: what Owner wants Drillmaster to achieve with the workflow. ${MARKDOWN}` },
         measures: { type: 'array', items: { type: 'string' }, description: 'setup: the names of the measures of the objective: counted ones, and ones in define_measures.' },
         define_measures: {
           type: 'array',
@@ -391,7 +396,7 @@ export const TOOLS: ToolDefinition[] = [
               name: { type: 'string', description: 'In plain words, e.g. "policy friction".' },
               short: { type: 'string', description: 'What its ring on the viewer says before the count: 1 to 3 capital letters, e.g. "PF".' },
               color: { type: 'string', enum: [...MEASURE_COLORS], description: 'The colour the viewer draws it in.' },
-              definition: { type: 'string', description: "What counts as one occurrence, in Owner's words." },
+              definition: { type: 'string', description: `What counts as one occurrence, in Owner's words. ${MARKDOWN}` },
               show: { type: 'boolean', description: "Whether the viewer's pages show where it happened." },
             },
             required: ['name', 'short', 'color', 'definition', 'show'],
@@ -417,6 +422,7 @@ export const TOOLS: ToolDefinition[] = [
       '- rebase {changes?: [{n, ops}]}: when the Drillmaster workflow changed under the staged change (another machine applied a version first), give the operations of every change whose references moved. A rebase only moves references: each change must do on the new workflow exactly what it did before, or the rebase is refused; then take that change out and add it again, each with Owner\'s yes.',
       '- apply: applies the hand-in Owner approved as one workflow version, and opens its workflow experiment.',
       '- drop: throws the staged change to the Drillmaster workflow away, once Owner said so in Owner\'s own words since its last edit.',
+      MARKDOWN_FIELDS,
       '',
       WORKFLOW_OP_REFERENCE,
     ].join('\n'),
@@ -425,8 +431,8 @@ export const TOOLS: ToolDefinition[] = [
       properties: {
         action: { type: 'string', enum: ['add', 'amend', 'remove', 'show', 'hand_in', 'rebase', 'apply', 'drop'] },
         n: { type: 'integer', minimum: 1, description: 'amend, remove: the change, counted from 1.' },
-        change: { type: 'string', description: 'add, amend: the change to the Drillmaster workflow in one line, in Owner\'s words where you can.' },
-        purpose: { type: 'string', description: 'add, amend: the impediment it removes or the better way it delivers.' },
+        change: { type: 'string', description: 'add, amend: the change to the Drillmaster workflow in one line, in Owner\'s words where you can. Markdown, one line.' },
+        purpose: { type: 'string', description: `add, amend: the impediment it removes or the better way it delivers. ${MARKDOWN}` },
         ops: { type: 'array', items: { type: 'object' }, description: 'add, amend: the workflow operations that make the change, in order.' },
         open_items: { type: 'string', enum: ['redo', 'go_through'], description: 'add, amend: what the change means for open work items.' },
         changes: {
