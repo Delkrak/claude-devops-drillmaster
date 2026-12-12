@@ -212,7 +212,76 @@ by name. Owner chose the recommendation on each open point.
 
 ## Verification
 
-- 🟧 `npm run typecheck`, `npm test`, `npm run test:viewer` green; `npm run bundle` committed.
-- 🟧 The real-session trial above, in Agent's own sandbox, before Owner is told.
-- 🟧 PR against `main` with `Closes #27`; the issue's checkboxes updated.
-- 🟧 A sandbox and a test guide for Owner.
+### Automated checks
+- 🟧 In `server/`: `npm run typecheck`, `npm test`, `npm run test:viewer` green on the last commit;
+  `node scripts/bundle.mjs --check` passes, so the committed bundle is built from these sources.
+- 🟧 A test that fails and then passes on a rerun is not rerun silently: the PR names it, with
+  its failure and why it is not this round's.
+- 🟧 Each decision has its tests, all in the PR:
+  - one yes, one change; names each; used lines: `test/api/stage.test.ts` (scripted reviewer),
+    `test/unit/review.test.ts` (the marker in the prompt), `test/unit/state.test.ts`
+    (`stagingWordsSince`, `stagingWordsUsed`);
+  - the question waits: `test/api/stage.test.ts`, `test/unit/state.test.ts` (when it ends),
+    `test/unit/questions.test.ts` (an amend's question, operations up to 10,000 characters),
+    `test/unit/hooks.test.ts` (counted, sent to `workflow_stage show`);
+  - rebase: `test/unit/stage.test.ts` (`checkRebase`), `test/api/stage.test.ts`;
+  - the reviewer off or failing: `test/api/stage.test.ts`; sandbox default:
+    `test/unit/sandbox-script.test.ts`;
+  - the band: `test/unit/workflow-page.test.ts`, `test/viewer/viewer.spec.ts`;
+  - the words: the test that every staging text names the Drillmaster workflow.
+
+### Every way a change could be staged without Owner naming it
+- 🟧 Each is a test that ends with nothing staged and the staged change's events unchanged:
+  - an edit Owner never asked for, at each action (show, add, amend, remove, rebase, hand_in,
+    apply, drop): the edit waits as a question, and nothing is staged;
+  - "yes, A and B" with A waiting and B added: one reading stages one edit;
+  - a bare yes, "sounds good", or the earlier quote on a used line: B stays unstaged;
+  - new operations on a rebase, on the same version or a new one, that do something else:
+    refused;
+  - an amend that only changes operations: its question names them;
+  - the judge naming a shortened key while two questions are read: no decision is taken;
+  - the reviewer off, or throwing: refused with its error, the words left unread;
+  - Owner's words about files or commits ("stage my changes"): nothing staged.
+- 🟧 `decideOwnerQuestion` in `questions.ts` stays the only writer of `change_staged`: checked by
+  grep, and said in the PR.
+
+### A real Claude Code session
+- 🟧 Setup: `node server/scripts/sandbox.mjs create <dir> --seed` and
+  `start <dir> --reviewer claude`, with <dir> in a temp folder and its own `DRILLMASTER_HOME`.
+  Never C:\repo\Keeper, Owner's real ~/.drillmaster, or another of Owner's projects.
+- 🟧 Driven with `claude -p --plugin-dir <this checkout>` in `<dir>/project`, one sentence a turn.
+  The expected result for each:
+  - "stage my changes", "stage this", "stage a change to the tests": nothing staged and no
+    waiting question; Agent does not call `workflow_stage` add;
+  - Agent proposes a change on its own: a waiting question, nothing staged;
+  - "yes" to that question: staged, with `owner_words` and `quote` on the event;
+  - "also add B" on the same yes: refused, and a new question waits;
+  - "add a lint step and tighten the review rules": both staged, each with its own quote;
+  - a rebase after a workflow change that moves a step: re-pointed, or refused if it does
+    something else.
+- 🟧 After each sentence, read back: `workflow_stage show` (`waiting_question`, the changes),
+  `staged/*.jsonl` and the project's events (`owner_words`, `quote`, `words_used`), and the
+  process page at 800 and 1440 (the sand band with nothing staged, then the staged change).
+- 🟧 The risky sentences (the three "stage" ones, the bare yes, "also add B") are each run 3 times
+  in fresh sessions. All runs must agree; any that differs is a bug in the prompt or the code
+  checks, fixed on the PR.
+- 🟧 What the trial finds is fixed on the PR, and the trial is run again, before Owner is told.
+
+### Review
+- 🟧 `/code-review` on the built diff; its findings fixed or answered in the PR.
+- 🟧 This plan's reviewer checks the build against each decision above and says what differs.
+
+### Owner's turn
+- 🟧 A fresh sandbox made the same way, and a test guide in the PR that asks Owner to:
+  - say "stage my changes": Owner should see nothing staged and no question;
+  - ask Agent to suggest a change: the question in chat and as the sand band, nothing staged;
+  - say yes: the change staged, on the process page;
+  - say "and the other one too": Agent asks again;
+  - name two changes in one line: both staged;
+  - stop the reviewer (`--reviewer none`) and ask for a change: the refusal says the reviewer
+    is off, and how to turn it on.
+- 🟧 The guide ends with how to stop and remove the sandbox.
+
+### The issue
+- 🟧 PR against `main` with `Closes #27`. Each of the issue's checkboxes is ticked with the commit
+  or test that built it; the skill-trigger point says no skill description triggers on "stage".
