@@ -172,6 +172,10 @@ export function createRequestHandler(app: Drillmaster, servedProject?: string, s
           }, body.define_measures ?? [])
           return sendJson(response, 201, { workflow, project: project.key })
         }
+        case 'POST /projects/pin': {
+          const body = await readJsonBody(request)
+          return sendJson(response, 200, await app.movePin(requireServedProjectDir(body.project)))
+        }
         case 'GET /tools':
           return sendJson(response, 200, { tools: app.tools() })
         case 'POST /tools/call': {

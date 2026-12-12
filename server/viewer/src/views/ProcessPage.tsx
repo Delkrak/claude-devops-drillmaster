@@ -7,6 +7,7 @@ import { Loading } from '../ui/Loading'
 import { Shell } from '../ui/Shell'
 import { Tip } from '../ui/workflow/Tip'
 import { ProjectNav } from './ProjectNav'
+import { AskedBand } from './workflow/AskedBand'
 import { StagedBand } from './workflow/StagedBand'
 import { RemovedStages, stageAnchorId, StageSteps, stepAnchorId, stopKindOf, type ShownStep } from './workflow/StepProcess'
 
@@ -339,6 +340,7 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
           const symbols = drawnSymbolsOf(stages)
           return (
             <div {...stylex.props(styles.page)} data-testid="process-body">
+              {page.asked && <AskedBand band={page.asked} />}
               {page.staged ? (
                 <StagedBand band={page.staged} showing={showing} show={setChosenView} />
               ) : (

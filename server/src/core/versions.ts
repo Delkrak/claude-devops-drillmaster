@@ -21,3 +21,9 @@ export function compareVersions(a: string, b: string) {
 }
 
 export const isMajorChange = (from: string, to: string) => from.split('.')[0] !== to.split('.')[0]
+
+/** A pin moves only forwards: never to a version older than the one pinned. */
+export function refusesPinMove(from: string | undefined, to: string) {
+  if (from && /^\d+\.\d+\.\d+$/.test(from) && compareVersions(to, from) < 0) return `The project is pinned to Drillmaster ${from}; a pin never moves back, so not to ${to}.`
+  return undefined
+}

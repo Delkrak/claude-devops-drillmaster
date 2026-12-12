@@ -121,6 +121,8 @@ export interface HookContext {
   retrospectiveDue?: string | null
   /** Why the last push to the Drillmaster repository failed, if it did. */
   repositoryProblem?: string
+  /** The project's pin holds this server's writes: shown to Owner, and told to Agent. */
+  pinNotice?: string
 }
 
 export function handleHook(state: ProjectState, hookEvent: string, payload: HookPayload, recordRaw: boolean, context: HookContext = {}): HookOutcome {
@@ -198,15 +200,17 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
 }
 
 const OWNER_DECIDES =
-  "Owner decides Owner gates, skips, inputs and hand-ins of the staged change in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_status is called (for a hand-in, workflow_stage show or apply)."
+  "Owner decides Owner gates, skips, inputs and hand-ins of the staged change in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_status is called (for a hand-in, workflow_stage show or apply; for your question to stage a change, any workflow_stage call)."
 
 /** A reminder, while decisions wait for Owner: Owner's message may decide one, and Drillmaster reads it when asked to. */
 function questionsWaiting(state: ProjectState, workItemId: string | null) {
   const waiting = pendingOwnerQuestions(state).filter((question) => ('work_item_id' in question ? question.work_item_id === workItemId : true))
   if (waiting.length === 0) return undefined
-  const plan = waiting.some((question) => question.kind === 'staged_change')
-  const work = waiting.some((question) => question.kind !== 'staged_change')
-  const call = work ? `work_status${plan ? ' (for a hand-in, workflow_stage show)' : ''}` : 'workflow_stage show'
+  // The staged change's questions (a hand-in, Agent's question to stage an edit) are read by workflow_stage, not work_status.
+  const ofStaging = (question: (typeof waiting)[number]) => question.kind === 'staged_change' || question.kind === 'staged_edit'
+  const plan = waiting.some(ofStaging)
+  const work = waiting.some((question) => !ofStaging(question))
+  const call = work ? `work_status${plan ? ' (for the staged change, workflow_stage show)' : ''}` : 'workflow_stage show'
   const asks = waiting.map((question) => question.header.toLowerCase()).join(', ')
   return {
     hookSpecificOutput: {
@@ -255,7 +259,7 @@ function stagingLine(state: ProjectState) {
   const staged = state.staged
   if (!staged) {
     return state.openRetroId
-      ? `The findings of ${state.openRetroId} are open: stage each change Owner agrees with workflow_stage add, and hand it in when Owner is happy with it.`
+      ? `The findings of ${state.openRetroId} are open: stage each change to the Drillmaster workflow that Owner asked for or said yes to with workflow_stage add, and hand it in when Owner is happy with it.`
       : undefined
   }
   const count = `${staged.changes.length} change${staged.changes.length === 1 ? '' : 's'}`
@@ -288,7 +292,12 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
   }
   const ownerQuestions = pendingOwnerQuestions(state)
   if (ownerQuestions.length) {
-    lines.push(`${ownerQuestions.length} decision${ownerQuestions.length > 1 ? 's wait' : ' waits'} for Owner (${ownerQuestions.map((question) => question.header.toLowerCase()).join(', ')}); work_status shows what Owner decides on (a hand-in, workflow_stage show).`)
+    const ofStaging = ownerQuestions.filter((question) => question.kind === 'staged_change' || question.kind === 'staged_edit').length
+    const shows =
+      ofStaging === ownerQuestions.length
+        ? 'workflow_stage show shows what Owner decides on'
+        : `work_status shows what Owner decides on${ofStaging ? ' (for a hand-in, or your question to stage a change, workflow_stage show)' : ''}`
+    lines.push(`${ownerQuestions.length} decision${ownerQuestions.length > 1 ? 's wait' : ' waits'} for Owner (${ownerQuestions.map((question) => question.header.toLowerCase()).join(', ')}); ${shows}.`)
   }
   lines.push(OWNER_DECIDES)
   const staging = stagingLine(state)
@@ -302,5 +311,6 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
   if (workflow.stages.length === 0) {
     lines.push('The workflow has no work stages yet: do your best, and Owner will step in where needed. The workflow grows from that.')
   }
-  return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: lines.join('\n') } }
+  if (context.pinNotice) lines.push(`${context.pinNotice} Tell Owner.`)
+  return { ...(context.pinNotice ? { systemMessage: context.pinNotice } : {}), hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: lines.join('\n') } }
 }
