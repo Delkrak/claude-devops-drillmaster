@@ -15,6 +15,10 @@ Every work tool answers with the next thing to do, in full: the work step's inst
 the rules the gate checks and how each is verified, what to report, the work item inputs to set,
 and the `work_gate` call to fill in. Follow that answer. You rarely need `workflow_get`.
 
+**Every Drillmaster text field is markdown.** What you write in a report, a hand-in, a reason, a
+summary, a post mortem or the workflow is read as markdown: use paragraphs, lists, `code` for
+paths, commands and names, and **bold** for what matters. Names, references and values stay plain.
+
 ## 1. Start
 
 Call `work_start({issue, description, stages, inputs})` before you touch anything.

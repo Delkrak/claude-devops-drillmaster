@@ -14,6 +14,10 @@ for Owner. Take your time: a large change is staged over many turns, not rushed 
 Owner means git: this skill and `workflow_stage` are not for that. When you can't tell which Owner
 means, ask.
 
+**Every Drillmaster text field is markdown.** What you write in a report, a hand-in, a reason, a
+summary, a post mortem or the workflow is read as markdown: use paragraphs, lists, `code` for
+paths, commands and names, and **bold** for what matters. Names, references and values stay plain.
+
 ## Steps
 
 1. **Run it:** `workflow_retrospective({action: "run"})`. It can take a few minutes, and it gives

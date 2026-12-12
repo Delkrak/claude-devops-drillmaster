@@ -108,7 +108,7 @@ async function requestJson(url, method, route, body) {
 }
 
 // src/version.ts
-var VERSION = "0.13.0";
+var VERSION = "0.14.0";
 
 // src/projectLocator.ts
 var drillmasterHome = (env = process.env) => path2.resolve(env.DRILLMASTER_HOME ?? path2.join(os.homedir(), ".drillmaster"));

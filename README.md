@@ -237,6 +237,9 @@ Drillmaster is built on it.
 - the plugin's MCP server (`drillmaster mcp`) forwards Agent's tool calls to it;
 - the hooks send their traces to its REST endpoints.
 
+Every Drillmaster text field is markdown: each tool and schema description says which fields are,
+and names, references and values stay plain.
+
 Each project has its own local server, at the Drillmaster version the project pins, so projects
 on different versions run side by side and know nothing of each other.
 
