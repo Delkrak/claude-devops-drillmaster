@@ -13,74 +13,107 @@ for earlier count, but only when Owner named the step in full.
 Round 9 (#16) and round 14 (#27) change how Owner's words are read: round 9 reads both acceptance
 and rejection from Owner's lines next to Agent's; round 14 adds windows "since an event" and used
 lines for staging. Neither changes the window of a skip, so the issue's "How" still fits: the skip
-window, the lines, the reviewer prompt and `readOwnerWordsAnswer`.
+window, the lines, the reviewer prompt and the check of the reviewer's answer.
+
+A review agent read this plan against the code before Owner approved it; its findings are folded
+in below (marked 🟧).
 
 ## What changes for Owner
 
-- 🟧 Owner can say ahead of time "skip step 2.2 README" (at step 1.1, or anywhere in the work item
+- 🟥 Owner can say ahead of time "skip step 2.2 README" (at step 1.1, or anywhere in the work item
   before 2.2). When Agent asks to skip 2.2, Drillmaster reads that line and the skip passes as
   Owner's decision in chat, without asking Owner again.
-- 🟧 "skip 2.2" or "skip the README step" said before the step does not count: Owner is asked, as
+- 🟥 "skip 2.2" or "skip the README step" said before the step does not count: Owner is asked, as
   today. Words said at the step itself count as today.
-- 🟧 Owner gates, Owner's inputs, hand-ins, staged edits and the retrospective plan don't change.
+- 🟥 Owner gates, Owner's inputs, hand-ins, staged edits and the retrospective plan don't change.
 
 ## Decisions
 
-- 🟧 **The skip window runs from the start of the work item.** In every session of the work item,
-  but never from before Owner last decided the same skip (refused or approved it at that step):
-  an earlier "skip" can't undo a later "don't skip".
-- 🟧 **Lines said before the step began are marked in advance.** Every line carries the step it
-  was said at ("1.1"), and a line from before the step is marked "in advance" in the reviewer's
-  prompt. All of them are shown, not only the ones naming the step, so a later "actually, do the
-  README" said before the step still reads as Owner's latest word.
-- 🟧 **"Names the step in full" is a fixed check, not left to the reviewer.** An in-advance line
-  counts only when it contains the step's number as a number of its own ("2.2", not "12.2" or
-  "2.21") and the step's name (case-insensitive). The reviewer's prompt says the same, and
-  `readOwnerWordsAnswer` drops a decision that cites an in-advance line that fails the check:
-  the skip keeps waiting and Agent asks Owner.
-- 🟧 **An in-advance line only accepts a skip; it never refuses one.** (Question for Owner, below.)
-  A "don't skip step 2.2 README" said before the step is not read as a refusal: Owner is asked at
-  the step, as today. The issue speaks only of saying to skip.
-- 🟧 **The 40-line cap stays.** The reviewer reads Owner's latest 40 lines in the window, now from
+- 🟥 **The skip window runs from the start of the work item.** In every session of the work item,
+  but never from before Owner last decided at that step: an earlier "skip" can't undo a later
+  "don't skip".
+- 🟧 **The cut at Owner's last decision stays as today.** Today the window of a skip already starts
+  after Owner's last gate verdict or skip decision at that step; that stays, now cutting the whole
+  work item's words instead of the step's.
+- 🟧 **"In advance" means before this visit to the step.** A line is in advance when it was said
+  before the work item last arrived at the step: lines from an earlier visit to 2.2 (before
+  going back to 1.x) are in advance too, though they were said at 2.2. A bare "skip it" from an
+  earlier visit doesn't count.
+- 🟥 **Every line carries the step it was said at** ("1.1"), and in-advance lines are marked in
+  the reviewer's prompt. All of them are shown, not only the ones naming the step, so a later
+  "actually, do the README" said before the step still reads as Owner's latest word.
+- 🟧 **"Names the step in full" is a fixed check, written down:**
+  - The number: the step's number as a number of its own. "2.2" and "2.2." at a sentence's end
+    pass; "12.2", "2.21" and "2.2.1" don't.
+  - The name: the step's whole name, as whole words, case and punctuation ignored. "skip step 2.3
+    try it by hand" names step 2.3 "try it by hand"; "skip 2.3 try it" doesn't, and a name "test"
+    isn't found in "testing".
+  - Only Owner's own words are checked. An answer in AskUserQuestion is checked on Owner's answer
+    and note, never on Agent's question: Owner picking "Yes" to "Skip step 2.2 README later?"
+    doesn't name the step.
+  - When a workflow update renumbers or renames the step, a line naming its old number or name no
+    longer names it: Owner is asked.
+- 🟧 **The check runs where Drillmaster applies the reading, and says why.** Next to the check
+  that a yes names the hand-in (`app.ts` `readOwnerWords`): a decision that cites an in-advance
+  line failing the check is not applied, and the skip waits with the reason, e.g. "Owner's words
+  before the step don't name step 2.2 "README" in full", which Agent sees in
+  `still_waiting_because`. The reviewer's prompt says the same rule.
+- 🟥 **An in-advance line only accepts a skip; it never refuses one.** (Question 1.)
+- 🟥 **The 40-line cap stays.** The reviewer reads Owner's latest 40 lines in the window, now from
   the start of the work item. If an in-advance skip falls out of those, Owner is asked: the safe
   side. Keeping it in anyway could hide a later line that took it back.
-- 🟧 **Every other question keeps its window.** Gates, inputs and staging read as today.
+- 🟥 **Every other question keeps its window.** Gates, inputs and staging read as today.
 
-## Question for Owner
+## Questions for Owner
 
-1. 🟧 A "don't skip step 2.2 README" said before step 2.2: should it refuse Agent's skip at 2.2
+1. 🟥 A "don't skip step 2.2 README" said before step 2.2: should it refuse Agent's skip at 2.2
    by itself? Recommendation: no. It only means Owner is asked at the step, which costs one
    question and never refuses on old words; an in-advance line counts only to skip.
+2. 🟧 The prompt that starts or resumes a work item ("work on #2, and skip step 2.2 README") is
+   said before the session is bound to the work item, so it is on no work item and is never
+   read. Should it count? Recommendation: not in this round. It needs the hooks to tie a
+   session's first prompts to the work item it then takes up, which is its own change; this
+   round documents that the skip must be said once the work is under way, and a follow-up issue
+   takes the prompts up.
+3. 🟧 Must Owner say the word "step"? The issue's rule writes `step <number> <name>`, its check
+   only asks for the number and the name. Recommendation: not required; "skip 2.2 README" names
+   the step just as surely.
 
 ## Build order
 
 Tests first, then the code.
 
-1. 🟧 Tests (`server/test/unit/owner-words.test.ts`, `review.test.ts`, and the work API tests
-   that read Owner's words for a skip):
-   - 🟧 "skip step 2.2 README" at 1.1 decides the 2.2 skip, as Owner's decision via chat.
-   - 🟧 "skip 2.2" and "skip the README step" at 1.1 don't; Owner is asked.
-   - 🟧 "skip step 12.2 README" and "skip step 2.21 README" don't name step 2.2.
-   - 🟧 A "skip step 2.2 README" from before Owner refused that skip doesn't count.
-   - 🟧 A cited in-advance line used for a refusal is dropped.
-   - 🟧 Lines carry their step, and those from before the step are marked in advance.
-   - 🟧 A gate isn't passed by words from before its step.
-2. 🟧 `server/src/core/ownerWords.ts`: each line carries `at_step` and `in_advance`; the step
-   window can start at the work item's start (`inAdvance`); `namesStepInFull(words, stage, step,
-   name)`.
-3. 🟧 `server/src/core/questions.ts`: a skip question carries its step's name; `wordsWindowOf`
-   gives a skip the work item's start, after Owner's last decision of that skip.
-4. 🟧 `server/src/core/review.ts`: the prompt shows each line's step and marks in-advance lines,
-   and says when an in-advance line counts; `readOwnerWordsAnswer` applies the fixed check.
-5. 🟧 Docs: the work skill's "Asking Owner" section, the README's Owner gate section.
-6. 🟧 Version, typecheck, full suite, `npm run bundle`; PR stacked on the top of today's stack
+1. 🟥 Tests (`server/test/unit/owner-words.test.ts`, `review.test.ts`, and
+   `server/test/api/owner-chat.test.ts`, which has an Owner-skippable step and a fake reviewer):
+   - 🟥 "skip step 2.2 README" at 1.1 decides the 2.2 skip, as Owner's decision via chat.
+   - 🟥 "skip 2.2" and "skip the README step" at 1.1 don't; Owner is asked.
+   - 🟧 "skip step 12.2 README", "skip step 2.21 README" and "skip step 2.2 READMEs" don't name
+     step 2.2 "README"; "Skip step 2.2 readme." does.
+   - 🟧 "Yes" in AskUserQuestion to "Skip step 2.2 README later?" at 1.1 doesn't count.
+   - 🟧 A bare "skip it" from an earlier visit to the step doesn't count.
+   - 🟥 A "skip step 2.2 README" from before Owner refused that skip doesn't count.
+   - 🟥 A cited in-advance line used for a refusal is not applied.
+   - 🟧 A cited in-advance line that fails the check leaves the skip waiting, with the reason.
+   - 🟥 Lines carry their step, and those from before the step are marked in advance.
+   - 🟥 A gate isn't passed by words from before its step.
+2. 🟥 `server/src/core/ownerWords.ts`: each line carries `at_step` and `in_advance`; the step
+   window can start at the work item's start; `namesStepInFull`, on Owner's own words.
+3. 🟥 `server/src/core/questions.ts`: a skip question carries its step's name; `wordsWindowOf`
+   gives a skip the work item's start, after Owner's last decision at that step.
+4. 🟧 `server/src/core/review.ts`: the prompt shows each line's step, marks in-advance lines, and
+   says when one counts. `server/src/app.ts` `readOwnerWords`: the fixed check, with its reason.
+5. 🟧 Docs: the work skill's "Asking Owner" section, the README's Owner gate section: name the
+   step by its number and its whole name, once the work is under way.
+6. 🟥 Version, typecheck, full suite, `npm run bundle`; PR stacked on the top of today's stack
    with `gh stack`, "Closes #15".
-7. 🟧 Sandbox (`server/scripts/sandbox.mjs --seed --reviewer claude`) for "Done when": the seed
-   workflow has no README step (its 2.2 is "run the tests"), so the sandbox gets one more change
-   staged and applied the way the seed is, a step 2.2 "README" that Owner decides to skip.
-   Nothing in `sandbox-seed.json` changes. Test guide for Owner.
+7. 🟧 Sandbox (`server/scripts/sandbox.mjs create --seed`, started with `--reviewer claude`) for
+   "Done when". The seed workflow has no README step, but its step 2.3 "try it by hand" is one
+   Owner decides to skip, so the test uses it as is: nothing in the sandbox script or seed
+   changes. Test guide for Owner.
 
 ## Done when
 
-- 🟧 In a sandbox, Owner says "skip step 2.2 README" at 1.1, and Agent's skip at 2.2 passes as
-  Owner's decision via chat, without asking Owner.
+- 🟧 In a sandbox, Owner says "skip step 2.3 try it by hand" at 1.1, and Agent's skip at 2.3
+  passes as Owner's decision via chat, without asking Owner. (The issue's example is "skip step
+  2.2 README"; the seed's Owner-skippable step is 2.3 "try it by hand". The tests use the issue's
+  example.)
