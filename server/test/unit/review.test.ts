@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent, GateSubmitted } from '../../src/core/events.js'
-import { pendingOwnerQuestions } from '../../src/core/questions.js'
-import { buildGatePrompt, buildOwnerWordsPrompt, extractFirstJsonObject, InvalidAnswer, readGateAnswer, readOwnerWordsAnswer, readUndecidedReasons } from '../../src/core/review.js'
+import { pendingOwnerQuestions, type OwnerQuestion } from '../../src/core/questions.js'
+import { buildGatePrompt, buildOwnerWordsPrompt, extractFirstJsonObject, InvalidAnswer, readGateAnswer, readOwnerWordsAnswer, readUndecidedReasons, whyInAdvanceDoesNotCount } from '../../src/core/review.js'
 import { foldState } from '../../src/core/state.js'
 import { WORKFLOW_DM } from '../helpers.js'
 
@@ -165,5 +165,37 @@ describe("Drillmaster reading Owner's words", () => {
     expect(readUndecidedReasons(questions, answer, readOwnerWordsAnswer(questions, answer))).toEqual({ gate: 'The report says one line, but an assumption says two.' })
     expect(readUndecidedReasons(questions, { decided: [] }, [])).toEqual({})
     expect(readUndecidedReasons(questions, { decided: [], undecided: [{ question: 'gate', why: 'x'.repeat(700) }] }, []).gate).toHaveLength(600)
+  })
+})
+
+describe('a skip Owner asked for before its step (issue #15)', () => {
+  const skip: OwnerQuestion = { kind: 'step_skip', work_item_id: 'wi_1', stage: 2, step: 2, step_name: 'README', question: 'Skip step 2.2 "README"?', header: 'Skip step', decides_on: 'skip step 2.2 "README"' }
+  const line = (event_id: string, words: string, extra: object = {}) => ({ event_id, at: 't', by: 'owner' as const, words, own_words: words, at_step: '1.1', in_advance: true as const, ...extra })
+  const asked = {
+    key: 'step_skip wi_1 2.2',
+    question: skip,
+    words: [
+      line('w1', 'skip step 2.2 README'),
+      line('w2', 'skip 2.2'),
+      line('w3', 'In AskUserQuestion "Skip step 2.2 README later?", Owner answered "Yes"', { own_words: 'Yes' }),
+      line('w4', "don't skip step 2.2 README"),
+      { event_id: 'w5', at: 't', by: 'owner' as const, words: 'ok skip it', own_words: 'ok skip it', at_step: '2.2' },
+    ],
+  }
+  const decision = (owner_words: string, accepted = true) => ({ decision: accepted ? ('accepted' as const) : ('rejected' as const), owner_words, quote: 'q' })
+
+  it('marks lines said before the step in the prompt, with the step they were said at, and says when they count', () => {
+    const prompt = buildOwnerWordsPrompt([asked])
+    expect(prompt).toContain('- w1 t Owner: "skip step 2.2 README"\n  (said in advance, at step 1.1, before the work item reached this step)')
+    expect(prompt).toMatch(/- w5 t Owner: "ok skip it"\n\n/)
+    expect(prompt).toContain('A line said in advance counts only to skip the step, and only when Owner names it by its number')
+  })
+
+  it('counts an in-advance line only to skip, and only when Owner named the step by number and whole name', () => {
+    expect(whyInAdvanceDoesNotCount(asked, decision('w1'))).toBeUndefined()
+    expect(whyInAdvanceDoesNotCount(asked, decision('w5'))).toBeUndefined()
+    expect(whyInAdvanceDoesNotCount(asked, decision('w2'))).toMatch(/^Owner's words before step 2\.2 began \("skip 2\.2"\) don't name step 2\.2 "README" in full/)
+    expect(whyInAdvanceDoesNotCount(asked, decision('w3'))).toMatch(/don't name step 2\.2 "README" in full/)
+    expect(whyInAdvanceDoesNotCount(asked, decision('w4', false))).toMatch(/^Owner's words before step 2\.2 began \("don't skip step 2\.2 README"\) only count to skip it/)
   })
 })

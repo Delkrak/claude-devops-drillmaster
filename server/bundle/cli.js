@@ -101,7 +101,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-7JUQQTKX.js";
+} from "./chunk-DWS7YD77.js";
 import {
   VERSION,
   __commonJS,
@@ -114,7 +114,7 @@ import {
   requestJson,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-IAEAQBTG.js";
+} from "./chunk-F4NQ5T4E.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -8015,6 +8015,7 @@ function stepSkipQuestion(state, item) {
     work_item_id: item.work_item_id,
     stage: skip.stage,
     step: skip.step,
+    step_name: step?.name ?? "",
     question: `Skip step ${skip.stage}.${skip.step} "${step?.name ?? ""}" of ${item.work_item_id} (${item.issue})? Agent says: ${quote(skip.why, MAX_QUOTED_JUSTIFICATION_LENGTH)}`,
     header: "Skip step",
     decides_on: decidesOn
@@ -8192,7 +8193,8 @@ function wordsWindowOf(state, question) {
     stage: question.stage,
     step: question.step,
     ...guid ? { step_guid: guid } : {},
-    afterOwnerDecision: question.kind !== "owner_input"
+    afterOwnerDecision: question.kind !== "owner_input",
+    ...question.kind === "step_skip" ? { inAdvance: true } : {}
   };
 }
 
@@ -8449,6 +8451,99 @@ function briefSession(state, item, context) {
   return { ...context.pinNotice ? { systemMessage: context.pinNotice } : {}, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join("\n") } };
 }
 
+// src/core/ownerWords.ts
+var MAX_OWNER_WORDS = 40;
+var AGENT_LINES_BEFORE_OWNER = 2;
+function wordsOfTrace(trace) {
+  if (trace.hook === "UserPromptSubmit") return trace.prompt?.trim() || void 0;
+  if (trace.hook === "PostToolUse" && trace.answers?.length) {
+    return trace.answers.map((answer) => `In AskUserQuestion "${answer.question}", Owner answered "${answer.answer || "(no option)"}"${answer.notes ? ` with the note "${answer.notes}"` : ""}`).join("\n");
+  }
+  return void 0;
+}
+function ownWordsOfTrace(trace) {
+  if (trace.hook === "UserPromptSubmit") return trace.prompt?.trim() || void 0;
+  if (trace.hook === "PostToolUse" && trace.answers?.length) return trace.answers.map((answer) => [answer.answer, answer.notes].filter(Boolean).join(" ")).join("\n");
+  return void 0;
+}
+var wordsOf = (text) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+function namesStepInFull(text, stage, step, name) {
+  const number2 = new RegExp(`(?<![\\d.])${stage}\\.${step}(?!\\d|\\.\\d)`);
+  const words = wordsOf(name);
+  return words.trim() !== "" && number2.test(text) && wordsOf(text).includes(words);
+}
+function agentWordsOfTrace(trace) {
+  if (trace.hook === "Stop") return trace.agent_message || void 0;
+  if (trace.hook === "PostToolUse" && (trace.asked?.length || trace.agent_answers?.length)) {
+    return [
+      ...(trace.asked ?? []).map((asked) => `Agent asked in AskUserQuestion "${asked.question}"${asked.options.length ? `, with the options: ${asked.options.join("; ")}` : ""}`),
+      ...(trace.agent_answers ?? []).map((answer) => `Agent filled in the answer to "${answer.question}" itself: "${answer.answer}"`)
+    ].join("\n");
+  }
+  return void 0;
+}
+var isAtStep = (event, window) => event.step_guid && window.step_guid ? event.step_guid === window.step_guid : event.stage === window.stage && event.step === window.step;
+function windowBounds(events, window) {
+  const start = windowStart(events, window);
+  if (window.since !== "step" || !window.inAdvance) return { start, atStep: start };
+  const decided = window.afterOwnerDecision ? events.findLastIndex((event) => "work_item_id" in event && event.work_item_id === window.work_item_id && isOwnerDecisionAt(event, window)) : -1;
+  return { start: decided + 1, atStep: start };
+}
+var isOwnerDecisionAt = (event, window) => (event.type === "gate_verdict" || event.type === "step_skip_decided") && event.by === "owner" && isAtStep(event, window);
+function windowStart(events, window) {
+  if (window.since === "start") return 0;
+  if (window.since === "event") {
+    if (window.event === null) return 0;
+    const index = events.findIndex((event) => event.id === window.event);
+    return index < 0 ? events.length : index + 1;
+  }
+  let start = events.length;
+  let wasAtStep = false;
+  events.forEach((event, index) => {
+    if (!("work_item_id" in event) || event.work_item_id !== window.work_item_id) return;
+    if (event.type === "work_trace") {
+      const atStep2 = isAtStep(event, window);
+      if (atStep2 && !wasAtStep) start = index;
+      wasAtStep = atStep2;
+    } else if (window.afterOwnerDecision && isOwnerDecisionAt(event, window)) {
+      start = index + 1;
+    }
+  });
+  return start;
+}
+function ownerWordsIn(events, window) {
+  const ofWorkItem = (trace) => window.since === "event" || trace.work_item_id === window.work_item_id;
+  const used = window.since === "event" ? window.used ?? {} : {};
+  const { start, atStep: atStep2 } = windowBounds(events, window);
+  const from = Object.keys(used).length ? 0 : start;
+  const turns = [];
+  let agentLines = [];
+  for (const [offset, event] of events.slice(from).entries()) {
+    if (event.type !== "work_trace" || !ofWorkItem(event)) continue;
+    const agent = agentWordsOfTrace(event);
+    if (agent) agentLines.push({ event_id: event.id, at: event.at, by: "agent", words: agent });
+    const owner = wordsOfTrace(event);
+    if (owner) {
+      const usedHere = used[event.id];
+      const index = from + offset;
+      const own = ownWordsOfTrace(event);
+      const line = {
+        event_id: event.id,
+        at: event.at,
+        by: "owner",
+        words: owner,
+        ...usedHere ? { used: usedHere } : {},
+        ...event.stage !== null && event.step !== null ? { at_step: `${event.stage}.${event.step}` } : {},
+        ...index >= start && index < atStep2 ? { in_advance: true } : {},
+        ...own ? { own_words: own } : {}
+      };
+      if (index >= start || usedHere) turns.push([...agentLines.slice(-AGENT_LINES_BEFORE_OWNER), line]);
+      agentLines = [];
+    }
+  }
+  return turns.slice(-MAX_OWNER_WORDS).flat();
+}
+
 // src/core/review.ts
 var GATE_REVIEW_KIND = "gate";
 var MAX_TRACES_IN_PROMPT = 120;
@@ -8624,6 +8719,10 @@ function buildOwnerWordsPrompt(questions) {
     "  A yes stages one edit. A line marked as already used staged the change it names; it accepts another edit only",
     "  where it names that other change itself, in other words than the ones quoted for the earlier change, and you",
     "  quote those words, word for word. A bare yes on a used line accepts nothing more: leave the edit undecided.",
+    "  A skip reads Owner's words since the work item started. A line marked as said in advance was said before the work",
+    "  item reached the step. A line said in advance counts only to skip the step, and only when Owner names it by its number",
+    '  and its whole name and says to skip it ("skip step 2.2 README"): "skip 2.2" or "skip the README step" said in advance',
+    "  decide nothing. A line said in advance never rejects a skip, and Owner's later words on it still win.",
     `- Rejected: Owner said no to it, or asked for a change to it ("no, also print the file path", "don't skip it", "change`,
     '  the lint step first"). A gate then goes back to Agent, a skip is refused, a hand-in goes back to Agent. An input',
     "  cannot be rejected; a drop Owner did not ask for is rejected.",
@@ -8642,6 +8741,7 @@ function buildOwnerWordsPrompt(questions) {
       ...words.flatMap(
         (line) => line.by === "owner" ? [
           `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}`,
+          ...line.in_advance ? [`  (said in advance, ${line.at_step ? `at step ${line.at_step}` : "before any step"}, before the work item reached this step)`] : [],
           ...line.used ? [line.used.length ? `  (already used: it staged ${line.used.map((used) => `"${used.change}", quoting ${JSON.stringify(used.quote)}`).join("; ")})` : "  (already used: read for an earlier staged edit; a yes in it is spent)"] : []
         ] : [`- (${line.at}) Agent: ${JSON.stringify(line.words)}`]
       ),
@@ -8654,6 +8754,19 @@ function buildOwnerWordsPrompt(questions) {
     "Answer with JSON only:",
     `{"decided": [{"question": "<the question's key>", "decision": "accepted" or "rejected", "event": "<the event id of Owner's words that decide>", "quote": "<those words, short>", "value": "<for an accepted input: the option Owner chose>", "why": "<one sentence>"}], "undecided": [{"question": "<the question's key>", "why": "<one sentence>"}]}`
   ].join("\n");
+}
+function whyInAdvanceDoesNotCount(asked, decision) {
+  const line = asked.words.find((candidate) => candidate.by === "owner" && candidate.event_id === decision.owner_words);
+  if (!line?.in_advance) return void 0;
+  const { question } = asked;
+  if (question.kind !== "step_skip") return `Owner's words "${decision.quote}" were said before the step began, and only count for a skip.`;
+  const step = `step ${question.stage}.${question.step}`;
+  const said = (line.own_words ?? line.words).slice(0, MAX_QUOTE_LENGTH);
+  if (decision.decision !== "accepted") return `Owner's words before ${step} began ("${said}") only count to skip it, never to refuse the skip: Owner decides at the step.`;
+  if (!namesStepInFull(line.own_words ?? "", question.stage, question.step, question.step_name)) {
+    return `Owner's words before ${step} began ("${said}") don't name ${step} "${question.step_name}" in full: words said before a step count only when Owner names its number and its whole name and says to skip it.`;
+  }
+  return void 0;
 }
 function askedBy(questions, named) {
   if (typeof named !== "string" || !named.trim()) return void 0;
@@ -8767,69 +8880,6 @@ function buildLateMeasuresPrompt(item, workflow, unjudged) {
 function readLateMeasuresAnswer(workflow, unjudged, answer) {
   const answered = typeof answer === "string" ? extractFirstJsonObject(answer) : answer;
   return readMeasuredAnswer(workflow, new Set(unjudged.map((event) => event.id)), answered?.measured);
-}
-
-// src/core/ownerWords.ts
-var MAX_OWNER_WORDS = 40;
-var AGENT_LINES_BEFORE_OWNER = 2;
-function wordsOfTrace(trace) {
-  if (trace.hook === "UserPromptSubmit") return trace.prompt?.trim() || void 0;
-  if (trace.hook === "PostToolUse" && trace.answers?.length) {
-    return trace.answers.map((answer) => `In AskUserQuestion "${answer.question}", Owner answered "${answer.answer || "(no option)"}"${answer.notes ? ` with the note "${answer.notes}"` : ""}`).join("\n");
-  }
-  return void 0;
-}
-function agentWordsOfTrace(trace) {
-  if (trace.hook === "Stop") return trace.agent_message || void 0;
-  if (trace.hook === "PostToolUse" && (trace.asked?.length || trace.agent_answers?.length)) {
-    return [
-      ...(trace.asked ?? []).map((asked) => `Agent asked in AskUserQuestion "${asked.question}"${asked.options.length ? `, with the options: ${asked.options.join("; ")}` : ""}`),
-      ...(trace.agent_answers ?? []).map((answer) => `Agent filled in the answer to "${answer.question}" itself: "${answer.answer}"`)
-    ].join("\n");
-  }
-  return void 0;
-}
-var isAtStep = (event, window) => event.step_guid && window.step_guid ? event.step_guid === window.step_guid : event.stage === window.stage && event.step === window.step;
-function windowStart(events, window) {
-  if (window.since === "start") return 0;
-  if (window.since === "event") {
-    if (window.event === null) return 0;
-    const index = events.findIndex((event) => event.id === window.event);
-    return index < 0 ? events.length : index + 1;
-  }
-  let start = events.length;
-  let wasAtStep = false;
-  events.forEach((event, index) => {
-    if (!("work_item_id" in event) || event.work_item_id !== window.work_item_id) return;
-    if (event.type === "work_trace") {
-      const atStep2 = isAtStep(event, window);
-      if (atStep2 && !wasAtStep) start = index;
-      wasAtStep = atStep2;
-    } else if (window.afterOwnerDecision && (event.type === "gate_verdict" || event.type === "step_skip_decided") && event.by === "owner" && isAtStep(event, window)) {
-      start = index + 1;
-    }
-  });
-  return start;
-}
-function ownerWordsIn(events, window) {
-  const ofWorkItem = (trace) => window.since === "event" || trace.work_item_id === window.work_item_id;
-  const used = window.since === "event" ? window.used ?? {} : {};
-  const start = windowStart(events, window);
-  const from = Object.keys(used).length ? 0 : start;
-  const turns = [];
-  let agentLines = [];
-  for (const [offset, event] of events.slice(from).entries()) {
-    if (event.type !== "work_trace" || !ofWorkItem(event)) continue;
-    const agent = agentWordsOfTrace(event);
-    if (agent) agentLines.push({ event_id: event.id, at: event.at, by: "agent", words: agent });
-    const owner = wordsOfTrace(event);
-    if (owner) {
-      const usedHere = used[event.id];
-      if (from + offset >= start || usedHere) turns.push([...agentLines.slice(-AGENT_LINES_BEFORE_OWNER), { event_id: event.id, at: event.at, by: "owner", words: owner, ...usedHere ? { used: usedHere } : {} }]);
-      agentLines = [];
-    }
-  }
-  return turns.slice(-MAX_OWNER_WORDS).flat();
 }
 
 // src/core/retro.ts
@@ -11602,7 +11652,13 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaste
       for (const decision of decisions) {
         const current = foldState(await this.ports.store.read(projectId));
         const question = questionsOf(current).find((candidate) => wordsKeyOf(candidate) === decision.key);
-        if (!question || decision.decision === "rejected" && saidBeforeHandIn(events, question, decision.owner_words)) continue;
+        if (!question) continue;
+        const inAdvance = whyInAdvanceDoesNotCount(toRead.find((read) => read.key === decision.key), decision);
+        if (inAdvance) {
+          undecided[decision.key] = inAdvance;
+          continue;
+        }
+        if (decision.decision === "rejected" && saidBeforeHandIn(events, question, decision.owner_words)) continue;
         if (question.kind === "staged_change" && decision.decision === "accepted" && !namesHandIn(toRead, decision, question.hand_in)) {
           undecided[decision.key] = `Owner's yes ("${decision.quote}") did not name hand-in ${question.hand_in}; it counts only when it does ("yes to hand-in ${question.hand_in}").`;
           continue;

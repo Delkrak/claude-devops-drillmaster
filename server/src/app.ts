@@ -44,6 +44,7 @@ import {
   buildSkipPrompt,
   OWNER_WORDS_REVIEW_KIND,
   readOwnerWordsAnswer,
+  whyInAdvanceDoesNotCount,
   readUndecidedReasons,
   readSkipAnswer,
   SKIP_REVIEW_KIND,
@@ -1212,7 +1213,14 @@ export class Drillmaster {
       for (const decision of decisions) {
         const current = foldState(await this.ports.store.read(projectId))
         const question = questionsOf(current).find((candidate) => wordsKeyOf(candidate) === decision.key)
-        if (!question || (decision.decision === 'rejected' && saidBeforeHandIn(events, question, decision.owner_words))) continue
+        if (!question) continue
+        // Words from before a skip's step count only to skip it, naming the step in full (issue #15).
+        const inAdvance = whyInAdvanceDoesNotCount(toRead.find((read) => read.key === decision.key)!, decision)
+        if (inAdvance) {
+          undecided[decision.key] = inAdvance
+          continue
+        }
+        if (decision.decision === 'rejected' && saidBeforeHandIn(events, question, decision.owner_words)) continue
         // Owner approves a hand-in by naming it, so a yes about something else can't approve it.
         if (question.kind === 'staged_change' && decision.decision === 'accepted' && !namesHandIn(toRead, decision, question.hand_in)) {
           undecided[decision.key] = `Owner's yes ("${decision.quote}") did not name hand-in ${question.hand_in}; it counts only when it does ("yes to hand-in ${question.hand_in}").`

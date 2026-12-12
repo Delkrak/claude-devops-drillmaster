@@ -99,7 +99,14 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
         and decides nothing, it says why in one sentence: Agent sees it with what waits for
         Owner, and the retrospective reads it. The same goes for skips Owner decides,
         Owner's inputs and hand-ins of the staged change. Answers Agent fills in itself are recorded as
-        Agent's, never as Owner's. Hooks only inform and remind: when something waits for Owner,
+        Agent's, never as Owner's.
+      - **A skip Owner asks for in advance:** for a skip Owner decides, the reviewer reads Owner's
+        words since the work item started, after Owner last decided at that step. Words said before
+        the step count only to skip it, and only when Owner names the step by its number and its
+        whole name ("skip step 2.2 README"; "skip 2.2" or "skip the README step" don't), which
+        Drillmaster checks itself on Owner's own words. They never refuse a skip: Owner is asked at
+        the step. The prompt that starts or resumes a work item is not read for it yet: say it once
+        the work is under way. Hooks only inform and remind: when something waits for Owner,
         the `UserPromptSubmit` hook reminds Agent that Drillmaster reads Owner's words when
         `work_status` is called.
    4. The result shows the next step in full, or where a rejection sends the work back to.
@@ -332,6 +339,7 @@ Work items that went through a change count in its experiment, as the rest do.
 **Skippable steps.** A step can be skippable (`"skippable": "self" | "drillmaster" | "owner"`), for
 example a production test that not every work item needs. Agent asks with `work_skip` at that
 step, and the step says who decides. Only the current step can be skipped; there is no late start.
+Owner can still decide a skip ahead of time, by naming the step in full: "skip step 2.2 README".
 
 **References.** Every component of a workflow is named the same way everywhere: `step 1.2`,
 `stage 1`, `rule pr 1.1`, `policy pr`, `input kind`, and `tool work_deliver` for Drillmaster's
