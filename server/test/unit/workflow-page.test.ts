@@ -50,12 +50,12 @@ describe('the Workflow page', () => {
   it("gives Agent's question to stage a change, with what it would do, also when nothing is staged", () => {
     const workflow = seedWorkflow()
     const init = event({ type: 'project_initialized', dir: '/p', workflow })
-    const asked = event({ type: 'stage_asked', staging: { action: 'add', change: 'lint first', purpose: 'Owner fixed lint', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'redo' }, key: 'add-1', ask: 'Do you want to change the workflow: lint first?', on_version: workflow.version })
-    const page = workflowPageView([init, asked])
+    const asked = event({ type: 'stage_asked', staging: { action: 'add', change: 'lint first', purpose: 'Owner fixed lint', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'redo' }, key: 'add-1', ask: 'Do you want to change the Drillmaster workflow: lint first?', on_version: workflow.version })
+    const page = workflowPageView([init, asked])!
     expect(page.staged).toBeNull()
-    expect(page.asked).toMatchObject({ ask: 'Do you want to change the workflow: lint first?', edit: 'add', change: 'lint first', purpose: 'Owner fixed lint', does_not_apply: null })
+    expect(page.asked).toMatchObject({ ask: 'Do you want to change the Drillmaster workflow: lint first?', edit: 'add', change: 'lint first', purpose: 'Owner fixed lint', does_not_apply: null })
     expect(page.asked!.does[0]).toBe('new step 1.1 "lint"')
-    expect(workflowPageView([init]).asked).toBeNull()
+    expect(workflowPageView([init])!.asked).toBeNull()
   })
 
   it('marks steps that run on one value of one input as alternatives, and no others', () => {

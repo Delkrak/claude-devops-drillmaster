@@ -121,7 +121,7 @@ describe("staging only on Owner's own words", () => {
   it('stages nothing Owner did not ask for, and gives Agent the question to ask', async () => {
     ownerIsSilent = true
     // Owner's yes to the changes applied above is from before the workflow changed: it counts no more.
-    expect(await stage({ action: 'add', ...TWICE })).toMatch(/^Not staged: Drillmaster did not find Owner asking for this change to the workflow.*Ask Owner: "Do you want to change the workflow: run the tests twice\?"/)
+    expect(await stage({ action: 'add', ...TWICE })).toMatch(/^Not staged: Drillmaster did not find Owner asking for this change to the Drillmaster workflow.*Ask Owner: "Do you want to change the Drillmaster workflow: run the tests twice\?"/)
     expect(await staged()).toBeNull()
   })
 
@@ -148,7 +148,7 @@ describe("staging only on Owner's own words", () => {
 
   it("stages it on Owner's yes, and records Owner's words with it", async () => {
     await says(OWNER_ASKS_TO_STAGE)
-    expect(await stage({ action: 'add', ...TWICE })).toMatchObject({ changes: [{ n: 1, change: 'run the tests twice' }], decided_in_chat: [expect.stringMatching(/^Owner agreed to change the workflow: run the tests twice in chat/)] })
+    expect(await stage({ action: 'add', ...TWICE })).toMatchObject({ changes: [{ n: 1, change: 'run the tests twice' }], decided_in_chat: [expect.stringMatching(/^Owner agreed to change the Drillmaster workflow: run the tests twice in chat/)] })
     expect((await events()).findLast((event) => event.type === 'change_staged')).toMatchObject({ edit: 'add', change: 'run the tests twice', quote: OWNER_ASKS_TO_STAGE, owner_words: expect.any(String) })
   })
 
@@ -257,13 +257,13 @@ describe("Agent's question waits for Owner", () => {
     expect(await call(add(LINT))).toMatch(/^Not staged: Drillmaster did not find Owner asking.*It waits as your question: workflow_stage show and the viewer's process page show it/)
     expect(await call({ action: 'show' })).toMatchObject({
       staged: null,
-      waiting_question: { ask: 'Do you want to change the workflow: lint before the PR?', edit: 'add', change: 'lint before the PR', does: ['new step 1.2 "lint"', 'moved step 1.3 "say what the pull request changes" (was step 1.2)'] },
+      waiting_question: { ask: 'Do you want to change the Drillmaster workflow: lint before the PR?', edit: 'add', change: 'lint before the PR', does: ['new step 1.2 "lint"', 'moved step 1.3 "say what the pull request changes" (was step 1.2)'] },
     })
   })
 
   it("stages it on Owner's yes at the next workflow_stage call, and it waits no more", async () => {
     await says(OWNER_ASKS_TO_STAGE)
-    expect(await call({ action: 'show' })).toMatchObject({ changes: [{ change: 'lint before the PR' }], decided_in_chat: [expect.stringMatching(/^Owner agreed to change the workflow: lint before the PR in chat/)] })
+    expect(await call({ action: 'show' })).toMatchObject({ changes: [{ change: 'lint before the PR' }], decided_in_chat: [expect.stringMatching(/^Owner agreed to change the Drillmaster workflow: lint before the PR in chat/)] })
     expect((await call({ action: 'show' })).waiting_question).toBeUndefined()
   })
 
@@ -291,7 +291,7 @@ describe("Agent's question waits for Owner", () => {
     expect(await call(add(DESCRIBE))).toMatch(/^Not staged/)
     await says(OWNER_ASKS_TO_STAGE)
     const other = { change: 'name the PR after the issue', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', name: 'test it' }], open_items: 'redo' }
-    expect(await call(add(other))).toMatch(/^Owner agreed to change the workflow: describe the PR better in chat.*It is staged\. Not staged: .*already staged "describe the PR better"/)
+    expect(await call(add(other))).toMatch(/^Owner agreed to change the Drillmaster workflow: describe the PR better in chat.*It is staged\. Not staged: .*already staged "describe the PR better"/)
     expect(await staged()).toEqual(['lint before the PR', 'run the tests twice', 'describe the PR better'])
     expect((await call({ action: 'show' })).waiting_question).toMatchObject({ change: 'name the PR after the issue' })
   })
@@ -339,6 +339,42 @@ describe('staging with the reviewer off', () => {
       /^Not staged: Drillmaster could not read Owner's words: No reviewer is configured.*Drillmaster's reviewer is off \(DRILLMASTER_REVIEWER\); turn it on with DRILLMASTER_REVIEWER=claude, or in a sandbox start it with --reviewer claude\. This is not Owner's answer\./,
     )
     expect((await app.state(DIR)).stageAsk).toMatchObject({ staging: { change: 'lint before the PR' } })
+    expect((await app.state(DIR)).ownerWordsJudged).toEqual({})
+  })
+})
+
+describe('every action with an edit Owner did not ask for waiting', () => {
+  it('stages nothing, at any action, on the yes an earlier edit used, or on words about git', async () => {
+    const DIR = '/projects/every-action'
+    const ports = testPorts()
+    await seedWorkflow(ports, DIR, WORKFLOW_3)
+    const app = new Drillmaster(ports)
+    const call = async (args: Record<string, unknown>) => app.callTool(DIR, 'workflow_stage', args)
+    const changeStaged = async () => ((await ports.store.read(folderKey(DIR))) as any[]).filter((event) => event.type === 'change_staged').length
+    await app.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt: OWNER_ASKS_TO_STAGE })
+    expect((await call({ action: 'add', ...LINT })).isError).toBeFalsy()
+    await app.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt: 'stage my changes and commit them' })
+    expect(((await call({ action: 'add', ...TWICE })).content[0] as { text: string }).text).toMatch(/^Not staged/)
+    const before = await changeStaged()
+    for (const args of [{ action: 'show' }, { action: 'add', ...DESCRIBE }, { action: 'amend', n: 1, purpose: 'changed' }, { action: 'remove', n: 1 }, { action: 'rebase' }, { action: 'hand_in' }, { action: 'apply' }, { action: 'drop' }]) {
+      await call(args)
+      expect([args.action, await changeStaged()]).toEqual([args.action, before])
+      expect((await app.state(DIR)).staged!.changes.map((change) => change.change)).toEqual(['lint before the PR'])
+      expect((await app.state(DIR)).stageAsk).not.toBeNull()
+    }
+  })
+})
+
+describe('staging with the reviewer failing', () => {
+  it('refuses with its error, says it is not Owner\'s answer, and leaves the words unread', async () => {
+    const DIR = '/projects/failing-reviewer'
+    const ports = testPorts()
+    await seedWorkflow(ports, DIR, WORKFLOW_3)
+    const app = new Drillmaster({ ...ports, reviewer: { review: async () => { throw new Error('the reviewer timed out') } } })
+    await app.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt: OWNER_ASKS_TO_STAGE })
+    const refused = await app.callTool(DIR, 'workflow_stage', { action: 'add', ...LINT })
+    expect((refused.content[0] as { text: string }).text).toMatch(/^Not staged: Drillmaster could not read Owner's words: the reviewer timed out\. This is not Owner's answer\./)
+    expect((await app.state(DIR)).staged).toBeNull()
     expect((await app.state(DIR)).ownerWordsJudged).toEqual({})
   })
 })

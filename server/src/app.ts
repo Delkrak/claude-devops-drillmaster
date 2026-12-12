@@ -404,17 +404,17 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'workflow_stage',
     description: [
-      "Only for changes to Drillmaster's workflow (its stages, steps, gates, policies, rules, inputs). When Owner says \"stage\" about files, code or a commit, Owner means git: use git, not this tool. When it is unclear which Owner means, ask.",
-      "The staged change: the changes to the workflow Owner and Agent agree, staged one by one in a dialogue (usually after a retrospective's findings, but at any time), then applied together as one workflow version measured as one workflow experiment. One staged change per project, kept between sessions and machines; Owner sees the workflow after it, marked, on the viewer's process page.",
-      '- add {change, purpose, ops, open_items}: stage one change, in Owner\'s words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), its workflow operations, and what it means for open work items: "redo" (they go back through the steps it touched, at a step that allows the update) or "go_through" (they take it at their next step and keep the steps they passed). Ask Owner which, when it is not clear.',
-      "  A change is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change to the workflow, or said yes when you asked (\"Do you want to change the workflow: <change>?\"). Without that, add, amend and remove are refused and give you the question to ask; ask it, let Owner answer, and stage it again. Never stage a change you thought of yourself before Owner said yes to it.",
-      '- amend {n, change?, purpose?, ops?, open_items?}: change change n; the others stay exactly as they are. remove {n}: take change n out.',
+      "Only for changes to the Drillmaster workflow (its stages, steps, gates, policies, rules, inputs). When Owner says \"stage\" about files, code or a commit, Owner means git: use git, not this tool. When it is unclear which Owner means, ask.",
+      "The staged change: the changes to the Drillmaster workflow that Owner asked for or said yes to, staged one by one in a dialogue (usually after a retrospective's findings, but at any time), then applied together as one workflow version measured as one workflow experiment. One staged change per project, kept between sessions and machines; Owner sees the Drillmaster workflow after it, marked, on the viewer's process page.",
+      '- add {change, purpose, ops, open_items}: stage one change to the Drillmaster workflow, in Owner\'s words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), its workflow operations, and what it means for open work items: "redo" (they go back through the steps it touched, at a step that allows the update) or "go_through" (they take it at their next step and keep the steps they passed). Ask Owner which, when it is not clear.',
+      "  A change to the Drillmaster workflow is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change, or said yes when you asked (\"Do you want to change the Drillmaster workflow: <change>?\"). A yes stages one change; a line of Owner's that names several changes stages each. Without that, add, amend and remove are refused, and the edit waits as your question: ask it, and Owner's yes stages it at your next workflow_stage call (any action); Owner's no ends it. Never stage a change to the Drillmaster workflow you thought of yourself before Owner said yes to it. Operations over 10000 characters are refused: split the change.",
+      '- amend {n, change?, purpose?, ops?, open_items?}: change staged change n of the Drillmaster workflow; the others stay exactly as they are. remove {n}: take staged change n out. Each needs Owner\'s words, as add does.',
       '  Each change\'s operations see the workflow as the changes before it leave it. An edit that makes a later change point at another stage, step or rule than before is refused, naming the changes to fix.',
-      '- show: the staged change, each change with its level, the hand-in and where Owner\'s approval stands. It reads Owner\'s words on a hand-in first.',
+      '- show: the staged change to the Drillmaster workflow, each change with its level, the hand-in, where Owner\'s approval stands, and your question that waits for Owner. It reads Owner\'s words on them first.',
       "- hand_in: when Owner is happy with it, hand it to Owner as hand-in N. Drillmaster reviews it (what it sees wrong or missing, the open work items it makes wait) and plans the experiment. Show Owner both. Owner approves it in Owner's own words by naming it (\"yes to hand-in 3\"); a no or a change request sends it back. Any edit after it withdraws it.",
-      '- rebase {changes?: [{n, ops}]}: when the workflow changed under the staged change (another machine applied a version first), give the operations of every change whose references moved; every change is checked against the workflow as it is now.',
+      '- rebase {changes?: [{n, ops}]}: when the Drillmaster workflow changed under the staged change (another machine applied a version first), give the operations of every change whose references moved. A rebase only moves references: each change must do on the new workflow exactly what it did before, or the rebase is refused; then take that change out and add it again, each with Owner\'s yes.',
       '- apply: applies the hand-in Owner approved as one workflow version, and opens its workflow experiment.',
-      '- drop: throws the staged change away, once Owner said so in Owner\'s own words since its last edit.',
+      '- drop: throws the staged change to the Drillmaster workflow away, once Owner said so in Owner\'s own words since its last edit.',
       '',
       WORKFLOW_OP_REFERENCE,
     ].join('\n'),
@@ -423,7 +423,7 @@ export const TOOLS: ToolDefinition[] = [
       properties: {
         action: { type: 'string', enum: ['add', 'amend', 'remove', 'show', 'hand_in', 'rebase', 'apply', 'drop'] },
         n: { type: 'integer', minimum: 1, description: 'amend, remove: the change, counted from 1.' },
-        change: { type: 'string', description: 'add, amend: the change in one line, in Owner\'s words where you can.' },
+        change: { type: 'string', description: 'add, amend: the change to the Drillmaster workflow in one line, in Owner\'s words where you can.' },
         purpose: { type: 'string', description: 'add, amend: the impediment it removes or the better way it delivers.' },
         ops: { type: 'array', items: { type: 'object' }, description: 'add, amend: the workflow operations that make the change, in order.' },
         open_items: { type: 'string', enum: ['redo', 'go_through'], description: 'add, amend: what the change means for open work items.' },
@@ -1321,7 +1321,7 @@ export class Drillmaster {
     const staged = state.staged
     const ignored = state.ignoredStaging.length ? { ignored_from_other_machines: state.ignoredStaging } : {}
     const asking = this.waitingQuestion(state)
-    if (!staged || !state.workflow) return { staged: null, ...asking, ...ignored, note: 'Nothing is staged. Stage a change Owner agrees with workflow_stage add.' }
+    if (!staged || !state.workflow) return { staged: null, ...asking, ...ignored, note: 'Nothing is staged. Stage a change to the Drillmaster workflow that Owner asked for or said yes to with workflow_stage add.' }
     const base = findVersion(state, staged.base_version) ?? state.workflow
     const moved = staged.base_version !== state.workflow.version
     let after: { version: string; level: string } | { error: string }
@@ -1429,10 +1429,10 @@ export class Drillmaster {
       const others = decided.length ? `${decided.join(' ')} ` : ''
       const why = state.ownerWordsUndecided[key]
       const found = error
-        ? `Drillmaster could not read Owner's words: ${error}${/No reviewer is configured/.test(error) ? " Drillmaster's reviewer is off (DRILLMASTER_REVIEWER); turn it on with DRILLMASTER_REVIEWER=claude, or in a sandbox start it with --reviewer claude." : ''} This is not Owner's answer.`
-        : `Drillmaster did not find Owner asking for this change to the workflow, or saying yes to it.${why ? ` ${why}` : ''}`
+        ? `Drillmaster could not read Owner's words: ${error}${/[.!?]$/.test(error) ? '' : '.'}${/No reviewer is configured/.test(error) ? " Drillmaster's reviewer is off (DRILLMASTER_REVIEWER); turn it on with DRILLMASTER_REVIEWER=claude, or in a sandbox start it with --reviewer claude." : ''} This is not Owner's answer.`
+        : `Drillmaster did not find Owner asking for this change to the Drillmaster workflow, or saying yes to it.${why ? ` ${why}` : ''}`
       throw new UserError(
-        `${others}Not staged: ${found} Ask Owner: "${before.ask}" It waits as your question: workflow_stage show and the viewer's process page show it, and Owner's yes stages it at your next workflow_stage call. Owner's words about files, commits or code are about git, not about the workflow.`,
+        `${others}Not staged: ${found} Ask Owner: "${before.ask}" It waits as your question: workflow_stage show and the viewer's process page show it, and Owner's yes stages it at your next workflow_stage call. Owner's words about files, commits or code are about git, not about the Drillmaster workflow.`,
         403,
       )
     }
@@ -1440,7 +1440,7 @@ export class Drillmaster {
     return {
       ...this.stagedView(events),
       decided_in_chat: decided,
-      note: `Staged. Owner sees the workflow after the staged changes on the viewer's process page.${withdrawn} When Owner is happy with it, hand it in (workflow_stage hand_in).`,
+      note: `Staged. Owner sees the Drillmaster workflow after the staged changes on the viewer's process page.${withdrawn} When Owner is happy with it, hand it in (workflow_stage hand_in). A yes stages one change: ask Owner about the next.`,
     }
   }
 

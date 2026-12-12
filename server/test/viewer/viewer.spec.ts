@@ -456,7 +456,7 @@ test("the process page shows Agent's question to stage a change, in sand, while 
   await stage(lintFirst)
   try {
     const asked = page.getByTestId('asked-band')
-    await expect(asked.getByTestId('asked-question')).toHaveText('Do you want to change the workflow: lint first?')
+    await expect(asked.getByTestId('asked-question')).toHaveText('Do you want to change the Drillmaster workflow: lint first?')
     await expect(asked).toContainText("waits for Owner's words; nothing is staged yet")
     await expect(asked).toContainText('Its purpose: Owner fixed lint by hand')
     await expect(asked.getByTestId('asked-does')).toContainText('new step 1.1 "lint"')

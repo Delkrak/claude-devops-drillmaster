@@ -49,7 +49,7 @@ export const MAX_EDIT_OPS_LENGTH = 10_000
 /** What an edit does to the staged change, in words Agent can ask Owner with. */
 export function stagedEditWords(state: ProjectState, edit: StagedEdit) {
   const named = 'n' in edit ? state.staged?.changes[edit.n - 1]?.change : undefined
-  if (edit.action === 'add') return `change the workflow: ${edit.change}`
+  if (edit.action === 'add') return `change the Drillmaster workflow: ${edit.change}`
   if (edit.action === 'remove') return `take the staged change "${named ?? `number ${edit.n}`}" out again`
   // An amend names everything it changes, so a yes to it is a yes to all of it.
   const parts = [
@@ -71,7 +71,7 @@ export function stagedEditQuestion(state: ProjectState, edit: StagedEdit): Owner
     edit: stagedEditKey(edit),
     staging: edit,
     on_version: state.staged?.base_version ?? state.workflow.version,
-    question: `Did Owner ask to ${words}, or say yes when Agent asked whether to? Accepted only when Owner's own words ask for, or agree to, this change to the workflow itself: its stages, steps, gates, policies, rules or inputs. Words about staging, adding or committing files or code (git) are not about the workflow: leave it undecided. Rejected only when Owner said no to this edit; when Owner just did not ask for it, leave it undecided and say so.`,
+    question: `Did Owner ask to ${words}, or say yes when Agent asked whether to? Accepted only when Owner's own words ask for, or agree to, this change to the workflow itself: its stages, steps, gates, policies, rules or inputs. Words about staging, adding or committing files or code (git) are not about the workflow: leave it undecided. Owner need not say "Drillmaster": "change the workflow" counts. Rejected only when Owner said no to this edit; when Owner just did not ask for it, leave it undecided and say so.`,
     header: 'Stage it',
     decides_on: [
       `## The edit: ${words}`,

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { OwnerWords } from '../../src/core/ownerWords.js'
 import { namesSomething, placeOfQuote } from '../../src/core/stagingWords.js'
@@ -38,5 +39,32 @@ describe('a quote on an Owner line a staged edit already used', () => {
   it('tells a yes from words that name something', () => {
     for (const bare of ['yes', 'sounds good', 'yes please, go ahead', 'ok do it', 'and the other one too', 'both of them']) expect(namesSomething(bare)).toBe(false)
     for (const named of ['tighten the review rules', 'yes, the lint step', 'add B']) expect(namesSomething(named)).toBe(true)
+  })
+})
+
+describe('the texts that tell Agent to stage', () => {
+  // Owner's decision for #27: "stage" alone is git's word too, so every text that tells Agent to
+  // stage or change something names the Drillmaster workflow (Owner need not say "Drillmaster").
+  const SPEAKS_OF_STAGING = /\b(stage[ds]?|staging|change[ds]?)\b/i
+  const unnamed = (items: string[]) => items.filter((item) => SPEAKS_OF_STAGING.test(item) && !item.includes('Drillmaster'))
+
+  it("names the Drillmaster workflow in each item of workflow_stage's description", async () => {
+    const { TOOLS } = await import('../../src/app.js')
+    const tool = TOOLS.find((t) => t.name === 'workflow_stage')!
+    const own = tool.description.split('\n\n')[0]!
+    // An item is a line, with the indented lines that go on from it.
+    const items = own.split('\n').reduce<string[]>((all, line) => (line.startsWith('  ') && all.length ? [...all.slice(0, -1), `${all.at(-1)}\n${line}`] : [...all, line]), [])
+    expect(items.length).toBeGreaterThan(5)
+    expect(unnamed(items)).toEqual([])
+    const props = (tool.inputSchema as { properties: Record<string, { description?: string }> }).properties
+    expect(unnamed([props.change!.description!])).toEqual([])
+  })
+
+  it('names it in the retrospective skill, its description and each of its steps about staging', () => {
+    const skill = readFileSync(new URL('../../../skills/retrospective/SKILL.md', import.meta.url), 'utf8')
+    const description = /^description: (.*)$/m.exec(skill)![1]!
+    const steps = skill.split(/\n(?=\d+\. \*\*)/).slice(1).map((step) => step.split('\n## ')[0]!)
+    expect(steps.length).toBeGreaterThan(5)
+    expect(unnamed([description, ...steps.filter((step) => /workflow_stage\(\{action: "(add|amend|remove|rebase)"|\*\*Stage|\*\*Keep shaping/.test(step))])).toEqual([])
   })
 })

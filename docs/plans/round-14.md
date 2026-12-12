@@ -13,13 +13,13 @@ by name. Owner chose the recommendation on each open point.
 
 ## What changes for Owner
 
-- 🟧 Each staged edit needs its own yes: a yes is used up by the edit it approved.
-- 🟧 When Agent wants to stage something Owner has not asked for, the question waits, and Owner
+- 🟩 Each staged edit needs its own yes: a yes is used up by the edit it approved.
+- 🟩 When Agent wants to stage something Owner has not asked for, the question waits, and Owner
   sees it in `workflow_stage show` and on the viewer's process page. Owner's yes stages it.
-- 🟧 A rebase can only move a change onto the new workflow; it can't change what it does.
-- 🟧 When Drillmaster can't read Owner's words (its reviewer is off or failed), staging says so,
+- 🟩 A rebase can only move a change onto the new workflow; it can't change what it does.
+- 🟩 When Drillmaster can't read Owner's words (its reviewer is off or failed), staging says so,
   instead of saying Owner did not ask. Sandboxes start with the real reviewer.
-- 🟧 Nothing invites Agent to stage on the bare word "stage".
+- 🟩 Nothing invites Agent to stage on the bare word "stage".
 
 ## Decisions
 
@@ -98,14 +98,14 @@ by name. Owner chose the recommendation on each open point.
   says so with the reviewer's error (the reading already leaves the words unread, to be read
   again), and that it is not Owner's answer; with the reviewer off it
   names how to turn it on. The question still waits.
-- 🟧 **Sandboxes start with the real reviewer.** `sandbox.mjs start` defaults to `--reviewer
+- 🟩 **Sandboxes start with the real reviewer.** `sandbox.mjs start` defaults to `--reviewer
   claude`, as `create --seed` already does; `--reviewer none` turns it off.
 
 ### Words that invite staging
-- 🟧 Checked: no skill's description triggers on "stage". These texts still say "stage what Owner
+- 🟩 Checked: no skill's description triggers on "stage". These texts still say "stage what Owner
   agrees": the reminder when findings are open (`hooks.ts`), `show` with nothing staged
   (`app.ts`), the retrospective and concept skills.
-- 🟧 **Every text that tells Agent to stage or change says it is Drillmaster's workflow.** Owner
+- 🟩 **Every text that tells Agent to stage or change says it is Drillmaster's workflow.** Owner
   (in the walk-through): it should mention stage and change in relation to Drillmaster or the
   Drillmaster workflow. So: "stage a change to the Drillmaster workflow (its stages, steps, gates,
   policies, rules, inputs) that Owner asked for or said yes to", never a bare "stage" or "change";
@@ -125,11 +125,11 @@ by name. Owner chose the recommendation on each open point.
 
 ## Build steps
 
-🟧 Each step ends in one commit, with `npm run typecheck` and `npm test` green in `server/`, and
+🟩 Each step ends in one commit, with `npm run typecheck` and `npm test` green in `server/`, and
 `npm run test:viewer` green for step 4.
 
-### 0. 🟧 Plan
-- 🟧 `docs/plans/round-14.md`, row in `docs/plans/README.md`.
+### 0. 🟩 Plan
+- 🟩 `docs/plans/round-14.md`, row in `docs/plans/README.md`.
 
 ### 1. 🟩 One yes, one change
 - 🟩 `core/events.ts`, `core/state.ts`: `change_staged` records `words_used` (the Owner lines read
@@ -196,17 +196,17 @@ by name. Owner chose the recommendation on each open point.
 - 🟩 Tests: `test/unit/workflow-page.test.ts` (`asked` and what it does),
   `test/viewer/viewer.spec.ts` (the question and what it does show, in sand, with nothing staged).
 
-### 5. 🟧 Words, sandbox, docs, version
-- 🟧 `hooks.ts`, `app.ts` (the tool and action descriptions, `show`, the question in
+### 5. 🟩 Words, sandbox, docs, version
+- 🟩 `hooks.ts`, `app.ts` (the tool and action descriptions, `show`, the question in
   `questions.ts`, and the refusal, together) texts; the tests that expect "Do you want to change
   the workflow:" updated; `skills/retrospective/SKILL.md`, `skills/concept/SKILL.md`; a test over a
   named list of staging texts (the tool and action descriptions, `show`, the refusal, the
   question, the hooks reminder, the two skills) that none says "stage" or "change" without
   "Drillmaster";
   `README.md` (the waiting question, rebase, the reviewer).
-- 🟧 `scripts/sandbox.mjs`: `start` defaults to the real reviewer, and its header says so;
+- 🟩 `scripts/sandbox.mjs`: `start` defaults to the real reviewer, and its header says so;
   `test/unit/sandbox-script.test.ts`.
-- 🟧 0.10.0 in `.claude-plugin/{marketplace,plugin}.json`, `server/package.json`,
+- 🟩 0.10.0 in `.claude-plugin/{marketplace,plugin}.json`, `server/package.json`,
   `server/package-lock.json`, `server/src/version.ts`; `npm run bundle`.
 
 ## Verification
@@ -216,7 +216,7 @@ by name. Owner chose the recommendation on each open point.
   `node scripts/bundle.mjs --check` passes, so the committed bundle is built from these sources.
 - 🟧 A test that fails and then passes on a rerun is not rerun silently: the PR names it, with
   its failure and why it is not this round's.
-- 🟧 Each decision has its tests, all in the PR:
+- 🟩 Each decision has its tests, all in the PR:
   - one yes, one change; names each; used lines: `test/api/stage.test.ts` (scripted reviewer),
     `test/unit/review.test.ts` (the marker in the prompt), `test/unit/state.test.ts`
     (`stagingWordsSince`, `stagingWordsUsed`);
@@ -230,7 +230,7 @@ by name. Owner chose the recommendation on each open point.
   - the words: the test that every staging text names the Drillmaster workflow.
 
 ### Every way a change could be staged without Owner naming it
-- 🟧 Each is a test that ends with nothing staged and the staged change's events unchanged:
+- 🟩 Each is a test that ends with nothing staged and the staged change's events unchanged:
   - an edit Owner never asked for, at each action (show, add, amend, remove, rebase, hand_in,
     apply, drop): the edit waits as a question, and nothing is staged;
   - "yes, A and B" with A waiting and B added: one reading stages one edit;
@@ -241,7 +241,7 @@ by name. Owner chose the recommendation on each open point.
   - the judge naming a shortened key while two questions are read: no decision is taken;
   - the reviewer off, or throwing: refused with its error, the words left unread;
   - Owner's words about files or commits ("stage my changes"): nothing staged.
-- 🟧 `decideOwnerQuestion` in `questions.ts` stays the only writer of `change_staged`: checked by
+- 🟩 `decideOwnerQuestion` in `questions.ts` stays the only writer of `change_staged`: checked by
   grep, and said in the PR.
 
 ### A real Claude Code session

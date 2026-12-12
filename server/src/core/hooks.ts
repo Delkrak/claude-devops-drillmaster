@@ -257,7 +257,7 @@ function stagingLine(state: ProjectState) {
   const staged = state.staged
   if (!staged) {
     return state.openRetroId
-      ? `The findings of ${state.openRetroId} are open: stage each change Owner agrees with workflow_stage add, and hand it in when Owner is happy with it.`
+      ? `The findings of ${state.openRetroId} are open: stage each change to the Drillmaster workflow that Owner asked for or said yes to with workflow_stage add, and hand it in when Owner is happy with it.`
       : undefined
   }
   const count = `${staged.changes.length} change${staged.changes.length === 1 ? '' : 's'}`

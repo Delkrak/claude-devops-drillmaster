@@ -9,7 +9,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-AGM43G4D.js";
+} from "./chunk-UWLKRL2Q.js";
 
 // src/projectServer.ts
 import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
@@ -20681,6 +20681,8 @@ function foldState(events) {
     staged: null,
     latestStagingEvent: null,
     stagingWordsSince: null,
+    stagingWordsUsed: {},
+    stageAsk: null,
     ignoredStaging: [],
     handIns: 0,
     openRetroId: null,
@@ -20708,6 +20710,8 @@ function foldState(events) {
         const workflow = migrateWorkflow(event.workflow, state.workflow);
         state.workflow = workflow;
         state.stagingWordsSince = event.id;
+        state.stagingWordsUsed = {};
+        state.stageAsk = null;
         state.versions.push(workflow);
         if (event.go_through?.length) state.goThrough[workflow.version] = event.go_through;
         if (event.staged?.changes.length && event.staged.changes.every((change) => change.open_items === "go_through")) state.goThroughVersions.push(workflow.version);
@@ -20760,6 +20764,12 @@ function foldState(events) {
       }
       case "owner_commented":
         state.ownerComments[event.question] = event.comment;
+        break;
+      case "stage_asked":
+        state.stageAsk = { event: event.id, at: event.at, staging: event.staging, key: event.key, ask: event.ask, on_version: event.on_version };
+        break;
+      case "stage_ask_answered":
+        if (state.stageAsk?.event === event.ask) state.stageAsk = null;
         break;
       case "owner_words_judged":
         if (!event.error) {
@@ -20951,9 +20961,14 @@ function foldStaging(state, event) {
     state.ignoredStaging.push({ event: event.id, at: event.at, type: event.type, why: `made on ${event.base ?? "nothing staged"}, but the staged change had moved on to ${state.latestStagingEvent ?? "nothing staged"}` });
     return;
   }
-  if (event.type === "stage_dropped") state.stagingWordsSince = event.id;
+  if (event.type === "change_staged" || event.type === "stage_rebased" || event.type === "stage_dropped") state.stageAsk = null;
+  if (event.type === "stage_dropped") {
+    state.stagingWordsSince = event.id;
+    state.stagingWordsUsed = {};
+  }
   const staged = state.staged;
   if (event.type === "change_staged") {
+    const named = event.edit === "add" ? event.change ?? "" : staged?.changes[(event.n ?? 0) - 1]?.change ?? "";
     const edited = staged ?? { changes: [], base_version: event.on_version, retro_ids: state.openRetroId ? [state.openRetroId] : [], began_at: event.at, last_edit: { event: event.id, at: event.at }, hand_in: null };
     if (event.edit === "add") {
       edited.changes.push({ change: event.change ?? "", purpose: event.purpose ?? "", ops: event.ops ?? [], open_items: event.open_items ?? "redo", added_by: event.id });
@@ -20974,6 +20989,7 @@ function foldStaging(state, event) {
     edited.last_edit = { event: event.id, at: event.at };
     edited.hand_in = null;
     state.staged = edited.changes.length ? edited : null;
+    useStagingWords(state, event, event.edit === "add" ? named : `${event.edit} "${named}"`);
   } else if (event.type === "stage_rebased") {
     if (!staged) return;
     staged.base_version = event.version;
@@ -21002,6 +21018,17 @@ function foldStaging(state, event) {
     state.openRetroId = null;
   }
   state.latestStagingEvent = event.id;
+}
+function useStagingWords(state, event, change) {
+  state.stagingWordsSince = event.id;
+  if (!event.owner_words) {
+    state.stagingWordsUsed = {};
+    return;
+  }
+  const used = {};
+  for (const line of /* @__PURE__ */ new Set([...event.words_used ?? [], event.owner_words])) used[line] = [...state.stagingWordsUsed[line] ?? []];
+  used[event.owner_words].push({ change, quote: event.quote ?? "", at: event.quote_at ?? -1 });
+  state.stagingWordsUsed = used;
 }
 function stepGuidOfItem(state, item, stage, step) {
   const workflow = findVersion(state, item.workflow_version);
