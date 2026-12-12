@@ -19,7 +19,7 @@ Four reviews of the key-only plan were happy. Then Owner went through every tool
 question at a time ("we are going though the entire api, cleaning it up"). A fifth and a sixth
 review read it against the code; their findings and Owner's answers are folded in. A seventh
 review read the label check, an eighth and a ninth its revisions; a tenth was happy. Then Owner
-made an item's labels one dictionary, reported as patches; an eleventh review read that. 🟧 marks everything changed since the
+made an item's labels one dictionary, reported as patches; an eleventh and a twelfth review read that. 🟧 marks everything changed since the
 version Owner approved for building (after the fifth review).
 
 ## The API, as Owner agreed it
@@ -130,10 +130,11 @@ work_item_status({token, stage?, step?})
   labels is tracked: no labels "due" at a step, no `set_at`, no labels with a gate.
 - 🟧 **Agent reports labels as patches** (Owner's word: "they are simply patches"):
   `work_item_update({token, patch: {labels: {"ui": true}}, why?})` merges into the dictionary
-  while the item is active and no gate or skip of it is pending (as `work_input` today). Names are
-  read in the item's own workflow version (`workflowOfWorkItem`), which maps them to GUIDs and
-  gives the check its descriptions. A name that version doesn't list is refused (Owner's word); a
-  value is true or false. Entries a patch leaves unchanged are dropped, neither stored nor
+  while the item is active and no gate or skip of it is pending (as `work_input` today). A name is
+  read in the item's own workflow version (`workflowOfWorkItem`), else in the project's latest
+  version, so Agent can report a label a newer version adds before the item reaches it (Owner's
+  word: "it can be done retroactively"); that version maps it to its GUID and gives the check its
+  description. A name neither lists is refused (Owner's word); a value is true or false. Entries a patch leaves unchanged are dropped, neither stored nor
   checked; a patch that changes nothing is refused as empty. `why` is required when a reported
   value flips (a first report needs none).
 - 🟧 **The workflow lists its labels:** `labels: [{guid, name, description, from_input?}]`. `and`,
@@ -149,14 +150,17 @@ work_item_status({token, stage?, step?})
 - 🟧 **A step or a stage that needs a label blocks until it is reported** (Owner's word: "if a gate
   needs to know a label, then it can block it if its missing", and a stage likewise). What needs
   a label comes from the conditions alone (Owner's word), nothing is declared:
-  - a gate or skip is refused, before anything is stored, when its step can't be told without a
-    missing label (its stage's `if`, then its own, as `refuseUnlessStepApplies` today), or when
-    the move past it can't: the walk `moveOn` makes from `nextPosition`, past steps whose stage or
-    step `if` is false, through `updateOnReaching` and the walk on the newer version, stopping at
-    the first step whose stage `if` (read first) or step `if` can't be told. It is worked out at
-    hand-in with that same `moveOn`, for every gate kind and for skips, though an Owner or
-    Drillmaster verdict moves the item later. A self gate whose self check failed is not refused:
-    it doesn't move the item, and refusing it would hide the rejection;
+  - a gate or skip is refused (none of the call's events are stored; only the `labels_needed`
+    record is) when its step can't be told without a missing label (its stage's `if`, then its
+    own, as `refuseUnlessStepApplies` today), or when the move past it can't: the walk `moveOn`
+    makes from `nextPosition`, past steps whose stage or step `if` is false, through
+    `updateOnReaching` and the walk on the newer version (its conditions read in `update.to`),
+    stopping at the first step whose stage `if` (read first) or step `if` can't be told. The test
+    is `moveOn`'s result having a non-empty `waitingFor`, worked out at hand-in with that same
+    `moveOn`, for every gate kind and for skips, though an Owner or Drillmaster verdict moves the
+    item later; a stop the update then resolves doesn't refuse. A self gate whose self check
+    failed is exempt from the move's test only: it doesn't move the item, and refusing it would
+    hide the rejection. A step that can't be told is refused all the same;
   - the same holds at the end of a session's target stage: a gate that would reach a later stage
     needing a missing label is refused, though that stage is another session's (Owner's word);
   - the refusal names the labels with their descriptions and the step or stage that needs them,
@@ -168,7 +172,8 @@ work_item_status({token, stage?, step?})
     `work_item_status` says which labels need reporting): `waiting_for_labels`, each label with
     its description and the step or stage that needs it, is in the results of start, resume,
     gate, skip, the verdict and the answer to an Owner question, status, and the rendered step.
-    It lists the labels the next conditions can't be told without, on the same walk;
+    It lists the current step's own missing labels first (as `waitingForInputsOf` today), else
+    those the hand-in walk can't be told without, from whichever version defines them;
   - an item that rests at a step whose own or stage's `if` can't be told (its start, a workflow
     update, or an old open item that already rests there, as in Keeper's data) waits there; the
     patch that reports the label moves it on, past steps that don't apply, as `work_input` moves
@@ -189,7 +194,8 @@ work_item_status({token, stage?, step?})
     patched label is a `## Label <name>` section. Its answer is only `{"accepted": bool, "why"}`:
     whether Drillmaster agrees, and when it doesn't, which labels and why (Owner's word: "just that
     he did not agree and why is enough"). A disagreement with an empty `why` is unreadable.
-  - Every check is recorded as a `labels_checked`, agreeing ones too. When it disagrees, the
+  - Every check is recorded as a `labels_checked`, agreeing ones too, also one followed by the
+    "changed while Drillmaster checked" refusal. When it disagrees, the
     whole call is refused with its why, a key or title change in the same patch included.
     Agent corrects the labels, or patches again with a `why` saying what shows it, as many rounds
     as it takes, as with a rejected gate (Owner's word). The next check sees the earlier
@@ -197,8 +203,8 @@ work_item_status({token, stage?, step?})
     include `labels_checked`).
   - A rejection is not a gate rejection: it counts in neither `gate_rejections_per_item` nor
     `review_rounds_per_item` (Owner's word).
-  - When the reviewer fails (off, a timeout, an unreadable answer), nothing is stored and the patch
-    is refused: Agent calls again, as a Drillmaster gate waits for its review (Owner's word). The
+  - When the reviewer fails (off, a timeout, an unreadable answer), none of the call's events are
+    stored (only the `labels_checked` record is) and the patch is refused: Agent calls again, as a Drillmaster gate waits for its review (Owner's word). The
     failure is recorded as a `labels_checked` with `accepted: false`, `why` and `error` the error;
     the readers of earlier disagreements skip those or show them as failures. With the reviewer
     off, the refusal says to report the impediment and tell Owner.
@@ -286,10 +292,13 @@ work_item_status({token, stage?, step?})
     are done, or on an old stageless item); `goes_back` is the move back a flipped label causes
     (as `input_set.goes_back` today). It is a publish moment. Old `input_set` folds into the same
     dictionary. Every text says "reported" and "not reported".
-  - `labels_checked` (new): `{work_item_id, stage, step, step_guid?, labels, agent_why?,
-    accepted, why, error?}` at the item's position, written by each check, `error` when the
+  - `labels_checked` (new): `{work_item_id, stage, step, step_guid?, labels (as in
+    `labels_reported`), agent_why?,
+    accepted, why, error?}` at the item's position (null once its gates are done), written by each
+    check, `error` when the
     reviewer failed; not a publish moment.
-  - `labels_needed` (new): `{work_item_id, stage, step, step_guid?, labels, needed_by: {kind:
+  - `labels_needed` (new): `{work_item_id, stage, step, step_guid?, labels: [{label,
+    label_guid}], needed_by: {kind:
     stage|step, guid, name}}`, the logged refusal of a gate or skip; not a publish moment.
   - `work_reported`: `artifacts?` added; old fields kept for old events.
   - `gate_submitted`: `artifacts?` added; `self_check` kept.
@@ -367,8 +376,12 @@ Tests first in each phase; each phase leaves the suite green.
    label and false for its others, a label of its own name to yes or no). `work_input({name,
    value, why})` is a patch with that `why`. `work_start`'s and `work_gate`'s inputs are a patch
    before the call, checked like any: at start straight after the item is stored (a disagreement
-   leaves it started without them, and the start result says so); at a gate before the hand-in (a
-   disagreement or a failed check refuses the gate call). Tests that rest on Owner- or Drillmaster-set inputs are rewritten as
+   leaves it started without them, and the start result says so); at a gate after the gate's own
+   refusals (position, session, self checks) and before the hand-in (a disagreement or a failed
+   check refuses the gate call). In this translation, entries already reported with that value are
+   dropped and an empty translated patch is skipped, not refused, so a gate handed in again with
+   the same inputs goes through; the patch a hand-in after `review_failed` carries is allowed
+   though that gate is still pending. Tests that rest on Owner- or Drillmaster-set inputs are rewritten as
    Agent-label and check tests; `testPorts` and the viewer's global setup answer the label check
    "agrees" by default, as `withOwnerWordsJudge` does for Owner's words; the sim scenarios with
    inputs are updated.
