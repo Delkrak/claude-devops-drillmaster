@@ -41,6 +41,17 @@ bundle:
 - 🟧 **A plugin build serves every pin of its own major version that is behind it.** Plugin 0.10.0
   runs Keeper's 0.4.0 pin itself, and replaces a running 0.4.0 server with its own (A). Today only
   a pin of the same minor is served, which is why Keeper's server stayed 0.3.1, then 0.4.0.
+- 🟧 **A build serving a pin behind it writes nothing to the Drillmaster repository.** The pin says
+  which build may write there; older builds can't read what a newer one writes (round 12's
+  layout 2, new event kinds). So while behind, this build serves and records locally, reads the
+  repository, but publishes no events, moves no layout and pushes no workflow: a workflow change
+  (retrospective, stage) answers "run `/devops-drillmaster:upgrade` first". Once the pin moves,
+  the next sync publishes what was held, as every publish sends the whole local log.
+- 🟧 **Old sessions and machines.** A session still on an older plugin (an unreinstalled worktree,
+  another machine) may stop this build's server and start its own, and once the pin moves it can't
+  start at all. Builds already released can't be changed, so the notice and the README say: update
+  the plugin everywhere (every worktree, every machine) and close older sessions before running the
+  skill.
 - 🟧 **Only a different major is refused.** When the pin's major differs from the plugin's (or the pin
   is newer than the plugin: another machine upgraded), no old server is used and nothing waits on
   npx: every Drillmaster tool answers within seconds with what to do (`/devops-drillmaster:upgrade`
@@ -49,14 +60,20 @@ bundle:
 - 🟧 **Session start says so.** When the pin is behind the plugin (served anyway, or refused), Owner
   is told once, with `/devops-drillmaster:upgrade`: a `systemMessage` for Owner, the same in
   `additionalContext` for Agent. A server that couldn't start is said, not swallowed.
-- 🟧 **The pin moves only on Owner's own words.** The skill calls a new MCP tool,
-  `drillmaster_upgrade`, answered by the plugin's own MCP server (like `viewer_open`, so it works
-  whatever the pin). It moves the pin only when Owner's own message in this session asked for the
-  upgrade, checked the way round 9 checks a decision; otherwise it reports and says to ask Owner.
-  A pin is never moved backwards.
+- 🟧 **The pin moves only on Owner's own words, checked where they are.** Owner's prompts reach the
+  project's server (the `UserPromptSubmit` work traces), so the check runs there, and it is
+  deterministic, not an LLM judgement: Owner's latest prompt for this work folder is the
+  `/devops-drillmaster:upgrade` command (the form the hook carries for a typed skill command is
+  confirmed in a sandbox first). The skill calls a new MCP tool, `drillmaster_upgrade`; the shim
+  answers its report part itself (works whatever the pin) and asks this build's server, which
+  serves any pin behind it, for the move. Otherwise nothing moves, and it says to type the
+  command. A pin is never moved backwards. A pin of another major can't be moved by the skill (no
+  build of this major serves it, so nothing has Owner's words); the message says so (moot on 0.x).
 - 🟧 **No network.** Session start does not look for newer releases; Claude Code's marketplace and
   the README's update commands are where a new plugin comes from.
-- 🟧 **Version 0.10.0**, or the next free minor if round 12 (PR #28) takes it first.
+- 🟧 **Version 0.11.0**: round 12 (PR #28) takes 0.10.0. If PR #28 is merged first, this merges main
+  and builds on it: "never backwards" joins its `pushPin` refusal of pins older than layout 2,
+  rather than a second check.
 
 ## Keeper's upgrade, as Owner will do it
 
@@ -64,10 +81,11 @@ bundle:
    marketplace update claude-devops-drillmaster`, `claude plugin uninstall
    devops-drillmaster@claude-devops-drillmaster --scope project`, `claude plugin install
    devops-drillmaster@claude-devops-drillmaster --scope project`; the same uninstall + install in
-   each worktree that has its own install (`drillmaster-upgrade` today). Restart.
-2. The new session runs 0.10.0 on the 0.4.0 pin, replaces the 0.4.0 server, and says the pin is
-   behind: run `/devops-drillmaster:upgrade`.
-3. Owner types it; the pin moves to 0.10.0.
+   each worktree that has its own install (`drillmaster-upgrade` today). Close older sessions.
+   Restart.
+2. The new session runs 0.11.0 on the 0.4.0 pin (local only, nothing written to the repository),
+   replaces the 0.4.0 server, and says the pin is behind: run `/devops-drillmaster:upgrade`.
+3. Owner types it; the pin moves to 0.11.0, and the held events are published.
 
 ## Build steps (one commit each; `npm run typecheck` and `npm test` green in `server/`)
 
@@ -85,25 +103,38 @@ bundle:
   another start announced). The npx path goes, since nothing is published; the messages name the
   skill or the README's plugin update.
 
-### 2. 🟧 Session start tells Owner
-- 🟧 Tests first, `test/hooks/`: the notice when the pin is behind (served) and when it is refused;
-  none when the pin is this version.
+### 2. 🟧 No repository writes while the pin is behind
+- 🟧 Tests first, `test/api/drillmaster-repository.test.ts`: a server whose pin is behind its build
+  records events and reads the repository, but pushes no events and no workflow (a workflow change
+  says to run the skill first); after the pin moves, the next sync publishes the held events.
+- 🟧 `server/src/app.ts`: the server knows its pin (read at sync), and `publish` and `pushWorkflow`
+  wait while it is behind. With round 12 merged, the layout move waits too.
+
+### 3. 🟧 Session start tells Owner
+- 🟧 Tests first, `test/hooks/`: the notice when the pin is behind (served, with "update every
+  worktree and machine, close older sessions, then run the skill") and when it is refused; none
+  when the pin is this version.
 - 🟧 `scripts/hook.mjs`, and what it calls in `server/src/`: the notice, and a refused or failed
   start said instead of failing silently.
 
-### 3. 🟧 `drillmaster_upgrade` and `/devops-drillmaster:upgrade`
-- 🟧 Tests first, `test/mcp/shim.test.ts`: the tool is listed and answered by the shim, also when the
-  pin is refused; it moves the pin to this version on Owner's words, stops the old server, and the
-  next tool call is served by this build; without Owner's words it moves nothing; never
-  backwards; the plugin's tools are listed when the server can't start.
-- 🟧 `server/src/mcp/shim.ts`: the tool; `ListTools` falls back to the plugin's own tool list.
-  `upgradeProject` refuses a version older than the pin.
+### 4. 🟧 `drillmaster_upgrade` and `/devops-drillmaster:upgrade`
+- 🟧 First, in a sandbox: what `prompt` the `UserPromptSubmit` hook carries when Owner types
+  `/devops-drillmaster:upgrade`; the check is written to that.
+- 🟧 Tests first, `test/mcp/shim.test.ts` and `test/api/`: the tool is listed and reports from the
+  shim, also when the pin is refused; when Owner's latest prompt for the work folder is the skill
+  command, the server moves the pin to its version, and the next tool call is served by this
+  build with the held events published; with any other latest prompt, or none, nothing moves;
+  never backwards; the fallback tool list (with `viewer_open` and `drillmaster_upgrade`) when the
+  server can't start.
+- 🟧 `server/src/mcp/shim.ts`: the tool, the fallback list. `server/src/app.ts` (or
+  `daemon/http.ts`): the move, with the Owner's-words check. Never backwards in `pushPin`.
 - 🟧 `skills/upgrade/SKILL.md`: call the tool, tell Owner what moved.
 
-### 4. 🟧 Docs, version, bundle
-- 🟧 `README.md`: an "Upgrading" section (the plugin commands, the worktree installs, the skill);
+### 5. 🟧 Docs, version, bundle
+- 🟧 `README.md`: an "Upgrading" section (the plugin commands, every worktree and machine first,
+  close older sessions, then the skill);
   the server section's pin and replace text; the Skills table; the CLI help.
-- 🟧 0.10.0 (or the next free minor) in `.claude-plugin/{marketplace,plugin}.json`,
+- 🟧 0.11.0 (or the next free minor) in `.claude-plugin/{marketplace,plugin}.json`,
   `server/package.json`, `server/package-lock.json`, `server/src/version.ts`; `npm run bundle`.
 
 ## Verification
