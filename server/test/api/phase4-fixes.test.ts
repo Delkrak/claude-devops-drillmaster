@@ -49,6 +49,21 @@ describe('the item page of a work item on a workflow with no stages: the built-i
     expect(step.happened.submitted_artifacts).toEqual([])
     expect(step.calls.map((call) => call.tool)).toEqual(['work_item_start', 'Bash', 'work_item_gate'])
   })
+
+  it("shows a measure Drillmaster's post mortem placed at step 0.1 there only, not again as covered by no step", async () => {
+    const dir = '/projects/page-built-in-mark'
+    const measure = { name: 'missed docs', short: 'MD', color: 'orange', definition: 'The docs were not updated.', show: true }
+    const { tool, append, app } = await project(dir, workflowZero({ text: 'o', measures: ['missed docs'] } as never, [measure] as never))
+    const started = await tool('work_item_start', { key: 'KEE-1', title: 'CSV export', description: 'd' })
+    const { agent_token: token, work_item_id: workItemId } = started.structuredContent as { agent_token: string; work_item_id: string }
+    await tool('work_item_gate', { token, step: '0.1', text: 'done' })
+    await tool('work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM })
+    // The built-in step's guid is '', which is what Drillmaster's post mortem stores for "0.1".
+    await append({ id: 'pm', at: new Date().toISOString(), type: 'post_mortem_written', work_item_id: workItemId, author: 'drillmaster', keep: [], change: [], experiment_reflections: [], measured: [{ measure: 'missed docs', occurrences: [{ step_guid: '', events: [], why: 'the README still says CSV is coming' }] }] })
+    const page = workItemPageView(await app.events(dir), workItemId)!
+    expect(page.stages[0]!.steps[0]!.marks.map((mark) => mark.why)).toEqual(['the README still says CSV is coming'])
+    expect(page.marks_no_step).toEqual([])
+  })
 })
 
 describe('the resume of a work item started before keys and already delivered', () => {

@@ -10824,7 +10824,7 @@ function workItemPageView(events, workItemId, at) {
       post_mortems: itemEvents.flatMap((event) => event.type === "post_mortem_written" ? [{ author: event.author, keep: event.keep.map((feedback) => feedback.text), change: event.change.map((feedback) => feedback.text) }] : [])
     } : null,
     measures,
-    marks_no_step: marks.filter((mark) => !mark.step_guid || !stepGuidsOnRoute.has(mark.step_guid)).map(itemMark),
+    marks_no_step: marks.filter((mark) => mark.step_guid == null || !stepGuidsOnRoute.has(mark.step_guid)).map(itemMark),
     labels: labelDictionaryOf(state, item, workflow),
     label_records: labelRecordsOf(eventsUntilAt, workItemId).map((record2) => {
       const common = { at: record2.at, at_start: !record2.work_item_id, step: record2.stage === null ? null : `${record2.stage}.${record2.step}` };
