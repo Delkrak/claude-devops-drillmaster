@@ -63,6 +63,12 @@ describe('workflow_get views', () => {
     })
   })
 
+  it("gives the project's own key pattern in the overview, when it has one (issue #39)", () => {
+    const withPattern = foldState([...EVENTS, { id: 'k', at: '2026-12-13T00:00:00Z', type: 'workflow_changed', workflow: { ...WORKFLOW_2, version: '2.0.1', key_pattern: 'KEE-\\d+' }, reason: 'keys' } as DrillmasterEvent])
+    expect(viewWorkflow(withPattern, {})).toMatchObject({ kind: 'overview', key_pattern: 'KEE-\\d+' })
+    expect(viewWorkflow(withPattern, { version: '2.0.0' })).not.toHaveProperty('key_pattern')
+  })
+
   it('gives a work stage with its rules in full', () => {
     const view = viewWorkflow(state, { stage: 1 })
     expect(view).toMatchObject({ kind: 'stage', stage: { n: 1, name: 'build' } })

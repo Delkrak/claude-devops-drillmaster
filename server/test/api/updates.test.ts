@@ -28,7 +28,7 @@ async function project(dir: string, workflow: WorkflowDocument, script: Record<s
   const gate = (step: string, rules: string[]) => app.callTool(dir, 'work_gate', { token, step, self_check: rules.flatMap(check), text: 'done' })
   const changeWorkflow = async (ops: unknown[], openItems: 'redo' | 'go_through' = 'redo') => {
     ports.reviewer.enqueue('retrospective', FINDINGS)
-    await app.callTool(dir, 'workflow_retrospective', { action: 'run' })
+    await app.callTool(dir, 'workflow_retrospective', {})
     return (await stageAndApply(app, ports.reviewer, dir, [{ change: 'the change', ops, open_items: openItems }])).structuredContent as { workflow_version: string; note?: string }
   }
   const status = async () => (await app.callTool(dir, 'work_status', { token })).structuredContent as Record<string, unknown>

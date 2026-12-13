@@ -43,7 +43,7 @@ beforeAll(async () => {
   execFileSync('git', ['init', '--quiet'], { cwd: work })
   const app = new Drillmaster({ ...testPorts(), projects: new DotDrillmasterResolver() }, { repositories: { writer: 'w_n', projectsRoot: path.join(root.dir, 'server-home', 'projects') } })
   server = await listen(app)
-  expect((await app.callTool(work, 'workflow_retrospective', { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: place.url, folder: place.folder })).isError).toBeUndefined()
+  expect((await app.callTool(work, 'workflow_setup', { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: place.url, folder: place.folder })).isError).toBeUndefined()
   await app.idle()
   await mkdir(path.dirname(infoFile()), { recursive: true })
 })

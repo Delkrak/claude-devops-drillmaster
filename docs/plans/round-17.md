@@ -451,7 +451,7 @@ Tests first in each phase; each phase leaves the suite green.
    Agent-label and check tests; `testPorts` and the viewer's global setup answer the label check
    "agrees" by default, as `withOwnerWordsJudge` does for Owner's words; the sim scenarios with
    inputs are updated.
-3. 🟧 Workflow: `key_pattern` and `set_key_pattern`; `workflow_setup` with the shim and the trace
+3. 🟩 Workflow: `key_pattern` and `set_key_pattern`; `workflow_setup` with the shim and the trace
    readers' retrospective tools; `workflow_retrospective({})`; `workflow_stage`'s `patch`.
 4. 🟧 Work tools in one go: the `work_item_*` tools, `target_stage`, artifacts on reports and
    gates, delivery with the post mortem and the summary, the built-in step, status; refusals for

@@ -74,7 +74,7 @@ describe('a project kept in its Drillmaster repository', () => {
   })
 
   it('sets up by pushing the pin and workflow 0.0.0 to main first, then naming the repository in .drillmaster', async () => {
-    const setup = await app.callTool(work, 'workflow_retrospective', { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'shop' })
+    const setup = await app.callTool(work, 'workflow_setup', { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'shop' })
     expect(setup.isError).toBeUndefined()
     await app.idle()
     expect(JSON.parse(await readFile(path.join(work, '.drillmaster'), 'utf8'))).toEqual({ drillmaster_repository: drillmasterRepository, folder: 'shop' })
@@ -89,19 +89,19 @@ describe('a project kept in its Drillmaster repository', () => {
   it('refuses a repository that does not take a push, and a folder that holds a project, writing nothing', async () => {
     const other = path.join(root.dir, 'other')
     await mkdir(other)
-    const nowhere = await app.callTool(other, 'workflow_retrospective', { action: 'setup', objective: 'x', measures: OBJECTIVE.measures, drillmaster_repository: path.join(root.dir, 'nowhere.git') })
+    const nowhere = await app.callTool(other, 'workflow_setup', { objective: 'x', measures: OBJECTIVE.measures, drillmaster_repository: path.join(root.dir, 'nowhere.git') })
     expect(textOf(nowhere)).toMatch(/does not take a push/)
-    const taken = await app.callTool(other, 'workflow_retrospective', { action: 'setup', objective: 'x', measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'shop' })
+    const taken = await app.callTool(other, 'workflow_setup', { objective: 'x', measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'shop' })
     expect(textOf(taken)).toMatch(/Folder "shop" of .* already holds a Drillmaster project/)
     expect(existsSync(path.join(other, '.drillmaster'))).toBe(false)
-    const moved = await app.callTool(work, 'workflow_retrospective', { action: 'setup', objective: 'x', measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'elsewhere' })
+    const moved = await app.callTool(work, 'workflow_setup', { objective: 'x', measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'elsewhere' })
     expect(textOf(moved)).toMatch(/belongs to the project in .* \(folder shop\), as its .drillmaster says/)
   })
 
   it('refuses a folder with an old .drillmaster folder before it pushes anything, saying what to do', async () => {
     const old = path.join(root.dir, 'old-coach')
     await mkdir(path.join(old, '.drillmaster'), { recursive: true })
-    const refused = await app.callTool(old, 'workflow_retrospective', { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'old-coach' })
+    const refused = await app.callTool(old, 'workflow_setup', { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'old-coach' })
     expect(textOf(refused)).toMatch(/has a .drillmaster folder, left by an older Drillmaster .* Move it out of the way or delete it, then run setup again/)
     expect(git(drillmasterRepository, 'ls-tree', '-r', '--name-only', 'main', 'old-coach')).toBe('')
   })
@@ -112,16 +112,16 @@ describe('a project kept in its Drillmaster repository', () => {
     const place = { url: drillmasterRepository, folder: 'half' }
     await RepositoryPublisher.forProject(path.join(root.dir, 'home-w_a', 'projects'), projectKey(place), place, 'w_a').setUp(workflowZero(OBJECTIVE as never), VERSION)
     expect(JSON.parse(git(drillmasterRepository, 'show', 'main:half/workflows/0.0.0.json'))).toMatchObject({ version: '0.0.0' })
-    const again = await app.callTool(half, 'workflow_retrospective', { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'half' })
+    const again = await app.callTool(half, 'workflow_setup', { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'half' })
     expect(again.isError).toBeUndefined()
     expect(JSON.parse(await readFile(path.join(half, '.drillmaster'), 'utf8'))).toEqual({ drillmaster_repository: drillmasterRepository, folder: 'half' })
     expect(textOf(await app.callTool(half, 'workflow_get', {}))).not.toMatch(/no workflow yet/)
-    const otherObjective = await app.callTool(path.join(root.dir, 'other'), 'workflow_retrospective', { action: 'setup', objective: 'something else', measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'half' })
+    const otherObjective = await app.callTool(path.join(root.dir, 'other'), 'workflow_setup', { objective: 'something else', measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'half' })
     expect(textOf(otherObjective)).toMatch(/Folder "half" of .* already holds a Drillmaster project/)
   })
 
   it('pushes each workflow change to main before it applies, so main has the workflow history', async () => {
-    await app.callTool(work, 'workflow_retrospective', { action: 'run' })
+    await app.callTool(work, 'workflow_retrospective', {})
     const applied = await stageAndApply(app, scripted, work, buildAndShip)
     expect(applied.structuredContent).toMatchObject({ workflow_version: '1.0.0' })
     expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/workflows/1.0.0.json'))).toMatchObject({ version: '1.0.0', stages: [{ name: 'build' }, { name: 'ship' }] })
@@ -145,7 +145,7 @@ describe('a project kept in its Drillmaster repository', () => {
     git(elsewhere, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'workflow 1.1.0 from another machine')
     git(elsewhere, 'push', '--quiet', 'origin', 'main')
 
-    await app.callTool(work, 'workflow_retrospective', { action: 'run' })
+    await app.callTool(work, 'workflow_retrospective', {})
     const refused = await stageAndApply(app, scripted, work, timeIt)
     expect(textOf(refused)).toMatch(/didn't take workflow 1.1.0, so it doesn't apply: The workflow on main is version 1.1.0, not 1.0.0/)
     expect((await app.state(work)).workflow?.version).toBe('1.0.0')

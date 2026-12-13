@@ -94,7 +94,8 @@ export interface StagedBand {
 /** Agent's question that waits for Owner: an edit Agent wanted to stage, which Owner's yes stages. */
 export interface AskedBand {
   ask: string
-  edit: 'add' | 'amend' | 'remove'
+  /** The call Agent made: a patch of one change is stored as an amend was (issue #39). */
+  edit: 'add' | 'patch' | 'remove'
   change: string | null
   purpose: string | null
   /** What it would do to the workflow, in words; does_not_apply when it doesn't apply. */
@@ -126,12 +127,14 @@ export interface WorkflowPage {
   /** The shown measures that happened where no step covers them. */
   no_step: MarkCount[]
   tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[]
+  /** The project's own key format, which a new work item's key must match (issue #39); null: the built-in formats. */
+  key_pattern: string | null
   /** The staged change, when something is staged. */
   staged: StagedBand | null
   /** Agent's question that waits for Owner, also when nothing is staged. */
   asked: AskedBand | null
   /** The workflow after the staged change, marked; null when nothing is staged or it doesn't apply. */
-  after: { workflow_version: string; stages: AfterStage[]; removed_stages: RemovedStage[]; tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[] } | null
+  after: { workflow_version: string; stages: AfterStage[]; removed_stages: RemovedStage[]; tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[]; key_pattern: string | null } | null
 }
 
 function processOf(workflow: WorkflowDocument, stage: WorkStage, step: WorkStep): StepProcess {
@@ -163,6 +166,7 @@ function afterView(base: WorkflowDocument, after: WorkflowDocument): NonNullable
   return {
     workflow_version: after.version,
     tool_captures: capturesOf(after),
+    key_pattern: after.key_pattern ?? null,
     removed_stages: base.stages
       .filter((stage) => !after.stages.some((candidate) => candidate.guid === stage.guid))
       .map((stage) => ({ n: stage.n, name: stage.name, steps: stage.steps.map((step) => ({ ref: `${stage.n}.${step.n}`, name: step.name })) })),
@@ -338,6 +342,7 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
     measures,
     no_step: inKeyOrder(noStep),
     tool_captures: capturesOf(workflow),
+    key_pattern: workflow.key_pattern ?? null,
     ...stagedViews(state),
     asked: askedBand(state),
   }
@@ -350,7 +355,7 @@ function askedBand(state: ProjectState): AskedBand | null {
   const named = ask.staging.n ? state.staged?.changes[ask.staging.n - 1]?.change : undefined
   return {
     ask: ask.ask,
-    edit: ask.staging.action,
+    edit: ask.staging.action === 'amend' ? 'patch' : ask.staging.action,
     change: ask.staging.change ?? named ?? null,
     purpose: ask.staging.purpose ?? null,
     does: Array.isArray(does) ? does : [],

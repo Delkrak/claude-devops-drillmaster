@@ -4,7 +4,7 @@ import { averageMeasure, measureBaseline, measureDeliveredItems } from '../../sr
 import { z } from 'zod'
 import type { PlanExperiment } from '../../src/core/events.js'
 import type { ItemMeasures } from '../../src/core/measures.js'
-import { applyWorkflowOps, InvalidChange, levelOfOps, readPostMortemAnswer, readRetroAnswer, readStageReviewAnswer, withExperiment, WorkflowOp } from '../../src/core/retro.js'
+import { applyWorkflowOps, InvalidChange, levelOfOps, readPostMortemAnswer, readRetroAnswer, readStageReviewAnswer, withExperiment, WORKFLOW_OP_REFERENCE, WorkflowOp } from '../../src/core/retro.js'
 import { applyStagedChanges } from '../../src/core/stage.js'
 import type { WorkflowDocument } from '../../src/core/workflow.js'
 import { workflowZero } from '../../src/core/workflow.js'
@@ -177,7 +177,7 @@ describe("reading Drillmaster's answers", () => {
     const ops = [WorkflowOp.parse({ op: 'end_experiment', id: 4, outcome: 'kept' })]
     const endOnly = readStageReviewAnswer(workflow, applyWorkflowOps(workflow, ops), ops, { review: 'Fine.', experiment: 'none' })
     expect(endOnly).toMatchObject({ review: 'Fine.', experiment: { measure: WORKFLOW_3.objective.measures[0] } })
-    expect(endOnly.experiment_problem).toBe('These changes only end experiments or change what is measured, so there is nothing to measure.')
+    expect(endOnly.experiment_problem).toBe('These changes only end experiments, change what is measured or set the key pattern, so there is nothing to measure.')
   })
 
   it('sets the version level from what changes', () => {
@@ -268,5 +268,32 @@ describe('the measures a retrospective defines', () => {
     expect(() => applyWorkflowOps(added, [{ op: 'change_measure', measure: 'happiness', show: false }])).toThrow(/defines no measure "happiness"/)
     const inObjective = applyWorkflowOps(added, [{ op: 'set_objective', measures: ['policy friction'] }])
     expect(() => applyWorkflowOps(inObjective, [{ op: 'remove_measure', measure: 'policy friction' }])).toThrow(/neither counted by Drillmaster nor defined/)
+  })
+})
+
+describe("a project's own key pattern (issue #39)", () => {
+  it('sets it, changes it and removes it with "", as a patch that opens no experiment', () => {
+    const set = applyWorkflowOps(WORKFLOW_3, [{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }])
+    expect(set).toMatchObject({ version: '3.0.1', key_pattern: 'KEE-\\d+' })
+    expect(levelOfOps([{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }])).toBe('patch')
+    const plan = { changes: [{ change: 'keys are Linear keys', ops: [{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }] }], experiment: { measure: 'gate_rejections_per_item', purpose: 'p' } }
+    expect(applyPlan(WORKFLOW_3, plan, [], '2026-12-13', 'plan 1')).toMatchObject({ level: 'patch', workflow: { experiments: [], key_pattern: 'KEE-\\d+' } })
+    expect(applyWorkflowOps(set, [{ op: 'set_key_pattern', pattern: '(KEE|OPS)-\\d+' }]).key_pattern).toBe('(KEE|OPS)-\\d+')
+    expect(applyWorkflowOps(set, [{ op: 'set_key_pattern', pattern: '' }])).not.toHaveProperty('key_pattern')
+  })
+
+  it('refuses a pattern that is not a regular expression', () => {
+    expect(() => applyWorkflowOps(WORKFLOW_3, [{ op: 'set_key_pattern', pattern: 'KEE-(\\d+' }])).toThrow(InvalidChange)
+    expect(() => applyWorkflowOps(WORKFLOW_3, [{ op: 'set_key_pattern', pattern: 'KEE-(\\d+' }])).toThrow(/the key pattern KEE-\(\\d\+ is not a regular expression/)
+  })
+
+  it('says a staged change that only sets the key pattern is not measured', () => {
+    const ops = [WorkflowOp.parse({ op: 'set_key_pattern', pattern: 'KEE-\\d+' })]
+    const reviewed = readStageReviewAnswer(WORKFLOW_3, applyWorkflowOps(WORKFLOW_3, ops), ops, { review: 'Fine.', experiment: { measure: 'gate_rejections_per_item', purpose: 'p' } })
+    expect(reviewed.experiment_problem).toBe('These changes only end experiments, change what is measured or set the key pattern, so there is nothing to measure.')
+  })
+
+  it('is in the operations Agent is told about', () => {
+    expect(WORKFLOW_OP_REFERENCE).toContain('{"op":"set_key_pattern","pattern":"KEE-\\\\d+"}')
   })
 })

@@ -112,7 +112,7 @@ export interface MarkCount {
 /** Agent's question that waits for Owner: an edit Agent wanted to stage, which Owner's yes stages. */
 export interface AskedBand {
   ask: string
-  edit: 'add' | 'amend' | 'remove'
+  edit: 'add' | 'patch' | 'remove'
   change: string | null
   purpose: string | null
   does: string[]
@@ -129,9 +129,11 @@ export interface WorkflowPage {
   measures: ShownMeasure[]
   no_step: MarkCount[]
   tool_captures: ToolCaptureLine[]
+  /** The project's own key format, which a new work item's key must match; null: the built-in formats. */
+  key_pattern: string | null
   staged: StagedBand | null
   asked: AskedBand | null
-  after: { workflow_version: string; stages: AfterStage[]; removed_stages: RemovedStage[]; tool_captures: ToolCaptureLine[] } | null
+  after: { workflow_version: string; stages: AfterStage[]; removed_stages: RemovedStage[]; tool_captures: ToolCaptureLine[]; key_pattern: string | null } | null
 }
 
 /** One occurrence of a shown measure on a work item. */
@@ -200,7 +202,7 @@ export interface WorkItemsEntry {
 
 export interface WorkflowEdit {
   what: 'new' | 'changed' | 'moved' | 'removed'
-  kind: 'step' | 'rule'
+  kind: 'step' | 'rule' | 'key_pattern'
   ref: string
   name: string
   was: string | null

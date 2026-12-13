@@ -58,19 +58,21 @@ describe('the improvement loop', () => {
   let token: string
 
   it("sets workflow_0 from Owner's objective, once", async () => {
-    const undefinedMeasure = await tool('workflow_retrospective', { action: 'setup', drillmaster_repository: TEST_REPOSITORY, objective: 'ship features without Owner stepping in', measures: ['owner friction'] })
+    const undefinedMeasure = await tool('workflow_setup', { drillmaster_repository: TEST_REPOSITORY, objective: 'ship features without Owner stepping in', measures: ['owner friction'] })
     expect(undefinedMeasure.value).toMatch(/"owner friction" is neither counted by Drillmaster nor defined by the workflow/)
-    const oldFriction = await tool('workflow_retrospective', { action: 'setup', drillmaster_repository: TEST_REPOSITORY, objective: 'ship features', measures: ['owner_corrections_per_item'] })
+    const oldFriction = await tool('workflow_setup', { drillmaster_repository: TEST_REPOSITORY, objective: 'ship features', measures: ['owner_corrections_per_item'] })
     expect(oldFriction.value).toMatch(/owner_friction_per_item is no longer built in: define it, or measures of your own, in define_measures\./)
-    const setup = await tool('workflow_retrospective', {
-      action: 'setup',
+    // Setup is its own tool (issue #39): the old setup action is refused with the new call.
+    const oldSetup = await tool('workflow_retrospective', { action: 'setup', drillmaster_repository: TEST_REPOSITORY, objective: 'ship features', measures: ['owner friction'], define_measures: [OWNER_FRICTION] })
+    expect(oldSetup).toMatchObject({ isError: true, value: expect.stringMatching(/^workflow_retrospective has no setup action now: call workflow_setup\(\{objective, measures, define_measures\?, drillmaster_repository, folder\?\}\)\./) })
+    const setup = await tool('workflow_setup', {
       drillmaster_repository: TEST_REPOSITORY,
       objective: 'ship features without Owner stepping in',
       measures: ['owner friction'],
       define_measures: [OWNER_FRICTION],
     })
     expect(setup.value.workflow).toMatchObject({ version: '0.0.0', stages: [], measures: [OWNER_FRICTION] })
-    expect((await tool('workflow_retrospective', { action: 'setup', drillmaster_repository: TEST_REPOSITORY, objective: 'again', measures: ['minutes_per_item'] })).isError).toBe(true)
+    expect((await tool('workflow_setup', { drillmaster_repository: TEST_REPOSITORY, objective: 'again', measures: ['minutes_per_item'] })).isError).toBe(true)
   })
 
   it('runs a work item that Owner has to correct', async () => {
@@ -97,7 +99,11 @@ describe('the improvement loop', () => {
   })
 
   it("runs the retrospective from the post mortems and Owner's corrections: findings only, to discuss with Owner", async () => {
-    const retro = await tool('workflow_retrospective', { action: 'run' })
+    // It takes no action now (issue #39): the old run action is refused with the new call, before anything runs.
+    const oldRun = await tool('workflow_retrospective', { action: 'run' })
+    expect(oldRun).toMatchObject({ isError: true, value: 'workflow_retrospective takes no action now: call workflow_retrospective({}) to run it.' })
+    expect(reviewer.requests.some((r) => r.kind === 'retrospective')).toBe(false)
+    const retro = await tool('workflow_retrospective', {})
     expect(retro.value.findings.improve).toEqual([{ refs: [], text: 'add a test step' }])
     expect(retro.value).not.toHaveProperty('proposals')
     expect(retro.value.note).toMatch(/discuss them with Owner.*stage it: workflow_stage\(\{action: 'add'/)

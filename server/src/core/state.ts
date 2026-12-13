@@ -639,6 +639,8 @@ export type WorkflowView =
       labels: WorkflowDocument['labels']
       tool_captures: WorkflowDocument['tool_captures']
       experiments: WorkflowDocument['experiments']
+      /** The project's own key format, when it has one (issue #39). */
+      key_pattern?: string
     }
   | { kind: 'stage'; version: string; stage: { n: number; name: string; purpose: string; if?: string }; steps: StepView[] }
   | { kind: 'full'; workflow: WorkflowDocument }
@@ -665,7 +667,7 @@ export class WorkflowQueryError extends Error {}
 
 export function viewWorkflow(state: ProjectState, query: WorkflowQuery): WorkflowView {
   if (!state.workflow) {
-    throw new WorkflowQueryError('This project has no workflow yet. Owner sets the objective first (setup).')
+    throw new WorkflowQueryError('This project has no workflow yet. Owner sets the objective first (/devops-drillmaster:setup, which calls workflow_setup).')
   }
   const workflow = query.version === undefined ? state.workflow : findVersion(state, query.version)
   if (!workflow) {
@@ -707,5 +709,6 @@ export function viewWorkflow(state: ProjectState, query: WorkflowQuery): Workflo
     labels: workflow.labels,
     tool_captures: workflow.tool_captures,
     experiments: workflow.experiments,
+    ...(workflow.key_pattern !== undefined ? { key_pattern: workflow.key_pattern } : {}),
   }
 }

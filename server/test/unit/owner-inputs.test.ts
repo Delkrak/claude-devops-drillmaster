@@ -55,6 +55,14 @@ describe("Owner's inputs, each where it belongs", () => {
     ])
   })
 
+  it('gives an input before setup to the dialogue about the workflow, by the old call and the new (issue #39)', () => {
+    for (const setupTool of ['workflow_setup', 'workflow_retrospective']) {
+      clock = 0
+      const events = [prompt('set Drillmaster up for this project', 'wi_1'), tool(`mcp__plugin_devops-drillmaster_drillmaster__${setupTool}`, 'wi_1')]
+      expect(ownerInputsOf(events).map(({ role, work_item_id: workItemId }) => [role, workItemId]), setupTool).toEqual([['retrospective', null]])
+    }
+  })
+
   it("takes an input Drillmaster read as Owner accepting a question as a decision, not friction", () => {
     clock = 0
     const events = [

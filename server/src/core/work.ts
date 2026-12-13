@@ -1,12 +1,20 @@
 import { describeLabelsOf, evaluateCondition, parseCondition, type LabelValues } from './conditions.js'
 import type { Artifact, InputAnswer, NewEvent, Position, ReportedLabel, ReportKind, SelfCheck } from './events.js'
 import type { ExperimentReflection, Feedback } from './feedback.js'
+import { parseKey } from './issueKey.js'
 import { stepGuidAt, stepName } from './refs.js'
 import { findVersion, type ProjectState, type WorkItemState } from './state.js'
 import { updateOnReaching, type ItemUpdate } from './updates.js'
 import type { WorkflowDocument, WorkItemLabel, WorkStep } from './workflow.js'
 
 export class Refused extends Error {}
+
+/**
+ * A new work item's key as it is stored (issue #39): in the pattern of the project's latest
+ * workflow version when it sets one, else in a built-in format. Start and update check a key they
+ * set with it; keys of items already started are never checked again.
+ */
+export const parseNewKey = (state: Pick<ProjectState, 'workflow'>, text: string) => parseKey(text, state.workflow?.key_pattern)
 
 export interface Decision {
   events: NewEvent[]

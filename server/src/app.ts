@@ -34,7 +34,7 @@ import {
 import { applyStagedChanges, checkEdit, checkRebase, goThroughSteps, stagedAskEffect } from './core/stage.js'
 import { ownerWordsIn, wordsOfTrace } from './core/ownerWords.js'
 import { placeOfQuote } from './core/stagingWords.js'
-import { decideOwnerQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
+import { callOfEdit, decideOwnerQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditOf, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
 import { InvalidReference, parseRef, refOfGuid, resolveRef, stepPosition } from './core/refs.js'
 import * as render from './core/render.js'
 import {
@@ -87,7 +87,7 @@ const POST_MORTEM_TIMEOUT_MS = 180_000
 const RETROSPECTIVE_TIMEOUT_MS = 300_000
 const MAX_LAST_REPORTS = 200
 const MAX_ARTIFACTS = 10
-const NO_WORKFLOW_YET = 'This project has no workflow yet. Owner sets the objective first (setup).'
+const NO_WORKFLOW_YET = 'This project has no workflow yet. Owner sets the objective first (/devops-drillmaster:setup, which calls workflow_setup).'
 export const NOT_A_PROJECT = 'This folder is not a Drillmaster project: it has no .drillmaster file. Owner sets it up with /devops-drillmaster:setup, which is the only thing Drillmaster does here until then.'
 const UNKNOWN_TOKEN = 'Unknown token. Use the agent_token that work_start returned.'
 
@@ -169,26 +169,29 @@ const WorkGateArgs = z
 const WorkDeliverArgs = z.object({ token: tokenField, pr: textField, summary: textField, artifacts: z.array(textField).max(MAX_ARTIFACTS).optional() }).strict()
 const WorkPostMortemArgs = z.object({ token: tokenField, keep: z.array(FeedbackInput), change: z.array(FeedbackInput), experiment_reflections: z.array(ReflectionInput) }).strict()
 
-const RetroArgs = z.discriminatedUnion('action', [
-  z
-    .object({
-      action: z.literal('setup'),
-      objective: z.string().min(1),
-      measures: z.array(z.string()).min(1),
-      define_measures: z.array(z.unknown()).optional(),
-      drillmaster_repository: z.string().min(1),
-      folder: z.string().regex(/^[A-Za-z0-9_-]+$/, 'a folder name has letters, digits, _ and - only').optional(),
-    })
-    .strict(),
-  z.object({ action: z.literal('run') }).strict(),
-])
+const SetupArgs = z
+  .object({
+    objective: z.string().min(1),
+    measures: z.array(z.string()).min(1),
+    define_measures: z.array(z.unknown()).optional(),
+    drillmaster_repository: z.string().min(1),
+    folder: z.string().regex(/^[A-Za-z0-9_-]+$/, 'a folder name has letters, digits, _ and - only').optional(),
+  })
+  .strict()
+const RetroArgs = z.object({}).strict()
 
 const OpenItemsArg = z.enum(['redo', 'go_through'])
 const ChangeNumber = z.number().int().positive()
 const OpsArg = z.array(z.unknown()).min(1)
+const PATCHED_FIELDS = ['change', 'purpose', 'ops', 'open_items'] as const
+/** What a patch of one staged change changes: only the fields it gives. */
+const PatchArg = z
+  .object({ change: z.string().min(1).optional(), purpose: z.string().min(1).optional(), ops: OpsArg.optional(), open_items: OpenItemsArg.optional() })
+  .strict()
+  .refine((patch) => Object.keys(patch).length > 0, `A patch changes at least one of ${PATCHED_FIELDS.slice(0, -1).join(', ')} and ${PATCHED_FIELDS.at(-1)}.`)
 const StageArgs = z.discriminatedUnion('action', [
   z.object({ action: z.literal('add'), change: z.string().min(1), purpose: z.string().min(1), ops: OpsArg, open_items: OpenItemsArg }).strict(),
-  z.object({ action: z.literal('amend'), n: ChangeNumber, change: z.string().min(1).optional(), purpose: z.string().min(1).optional(), ops: OpsArg.optional(), open_items: OpenItemsArg.optional() }).strict(),
+  z.object({ action: z.literal('patch'), n: ChangeNumber, patch: PatchArg }).strict(),
   z.object({ action: z.literal('remove'), n: ChangeNumber }).strict(),
   z.object({ action: z.literal('show') }).strict(),
   z.object({ action: z.literal('hand_in') }).strict(),
@@ -197,6 +200,27 @@ const StageArgs = z.discriminatedUnion('action', [
   z.object({ action: z.literal('drop') }).strict(),
 ])
 type StageArgs = z.infer<typeof StageArgs>
+
+const PATCH_CALL = 'workflow_stage({action: "patch", n, patch: {change?, purpose?, ops?, open_items?}})'
+
+/**
+ * Why a call the tools took before 0.15 is refused, giving the call to make now (issue #39): no
+ * old action stays as an alias, as the plugin ships the server and the skills together. Undefined
+ * for any other call.
+ */
+export function refusalOfOldCall(toolName: string, toolArgs: unknown): string | undefined {
+  const args = (typeof toolArgs === 'object' && toolArgs !== null ? toolArgs : {}) as Record<string, unknown>
+  if (toolName === 'workflow_retrospective' && 'action' in args) {
+    return args.action === 'setup'
+      ? 'workflow_retrospective has no setup action now: call workflow_setup({objective, measures, define_measures?, drillmaster_repository, folder?}). The retrospective itself is workflow_retrospective({}).'
+      : 'workflow_retrospective takes no action now: call workflow_retrospective({}) to run it.'
+  }
+  if (toolName !== 'workflow_stage') return undefined
+  if (args.action === 'amend') return `workflow_stage has no amend action now: call ${PATCH_CALL}, giving only what changes.`
+  const outside = PATCHED_FIELDS.filter((field) => field in args)
+  if (args.action === 'patch' && outside.length) return `A patch takes what changes in \`patch\`: ${PATCH_CALL}, not ${outside.join(', ')} beside it.`
+  return undefined
+}
 
 const WorkStatusArgs = z
   .object({
@@ -240,7 +264,7 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'workflow_get',
     description:
-      "Describes the workflow, which is the same for everyone in the project. With no arguments: Owner's objective and measures, the work stages with their purpose and when they apply (if), the work item inputs, and the running workflow experiments. With `stage`: that work stage's work steps, each with its instruction, its work gate, the full text of the rules it checks, and what to report. With `full`: the whole workflow. With `version`: an earlier workflow version, e.g. \"1.0.0\".",
+      "Describes the workflow, which is the same for everyone in the project. With no arguments: Owner's objective and measures, the work stages with their purpose and when they apply (if), the work item inputs, the running workflow experiments, and the project's key pattern when it sets one (key_pattern: a new work item's key matches it whole). With `stage`: that work stage's work steps, each with its instruction, its work gate, the full text of the rules it checks, and what to report. With `full`: the whole workflow. With `version`: an earlier workflow version, e.g. \"1.0.0\".",
     inputSchema: {
       type: 'object',
       properties: {
@@ -381,22 +405,19 @@ export const TOOLS: ToolDefinition[] = [
     },
   },
   {
-    name: 'workflow_retrospective',
+    name: 'workflow_setup',
     description: [
-      "Owner calls for it, and Drillmaster carries it out. A retrospective opens the dialogue in which Owner and Agent agree what to change; Agent stages each change with workflow_stage, which is where the workflow changes.",
-      `- setup {objective, measures, define_measures, drillmaster_repository, folder}: once per project, when Owner sets the objective. Creates workflow 0.0.0, which holds only the objective and its measures, in the Drillmaster repository, and writes .drillmaster in the work folder. A measure is one Drillmaster counts (${Object.keys(COUNTED_MEASURES).join(', ')}) or one in define_measures, which Drillmaster judges for each delivered work item from its definition.`,
-      "- run: Drillmaster's findings (should, did, why, and keep and improve as lists that name what each is about), from the post mortems, work reports, Owner's inputs, the measures and the experiments' verdicts. No changes: show them to Owner as they are, and discuss them with Owner. Stage what Owner agrees, change by change, with workflow_stage. It can run at any time; a staged change stays, and the new findings join the dialogue.",
+      `Once per project, when Owner sets the objective. Creates workflow 0.0.0, which holds only the objective and its measures, in the Drillmaster repository, and writes .drillmaster in the work folder. A measure is one Drillmaster counts (${Object.keys(COUNTED_MEASURES).join(', ')}) or one in define_measures, which Drillmaster judges for each delivered work item from its definition.`,
       MARKDOWN_FIELDS,
     ].join('\n'),
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['setup', 'run'] },
-        objective: { type: 'string', description: `setup: what Owner wants Drillmaster to achieve with the workflow. ${MARKDOWN}` },
-        measures: { type: 'array', items: { type: 'string' }, description: 'setup: the names of the measures of the objective: counted ones, and ones in define_measures.' },
+        objective: { type: 'string', description: `What Owner wants Drillmaster to achieve with the workflow. ${MARKDOWN}` },
+        measures: { type: 'array', items: { type: 'string' }, description: 'The names of the measures of the objective: counted ones, and ones in define_measures.' },
         define_measures: {
           type: 'array',
-          description: 'setup: the measures Drillmaster judges, each counting something that should not happen (lower is better).',
+          description: 'The measures Drillmaster judges, each counting something that should not happen (lower is better).',
           items: {
             type: 'object',
             properties: {
@@ -409,11 +430,17 @@ export const TOOLS: ToolDefinition[] = [
             required: ['name', 'short', 'color', 'definition', 'show'],
           },
         },
-        drillmaster_repository: { type: 'string', description: "setup: the private git repository (URL or path) that keeps the project's workflow and history: the Drillmaster repository." },
-        folder: { type: 'string', description: "setup: the project's folder in the Drillmaster repository (default: the work folder's name). One repository can hold several projects." },
+        drillmaster_repository: { type: 'string', description: "The private git repository (URL or path) that keeps the project's workflow and history: the Drillmaster repository." },
+        folder: { type: 'string', description: "The project's folder in the Drillmaster repository (default: the work folder's name). One repository can hold several projects." },
       },
-      required: ['action'],
+      required: ['objective', 'measures', 'drillmaster_repository'],
     },
+  },
+  {
+    name: 'workflow_retrospective',
+    description:
+      "Owner calls for it, and Drillmaster carries it out: Drillmaster's findings (should, did, why, and keep and improve as lists that name what each is about), from the post mortems, work reports, Owner's inputs, the measures and the experiments' verdicts. A retrospective opens the dialogue in which Owner and Agent agree what to change. No changes: show the findings to Owner as they are, and discuss them with Owner. Stage what Owner agrees, change by change, with workflow_stage, which is where the workflow changes. It can run at any time; a staged change stays, and the new findings join the dialogue. It takes no arguments.",
+    inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'workflow_stage',
@@ -421,8 +448,8 @@ export const TOOLS: ToolDefinition[] = [
       "Only for changes to the Drillmaster workflow (its stages, steps, gates, policies, rules, inputs). When Owner says \"stage\" about files, code or a commit, Owner means git: use git, not this tool. When it is unclear which Owner means, ask.",
       "The staged change: the changes to the Drillmaster workflow that Owner asked for or said yes to, staged one by one in a dialogue (usually after a retrospective's findings, but at any time), then applied together as one workflow version measured as one workflow experiment. One staged change per project, kept between sessions and machines; Owner sees the Drillmaster workflow after it, marked, on the viewer's process page.",
       '- add {change, purpose, ops, open_items}: stage one change to the Drillmaster workflow, in Owner\'s words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), its workflow operations, and what it means for open work items: "redo" (they go back through the steps it touched, at a step that allows the update) or "go_through" (they take it at their next step and keep the steps they passed). Ask Owner which, when it is not clear.',
-      "  A change to the Drillmaster workflow is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change, or said yes when you asked (\"Do you want to change the Drillmaster workflow: <change>?\"). A yes stages one change; a line of Owner's that names several changes stages each. Without that, add, amend and remove are refused, and the edit waits as your question: ask it, and Owner's yes stages it at your next workflow_stage call (any action); Owner's no ends it. Never stage a change to the Drillmaster workflow you thought of yourself before Owner said yes to it. Operations over 10000 characters are refused: split the change.",
-      '- amend {n, change?, purpose?, ops?, open_items?}: change staged change n of the Drillmaster workflow; the others stay exactly as they are. remove {n}: take staged change n out. Each needs Owner\'s words, as add does.',
+      "  A change to the Drillmaster workflow is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change, or said yes when you asked (\"Do you want to change the Drillmaster workflow: <change>?\"). A yes stages one change; a line of Owner's that names several changes stages each. Without that, add, patch and remove are refused, and the edit waits as your question: ask it, and Owner's yes stages it at your next workflow_stage call (any action); Owner's no ends it. Never stage a change to the Drillmaster workflow you thought of yourself before Owner said yes to it. Operations over 10000 characters are refused: split the change.",
+      '- patch {n, patch: {change?, purpose?, ops?, open_items?}}: change staged change n of the Drillmaster workflow: only what patch gives changes, and the other changes stay exactly as they are. remove {n}: take staged change n out. Each needs Owner\'s words, as add does.',
       '  Each change\'s operations see the workflow as the changes before it leave it. An edit that makes a later change point at another stage, step or rule than before is refused, naming the changes to fix.',
       '- show: the staged change to the Drillmaster workflow, each change with its level, the hand-in, where Owner\'s approval stands, and your question that waits for Owner. It reads Owner\'s words on them first.',
       "- hand_in: when Owner is happy with it, hand it to Owner as hand-in N. Drillmaster reviews it (what it sees wrong or missing, the open work items it makes wait) and plans the experiment. Show Owner both. Owner approves it in Owner's own words by naming it (\"yes to hand-in 3\"); a no or a change request sends it back. Any edit after it withdraws it.",
@@ -436,12 +463,22 @@ export const TOOLS: ToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['add', 'amend', 'remove', 'show', 'hand_in', 'rebase', 'apply', 'drop'] },
-        n: { type: 'integer', minimum: 1, description: 'amend, remove: the change, counted from 1.' },
-        change: { type: 'string', description: 'add, amend: the change to the Drillmaster workflow in one line, in Owner\'s words where you can. Markdown, one line.' },
-        purpose: { type: 'string', description: `add, amend: the impediment it removes or the better way it delivers. ${MARKDOWN}` },
-        ops: { type: 'array', items: { type: 'object' }, description: 'add, amend: the workflow operations that make the change, in order.' },
-        open_items: { type: 'string', enum: ['redo', 'go_through'], description: 'add, amend: what the change means for open work items.' },
+        action: { type: 'string', enum: ['add', 'patch', 'remove', 'show', 'hand_in', 'rebase', 'apply', 'drop'] },
+        n: { type: 'integer', minimum: 1, description: 'patch, remove: the change, counted from 1.' },
+        change: { type: 'string', description: 'add: the change to the Drillmaster workflow in one line, in Owner\'s words where you can. Markdown, one line.' },
+        purpose: { type: 'string', description: `add: the impediment it removes or the better way it delivers. ${MARKDOWN}` },
+        ops: { type: 'array', items: { type: 'object' }, description: 'add: the workflow operations that make the change, in order.' },
+        open_items: { type: 'string', enum: ['redo', 'go_through'], description: 'add: what the change means for open work items.' },
+        patch: {
+          type: 'object',
+          description: 'patch: what changes in change n, at least one field; the fields it leaves out stay as they are.',
+          properties: {
+            change: { type: 'string', description: 'The change in one line, in Owner\'s words where you can. Markdown, one line.' },
+            purpose: { type: 'string', description: `The impediment it removes or the better way it delivers. ${MARKDOWN}` },
+            ops: { type: 'array', items: { type: 'object' }, description: 'All the workflow operations that make the change, in order: they replace its operations.' },
+            open_items: { type: 'string', enum: ['redo', 'go_through'], description: 'What the change means for open work items.' },
+          },
+        },
         changes: {
           type: 'array',
           description: 'rebase: the changes whose operations you rewrote for the workflow as it is now.',
@@ -867,6 +904,8 @@ export class Drillmaster {
 
   async callTool(projectDir: string, toolName: string, toolArgs: unknown): Promise<ToolResult> {
     try {
+      const oldCall = refusalOfOldCall(toolName, toolArgs)
+      if (oldCall) throw new UserError(oldCall)
       switch (toolName) {
         case 'workflow_get':
           return jsonResult(await this.describeWorkflow(projectDir, parseToolArgs(WorkflowGetArgs, toolArgs)))
@@ -890,17 +929,17 @@ export class Drillmaster {
           const status = await this.buildWorkStatus(projectDir, statusArgs)
           return jsonResult(decidedInChat.length ? { decided_in_chat: decidedInChat, ...status } : status)
         }
-        case 'workflow_retrospective': {
-          const retroArgs = parseToolArgs(RetroArgs, toolArgs)
-          if (retroArgs.action === 'setup') {
-            const { workflow } = await this.init(projectDir, { text: retroArgs.objective, measures: retroArgs.measures.map(currentMeasureName) }, { url: retroArgs.drillmaster_repository, folder: retroArgs.folder }, retroArgs.define_measures)
-            return jsonResult({
-              workflow,
-              note: 'Workflow 0.0.0 holds only the objective. Agent does its best, Owner steps in where needed, and the workflow grows from that. Commit .drillmaster with the code: it is how Drillmaster knows this folder.',
-            })
-          }
-          return jsonResult(await this.runRetrospective(projectDir))
+        case 'workflow_setup': {
+          const setupArgs = parseToolArgs(SetupArgs, toolArgs)
+          const { workflow } = await this.init(projectDir, { text: setupArgs.objective, measures: setupArgs.measures.map(currentMeasureName) }, { url: setupArgs.drillmaster_repository, folder: setupArgs.folder }, setupArgs.define_measures)
+          return jsonResult({
+            workflow,
+            note: 'Workflow 0.0.0 holds only the objective. Agent does its best, Owner steps in where needed, and the workflow grows from that. Commit .drillmaster with the code: it is how Drillmaster knows this folder.',
+          })
         }
+        case 'workflow_retrospective':
+          parseToolArgs(RetroArgs, toolArgs)
+          return jsonResult(await this.runRetrospective(projectDir))
         case 'workflow_stage':
           return jsonResult(await this.stage(projectDir, parseToolArgs(StageArgs, toolArgs)))
         default:
@@ -1421,7 +1460,7 @@ export class Drillmaster {
   }
 
   private async stage(projectDir: string, args: StageArgs) {
-    if (args.action === 'add' || args.action === 'amend' || args.action === 'remove') return this.editStaged(projectDir, args)
+    if (args.action === 'add' || args.action === 'patch' || args.action === 'remove') return this.editStaged(projectDir, stagedEditOf(args))
     // Agent's waiting question first, whatever Agent calls: Owner's yes to it stages it.
     const asked = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_edit')
     try {
@@ -1433,7 +1472,7 @@ export class Drillmaster {
     }
   }
 
-  private async stageAction(projectDir: string, args: Exclude<StageArgs, { action: 'add' | 'amend' | 'remove' }>) {
+  private async stageAction(projectDir: string, args: Exclude<StageArgs, { action: 'add' | 'patch' | 'remove' }>) {
     switch (args.action) {
       case 'show': {
         const decidedInChat = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_change')
@@ -1497,12 +1536,10 @@ export class Drillmaster {
   private waitingQuestion(state: ProjectState) {
     const ask = state.stageAsk
     if (!ask) return {}
-    const { action, ...edit } = ask.staging
     return {
       waiting_question: {
         ask: ask.ask,
-        edit: action,
-        ...edit,
+        ...callOfEdit(ask.staging),
         does: stagedAskEffect(state),
         asked_at: ask.at,
         note: "Agent asked Owner this, and it waits: Owner's yes stages it at the next workflow_stage call, and Owner's no ends it.",
@@ -1515,8 +1552,8 @@ export class Drillmaster {
    * asked for it, or said yes when Agent asked, and stages it then. Without that it stays unstaged,
    * and Agent gets the question to ask Owner.
    */
-  private async editStaged(projectDir: string, args: Extract<StageArgs, { action: 'add' | 'amend' | 'remove' }>) {
-    const edit = args as StagedEdit
+  private async editStaged(projectDir: string, args: StagedEdit) {
+    const edit = args
     const key = `staged_edit ${stagedEditKey(edit)}`
     if ('ops' in args && args.ops && JSON.stringify(args.ops).length > MAX_EDIT_OPS_LENGTH) {
       throw new UserError(`Not staged: this change's workflow operations are longer than ${MAX_EDIT_OPS_LENGTH} characters, too long for Drillmaster to show Owner whole. Split it into smaller changes, and ask Owner about each.`)

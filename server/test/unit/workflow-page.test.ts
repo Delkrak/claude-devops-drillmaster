@@ -253,4 +253,19 @@ describe("every step's process and rules, and the workflow after the staged chan
       { n: 1, name: 'build', steps: [{ ref: '1.1', name: 'run the tests' }, { ref: '1.2', name: 'describe the PR' }, { ref: '1.3', name: 'old step' }] },
     ])
   })
+
+  it("shows the project's own key pattern, now and after the staged change (issue #39)", () => {
+    expect(workflowPageView([init])!.key_pattern).toBeNull()
+    const page = workflowPageView([init, staged('s1', null, 'keys are Linear keys', [{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }])])!
+    expect(page).toMatchObject({ key_pattern: null, staged: { level: 'patch', after_version: '1.0.1' }, after: { key_pattern: 'KEE-\\d+' } })
+    const withPattern = { ...init, workflow: { ...WORKFLOW, key_pattern: 'KEE-\\d+' } } as DrillmasterEvent
+    const removed = workflowPageView([withPattern, staged('s1', null, 'any key', [{ op: 'set_key_pattern', pattern: '' }])])!
+    expect(removed).toMatchObject({ key_pattern: 'KEE-\\d+', after: { key_pattern: null } })
+  })
+
+  it("names a waiting edit of one change as the patch it is (issue #39)", () => {
+    const first = staged('s1', null, 'lint first', [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }])
+    const asked = { id: 'a1', at: '2026-11-20T09:05:00Z', type: 'stage_asked', staging: { action: 'amend', n: 1, purpose: 'Owner fixed lint' }, key: 'amend-1-x', ask: 'Do you want to change the staged change "lint first": its purpose?', on_version: '1.0.0' } as DrillmasterEvent
+    expect(workflowPageView([init, first, asked])!.asked).toMatchObject({ edit: 'patch', change: 'lint first', purpose: 'Owner fixed lint' })
+  })
 })

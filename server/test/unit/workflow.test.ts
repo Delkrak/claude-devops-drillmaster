@@ -101,3 +101,17 @@ describe('workflow document', () => {
     expect(findRule(WORKFLOW_2, 'pr 2.1')).toBeUndefined()
   })
 })
+
+describe("a project's own key pattern (issue #39)", () => {
+  it('keeps a pattern that compiles, and refuses one that does not or is empty', () => {
+    expect(WorkflowDocument.parse({ ...WORKFLOW_2, key_pattern: 'KEE-\\d+' }).key_pattern).toBe('KEE-\\d+')
+    expect(WorkflowDocument.parse(WORKFLOW_2)).not.toHaveProperty('key_pattern')
+    expect(WorkflowDocument.safeParse({ ...WORKFLOW_2, key_pattern: 'KEE-(\\d+' }).success).toBe(false)
+    expect(WorkflowDocument.safeParse({ ...WORKFLOW_2, key_pattern: 'a)(' }).success).toBe(false)
+    expect(WorkflowDocument.safeParse({ ...WORKFLOW_2, key_pattern: '' }).success).toBe(false)
+  })
+
+  it('reads it from a stored document', () => {
+    expect(migrateWorkflow({ ...WORKFLOW_2, key_pattern: 'KEE-\\d+' }).key_pattern).toBe('KEE-\\d+')
+  })
+})

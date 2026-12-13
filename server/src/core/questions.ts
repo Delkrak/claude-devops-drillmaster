@@ -1,4 +1,4 @@
-import type { NewEvent } from './events.js'
+import type { AskedEdit, NewEvent } from './events.js'
 import { resolveRef, stepGuidAt, stepPosition } from './refs.js'
 import type { WordsWindow } from './ownerWords.js'
 import { questionKeyOf, type ProjectState, type WorkItemState } from './state.js'
@@ -34,6 +34,23 @@ export type StagedEdit =
   | { action: 'add'; change: string; purpose: string; ops: unknown[]; open_items: 'redo' | 'go_through' }
   | { action: 'amend'; n: number; change?: string; purpose?: string; ops?: unknown[]; open_items?: 'redo' | 'go_through' }
   | { action: 'remove'; n: number }
+
+/**
+ * The edit a workflow_stage call asks for. A patch of one change (`{action: "patch", n, patch}`) is
+ * stored as an amend was before 0.15, its fields at the top level (issue #39), so its key and its
+ * events read as they always did.
+ */
+export function stagedEditOf(call: Record<string, unknown>): StagedEdit {
+  if (call.action !== 'patch') return call as StagedEdit
+  return { action: 'amend', n: call.n, ...(call.patch as object) } as StagedEdit
+}
+
+/** The call Agent makes for an edit: an amend stored is a patch made (issue #39). */
+export function callOfEdit(edit: AskedEdit) {
+  const { action, n, ...fields } = edit
+  if (action === 'amend') return { edit: 'patch' as const, n, patch: fields }
+  return { edit: action, ...(n !== undefined ? { n } : {}), ...fields }
+}
 
 /** A short, stable name for an edit, so Owner's words are read once for each edit and not for another. */
 export function stagedEditKey(edit: StagedEdit) {

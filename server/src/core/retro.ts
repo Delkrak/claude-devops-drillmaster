@@ -142,6 +142,8 @@ export const WorkflowOp = z.preprocess(
     z.object({ op: z.literal('change_measure'), measure: z.string().min(1), definition: z.string().min(1).optional(), show: z.boolean().optional(), short: JudgedMeasure.shape.short.optional(), color: JudgedMeasure.shape.color.optional() }).strict(),
     z.object({ op: z.literal('remove_measure'), measure: z.string().min(1) }).strict(),
     z.object({ op: z.literal('end_experiment'), id: z.number().int().positive(), outcome: z.enum(['kept', 'rethought']) }).strict(),
+    // The project's own key format (issue #39): "" removes it.
+    z.object({ op: z.literal('set_key_pattern'), pattern: z.string() }).strict(),
   ]),
 )
 export type WorkflowOp = z.infer<typeof WorkflowOp>
@@ -170,14 +172,15 @@ export function levelOfOp(op: WorkflowOp): VersionLevel {
     case 'add_measure':
     case 'change_measure':
     case 'remove_measure':
+    case 'set_key_pattern':
       return 'patch'
     default:
       return 'minor'
   }
 }
 
-/** A change to what Agent does opens an experiment; ending one, or changing what is measured, doesn't. */
-export const opensWorkflowExperiment = (ops: readonly WorkflowOp[]) => ops.some((op) => !['end_experiment', 'add_measure', 'change_measure', 'remove_measure'].includes(op.op))
+/** A change to what Agent does opens an experiment; ending one, changing what is measured, or setting the key pattern doesn't. */
+export const opensWorkflowExperiment = (ops: readonly WorkflowOp[]) => ops.some((op) => !['end_experiment', 'add_measure', 'change_measure', 'remove_measure', 'set_key_pattern'].includes(op.op))
 
 export function levelOfOps(ops: readonly WorkflowOp[]): VersionLevel {
   const highest = ops.map(levelOfOp).reduce<VersionLevel>((level, opLevel) => (LEVEL_RANK[opLevel] > LEVEL_RANK[level] ? opLevel : level), 'patch')
@@ -434,6 +437,10 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
         workflow.measures = workflow.measures.filter((measure) => measure !== removed)
         break
       }
+      case 'set_key_pattern':
+        if (op.pattern.trim() === '') delete workflow.key_pattern
+        else workflow.key_pattern = op.pattern
+        break
       case 'end_experiment':
         if (!workflow.experiments.some((experiment) => experiment.id === op.id)) throw new InvalidChange(`There is no running workflow experiment ${op.id}.`)
         workflow.experiments = workflow.experiments.filter((experiment) => experiment.id !== op.id)
@@ -448,7 +455,7 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
 
 /**
  * A staged change, applied as one workflow version (`next`, the workflow after its changes), with one
- * workflow experiment for all its changes, unless it only ends experiments or changes measures, or
+ * workflow experiment for all its changes, unless it only ends experiments, changes measures or sets the key pattern, or
  * its measure could never show an improvement.
  */
 export function withExperiment(current: WorkflowDocument, next: WorkflowDocument, ops: readonly WorkflowOp[], handIn: { experiment: PlanExperiment; experiment_problem?: string }, deliveredItems: readonly ItemMeasures[], today: string, title: string) {
@@ -507,7 +514,8 @@ A step's update lets an open work item move to the latest workflow version befor
 {"op":"add_measure","measure":{"name":"policy friction","short":"PF","color":"orange|rose|violet|sky","definition":"<what counts as one occurrence: something that should not happen>","show":true}}   (Drillmaster judges a defined measure in its post mortem of each work item delivered from then on, placing each occurrence at the step that should have caught it; show puts it on the viewer's pages. It is never judged on work items delivered before, so an experiment on it takes its baseline from the work items judged so far, however few)
 {"op":"change_measure","measure":"policy friction","definition":"..."}   (any of definition, show, short, color; work items judged before keep their judgement)
 {"op":"remove_measure","measure":"policy friction"}   (not while the objective or a running experiment uses it)
-{"op":"end_experiment","id":1,"outcome":"kept|rethought"}`
+{"op":"end_experiment","id":1,"outcome":"kept|rethought"}
+{"op":"set_key_pattern","pattern":"KEE-\\\\d+"}   (the project's own key format: a new work item's key must match the pattern whole, case kept, instead of the built-in formats (a tracker key such as KEE-2132, a GitHub issue #12, or owner/repo#12); "" removes it. Keys of work items already started stay. A patch, measured by no experiment)`
 
 export function deliveredSinceLastRetro(state: ProjectState, events: readonly DrillmasterEvent[]) {
   const lastRetroAt = state.latestRetroId ? state.retros[state.latestRetroId]!.at : ''
@@ -781,7 +789,7 @@ export function readStageReviewAnswer(workflow: WorkflowDocument, after: Workflo
   }
   const experimentProblem = opensWorkflowExperiment(ops)
     ? cannotShowImprovement(measure, experiment.target, deliveredItems)
-    : 'These changes only end experiments or change what is measured, so there is nothing to measure.'
+    : 'These changes only end experiments, change what is measured or set the key pattern, so there is nothing to measure.'
   return { review: reviewAnswer.review.trim() || 'Nothing to add.', experiment, ...(experimentProblem ? { experiment_problem: experimentProblem } : {}) }
 }
 

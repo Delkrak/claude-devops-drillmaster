@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { CONDITION_KEYWORDS, InvalidCondition, LABEL_NAME, labelsOf, parseCondition } from './conditions.js'
+import { keyPatternRegExp } from './issueKey.js'
 import { inputsReadBy, isOldCondition, labelConditionOf, labelsOfInputs, type OldInput } from './labels.js'
 import { InvalidPipeline, parsePipeline } from './logPipeline.js'
 import { currentMeasureName, isCountedMeasure, isOldMeasureName, OWNER_FRICTION } from './measures.js'
@@ -135,9 +136,15 @@ export const WorkflowDocument = z
     tool_captures: z.array(ToolCapture),
     measures: z.array(JudgedMeasure).default([]),
     experiments: z.array(WorkflowExperiment),
+    /**
+     * The project's own key format (issue #39): a new work item's key must match it whole, instead
+     * of the built-in formats. Keys of items already started are never checked again.
+     */
+    key_pattern: z.string().min(1).optional(),
   })
   .superRefine((workflow, refinement) => {
     const issue = (message: string) => refinement.addIssue({ code: 'custom', message })
+    if (workflow.key_pattern !== undefined && !compiles(workflow.key_pattern)) issue(`the key pattern ${workflow.key_pattern} is not a regular expression`)
     workflow.stages.forEach((stage, stageIndex) => {
       if (stage.n !== stageIndex + 1) issue(`work stage ${stageIndex + 1} is numbered ${stage.n}`)
       stage.steps.forEach((step, stepIndex) => {
@@ -186,6 +193,17 @@ export const WorkflowDocument = z
     const repeated = guids.find((guid, index) => guids.indexOf(guid) !== index)
     if (repeated) issue(`GUID ${repeated} is used twice`)
   })
+
+/** Whether a key pattern compiles, alone and as the whole match a key is checked with. */
+function compiles(pattern: string) {
+  try {
+    new RegExp(pattern)
+    keyPatternRegExp(pattern)
+    return true
+  } catch {
+    return false
+  }
+}
 
 /** What is wrong with a condition: it may name only labels the workflow lists. */
 function conditionProblems(workflow: Pick<WorkflowDocument, 'labels'>, text: string): string[] {

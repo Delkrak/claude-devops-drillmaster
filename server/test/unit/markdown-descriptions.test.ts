@@ -22,10 +22,12 @@ const PROSE: [string, string][] = [
   ['work_post_mortem', 'keep.items.text'],
   ['work_post_mortem', 'change.items.text'],
   ['work_post_mortem', 'experiment_reflections.items.text'],
-  ['workflow_retrospective', 'objective'],
-  ['workflow_retrospective', 'define_measures.items.definition'],
+  ['workflow_setup', 'objective'],
+  ['workflow_setup', 'define_measures.items.definition'],
   ['workflow_stage', 'change'],
   ['workflow_stage', 'purpose'],
+  ['workflow_stage', 'patch.change'],
+  ['workflow_stage', 'patch.purpose'],
 ]
 
 /** Fields that are literal: names, references, values, paths. Their descriptions never say markdown. */
@@ -43,10 +45,10 @@ const LITERAL: [string, string][] = [
   ['work_gate', 'self_check.items.rule'],
   ['work_deliver', 'pr'],
   ['work_post_mortem', 'keep.items.refs'],
-  ['workflow_retrospective', 'define_measures.items.name'],
-  ['workflow_retrospective', 'define_measures.items.short'],
-  ['workflow_retrospective', 'drillmaster_repository'],
-  ['workflow_retrospective', 'folder'],
+  ['workflow_setup', 'define_measures.items.name'],
+  ['workflow_setup', 'define_measures.items.short'],
+  ['workflow_setup', 'drillmaster_repository'],
+  ['workflow_setup', 'folder'],
   ['work_status', 'stage'],
 ]
 

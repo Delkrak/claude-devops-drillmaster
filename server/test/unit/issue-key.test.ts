@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { InvalidKey, nameOf, parseKey, parseTitle, sameKey, splitOldIssue, WORK_ITEM_ID_PATTERN } from '../../src/core/issueKey.js'
+import { parseNewKey } from '../../src/core/work.js'
+import { WORKFLOW_3 } from '../helpers.js'
 
 describe('a work item key (issue #39)', () => {
   it('takes the built-in formats, trimmed, a tracker key in capitals', () => {
@@ -23,6 +25,14 @@ describe('a work item key (issue #39)', () => {
     expect(() => parseKey('#12', 'KEE-\\d+')).toThrow(/matching this project's pattern `KEE-\\d\+`/)
     expect(() => parseKey('kee-12', 'KEE-\\d+')).toThrow(InvalidKey)
     expect(() => parseKey('XKEE-12', 'KEE-\\d+')).toThrow(InvalidKey)
+  })
+
+  it("checks a new key against the pattern of the project's latest workflow version", () => {
+    const workflowWith = (key_pattern?: string) => ({ ...WORKFLOW_3, ...(key_pattern ? { key_pattern } : {}) })
+    const state = (latest: ReturnType<typeof workflowWith>) => ({ workflow: latest }) as Parameters<typeof parseNewKey>[0]
+    expect(parseNewKey(state(workflowWith()), ' kee-12 ')).toBe('KEE-12')
+    expect(parseNewKey(state(workflowWith('ops-\\d+')), ' ops-7 ')).toBe('ops-7')
+    expect(() => parseNewKey(state(workflowWith('ops-\\d+')), 'KEE-12')).toThrow(/matching this project's pattern `ops-\\d\+`/)
   })
 
   it('compares keys trimmed and without case, never checking the format', () => {

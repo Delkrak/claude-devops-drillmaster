@@ -50,10 +50,14 @@ afterAll(async () => {
 describe('stdio MCP shim', () => {
   it('lists the tools in a folder that is no project yet, where only setup works', async () => {
     const { tools } = await client.listTools()
-    expect(tools.map((t) => t.name)).toEqual(['workflow_get', 'work_start', 'work_resume', 'work_skip', 'work_input', 'work_report', 'work_gate', 'work_deliver', 'work_post_mortem', 'workflow_retrospective', 'workflow_stage', 'work_status', 'viewer_open', 'drillmaster_upgrade'])
+    expect(tools.map((t) => t.name)).toEqual(['workflow_get', 'work_start', 'work_resume', 'work_skip', 'work_input', 'work_report', 'work_gate', 'work_deliver', 'work_post_mortem', 'workflow_setup', 'workflow_retrospective', 'workflow_stage', 'work_status', 'viewer_open', 'drillmaster_upgrade'])
     const before = await client.callTool({ name: 'workflow_get', arguments: {} })
     expect(before.isError).toBe(true)
     expect(text(before)).toMatch(/not a Drillmaster project/)
+    // Setup is its own tool (issue #39): the old call names it, though there is no project yet.
+    const oldSetup = await client.callTool({ name: 'workflow_retrospective', arguments: { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'shim' } })
+    expect(oldSetup.isError).toBe(true)
+    expect(text(oldSetup)).toMatch(/^workflow_retrospective has no setup action now: call workflow_setup\(/)
   })
 
   it('says a folder that is no project has no viewer, and points at setup', async () => {
@@ -64,8 +68,8 @@ describe('stdio MCP shim', () => {
 
   it("sets the project up through the project's own server, at this version", async () => {
     const setup = await client.callTool({
-      name: 'workflow_retrospective',
-      arguments: { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'shim' },
+      name: 'workflow_setup',
+      arguments: { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'shim' },
     })
     expect(setup.isError).toBeFalsy()
     const info = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string; version: string }

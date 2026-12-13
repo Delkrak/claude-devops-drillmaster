@@ -38,7 +38,7 @@ async function newProject(name: string) {
   await mkdir(work)
   execFileSync('git', ['init', '--quiet'], { cwd: work })
   const setUp = machine(`w_setup_${name}`)
-  const setup = await setUp.callTool(work, 'workflow_retrospective', { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: name })
+  const setup = await setUp.callTool(work, 'workflow_setup', { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: name })
   expect(setup.isError).toBeUndefined()
   await setUp.idle()
 }

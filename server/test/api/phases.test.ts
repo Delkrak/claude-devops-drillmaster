@@ -59,7 +59,7 @@ describe('a work item in phases, one session each', () => {
     await tool('work_gate', { token, step: '1.2', self_check: check('pr 1.1'), text: 'PR #5' })
 
     ports.reviewer.enqueue('retrospective', FINDINGS)
-    await tool('workflow_retrospective', { action: 'run' })
+    await tool('workflow_retrospective', {})
     await stageAndApply(app, ports.reviewer, '/projects/phases-update', [{ change: 'email the stakeholders', ops: [{ op: 'add_step', stage: '1', step: { name: 'send email', instruction: 'Email them.', gate: 'self', rules: [], report: [] } }] }], { sessionId: 'wednesday' })
 
     const resumed = await takeUp('work_resume', { issue: '#5', stages: ['2'] }, 'thursday')
