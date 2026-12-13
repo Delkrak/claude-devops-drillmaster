@@ -14,7 +14,7 @@ describe('tool capture as gate evidence', () => {
     const app = new Drillmaster(ports)
     const started = await app.callTool(DIR, 'work_item_start', { key: '#1', title: 'the work item under test', description: 'CSV export' })
     const { agent_token: token } = started.structuredContent as { agent_token: string }
-    await app.hook(DIR, 'PostToolUse', { session_id: 's1', tool_name: 'mcp__plugin_devops-drillmaster_drillmaster__work_start', tool_response: started.content })
+    await app.hook(DIR, 'PostToolUse', { session_id: 's1', tool_name: 'mcp__plugin_drillmaster_drillmaster__work_start', tool_response: started.content })
     const runTests = async (stdout: string) => {
       await app.hook(DIR, 'PostToolUse', { session_id: 's1', tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout, stderr: '' } })
       return (await app.events(DIR)).filter((event) => event.type === 'work_trace').at(-1)!.id

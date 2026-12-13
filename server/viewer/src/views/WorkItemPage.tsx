@@ -10,6 +10,7 @@ import { Shell } from '../ui/Shell'
 import { Key, type KeyMark } from '../ui/workflow/Key'
 import { stopKindOf } from '../ui/workflow/marks'
 import { Tip } from '../ui/workflow/Tip'
+import { ItemLabels } from './item/Labels'
 import { Route, type OpenedDepths } from './item/Route'
 import type { DetailDepth } from './item/StepDetail'
 import { keyMeasuresOf } from './measures'
@@ -86,7 +87,14 @@ export function WorkItemPage({ projectId, workItemId, at }: { projectId: string;
       <Loading loaded={loaded}>
         {(loadedPage) => (
           <RouteColumn>
-            <ItemTitle issue={loadedPage.issue} kind={loadedPage.kind} state={<ItemState page={loadedPage} />} description={loadedPage.description} />
+            <ItemTitle
+              itemKey={loadedPage.key}
+              title={loadedPage.title}
+              issue={loadedPage.issue}
+              state={<ItemState page={loadedPage} />}
+              labels={<ItemLabels labels={loadedPage.labels} records={loadedPage.label_records} />}
+              description={loadedPage.description}
+            />
             <Key
               marks={keyMarksOf(loadedPage)}
               measures={keyMeasuresOf(

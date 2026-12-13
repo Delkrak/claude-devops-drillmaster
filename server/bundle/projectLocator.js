@@ -2,15 +2,17 @@ import { createRequire as __drillmasterRequire } from 'node:module'; const requi
 import {
   VERSION,
   drillmasterHome,
+  oldPluginRuns,
   projectServerInfoFile,
   projectToServe,
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-ZUGWR7FY.js";
+} from "./chunk-ZK2GY4CQ.js";
 export {
   VERSION,
   drillmasterHome,
+  oldPluginRuns,
   projectServerInfoFile,
   projectToServe,
   readProjectServerInfo,

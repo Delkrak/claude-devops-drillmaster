@@ -16,7 +16,7 @@ async function workItemWithInputs() {
   const hook = (name: string, payload: Record<string, unknown>) => app.hook(DIR, name, { session_id: 's1', ...payload })
   await hook('UserPromptSubmit', { prompt: 'do issue #1' })
   const started = await app.callTool(DIR, 'work_item_start', { key: '#1', title: 'the work item under test', description: 'CSV export' })
-  await hook('PostToolUse', { tool_name: 'mcp__plugin_devops-drillmaster_drillmaster__work_item_start', tool_response: started.content })
+  await hook('PostToolUse', { tool_name: 'mcp__plugin_drillmaster_drillmaster__work_item_start', tool_response: started.content })
   await hook('UserPromptSubmit', { prompt: 'use ; as the separator' })
   await hook('PostToolUse', { tool_name: 'Edit', tool_input: { file_path: 'src/csv.js' }, tool_response: {} })
   const { agent_token: token } = started.structuredContent as { agent_token: string }

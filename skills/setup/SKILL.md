@@ -53,7 +53,7 @@ paths, commands and names, and **bold** for what matters. Names, references and 
      the project; it's how Drillmaster knows this folder, on any machine.
    - If the push fails, tell Owner what git said, and ask for another repository or for access.
    - If the project already has a workflow, say so and stop. The objective changes only at a
-     workflow retrospective (`/devops-drillmaster:retrospective`).
+     workflow retrospective (`/drillmaster:retrospective`).
 5. **Tell Owner how it goes from here,** in a few lines:
    - Give me issues as usual, each with its ticket's key (`KEE-2132`, `#12`). I start each one
      with Drillmaster by that key (`work_item_start`) and report as I go, and every action I take
@@ -62,4 +62,4 @@ paths, commands and names, and **bold** for what matters. Names, references and 
      retrospective can set the project's own key pattern (`set_key_pattern`).
    - Step in whenever I get something wrong. Where you have to step in is what the workflow is
      built from.
-   - Call `/devops-drillmaster:retrospective` when you want the workflow to improve.
+   - Call `/drillmaster:retrospective` when you want the workflow to improve.

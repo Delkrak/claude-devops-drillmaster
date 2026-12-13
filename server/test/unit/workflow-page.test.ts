@@ -81,6 +81,14 @@ describe('the Workflow page', () => {
     expect(page.stages[1]!.here_now.map((item) => item.issue)).toEqual(['#wi_1'])
   })
 
+  it('counts an item at the built-in step 0.1 of a workflow with no stages yet as open, not as ready to deliver', () => {
+    const empty = migrateWorkflow({ ...seedWorkflow(), stages: [] } as never)
+    const events = [...project(empty), event({ type: 'work_item_started', work_item_id: 'wi_1', key: 'KEE-1', title: 'export', description: '', workflow_version: empty.version, token_hash: 'h', stage: 0, step: 1 })]
+    const page = workflowPageView(events)!
+    expect(page.at_built_in_step.map((item) => item.work_item_id)).toEqual(['wi_1'])
+    expect(page.waiting_to_deliver).toEqual([])
+  })
+
   it('places an item on an older version at the same step in the current one', () => {
     const workflow = seedWorkflow()
     const newer: WorkflowDocument = {

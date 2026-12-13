@@ -10,7 +10,7 @@ const event = (fields: Record<string, unknown>) => ({ id: `e${clock}`, at: at(cl
 const prompt = (text: string, workItemId: string | null) => event({ type: 'work_trace', session_id: 's1', work_item_id: workItemId, stage: null, step: null, hook: 'UserPromptSubmit', prompt: text })
 const tool = (name: string, workItemId: string | null) => event({ type: 'work_trace', session_id: 's1', work_item_id: workItemId, stage: null, step: null, hook: 'PostToolUse', tool: name })
 const start = (workItemId: string, issue: string) => [
-  tool('mcp__plugin_devops-drillmaster_drillmaster__work_start', null),
+  tool('mcp__plugin_drillmaster_drillmaster__work_start', null),
   event({ type: 'work_item_started', work_item_id: workItemId, issue, workflow_version: '3.0.0', token_hash: workItemId, stage: 1, step: 1 }),
   event({ type: 'session_bound', session_id: 's1', work_item_id: workItemId }),
 ]
@@ -23,7 +23,7 @@ function session() {
     event({ type: 'project_initialized', dir: '/p', workflow: WORKFLOW_3 }),
     prompt('do issue #1', null),
     tool('Read', null),
-    tool('mcp__plugin_devops-drillmaster_drillmaster__workflow_get', null),
+    tool('mcp__plugin_drillmaster_drillmaster__workflow_get', null),
     ...start('wi_1', '#1'),
     tool('Edit', 'wi_1'),
     deliver('wi_1'),
@@ -36,9 +36,9 @@ function session() {
     deliver('wi_2'),
     prompt('thanks, that was it', 'wi_2'),
     prompt("let's do a retrospective", 'wi_2'),
-    tool('mcp__plugin_devops-drillmaster_drillmaster__workflow_retrospective', 'wi_2'),
+    tool('mcp__plugin_drillmaster_drillmaster__workflow_retrospective', 'wi_2'),
     prompt('yes, lint before the PR', 'wi_2'),
-    tool('mcp__plugin_devops-drillmaster_drillmaster__workflow_stage', 'wi_2'),
+    tool('mcp__plugin_drillmaster_drillmaster__workflow_stage', 'wi_2'),
   ]
 }
 
@@ -58,7 +58,7 @@ describe("Owner's inputs, each where it belongs", () => {
   it('gives an input before setup to the dialogue about the workflow, by the old call and the new (issue #39)', () => {
     for (const setupTool of ['workflow_setup', 'workflow_retrospective']) {
       clock = 0
-      const events = [prompt('set Drillmaster up for this project', 'wi_1'), tool(`mcp__plugin_devops-drillmaster_drillmaster__${setupTool}`, 'wi_1')]
+      const events = [prompt('set Drillmaster up for this project', 'wi_1'), tool(`mcp__plugin_drillmaster_drillmaster__${setupTool}`, 'wi_1')]
       expect(ownerInputsOf(events).map(({ role, work_item_id: workItemId }) => [role, workItemId]), setupTool).toEqual([['retrospective', null]])
     }
   })
@@ -70,7 +70,7 @@ describe("Owner's inputs, each where it belongs", () => {
       prompt('do issue #1', null),
       ...start('wi_1', '#1'),
       prompt('A is good to go', 'wi_1'),
-      tool('mcp__plugin_devops-drillmaster_drillmaster__work_gate', 'wi_1'),
+      tool('mcp__plugin_drillmaster_drillmaster__work_gate', 'wi_1'),
     ]
     const accepted = event({ type: 'gate_verdict', work_item_id: 'wi_1', stage: 2, step: 1, accepted: true, by: 'owner', via: 'chat', owner_words: events.at(-2)!.id, why: 'w', rule: null, next: { stage: null, step: null }, done: true })
     const all = [...events, accepted, deliver('wi_1')]
@@ -104,7 +104,7 @@ describe("where Owner may have supplied a work item's key (issue #39)", () => {
     const asked = trace({ hook: 'Stop', agent_message: 'Which ticket is this? I need its key.' })
     const said = trace({ hook: 'UserPromptSubmit', prompt: 'KEE-12' })
     const bound = event({ type: 'session_bound', session_id: 's1', work_item_id: 'wi_1' })
-    const start = takeUp('mcp__plugin_devops-drillmaster_drillmaster__work_item_start', 'wi_1')
+    const start = takeUp('mcp__plugin_drillmaster_drillmaster__work_item_start', 'wi_1')
     const events = [asked, said, bound, start]
     expect(ownerKeyCandidates(events, start as WorkTrace)).toEqual([{ event: said, kind: 'chat', asked_in: asked, take_up: 'start' }])
     expect(ownerKeyCandidatesOf(events, 'wi_1').map((candidate) => candidate.event.id)).toEqual([said.id])

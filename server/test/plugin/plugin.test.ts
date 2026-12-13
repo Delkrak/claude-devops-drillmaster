@@ -12,7 +12,7 @@ import { projectServerInfoFile } from '../../src/projectLocator.js'
 
 const enabled = process.env.DRILLMASTER_PLUGIN_TESTS === '1'
 const REPO = path.resolve(import.meta.dirname, '../../..')
-const TOOLS = ['mcp__plugin_devops-drillmaster_drillmaster', 'Read', 'Write', 'Skill', 'Bash(cat:*)']
+const TOOLS = ['mcp__plugin_drillmaster_drillmaster', 'Read', 'Write', 'Skill', 'Bash(cat:*)']
 
 let home: Awaited<ReturnType<typeof tempDir>>
 let project: Awaited<ReturnType<typeof tempDir>>
@@ -40,6 +40,13 @@ const events = async () => {
   const { url } = await serverInfo()
   return ((await (await fetch(`${url}/state?project=${encodeURIComponent(project.dir)}`)).json()) as { events: DrillmasterEvent[] }).events
 }
+
+describe.skipIf(!enabled)("the plugin's manifests, as Claude Code reads them", () => {
+  it('pass claude plugin validate (warnings allowed)', () => {
+    // Throws, and fails the test, on a non-zero exit; warnings print but pass.
+    expect(() => execFileSync('claude', ['plugin', 'validate', REPO], { encoding: 'utf8', stdio: 'pipe', shell: process.platform === 'win32' })).not.toThrow()
+  })
+})
 
 describe.skipIf(!enabled)('the plugin in real Claude Code', () => {
   beforeAll(async () => {

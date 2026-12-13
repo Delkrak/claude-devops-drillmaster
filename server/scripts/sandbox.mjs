@@ -3,7 +3,7 @@
 // own Drillmaster home and repository, so nothing touches Owner's own projects.
 //
 //   node server/scripts/sandbox.mjs create <dir> [--worktree] [--plain] [--objective <text>] [--seed] [--reviewer <value>]
-//   node server/scripts/sandbox.mjs start  <dir> [--where project|worktree|plain] [--continue] [--reviewer <value>]
+//   node server/scripts/sandbox.mjs start  <dir> [--where project|worktree|plain] [--continue] [--reviewer <value>] [--plugin <dir>]
 //   node server/scripts/sandbox.mjs stop   <dir>
 //   node server/scripts/sandbox.mjs remove <dir>
 //
@@ -16,7 +16,9 @@
 // start: Claude in one of those folders, with this checkout as the plugin (--plugin-dir) and the
 //   sandbox's home as DRILLMASTER_HOME. It asks the real reviewer (claude), as Owner's own
 //   sessions do, unless --reviewer says otherwise (--reviewer none turns it off: then nothing
-//   can be staged, since only the reviewer reads Owner's words).
+//   can be staged, since only the reviewer reads Owner's words). --plugin <dir> starts it on the
+//   plugin build in <dir> instead of the one that made the sandbox (a sandbox made with an older
+//   build, started on this one).
 // stop: stops the sandbox project's Drillmaster server, only when it answers as that server.
 // remove: stops the server and deletes <dir>, only when create made it.
 import { execFileSync, spawn } from 'node:child_process'
@@ -161,8 +163,16 @@ async function remove(dir) {
   console.log(`Removed the sandbox ${dir}.`)
 }
 
-function start(dir, { where = 'project', continue: resume, reviewer }) {
-  const { plugin } = readSandbox(dir)
+/** The plugin build in a folder named on the command line: absolute, and holding a plugin. */
+function pluginBuildIn(folder) {
+  const plugin = path.resolve(folder)
+  if (!existsSync(path.join(plugin, '.claude-plugin', 'plugin.json'))) throw new Error(`${plugin} holds no plugin: it has no .claude-plugin/plugin.json.`)
+  return plugin
+}
+
+function start(dir, { where = 'project', continue: resume, reviewer, plugin: pluginOption }) {
+  const made = readSandbox(dir)
+  const plugin = pluginOption ? pluginBuildIn(pluginOption) : made.plugin
   if (!FOLDERS[where]) throw new Error(`--where is project, worktree or plain, not ${where}.`)
   const folder = path.join(dir, FOLDERS[where])
   if (!existsSync(folder)) throw new Error(`This sandbox has no ${FOLDERS[where]} folder: make the sandbox with create --${where}.`)
@@ -192,6 +202,7 @@ async function main(argv) {
       continue: { type: 'boolean' },
       reviewer: { type: 'string' },
       seed: { type: 'boolean' },
+      plugin: { type: 'string' },
     },
   })
   if (!positionals[0]) throw new Error(`Usage: node ${SCRIPT} create|start|stop|remove <dir> [options]`)

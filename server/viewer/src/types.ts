@@ -126,6 +126,8 @@ export interface WorkflowPage {
   stages: WorkflowPageStage[]
   delivered: number
   waiting_to_deliver: WorkItemRef[]
+  /** Open work items at the built-in step 0.1 "do the work", which a workflow with no stages yet gives them. */
+  at_built_in_step: WorkItemRef[]
   measures: ShownMeasure[]
   no_step: MarkCount[]
   tool_captures: ToolCaptureLine[]
@@ -179,9 +181,11 @@ export type ItemLabelRecord =
 export interface WorkItemPage {
   at: string
   work_item_id: string
+  /** How the work item is named: `KEY: title`, the key alone, or the title alone for an old item without a key. */
   issue: string
   key: string | null
   title: string
+  /** The labels it reported true: "bug, ui". */
   kind: string | null
   description: string
   status: 'active' | 'delivered'
@@ -190,6 +194,8 @@ export interface WorkItemPage {
   delivered: { at: string; summary: string | null; artifacts: WorkItemArtifact[]; added_steps: { at: string; text: string; why: string }[]; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
   measures: ShownMeasure[]
   marks_no_step: ItemMark[]
+  /** Each label of its workflow version, then any other it reported; value null for one not reported yet. */
+  labels: { name: string; description: string; value: boolean | null }[]
   label_records: ItemLabelRecord[]
 }
 

@@ -5,7 +5,7 @@ description: How Agent runs a work item in a Drillmaster project with the drillm
 
 # Running a work item
 
-The concept behind every term here is in `/devops-drillmaster:concept`. This skill covers only the
+The concept behind every term here is in `/drillmaster:concept`. This skill covers only the
 tools.
 
 Every action you take is already recorded in the work traces. The tools are for what only you can
@@ -171,7 +171,7 @@ waits for Owner, each with `decides_on`, what Owner decides on.
      `rule pr 1.1`, `policy pr`, `label bug`, or `tool work_item_deliver` when it is about
      Drillmaster itself. Leave `refs` empty for the workflow as a whole.
 2. If the result says a workflow retrospective is due, tell Owner and suggest
-   `/devops-drillmaster:retrospective`. Owner decides when.
+   `/drillmaster:retrospective`. Owner decides when.
 
 ## When Owner corrects delivered work
 

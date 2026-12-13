@@ -2,7 +2,7 @@ import { compareVersions } from './core/workflow.js'
 import { VERSION } from './version.js'
 
 /** What Owner types to move a project's pin to the plugin's version. */
-export const UPGRADE_SKILL = '/devops-drillmaster:upgrade'
+export const UPGRADE_SKILL = '/drillmaster:upgrade'
 
 const majorOf = (version: string) => version.split('.')[0]
 
@@ -40,4 +40,4 @@ export { refusesPinMove } from './core/versions.js'
  * the command first, maybe words after it. Only the plugin's own name: a bare /upgrade is Claude
  * Code's own command, about Owner's plan.
  */
-export const isUpgradeCommand = (words: string) => /^\/devops-drillmaster:upgrade(\s|$)/.test(words.trim())
+export const isUpgradeCommand = (words: string) => /^\/drillmaster:upgrade(\s|$)/.test(words.trim())
