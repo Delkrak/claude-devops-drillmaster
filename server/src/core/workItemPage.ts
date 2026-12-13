@@ -230,7 +230,8 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
 }
 
 const SUMMARY_LENGTH = 90
-const oneLineSummaryOf = (description: string) =>
+/** The first line of a description, shortened, as the list of work items shows it. */
+export const oneLineSummaryOf = (description: string) =>
   shortened(
     description
       .split(/(?<=\.)\s|\n/)[0]!

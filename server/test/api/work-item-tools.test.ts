@@ -37,6 +37,8 @@ describe('a call of before 0.15, refused with the call to make now', () => {
       expect(refused.isError).toBe(true)
       expect(textOf(refused)).toMatch(new RegExp(`^${old} is now work_item_${old.slice('work_'.length)}: `))
     }
+    // Issue #46: a status call names the work item by token, key or id.
+    expect(textOf(await tool('work_status', {}))).toContain('Call work_item_status({token} or {key} or {work_item_id}, with stage? or step? beside it).')
   })
 
   it('refuses each old field, saying where it went', async () => {
@@ -79,6 +81,7 @@ describe('a work item started by its ticket key and a title (issue #39)', () => 
         'An open work item already has key KEE-7: a key is unique among open work items.',
         `- ${first.workItemId} KEE-7 "CSV export", at step 0.1`,
         'Resume it with work_item_resume({key: "KEE-7"}) instead.',
+        'work_item_find finds work items by words, in any state.',
       ].join('\n'),
     )
     await tool('work_item_gate', { token: first.token, step: '0.1', text: 'done' })

@@ -53,6 +53,7 @@ describe('stdio MCP shim', () => {
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name)).toEqual([
       'workflow_get',
+      'workflow_find',
       'workflow_setup',
       'workflow_retrospective',
       'workflow_stage',
@@ -65,6 +66,7 @@ describe('stdio MCP shim', () => {
       'work_item_deliver',
       'work_item_abandon',
       'work_item_status',
+      'work_item_find',
       'viewer_open',
       'drillmaster_upgrade',
     ])
