@@ -207,6 +207,15 @@ export default async function setup() {
   await app.callTool(STAGELESS_DIR, 'workflow_setup', { drillmaster_repository: TEST_REPOSITORY, objective: 'get started', measures: ['missed docs'], define_measures: [missedDocs] })
   const first = await app.callTool(STAGELESS_DIR, 'work_item_start', { key: 'KEE-1', title: 'first thing', description: 'Before the workflow has stages.' })
   if (first.isError) throw new Error(`work_item_start was refused: ${first.content[0]?.text}`)
+  // A work item Owner had abandoned (issue #44), naming it in Owner's words.
+  const second = await app.callTool(STAGELESS_DIR, 'work_item_start', { key: 'KEE-2', title: 'second thing', description: 'Owner dropped it.' })
+  if (second.isError) throw new Error(`work_item_start was refused: ${second.content[0]?.text}`)
+  const secondId = (second.structuredContent as { work_item_id: string }).work_item_id
+  const lastMove = ((await store.read(projectId(STAGELESS_DIR))) as { id: string; type: string; work_item_id?: string }[]).findLast((event) => event.type === 'work_item_started' && event.work_item_id === secondId)!.id
+  await app.hook(STAGELESS_DIR, 'UserPromptSubmit', { session_id: 'stageless', prompt: `decide item_abandon ${secondId} ${lastMove}: accepted, because drop KEE-2, we went another way` })
+  const abandoned = await app.callTool(STAGELESS_DIR, 'work_item_abandon', { key: 'KEE-2', why: 'Owner went another way', post_mortem: { keep: [], change: [{ refs: [], text: 'ask Owner before starting' }], experiment_reflections: [] } })
+  if (abandoned.isError) throw new Error(`work_item_abandon was refused: ${abandoned.content[0]?.text}`)
+  await app.idle()
 
   const server = await listen(app, VIEWER_PORT, projectId(DEMO_DIR))
   const runServer = await listen(app, RUN_VIEWER_PORT, projectId(runDir))

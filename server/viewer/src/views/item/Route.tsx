@@ -7,7 +7,7 @@ import { Drawing } from '../../ui/workflow/layout'
 import { AfterDeliveryLine, Branch, DeliveryBar, ItemBox, Line, LineWord, MeasurePills, Opener, RowName, ReviewMarks, StageLabel, StageRule, Stop, StepLabel, stopKindOf, type LineTone, type MeasurePill, type Reached } from '../../ui/workflow/marks'
 import { estimatedLabelWidth, NO_STEP_ROW_NAME } from '../workflow/describe'
 import { measureTip, shortOfMeasure, toneOfMeasure } from '../measures'
-import { DeliveryDetail, NoStepMarksDetail, StepDetail, type DetailDepth } from './StepDetail'
+import { AbandonedDetail, DeliveryDetail, NoStepMarksDetail, StepDetail, type DetailDepth } from './StepDetail'
 import { stepNoteOf } from './words'
 
 const STEP_NAME_FONT_SIZE = 17
@@ -84,7 +84,7 @@ function RouteStep({
     >
       <Stop x={x} y={y} kind={stopKindOf(step)} condition={step.when && `only when ${step.when}`} reached={reachedOf(step)} />
       <StepLabel x={x} y={y} side={side} name={step.name} note={note} reached={reachedOf(step)} noteTone={step.status === 'here' ? 'sand' : 'dim'} />
-      {step.status === 'here' && <ItemBox dotX={itemX} y={y} boxText={page.key ?? page.issue} tip={`${page.issue} is here now`} testId="here" />}
+      {step.status === 'here' && <ItemBox dotX={itemX} y={y} boxText={page.key ?? page.issue} tip={page.abandoned ? `${page.issue} was abandoned here` : `${page.issue} is here now`} testId="here" />}
       <ReviewMarks passedX={side === 'left' ? x - 30 - nameWidth - 16 : x - 24} sentBackX={side === 'right' ? x + 30 + compactNameWidth + 14 : AXIS + 40} y={y} passedCount={passedCount} sentBackCount={sentBackCount} showsPassedCount={false} />
       <MeasurePills x={pillsX} y={y} pills={pillsOfMarks(page, step.marks, '; this step should have caught it')} />
     </Opener>
@@ -192,9 +192,10 @@ const DELIVERY_BAR_Y = 20
 
 function RouteEnd({ projectId, page, opened, onOpen }: RouteProps) {
   const delivered = page.delivered
+  const abandoned = page.abandoned
   const noStepMarks = page.marks_no_step
   const top = noStepMarks.length > 0 ? NO_STEP_ROW : 0
-  const height = top + (delivered ? 70 : 40)
+  const height = top + (delivered || abandoned ? 70 : 40)
   const deliveryOpen = opened.has(DELIVERY_KEY)
   const noStepOpen = opened.has(NO_STEP_KEY)
   const lineTone = delivered ? 'lit' : 'ahead'
@@ -219,9 +220,17 @@ function RouteEnd({ projectId, page, opened, onOpen }: RouteProps) {
           </Opener>
         )}
         {delivered && <AfterDeliveryLine from={top + DELIVERY_BAR_Y + 2} to={height} />}
+        {abandoned && (
+          <Opener y={top + DELIVERY_BAR_Y} height={36} label="abandoned" open={deliveryOpen} onToggle={() => onOpen(DELIVERY_KEY, deliveryOpen ? null : 1)} testId="abandoned">
+            <LineWord x={AXIS + 26} y={top + DELIVERY_BAR_Y}>
+              {abandoned.step ? `abandoned at ${abandoned.step}` : 'abandoned'}
+            </LineWord>
+          </Opener>
+        )}
       </Drawing>
       {(deliveryOpen || noStepOpen) && (
         <UnderRow tone="none">
+          {deliveryOpen && abandoned && <AbandonedDetail abandoned={abandoned} />}
           {deliveryOpen && delivered && <DeliveryDetail delivered={delivered} projectId={projectId} workItemId={page.work_item_id} />}
           {noStepOpen && <NoStepMarksDetail marks={noStepMarks} measures={page.measures} />}
         </UnderRow>

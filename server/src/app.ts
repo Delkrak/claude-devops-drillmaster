@@ -32,9 +32,9 @@ import {
   WorkflowOp,
 } from './core/retro.js'
 import { applyStagedChanges, checkEdit, checkRebase, goThroughSteps, stagedAskEffect } from './core/stage.js'
-import { ownerWordsIn, wordsOfTrace } from './core/ownerWords.js'
+import { ownerWordsIn, wordsOfTrace, type OwnerWords } from './core/ownerWords.js'
 import { placeOfQuote } from './core/stagingWords.js'
-import { callOfEdit, decideOwnerQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditOf, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
+import { callOfEdit, decideOwnerQuestion, itemAbandonQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditOf, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
 import { InvalidReference, parseRef, refOfGuid, resolveRef, stepPosition } from './core/refs.js'
 import * as render from './core/render.js'
 import {
@@ -162,6 +162,7 @@ const WorkItemGateArgs = z
   .strict()
 const PostMortemArg = z.object({ keep: z.array(FeedbackInput), change: z.array(FeedbackInput), experiment_reflections: z.array(ReflectionInput) }).strict()
 const WorkItemDeliverArgs = z.object({ token: tokenField, post_mortem: PostMortemArg }).strict()
+const WorkItemAbandonArgs = z.object({ key: z.string().optional(), work_item_id: z.string().min(1).optional(), why: z.string(), post_mortem: PostMortemArg }).strict()
 
 const SetupArgs = z
   .object({
@@ -230,6 +231,7 @@ const WORK_CALLS: Record<string, string> = {
   work_item_report: 'work_item_report({token, kind, text, step?, why?, artifacts?})',
   work_item_gate: 'work_item_gate({token, step, text, self_check_report?, labels?, artifacts?})',
   work_item_deliver: 'work_item_deliver({token, post_mortem: {keep, change, experiment_reflections}})',
+  work_item_abandon: 'work_item_abandon({key} or {work_item_id}, with why and post_mortem beside it)',
   work_item_status: 'work_item_status({token, stage?, step?})',
 }
 
@@ -285,6 +287,20 @@ const feedbackItemSchema = {
   properties: { refs: { type: 'array', items: { type: 'string' }, description: 'What it is about, e.g. "step 1.2", "rule pr 1.1", "tool work_item_deliver".' }, text: { type: 'string', description: MARKDOWN } },
   required: ['refs', 'text'],
 }
+/** A workflow post mortem, as delivery and an abandon take it. */
+const postMortemProperty = (description: string) => ({
+  type: 'object',
+  description,
+  properties: {
+    keep: { type: 'array', items: feedbackItemSchema },
+    change: { type: 'array', items: feedbackItemSchema },
+    experiment_reflections: {
+      type: 'array',
+      items: { type: 'object', properties: { experiment: { type: 'integer', minimum: 1 }, text: { type: 'string', description: MARKDOWN } }, required: ['experiment', 'text'] },
+    },
+  },
+  required: ['keep', 'change', 'experiment_reflections'],
+})
 const selfCheckProperty = {
   type: 'array',
   description: 'Exactly one entry per rule the gate checks.',
@@ -511,21 +527,29 @@ export const TOOLS: ToolDefinition[] = [
       type: 'object',
       properties: {
         ...tokenProperty,
-        post_mortem: {
-          type: 'object',
-          description: 'Your workflow post mortem.',
-          properties: {
-            keep: { type: 'array', items: feedbackItemSchema },
-            change: { type: 'array', items: feedbackItemSchema },
-            experiment_reflections: {
-              type: 'array',
-              items: { type: 'object', properties: { experiment: { type: 'integer', minimum: 1 }, text: { type: 'string', description: MARKDOWN } }, required: ['experiment', 'text'] },
-            },
-          },
-          required: ['keep', 'change', 'experiment_reflections'],
-        },
+        post_mortem: postMortemProperty('Your workflow post mortem.'),
       },
       required: ['token', 'post_mortem'],
+    },
+  },
+  {
+    name: 'work_item_abandon',
+    description: [
+      "Abandons a work item Owner said to abandon (issue #44): it ends early, closed, not delivered, at the step it is at. Owner decides it in Owner's own words, which Drillmaster reads; Drillmaster can't dispute an abandon Owner approved, and doesn't weigh your reason. Ask Owner first, naming the work item; Owner's words count since the item's last move, and when said in a session not on the item, only when they show which item they mean.",
+      'Name the work item by exactly one of `key` and `work_item_id`, as work_item_resume does: no token, so any session can abandon old work.',
+      "why: why the work ends here, as Owner gave it (for work that shipped but was never closed out, say so). post_mortem: as work_item_deliver's, about the workflow, including what in it led to the work being abandoned; short for work that ended early.",
+      'An abandoned work item keeps its key, counts in no measure, and can\'t be resumed. Finished work is delivered (work_item_deliver), not abandoned.',
+      `In each keep and change entry, ${FEEDBACK_REFS_HELP} ${MARKDOWN_FIELDS}`,
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', description: "The work item's key, such as KEE-12." },
+        work_item_id: { type: 'string', description: 'The work item id, wi_..., instead of the key.' },
+        why: { type: 'string', description: `Why the work ends here, as Owner gave it. ${MARKDOWN}` },
+        post_mortem: postMortemProperty('Your workflow post mortem on the work item, as at delivery.'),
+      },
+      required: ['why', 'post_mortem'],
     },
   },
   {
@@ -966,6 +990,8 @@ export class Drillmaster {
           return await this.handInGate(projectDir, parseToolArgs(WorkItemGateArgs, toolArgs))
         case 'work_item_deliver':
           return await this.deliver(projectDir, parseToolArgs(WorkItemDeliverArgs, toolArgs))
+        case 'work_item_abandon':
+          return await this.abandon(projectDir, parseToolArgs(WorkItemAbandonArgs, toolArgs))
         case 'work_item_status': {
           const statusArgs = parseToolArgs(WorkItemStatusArgs, toolArgs)
           const statusItem = findWorkItemByTokenHash(await this.state(projectDir), hashToken(statusArgs.token))
@@ -1049,7 +1075,7 @@ export class Drillmaster {
       const session = target ? { target_stage_guid: target.guid, stage_guids: state.workflow.stages.filter((stage) => stage.n <= target.n).map((stage) => stage.guid) } : {}
       return {
         patch,
-        snapshot: JSON.stringify([workflow.version, startsAt, work.openItemsWithKey(state, key).map((item) => item.work_item_id)]),
+        snapshot: JSON.stringify([workflow.version, startsAt, work.keyHolders(state, key).map((item) => item.work_item_id)]),
         record: { key },
         at: work.atStep(workflow, startsAt.stage, startsAt.step),
         check: { workflows: [workflow], key, name, description: args.description, at: startsAt, itemEvents: [], records: startRecordsOf(events, key) },
@@ -1134,7 +1160,7 @@ export class Drillmaster {
       const state = foldState(await this.ports.store.read(projectId))
       const item = findWorkItemByTokenHash(state, hashToken(args.token))
       if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
-      if (!work.isOpen(item)) throw new UserError(`Work item ${item.work_item_id} is closed: it was delivered with your post mortem, so it doesn't change any more.`)
+      if (!work.isOpen(item)) throw new UserError(item.status === 'abandoned' ? work.abandonedLine(item) : `Work item ${item.work_item_id} is closed: it was delivered with your post mortem, so it doesn't change any more.`)
       const { patch } = args
       if (patch.key === undefined && patch.title === undefined && patch.description === undefined) throw new UserError('A patch changes at least one of key, title and description.')
       const key = patch.key === undefined ? item.key : work.parseNewKey(state, patch.key)
@@ -1289,6 +1315,59 @@ export class Drillmaster {
   }
 
   /**
+   * Abandons a work item Owner said to abandon (issue #44): it ends early, closed, with Agent's reason
+   * and post mortem; Drillmaster's post mortem follows, as after a delivery. Drillmaster only reads
+   * whether Owner said it, and can't dispute it. The reason and the post mortem are checked first,
+   * since a reading of Owner's words is recorded: a refusal after it would leave a corrected call with
+   * no new words to read.
+   */
+  private async abandon(projectDir: string, args: z.infer<typeof WorkItemAbandonArgs>): Promise<ToolResult> {
+    if ((args.key === undefined) === (args.work_item_id === undefined)) {
+      throw new UserError('Name the work item to abandon by exactly one of `key` and `work_item_id`: work_item_abandon({key: "KEE-12", why, post_mortem}), or with its work item id instead.')
+    }
+    const why = args.why.trim()
+    if (!why) throw new UserError('An abandon needs `why`: why the work ends here, as Owner gave it.')
+    const events = await this.events(projectDir)
+    const state = foldState(events)
+    if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
+    const item = openItemOf(state, args, { events, action: 'abandon' })
+    if (item.status !== 'active') throw new UserError(`Work item ${item.work_item_id} was delivered before, without your post mortem: deliver it with your post mortem instead (work_item_deliver), which closes it.`)
+    const workflow = work.workflowOfWorkItem(state, item)
+    const { keep, change, experiment_reflections: experimentReflections } = args.post_mortem
+    const postMortem = { keep: resolveFeedback(workflow, keep, TOOL_NAMES, 'refuse'), change: resolveFeedback(workflow, change, TOOL_NAMES, 'refuse'), experiment_reflections: experimentReflections }
+    const workItemId = item.work_item_id
+    const questionNow = (current: ProjectState, currentEvents: readonly DrillmasterEvent[]) => {
+      const lastMove = work.lastMoveOf(currentEvents, workItemId)
+      return lastMove ? itemAbandonQuestion(current, { work_item_id: workItemId, last_move: lastMove, why, post_mortem: postMortem }) : undefined
+    }
+    const read = await this.readOwnerWords(
+      projectDir,
+      (question) => question.kind === 'item_abandon' && question.work_item_id === workItemId,
+      (current, currentEvents) => [questionNow(current, currentEvents)].filter((question) => question !== undefined),
+    )
+    const afterEvents = await this.events(projectDir)
+    const after = foldState(afterEvents)
+    const now = after.workItems[workItemId]!
+    if (now.status === 'delivered') throw new UserError(`Work item ${now.issue} was delivered while Drillmaster read Owner's words, so it isn't abandoned.`, 409)
+    if (now.status !== 'abandoned') {
+      const question = questionNow(after, afterEvents)
+      const undecidedWhy = question ? after.ownerWordsUndecided[wordsKeyOf(question)] : undefined
+      const reason = read.error
+        ? `Drillmaster could not read Owner's words: ${read.error}.`
+        : read.rejected.length
+          ? "Owner's words say not to abandon it."
+          : undecidedWhy
+            ? undecidedWhy
+            : "Drillmaster did not find Owner saying to abandon it since its last move. Words Drillmaster already read without finding it don't count twice: Owner says it again, naming the work item."
+      throw new UserError(`Work item ${now.issue} stays open. ${reason} Owner decides an abandon in Owner's own words.`, 403)
+    }
+    if (!now.post_mortems.includes('drillmaster')) this.runInBackground(this.writeDrillmasterPostMortem(projectDir, workItemId, 'retry at the retrospective'))
+    const answer = { abandoned: workItemId, key: now.key, why: now.abandoned!.why, at: now.abandoned!.stage === null ? null : `${now.abandoned!.stage}.${now.abandoned!.step}`, post_mortem: 'recorded', decided_in_chat: read.lines }
+    const markdown = render.renderAbandoned(now)
+    return this.withOwnerQuestions(projectDir, workItemId, markdown, answer, false)
+  }
+
+  /**
    * The result, with what waits for Owner on the work item: first Drillmaster reads what Owner already
    * said and decides what Owner accepted or rejected; what still waits is shown as information.
    */
@@ -1326,7 +1405,7 @@ export class Drillmaster {
    * said something it hasn't read yet, and decides each question Owner already accepted or rejected,
    * as Owner's decision in chat. If the judge fails, nothing is decided: the question keeps waiting.
    */
-  private async decideFromOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean, extraQuestions: (state: ProjectState) => OwnerQuestion[] = () => []): Promise<string[]> {
+  private async decideFromOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean, extraQuestions: (state: ProjectState, events: readonly DrillmasterEvent[]) => OwnerQuestion[] = () => []): Promise<string[]> {
     return (await this.readOwnerWords(projectDir, isOfInterest, extraQuestions)).lines
   }
 
@@ -1336,11 +1415,11 @@ export class Drillmaster {
    * first did not use up. A staged edit on an Owner line an earlier edit used counts only where its
    * quote names something else in that line (placeOfQuote).
    */
-  private async readOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean, extraQuestions: (state: ProjectState) => OwnerQuestion[] = () => []): Promise<{ lines: string[]; rejected: string[]; error?: string }> {
-    const questionsOf = (state: ProjectState) => [...new Map([...pendingOwnerQuestions(state), ...extraQuestions(state)].map((question) => [wordsKeyOf(question), question])).values()]
+  private async readOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean, extraQuestions: (state: ProjectState, events: readonly DrillmasterEvent[]) => OwnerQuestion[] = () => []): Promise<{ lines: string[]; rejected: string[]; error?: string }> {
+    const questionsOf = (state: ProjectState, events: readonly DrillmasterEvent[]) => [...new Map([...pendingOwnerQuestions(state), ...extraQuestions(state, events)].map((question) => [wordsKeyOf(question), question])).values()]
     const events = await this.events(projectDir)
     const state = foldState(events)
-    const toRead = questionsOf(state)
+    const toRead = questionsOf(state, events)
       .filter(isOfInterest)
       .flatMap((question) => {
         const key = wordsKeyOf(question)
@@ -1365,8 +1444,9 @@ export class Drillmaster {
       const unread = new Set<string>()
       let stagedOne = false
       for (const decision of decisions) {
-        const current = foldState(await this.ports.store.read(projectId))
-        const question = questionsOf(current).find((candidate) => wordsKeyOf(candidate) === decision.key)
+        const currentEvents = await this.ports.store.read(projectId)
+        const current = foldState(currentEvents)
+        const question = questionsOf(current, currentEvents).find((candidate) => wordsKeyOf(candidate) === decision.key)
         if (!question) continue
         // Words from before a skip's step count only to skip it, naming the step in full (issue #15).
         const inAdvance = whyInAdvanceDoesNotCount(toRead.find((read) => read.key === decision.key)!, decision)
@@ -1379,6 +1459,14 @@ export class Drillmaster {
         if (question.kind === 'staged_change' && decision.decision === 'accepted' && !namesHandIn(toRead, decision, question.hand_in)) {
           undecided[decision.key] = `Owner's yes ("${decision.quote}") did not name hand-in ${question.hand_in}; it counts only when it does ("yes to hand-in ${question.hand_in}").`
           continue
+        }
+        // Words said outside the work item's sessions abandon it only when they show they mean it (issue #44): which item, never whether to.
+        if (question.kind === 'item_abandon' && decision.decision === 'accepted') {
+          const item = current.workItems[question.work_item_id]!
+          if (!showsItem(toRead, decision, item)) {
+            undecided[decision.key] = `Owner's words ("${decision.quote}") were said in a session not on work item ${item.issue}, and don't show they mean it: Owner names it (${[item.key, item.work_item_id].filter(Boolean).join(' or ')}), or answers your question that names it.`
+            continue
+          }
         }
         let chat: ChatDecision = decision
         if (question.kind === 'staged_edit' && decision.decision === 'accepted') {
@@ -1447,7 +1535,9 @@ export class Drillmaster {
       // Owner's words that gave the key, which the prompt quotes, are occurrences of the work item too.
       const keyCandidates = ownerKeyCandidatesOf(events, workItemId).map((candidate) => candidate.event.id)
       const read = readPostMortemAnswer(answer, workflow, TOOL_NAMES, new Set([...itemEvents.map((event) => event.id), ...keyCandidates]))
-      postMortem = read.measured ? { ...read, judged_through: itemEvents.at(-1)!.id } : read
+      // An abandoned work item counts in no measure (issue #44): its post mortem judges none, so nothing judges it late either.
+      const { measured, ...feedback } = read
+      postMortem = item.status === 'abandoned' ? feedback : measured ? { ...read, judged_through: itemEvents.at(-1)!.id } : read
     } catch (error) {
       if (onFailure === 'retry at the retrospective') return
       const reason = error instanceof Error ? error.message : String(error)
@@ -1479,7 +1569,7 @@ export class Drillmaster {
   private async runRetrospective(projectDir: string) {
     // Drillmaster's own post mortems are written in the background; the retrospective needs them, and the measures they judge.
     await this.idle()
-    const withoutPostMortem = Object.values(foldState(await this.events(projectDir)).workItems).filter((item) => item.status === 'delivered' && !item.post_mortems.includes('drillmaster'))
+    const withoutPostMortem = Object.values(foldState(await this.events(projectDir)).workItems).filter((item) => item.status !== 'active' && !item.post_mortems.includes('drillmaster'))
     await Promise.all(withoutPostMortem.map((item) => this.writeDrillmasterPostMortem(projectDir, item.work_item_id, 'record it')))
     await Promise.all(itemsToJudgeLate(await this.events(projectDir)).map(({ workItemId, unjudged }) => this.judgeLateMeasures(projectDir, workItemId, unjudged)))
     this.runInBackground(this.groupComplaints(projectDir))
@@ -1904,6 +1994,7 @@ export class Drillmaster {
       const currentItem = foldState(await this.ports.store.read(projectId)).workItems[item.work_item_id]
       const stillPending =
         currentItem?.pending_gate?.gate === 'drillmaster' && currentItem.pending_gate.stage === submission.stage && currentItem.pending_gate.step === submission.step
+      if (currentItem?.status === 'abandoned') return { verdict: 'superseded', note: 'The work item was abandoned while Drillmaster was judging this gate.' }
       if (!stillPending) return { verdict: 'superseded', note: 'This gate was decided while Drillmaster was judging it. Check work_item_status.' }
       const gatePosition = { work_item_id: item.work_item_id, ...work.atStep(workflow, submission.stage, submission.step) }
       if ('error' in judgement) {
@@ -1944,6 +2035,7 @@ export class Drillmaster {
       title: item.title,
       workflow_version: item.workflow_version,
       status: item.status,
+      ...(item.abandoned ? { abandoned: item.abandoned } : {}),
       stage: item.stage,
       step: item.step,
       pending_gate: item.pending_gate,
@@ -2000,12 +2092,20 @@ function targetStageOf(workflow: WorkflowDocument, ref: string) {
  * as a resume by a key several hold is refused. `except`: the work item whose key it is to be.
  */
 function refuseKeyOfOpenItem(state: ProjectState, key: string, except?: string) {
-  const holders = work.openItemsWithKey(state, key).filter((item) => item.work_item_id !== except)
-  if (!holders.length) return
-  const one = holders.length === 1
+  const holders = work.keyHolders(state, key).filter((item) => item.work_item_id !== except)
+  const open = holders.filter(work.isOpen)
+  if (!open.length) {
+    // An abandoned work item keeps its key (issue #44).
+    if (!holders.length) return
+    throw new UserError(
+      [`Key ${key} is held by an abandoned work item, which keeps its key:`, ...holders.map((item) => work.itemLine(item)), "Reopening a closed work item isn't possible yet: ask Owner for the key to use instead."].join('\n'),
+      409,
+    )
+  }
+  const one = open.length === 1
   const resume = one ? `Resume it with work_item_resume({key: "${key}"}) instead.` : 'Resume one of them by its work item id: work_item_resume({work_item_id}) instead.'
-  const holding = one ? 'An open work item already has' : `${holders.length} open work items already have`
-  throw new UserError([`${holding} key ${key}: a key is unique among open work items.`, ...holders.map(work.itemLine), resume].join('\n'), 409)
+  const holding = one ? 'An open work item already has' : `${open.length} open work items already have`
+  throw new UserError([`${holding} key ${key}: a key is unique among open work items.`, ...open.map((item) => work.itemLine(item)), resume].join('\n'), 409)
 }
 
 /** Refuses a title kept through a change of key that is now the key, or starts with it (as parseTitle does for a new title). */
@@ -2014,21 +2114,35 @@ function refuseTitleOfKey(title: string, key: string) {
   if (sameKey(title.split(/[\s:]/)[0] ?? '', key)) throw new InvalidKey(`The title starts with the new key ${key}: give it without the key, in \`patch.title\`.`)
 }
 
-/** The open work item a resume names, by key (compared without case, never format-checked) or by id. */
-function openItemOf(state: ProjectState, args: { key?: string; work_item_id?: string }): WorkItemState {
+/**
+ * The open work item a resume or an abandon names, by key (compared without case, never
+ * format-checked) or by id. With the events, the list of open items says when each last moved, to
+ * help find old abandoned work (issue #44).
+ */
+function openItemOf(state: ProjectState, args: { key?: string; work_item_id?: string }, options: { events?: readonly DrillmasterEvent[]; action?: 'resume' | 'abandon' } = {}): WorkItemState {
+  const action = options.action ?? 'resume'
   const open = Object.values(state.workItems).filter(work.isOpen)
-  const openList = open.length ? ['The open work items:', ...open.map(work.itemLine)] : ['There are no open work items.']
+  const lastMovedAt = (item: WorkItemState) => {
+    const id = options.events ? work.lastMoveOf(options.events, item.work_item_id) : undefined
+    return id ? options.events!.find((event) => event.id === id)?.at : undefined
+  }
+  const openList = open.length ? ['The open work items:', ...open.map((item) => work.itemLine(item, lastMovedAt(item)))] : ['There are no open work items.']
   if (args.work_item_id !== undefined) {
     const item = state.workItems[args.work_item_id.trim()]
     if (!item) throw new UserError([`There is no work item ${args.work_item_id}.`, ...openList].join('\n'))
-    if (!work.isOpen(item)) throw new UserError(`Work item ${item.work_item_id} is closed: it was delivered, with your post mortem. Start new work with work_item_start.`)
+    if (item.status === 'abandoned') throw new UserError(`${work.abandonedLine(item)} Its key stays with it.`)
+    if (!work.isOpen(item)) throw new UserError(`Work item ${item.work_item_id} is closed: it was delivered, with your post mortem.${action === 'resume' ? ' Start new work with work_item_start.' : ''}`)
     return item
   }
   const key = args.key!
   const matching = work.openItemsWithKey(state, key)
   if (matching.length === 1) return matching[0]!
-  if (matching.length > 1) throw new UserError([`Several open work items have key ${key.trim()}, so it doesn't tell which to resume:`, ...matching.map(work.itemLine), 'Resume one of them by its work item id instead.'].join('\n'), 409)
-  throw new UserError([`No open work item has key ${key.trim()}.`, ...openList, 'Start a new work item with work_item_start, or resume an open one by its key or its work item id.'].join('\n'))
+  if (matching.length > 1) throw new UserError([`Several open work items have key ${key.trim()}, so it doesn't tell which to ${action}:`, ...matching.map((item) => work.itemLine(item)), action === 'resume' ? 'Resume one of them by its work item id instead.' : 'Abandon one of them by its work item id instead.'].join('\n'), 409)
+  const abandoned = work.abandonedItemsWithKey(state, key)
+  if (abandoned.length) {
+    throw new UserError([`No open work item has key ${key.trim()}. It is held by abandoned work, which keeps its key; reopening a closed work item isn't possible yet:`, ...abandoned.map((item) => work.itemLine(item))].join('\n'))
+  }
+  throw new UserError([`No open work item has key ${key.trim()}.`, ...openList, action === 'resume' ? 'Start a new work item with work_item_start, or resume an open one by its key or its work item id.' : 'Abandon an open one by its key or its work item id.'].join('\n'))
 }
 
 /** A file read from the work folder, to save as an artifact. */
@@ -2075,6 +2189,24 @@ function levelOf(ops: unknown[]) {
 }
 
 /** Whether Owner's words that approved a hand-in name its number. */
+/**
+ * Whether Owner's words for an abandon show which work item they mean (issue #44): said in a
+ * session on it; or the item's key, work item id or title is in Owner's line (an AskUserQuestion
+ * answer's line holds Agent's question too), in the judge's quote, or in Agent's line just before
+ * Owner's. It checks only which item Owner meant, never whether to abandon it.
+ */
+function showsItem(read: readonly { key: string; words: readonly OwnerWords[] }[], decision: { key: string; owner_words: string; quote: string }, item: WorkItemState) {
+  const words = read.find((question) => question.key === decision.key)?.words ?? []
+  const index = words.findIndex((line) => line.by === 'owner' && line.event_id === decision.owner_words)
+  const line = words[index]
+  if (!line) return false
+  if (line.on_item) return true
+  const agentBefore = index > 0 && words[index - 1]!.by === 'agent' ? words[index - 1]!.words : ''
+  const plain = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}#_-]+/gu, ' ').trim()} `
+  const said = plain([line.words, decision.quote, agentBefore].join(' '))
+  return [item.key, item.work_item_id, item.title].some((name) => name && plain(name).trim() !== '' && said.includes(plain(name)))
+}
+
 function namesHandIn(read: readonly { key: string; words: readonly { event_id: string; by: string; words: string }[] }[], decision: { key: string; owner_words: string }, handIn: number) {
   const words = read.find((question) => question.key === decision.key)?.words.find((line) => line.by === 'owner' && line.event_id === decision.owner_words)?.words ?? ''
   return new RegExp(`hand[\\s-]?in\\s*(?:#|no\\.?\\s*|number\\s*)?${handIn}(?!\\d|\\.\\d)`, 'i').test(words)

@@ -49,7 +49,7 @@ experiment and measured.
 - What Owner comes to do, as stories:
   - Is it working? Whether Owner steps in less than before, and since which change.
   - What happened to a work item, found by its key? The steps it went through, the ones it skipped
-    and why, and where Owner stepped in.
+    and why, and where Owner stepped in; for one Owner had abandoned, where it stopped and why.
   - What does Agent do? The steps a bug goes through, and the steps a feature goes through.
   - Did the change help? What the last retrospective changed, and whether that worked.
   - What is wrong in Drillmaster? The complaint about Drillmaster itself that is heard most.

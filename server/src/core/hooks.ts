@@ -287,7 +287,9 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
   const lines = [
     `Drillmaster runs this project (workflow version ${workflow.version}). Owner's objective: "${workflow.objective.text}".`,
     'Every action you take is recorded in the work traces. Load the /drillmaster:concept skill if any Drillmaster term is unclear.',
-    item?.status === 'delivered'
+    item?.status === 'abandoned'
+      ? `Your last work item, ${item.work_item_id} (${item.issue}), was abandoned, as Owner said: it is closed. Start new work with work_item_start, or take up one from an earlier session with work_item_resume.`
+      : item?.status === 'delivered'
       ? `Your last work item, ${item.work_item_id} (${item.issue}), is delivered. What Owner asks for on it still counts on it; start new work with work_item_start, or take up one from an earlier session with work_item_resume.`
       : item
         ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? 'no work stage yet' : `work step ${item.stage}.${item.step}`}.`

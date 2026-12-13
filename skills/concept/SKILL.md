@@ -104,6 +104,10 @@ It is found by its ticket's key (`KEE-2132`, `#12`), and its title says what it 
 made up: without a ticket, Agent creates one or asks Owner for its key. It moves through the
 workflow one work stage at a time.
 
+A work item ends delivered, or abandoned when Owner says to end it early: closed at the step it
+stopped at, with Agent's reason and both post mortems. An abandoned work item keeps its key and
+counts in no measure.
+
 #### Work stage
 
 A work stage is made of work steps, and serves a measure in Owner's objective. It adheres to work

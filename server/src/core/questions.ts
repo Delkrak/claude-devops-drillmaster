@@ -2,7 +2,7 @@ import type { AskedEdit, NewEvent } from './events.js'
 import { resolveRef, stepGuidAt, stepPosition } from './refs.js'
 import type { WordsWindow } from './ownerWords.js'
 import { questionKeyOf, type ProjectState, type WorkItemState } from './state.js'
-import { atStep, decideSkip, DELIVER_LINE, describeMove, describeUpdate, moveOn, nextPosition, resumeLine, stepAt, workflowOfWorkItem } from './work.js'
+import { atStep, decideSkip, DELIVER_LINE, describeMove, describeUpdate, moveOn, nextPosition, resumeLine, stepAt, whereItemIs, workflowOfWorkItem, type PostMortemArgs } from './work.js'
 import { findRule, type WorkflowDocument } from './workflow.js'
 
 const MAX_HEADER_LENGTH = 12
@@ -25,6 +25,12 @@ export type OwnerQuestion = {
   | { kind: 'owner_gate'; work_item_id: string; stage: number; step: number }
   | { kind: 'staged_change'; hand_in: number }
   | { kind: 'staged_drop'; edit: string }
+  /**
+   * Whether Owner said to abandon the work item (issue #44): read only when Agent calls
+   * work_item_abandon, since the item's last move. It carries the call's checked reason and post
+   * mortem, which are stored when Owner's words accept it.
+   */
+  | { kind: 'item_abandon'; work_item_id: string; last_move: string; why: string; post_mortem: PostMortemArgs }
   | { kind: 'staged_edit'; edit: string; staging: StagedEdit; on_version: string }
   | { kind: 'step_skip'; work_item_id: string; stage: number; step: number; step_name: string }
 )
@@ -192,6 +198,30 @@ export function stagedDropQuestion(state: ProjectState): OwnerQuestion | undefin
   }
 }
 
+/**
+ * Whether Owner said to abandon the work item (issue #44): read only when Agent calls
+ * work_item_abandon, and only while the item is open, so a delivery that lands meanwhile wins. The
+ * question asks only whether Owner said it: Drillmaster can't dispute an abandon Owner approved,
+ * so Agent's reason is shown to say which work it is, never to be weighed.
+ */
+export function itemAbandonQuestion(state: ProjectState, args: { work_item_id: string; last_move: string; why: string; post_mortem: PostMortemArgs }): OwnerQuestion | undefined {
+  const item = state.workItems[args.work_item_id]
+  if (!item || item.status !== 'active') return undefined
+  const names = [item.key, item.work_item_id, item.title ? `"${item.title}"` : undefined].filter(Boolean).join(', ')
+  return {
+    kind: 'item_abandon',
+    ...args,
+    question: [
+      `Did Owner say to abandon work item ${item.issue} (${item.work_item_id}), so it ends early without being delivered?`,
+      'Accepted when Owner said to abandon, drop, close out or stop that work item, whatever Agent\'s reason says; a no, a pause, or a change to the work is rejected.',
+      "Don't weigh Agent's reason or whether abandoning is wise: it is Owner's call, and the reason is shown only so you know which work this is.",
+      `A line said in a session on this work item may mean it without naming it ("drop it"). A line said in any other session counts only when it shows it means this item: it names it (${names}), or it answers Agent's question just before it that named the item. A "drop it" that shows no item may be about another item or the staged change.`,
+    ].join(' '),
+    header: 'Abandon',
+    decides_on: [`Work item ${item.work_item_id}${item.key ? ` ${item.key}` : ''}${item.title ? ` "${item.title}"` : ''}, ${whereItemIs(item)}.`, '', "Agent's reason:", args.why].join('\n'),
+  }
+}
+
 /** What Owner approves in a hand-in: each change, what it means for open work items, Drillmaster's review, and the experiment. */
 export function stagedPreview(staged: NonNullable<ProjectState['staged']>, handIn: NonNullable<NonNullable<ProjectState['staged']>['hand_in']> | null) {
   return [
@@ -300,6 +330,17 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
             : `Owner sent hand-in ${question.hand_in} back in chat: "${quote(chat.quote)}". Talk it through with Owner, change what Owner asks, and hand it in again.`,
         ],
       }
+    case 'item_abandon': {
+      if (!accepted) return { events: [], lines: [] }
+      const item = state.workItems[question.work_item_id]!
+      return {
+        events: [
+          { type: 'work_item_abandoned', work_item_id: item.work_item_id, why: question.why, quote: chat.quote, owner_words: chat.owner_words, stage: item.stage, step: item.step },
+          { type: 'post_mortem_written', work_item_id: item.work_item_id, author: 'agent', ...question.post_mortem },
+        ],
+        lines: [`Owner had work item ${item.issue} abandoned${inChat(chat)}. It is closed, with your post mortem.`],
+      }
+    }
     case 'staged_drop':
       return accepted
         ? { events: [{ type: 'stage_dropped', base: state.latestStagingEvent, quote: chat.quote, owner_words: chat.owner_words }], lines: [`Owner had the staged change dropped${inChat(chat)}. Nothing is staged now.`] }
@@ -370,9 +411,12 @@ export const wordsKeyOf = (question: OwnerQuestion) => questionKeyOf(question)
  * since Owner last decided there; for a skip since the work item started, after Owner last decided
  * at the step, with the words from before the step marked in advance (issue #15);
  * for a hand-in, since it was handed in; for a drop, since the staged change's last edit; for an
- * edit of the staged change, since the workflow last changed or the staged change was last dropped.
+ * edit of the staged change, since the workflow last changed or the staged change was last dropped;
+ * for an abandon, since the work item's last move, in every session (issue #44), each line marked
+ * with the work item its session was on.
  */
 export function wordsWindowOf(state: ProjectState, question: OwnerQuestion): WordsWindow {
+  if (question.kind === 'item_abandon') return { since: 'event', event: question.last_move, item: question.work_item_id }
   if (question.kind === 'staged_change') return { since: 'event', event: state.staged!.hand_in!.event }
   if (question.kind === 'staged_drop') return { since: 'event', event: question.edit }
   if (question.kind === 'staged_edit') return { since: 'event', event: state.stagingWordsSince, used: state.stagingWordsUsed }

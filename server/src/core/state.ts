@@ -6,8 +6,11 @@ import { labelsOfInputSet } from './labels.js'
 import { findRule, migrateWorkflow, toSemver, type WorkflowDocument } from './workflow.js'
 
 /** A question of Drillmaster's to Owner by its key, the same each time it is asked, for Owner's words on it. */
-export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; retro_id: string; proposal: number; plan: number; hand_in: number; edit: string }>) =>
-  question.kind === 'proposal'
+export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; retro_id: string; proposal: number; plan: number; hand_in: number; edit: string; last_move: string }>) =>
+  // An abandon's words are read again once the work item moved (issue #44).
+  question.kind === 'item_abandon'
+    ? `item_abandon ${question.work_item_id} ${question.last_move}`
+    : question.kind === 'proposal'
     ? `proposal ${question.retro_id} ${question.proposal}`
     : question.kind === 'retro_plan'
       ? `retro_plan ${question.retro_id} ${question.plan}`
@@ -34,7 +37,9 @@ export interface WorkItemState {
   /** `text` is what Agent reported with the gate. */
   pending_gate: { stage: number; step: number; gate: 'drillmaster' | 'owner'; text: string; review_failed?: string } | null
   gates_done: boolean
-  status: 'active' | 'delivered'
+  status: 'active' | 'delivered' | 'abandoned'
+  /** Owner had it abandoned (issue #44): when, Agent's reason, Owner's words, and the step it stopped at. */
+  abandoned: { at: string; why: string; quote: string; owner_words: string; stage: number | null; step: number | null } | null
   /** Before 0.15: the pull request the work item was delivered as. */
   pr: string | null
   summary: string | null
@@ -341,6 +346,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
           pending_gate: null,
           gates_done: event.stage === null,
           status: 'active',
+          abandoned: null,
           pr: null,
           summary: null,
           artifacts: [],
@@ -417,11 +423,22 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
       }
       case 'work_item_delivered': {
         const item = state.workItems[event.work_item_id]
-        if (item) {
+        // The first closing event wins (issue #44): a delivery that crossed an abandon is kept, but changes nothing.
+        if (item && item.status === 'active') {
           item.status = 'delivered'
           item.pr = event.pr ?? null
           item.summary = event.summary ?? null
           item.artifacts.push(...(event.artifacts ?? []))
+        }
+        break
+      }
+      case 'work_item_abandoned': {
+        const item = state.workItems[event.work_item_id]
+        if (item && item.status === 'active') {
+          item.status = 'abandoned'
+          item.abandoned = { at: event.at, why: event.why, quote: event.quote, owner_words: event.owner_words, stage: event.stage, step: event.step }
+          item.pending_gate = null
+          item.pending_skip = null
         }
         break
       }

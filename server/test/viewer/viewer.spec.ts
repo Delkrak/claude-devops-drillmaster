@@ -718,3 +718,28 @@ test('a work item of a workflow with no stages yet is at the built-in step, by i
   await routeStep(page, '0.1 do the work').click()
   await expect(page.getByTestId('step-detail')).toContainText('Agent is working on this step')
 })
+
+test('an abandoned work item has its own filter tab, says where it stopped, and shows why with its post mortems', async ({ page }) => {
+  const stageless = `http://127.0.0.1:${STAGELESS_VIEWER_PORT}`
+  const project = await servedProject(page, stageless)
+  await page.goto(`${stageless}/#/p/${project}/items`)
+  const filter = page.getByTestId('items-filter')
+  await expect(filter.getByRole('button', { name: /abandoned/ })).toContainText('1')
+  await filter.getByRole('button', { name: /abandoned/ }).click()
+  await expect(page.getByTestId('item-row')).toHaveCount(1)
+  await expect(page.getByTestId('item-row')).toContainText('KEE-2')
+  await expect(page.getByTestId('item-row')).toContainText('Owner went another way')
+  await expect(page.getByTestId('item-row')).toContainText('abandoned')
+  await filter.getByRole('button', { name: /active/ }).click()
+  await expect(page.getByTestId('item-row')).toHaveCount(1)
+  await expect(page.getByTestId('item-row')).toContainText('KEE-1')
+
+  const items = ((await (await page.request.get(`${stageless}/api/projects/${project}/work-items`)).json()) as { items: { key: string; work_item_id: string }[] }).items
+  await page.goto(`${stageless}/#/p/${project}/items/${items.find((item) => item.key === 'KEE-2')!.work_item_id}`)
+  await expect(page.getByTestId('item-state')).toContainText('abandoned')
+  await page.getByRole('button', { name: 'abandoned', exact: true }).click()
+  const detail = page.getByTestId('abandoned-detail')
+  await expect(detail).toContainText('Owner went another way')
+  await detail.getByRole('button', { name: /Agent post-mortem/ }).click()
+  await expect(detail).toContainText('ask Owner before starting')
+})

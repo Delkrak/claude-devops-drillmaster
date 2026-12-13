@@ -374,7 +374,62 @@ export function DeliveryDetail({
   )
 }
 
-export const NoStepMarksDetail = ({ marks, measures }: { marks: readonly ItemMark[]; measures: readonly ShownMeasure[] }) => (
+/** A work item Owner had abandoned (issue #44): when, why, Owner's words, and the post mortems. */
+export function AbandonedDetail({ abandoned }: { abandoned: NonNullable<WorkItemPage['abandoned']> }) {
+  const [openAuthors, setOpenAuthors] = useState<Set<string>>(() => new Set())
+  const toggleAuthor = (author: string) =>
+    setOpenAuthors((current) => {
+      const next = new Set(current)
+      if (next.has(author)) next.delete(author)
+      else next.add(author)
+      return next
+    })
+  return (
+    <UnderStep testId="abandoned-detail">
+      <Level>
+        <ActionRow>
+          {abandoned.post_mortems.map((postMortem) => (
+            <DeeperButton key={postMortem.author} active={openAuthors.has(postMortem.author)} onOpen={() => toggleAuthor(postMortem.author)}>
+              {postMortem.author === 'drillmaster' ? 'Drillmaster' : 'Agent'} post-mortem · {postMortem.keep.length + postMortem.change.length} ›
+            </DeeperButton>
+          ))}
+        </ActionRow>
+        <ReportBox>
+          <ProcessHead>
+            <Label tone="sand">
+              abandoned{abandoned.step ? ` at step ${abandoned.step}` : ''} · {timeOfDay(abandoned.at)}
+            </Label>
+          </ProcessHead>
+          <Para>{abandoned.why}</Para>
+          {abandoned.quote && <Para quiet>Owner: “{abandoned.quote}”</Para>}
+        </ReportBox>
+      </Level>
+      {abandoned.post_mortems
+        .filter((postMortem) => openAuthors.has(postMortem.author))
+        .map((postMortem) => {
+          const name = postMortem.author === 'drillmaster' ? 'Drillmaster' : 'Agent'
+          return (
+            <Level key={postMortem.author} deeper>
+              {postMortem.keep.length > 0 && (
+                <ReportBox>
+                  <Label>{name}: keep</Label>
+                  <BulletList items={postMortem.keep} />
+                </ReportBox>
+              )}
+              {postMortem.change.length > 0 && (
+                <ReportBox>
+                  <Label tone="sand">{name}: change</Label>
+                  <BulletList items={postMortem.change} />
+                </ReportBox>
+              )}
+            </Level>
+          )
+        })}
+    </UnderStep>
+  )
+}
+
+export const NoStepMarksDetail =({ marks, measures }: { marks: readonly ItemMark[]; measures: readonly ShownMeasure[] }) => (
   <UnderStep testId="no-step-detail">
     <Level>
       {marks.map((mark, index) => (

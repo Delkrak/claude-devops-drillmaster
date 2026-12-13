@@ -122,6 +122,8 @@ export interface WorkflowPage {
   workflow_version: string
   stages: WorkflowPageStage[]
   delivered: number
+  /** Work items Owner had abandoned (issue #44): closed early, at no step. */
+  abandoned: number
   waiting_to_deliver: WorkItemRef[]
   /** Open work items at the built-in step 0.1 "do the work", which a workflow with no stages yet gives them. */
   at_built_in_step: WorkItemRef[]
@@ -299,9 +301,14 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
   const waitingToDeliver: WorkItemRef[] = []
   const atBuiltInStep: WorkItemRef[] = []
   let deliveredCount = 0
+  let abandonedCount = 0
   for (const item of Object.values(state.workItems)) {
     if (item.status === 'delivered') {
       deliveredCount++
+      continue
+    }
+    if (item.status === 'abandoned') {
+      abandonedCount++
       continue
     }
     const itemRef = { work_item_id: item.work_item_id, issue: item.issue }
@@ -345,6 +352,7 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
     workflow_version: workflow.version,
     stages,
     delivered: deliveredCount,
+    abandoned: abandonedCount,
     waiting_to_deliver: waitingToDeliver,
     at_built_in_step: atBuiltInStep,
     measures,
