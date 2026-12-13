@@ -5,6 +5,7 @@
 //   node scripts/viewer-dev.mjs --hmr        Also run Vite dev server with HMR proxied to the seeded API.
 //   node scripts/viewer-dev.mjs --three-way  Add a 3rd `task` branch (bug / feature / task) in stage 2 refine.
 //   node scripts/viewer-dev.mjs --staged     Stage sample workflow edits (new, changed, moved, removed) + hand-in.
+//   node scripts/viewer-dev.mjs --waiting    Seed queued (waiting) + in-progress work items across stages.
 //
 // Everything lives in a throwaway temp DRILLMASTER_HOME and is removed on Ctrl+C.
 import { spawn } from 'node:child_process'
@@ -22,6 +23,7 @@ const MOCK_MOMENT = '2026-11-20T19:10:16.785Z'
 const hmr = process.argv.includes('--hmr')
 const threeWay = process.argv.includes('--three-way')
 const staged = process.argv.includes('--staged')
+const waiting = process.argv.includes('--waiting')
 
 function folderKey(projectDir) {
   let normalizedDir = path.resolve(projectDir)
@@ -59,6 +61,46 @@ if (threeWay) {
       })
     }
   }
+}
+
+if (waiting) {
+  const latestWorkflow = [...events].reverse().find((event) => event.type === 'workflow_changed')?.workflow
+  const baseVersion = latestWorkflow?.version ?? '3.0.0'
+  const guidAt = (stageN, stepN) => latestWorkflow?.stages?.find((s) => s.n === stageN)?.steps?.find((s) => s.n === stepN)?.guid
+  let seq = 1
+  const nowBase = Date.now()
+  const mk = (fields) => ({ id: `demo_wait_${seq}`, at: new Date(nowBase + seq++ * 1000).toISOString(), ...fields })
+  const addQueuedOrActive = (issueNum, kind, stageN, stepN, activeInStage) => {
+    const id = `wi_demo_${issueNum}`
+    events.push(
+      mk({ type: 'work_item_started', work_item_id: id, issue: `#${issueNum}`, description: `Demo item #${issueNum} (${kind})`, workflow_version: baseVersion, token_hash: id, stage: 1, step: 1 }),
+      mk({ type: 'input_set', work_item_id: id, stage: null, step: null, name: 'kind', value: kind, by: 'agent' }),
+    )
+    if (stageN > 1) {
+      const prevStage = stageN - 1
+      events.push(mk({ type: 'gate_verdict', work_item_id: id, stage: prevStage, step: 1, step_guid: guidAt(prevStage, 1), accepted: true, by: 'agent', why: 'ok', rule: null, next: { stage: stageN, step: 1 }, done: false }))
+    }
+    if (activeInStage) {
+      if (stepN > 1) {
+        events.push(mk({ type: 'gate_verdict', work_item_id: id, stage: stageN, step: 1, step_guid: guidAt(stageN, 1), accepted: true, by: 'agent', why: 'ok', rule: null, next: { stage: stageN, step: stepN }, done: false }))
+      } else {
+        events.push(mk({ type: 'work_reported', work_item_id: id, stage: stageN, step: 1, step_guid: guidAt(stageN, 1), kind: 'assumption', text: 'Work started in this stage.' }))
+      }
+    }
+  }
+  let n = 9
+  // Stage 2 (refine): 4 waiting + 2 in progress
+  for (let i = 0; i < 4; i++) addQueuedOrActive(n++, i % 2 === 0 ? 'bug' : 'feature', 2, 1, false)
+  addQueuedOrActive(n++, 'bug', 2, 1, true)
+  addQueuedOrActive(n++, 'feature', 2, 2, true)
+  // Stage 3 (build): 6 waiting + 3 in progress
+  for (let i = 0; i < 6; i++) addQueuedOrActive(n++, i % 2 === 0 ? 'bug' : 'feature', 3, 1, false)
+  addQueuedOrActive(n++, 'bug', 3, 1, true)
+  addQueuedOrActive(n++, 'feature', 3, 2, true)
+  addQueuedOrActive(n++, 'feature', 3, 3, true)
+  // Stage 5 (hand over): 2 waiting + 0 in progress (hollow hub)
+  addQueuedOrActive(n++, 'feature', 5, 1, false)
+  addQueuedOrActive(n++, 'bug', 5, 1, false)
 }
 
 if (staged) {

@@ -1,22 +1,15 @@
-import type { ReactNode } from 'react'
+import * as stylex from '@stylexjs/stylex'
+import { useState, type MouseEvent } from 'react'
 import { api } from '../../api'
-import type { ItemMark, StepProcess, WorkItemPage, WorkItemPageStep } from '../../types'
-import { UnderRow } from '../../ui/item/route'
-import { AXIS, branchOffsets, MEASURE_COLUMN, ITEM_COLUMN, ROUTE_ROW, ROUTE_SPLIT, splitAlternatives, WIDTH } from '../../ui/workflow/geometry'
-import { Drawing } from '../../ui/workflow/layout'
-import { AfterDeliveryLine, Branch, DeliveryBar, ItemBox, Line, LineWord, MeasurePills, Opener, RowName, ReviewMarks, StageLabel, StageRule, Stop, StepLabel, stopKindOf, type LineTone, type MeasurePill, type Reached } from '../../ui/workflow/marks'
-import { estimatedLabelWidth, NO_STEP_ROW_NAME } from '../workflow/describe'
+import { colors, font, shape, space } from '../../styles/tokens.stylex'
+import type { ItemMark, StepProcess, WorkflowPageStage, WorkItemPage, WorkItemPageStep } from '../../types'
+import type { MeasurePill } from '../../ui/workflow/marks'
 import { measureTip, shortOfMeasure, toneOfMeasure } from '../measures'
-import { AbandonedDetail, DeliveryDetail, NoStepMarksDetail, StepDetail, type DetailDepth } from './StepDetail'
+import { PipelineBoard, type PipelineStageItem } from '../workflow/PipelineBoard'
+import { StageModal } from '../workflow/StageModal'
+import { StepModal } from '../workflow/StepModal'
+import { AbandonedDetail, DeliveryDetail, NoStepMarksDetail, type DetailDepth } from './StepDetail'
 import { stepNoteOf } from './words'
-
-const STEP_NAME_FONT_SIZE = 17
-const STAGE_HEAD_ROOM = 16
-
-const reachedOf = (step: WorkItemPageStep): Reached => (step.status === 'skipped' ? 'skipped' : step.status === 'ahead' ? 'ahead' : 'yes')
-const lineToneAbove = (step: WorkItemPageStep): LineTone => (step.status === 'ahead' ? 'ahead' : 'lit')
-const lineToneBelow = (step: WorkItemPageStep): LineTone => (step.status === 'passed' || step.status === 'skipped' ? 'lit' : 'ahead')
-const branchToneOf = (step: WorkItemPageStep): LineTone => (step.status === 'skipped' ? 'faded' : lineToneBelow(step))
 
 export type OpenedDepths = ReadonlyMap<string, DetailDepth>
 const DELIVERY_KEY = 'delivery'
@@ -30,223 +23,310 @@ function pillsOfMarks(page: WorkItemPage, marks: readonly ItemMark[], where: str
   })
 }
 
-interface RouteProps {
+const styles = stylex.create({
+  herePill: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px',
+    height: '24px',
+    paddingLeft: '10px',
+    paddingRight: '8px',
+    borderRadius: '12px',
+    backgroundColor: colors.surface,
+    color: colors.line,
+    borderWidth: '1.5px',
+    borderStyle: 'solid',
+    borderColor: colors.line,
+    fontFamily: font.sans,
+    fontSize: font.sizeSm,
+    fontWeight: font.weightHeavy,
+    fontVariantNumeric: 'tabular-nums',
+    whiteSpace: 'nowrap',
+  },
+  hereDot: {
+    width: '8px',
+    height: '8px',
+    borderRadius: '50%',
+    backgroundColor: 'currentColor',
+  },
+  reviewMark: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '5px',
+    height: '24px',
+    paddingLeft: '10px',
+    paddingRight: '7px',
+    fontFamily: font.sans,
+    fontSize: font.sizeSm,
+    fontWeight: font.weightHeavy,
+    fontVariantNumeric: 'tabular-nums',
+    lineHeight: 1,
+    color: colors.line,
+    whiteSpace: 'nowrap',
+  },
+  reviewCheckSvg: {
+    display: 'block',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: '2.2px',
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    flexShrink: 0,
+    position: 'relative',
+    top: '0.5px',
+  },
+  reviewSentBack: {
+    color: colors.sand,
+  },
+  measuresGroup: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '5px',
+  },
+  measurePill: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    height: '24px',
+    paddingInline: '9px',
+    borderRadius: '12px',
+    borderWidth: '2px',
+    borderStyle: 'solid',
+    fontFamily: font.sans,
+    fontSize: font.sizeXs,
+    fontWeight: font.weightHeavy,
+    fontVariantNumeric: 'tabular-nums',
+    whiteSpace: 'nowrap',
+  },
+  measureButton: {
+    cursor: 'pointer',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+    outlineOffset: '2px',
+  },
+  orange: { borderColor: colors.orange, color: colors.orange, backgroundColor: 'rgb(194 65 12 / 0.08)' },
+  rose: { borderColor: colors.rose, color: colors.rose, backgroundColor: 'rgb(190 24 93 / 0.08)' },
+  violet: { borderColor: colors.violet, color: colors.violet, backgroundColor: 'rgb(109 40 217 / 0.08)' },
+  sky: { borderColor: colors.sky, color: colors.sky, backgroundColor: 'rgb(3 105 161 / 0.08)' },
+  old: { borderColor: colors.dim, borderStyle: 'dashed', color: colors.dim, backgroundColor: colors.surfaceBand },
+  deliverySummaryBtn: {
+    fontFamily: font.sans,
+    fontSize: font.sizeXs,
+    fontWeight: font.weightBold,
+    color: { default: colors.dim, ':hover': colors.line },
+    backgroundColor: { default: colors.surface, ':hover': colors.ground },
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: { default: colors.rule, ':hover': colors.panelRule },
+    borderRadius: '12px',
+    paddingBlock: '3px',
+    paddingInline: space.md,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+  },
+})
+
+function stopProp(fn: () => void) {
+  return (event: MouseEvent) => {
+    event.stopPropagation()
+    fn()
+  }
+}
+
+export interface RouteProps {
   projectId?: string
   page: WorkItemPage
   opened: OpenedDepths
   onOpen: (key: string, depth: DetailDepth | null) => void
+  processHref?: string
   stepHref?: (guid: string) => string
   stepProcesses?: ReadonlyMap<string, StepProcess>
+  workflowStages?: ReadonlyMap<string, WorkflowPageStage>
 }
 
-function RouteStep({
-  step,
-  stageNumber,
-  x,
-  y,
-  side,
-  onBranch,
-  hitX,
-  hitWidth,
-  page,
-  opened,
-  onOpen,
-}: {
-  step: WorkItemPageStep
-  stageNumber: number
-  x: number
-  y: number
-  side: 'left' | 'right'
-  onBranch: boolean
-  hitX?: number
-  hitWidth?: number
-} & RouteProps) {
-  const nameWidth = estimatedLabelWidth(step.name, STEP_NAME_FONT_SIZE)
-  const compactNameWidth = Math.ceil(step.name.length * STEP_NAME_FONT_SIZE * 0.48)
-  const passedCount = step.happened.verdicts.filter((verdict) => verdict.by === 'drillmaster' && verdict.accepted).length
-  const sentBackCount = step.happened.verdicts.filter((verdict) => !verdict.accepted && verdict.by !== 'agent').length
-  const itemX = !onBranch ? ITEM_COLUMN : side === 'left' ? x - 30 - nameWidth - 20 : x - 22
-  const note = stepNoteOf(step)
-  const isOpen = opened.has(step.guid)
-  const resolvedHitX = hitX ?? (onBranch ? 30 : 210)
-  const resolvedHitWidth = hitWidth ?? (onBranch ? WIDTH - 60 : WIDTH - 14 - 210)
-  const pillsX = side === 'right' ? Math.min(WIDTH - 96, x + 30 + compactNameWidth + (sentBackCount > 0 ? 64 : 18)) : x + 30
-  return (
-    <Opener
-      x={resolvedHitX}
-      y={y + (note ? 6 : 0)}
-      width={resolvedHitWidth}
-      height={note ? ROUTE_ROW + 8 : ROUTE_ROW - 6}
-      label={`${stageNumber}.${step.n} ${step.name}`}
-      open={isOpen}
-      onToggle={() => onOpen(step.guid, isOpen ? null : 1)}
-      testId="route-step"
-    >
-      <Stop x={x} y={y} kind={stopKindOf(step)} condition={step.when && `only when ${step.when}`} reached={reachedOf(step)} />
-      <StepLabel x={x} y={y} side={side} name={step.name} note={note} reached={reachedOf(step)} noteTone={step.status === 'here' ? 'sand' : 'dim'} />
-      {step.status === 'here' && <ItemBox dotX={itemX} y={y} boxText={page.key ?? page.issue} tip={page.abandoned ? `${page.issue} was abandoned here` : `${page.issue} is here now`} testId="here" />}
-      <ReviewMarks passedX={side === 'left' ? x - 30 - nameWidth - 16 : x - 24} sentBackX={side === 'right' ? x + 30 + compactNameWidth + 14 : AXIS + 40} y={y} passedCount={passedCount} sentBackCount={sentBackCount} showsPassedCount={false} />
-      <MeasurePills x={pillsX} y={y} pills={pillsOfMarks(page, step.marks, '; this step should have caught it')} />
-    </Opener>
-  )
-}
+/** Work item route adapter over the unified `PipelineBoard` (always folded out) and unified `StepModal` / `StageModal`. */
+export function Route({ projectId, page, opened, onOpen, processHref, stepHref, stepProcesses, workflowStages }: RouteProps) {
+  const [modalStep, setModalStep] = useState<{ stage: { n: number; name: string }; step: WorkItemPageStep } | null>(null)
+  const [modalStage, setModalStage] = useState<WorkflowPageStage | null>(null)
 
-function OpenedUnderRow({ steps, tone, projectId, page, opened, onOpen, stepHref, stepProcesses }: { steps: readonly WorkItemPageStep[]; tone: LineTone } & RouteProps) {
-  const openSteps = steps.filter((step) => opened.has(step.guid))
-  if (openSteps.length === 0) return null
-  return (
-    <UnderRow tone={tone}>
-      {openSteps.map((step) => (
-        <StepDetail
-          key={step.guid}
-          step={step}
-          measures={page.measures}
-          depth={opened.get(step.guid)!}
-          onOpenDeeper={(depth) => onOpen(step.guid, depth)}
-          processHref={stepHref?.(step.guid)}
-          stepProcess={stepProcesses?.get(step.guid)}
-          artifactUrl={projectId ? (name) => api.artifactUrl(projectId, page.work_item_id, name) : undefined}
-        />
-      ))}
-    </UnderRow>
-  )
-}
-
-function StageRows({ stage, ...props }: { stage: WorkItemPage['stages'][number] } & RouteProps) {
-  const rows: ReactNode[] = []
-  splitAlternatives(stage.steps).forEach((stepOrAlternatives, index) => {
-    const isFirstRow = index === 0
-    const stageHead = isFirstRow && (
-      <>
-        <StageRule y={0} />
-        <StageLabel x={44} y={30} n={stage.n} name={stage.name} />
-      </>
-    )
-    if (Array.isArray(stepOrAlternatives)) {
-      const top = isFirstRow ? STAGE_HEAD_ROOM : 4
-      const bottom = top + ROUTE_SPLIT * 2 + ROUTE_ROW
-      const height = bottom + 14
-      const middle = top + ROUTE_SPLIT + ROUTE_ROW / 2
-      const offsets = branchOffsets(stepOrAlternatives.length)
-      const toneBelowRow: LineTone = stepOrAlternatives.some((step) => lineToneBelow(step) === 'ahead' && step.status !== 'skipped') ? 'ahead' : 'lit'
-      // draw skipped branches first so the taken branch sits cleanly on top
-      const positioned = stepOrAlternatives.map((step, idx) => {
-        const x = AXIS + offsets[idx]!
-        const side: 'left' | 'right' = idx === 0 ? 'left' : 'right'
-        let hitX = 30
-        let hitWidth = WIDTH - 60
-        if (stepOrAlternatives.length === 2) {
-          hitX = idx === 0 ? 30 : AXIS + 8
-          hitWidth = idx === 0 ? AXIS - 38 : WIDTH - 30 - (AXIS + 8)
-        } else if (idx === 0) {
-          hitX = 30
-          hitWidth = x + 28 - 30
-        } else if (idx === stepOrAlternatives.length - 1) {
-          hitX = x - 24
-          hitWidth = WIDTH - 30 - hitX
-        } else {
-          const nextX = AXIS + offsets[idx + 1]!
-          hitX = x - 24
-          hitWidth = nextX - 28 - hitX
-        }
-        return { step, x, offset: offsets[idx]!, side, hitX, hitWidth }
-      })
-      const ordered = [...positioned].sort((a, b) => (a.step.status === 'skipped' ? 0 : 1) - (b.step.status === 'skipped' ? 0 : 1))
-      rows.push(
-        <Drawing key={stepOrAlternatives[0]!.guid} height={height} testId="route-row">
-          {stageHead}
-          <Line from={0} to={top} tone={stepOrAlternatives.every((step) => step.status === 'ahead') ? 'ahead' : 'lit'} />
-          {ordered.map(({ step, x, offset }) =>
-            offset === 0 ? <Line key={step.guid} from={top} to={bottom} tone={branchToneOf(step)} /> : <Branch key={step.guid} from={top} to={bottom} x={x} tone={branchToneOf(step)} />,
-          )}
-          <Line from={bottom} to={height} tone={toneBelowRow} />
-          {positioned.map(({ step, x, side, hitX, hitWidth }) => (
-            <RouteStep key={step.guid} step={step} stageNumber={stage.n} x={x} y={middle} side={side} onBranch hitX={hitX} hitWidth={hitWidth} {...props} />
-          ))}
-        </Drawing>,
-        <OpenedUnderRow key={`${stepOrAlternatives[0]!.guid}-opened`} steps={stepOrAlternatives} tone={toneBelowRow} {...props} />,
-      )
-      return
-    }
-    const step = stepOrAlternatives
-    const hasNote = Boolean(stepNoteOf(step))
-    const top = isFirstRow ? STAGE_HEAD_ROOM : 0
-    const height = top + ROUTE_ROW + (hasNote ? 14 : 0)
-    const middle = top + ROUTE_ROW / 2
-    rows.push(
-      <Drawing key={step.guid} height={height} testId="route-row">
-        {stageHead}
-        <Line from={0} to={middle} tone={lineToneAbove(step)} />
-        <Line from={middle} to={height} tone={lineToneBelow(step)} />
-        <RouteStep step={step} stageNumber={stage.n} x={AXIS} y={middle} side="right" onBranch={false} {...props} />
-      </Drawing>,
-      <OpenedUnderRow key={`${step.guid}-opened`} steps={[step]} tone={lineToneBelow(step)} {...props} />,
-    )
-  })
-  return <>{rows}</>
-}
-
-const NO_STEP_ROW = 56
-const NO_STEP_PILL_Y = 26
-const DELIVERY_BAR_Y = 20
-
-function RouteEnd({ projectId, page, opened, onOpen }: RouteProps) {
-  const delivered = page.delivered
-  const abandoned = page.abandoned
-  const noStepMarks = page.marks_no_step
-  const top = noStepMarks.length > 0 ? NO_STEP_ROW : 0
-  const height = top + (delivered || abandoned ? 70 : 40)
   const deliveryOpen = opened.has(DELIVERY_KEY)
   const noStepOpen = opened.has(NO_STEP_KEY)
-  const lineTone = delivered ? 'lit' : 'ahead'
+  const uncoveredPills = pillsOfMarks(page, page.marks_no_step, '; no step of the workflow covers it')
+  const delivered = page.delivered
+  const abandoned = page.abandoned
+  const ended = delivered !== null || abandoned !== null
+  const artifactUrl = projectId ? (name: string) => api.artifactUrl(projectId, page.work_item_id, name) : undefined
+
+  const stages: PipelineStageItem[] = page.stages.map((stage) => {
+    const workflowStage = workflowStages?.get(stage.guid)
+    return {
+    guid: stage.guid,
+    n: stage.n,
+    name: stage.name,
+    testId: 'route-stage',
+    allAhead: stage.steps.length > 0 && stage.steps.every((step) => step.status === 'ahead'),
+    onShowStage: workflowStage ? () => setModalStage(workflowStage) : undefined,
+    steps: stage.steps.map((step) => {
+      const stepPills = pillsOfMarks(page, step.marks, '; this step should have caught it')
+      const passedCount = step.happened.verdicts.filter((verdict) => verdict.by === 'drillmaster' && verdict.accepted).length
+      const sentBackCount = step.happened.verdicts.filter((verdict) => !verdict.accepted && verdict.by !== 'agent').length
+      const note = stepNoteOf(step)
+      const isSkipped = step.status === 'skipped'
+      const isHere = step.status === 'here'
+
+      return {
+        guid: step.guid,
+        n: step.n,
+        name: step.name,
+        gate: step.gate,
+        if: step.if,
+        when: step.when,
+        alternative: step.alternative,
+        status: step.status,
+        testId: 'route-step',
+        statusNote: isHere && note ? { text: note, tone: 'sand' } : isSkipped && note ? { text: 'skipped', tone: 'dim' } : null,
+        onClick: () => setModalStep({ stage: { n: stage.n, name: stage.name }, step }),
+        leftBadges: (
+          <>
+            {stepPills.length > 0 && (
+              <span {...stylex.props(styles.measuresGroup)}>
+                {stepPills.map((pill) => (
+                  <span key={pill.measure} data-testid="measure-pill" data-measure={pill.measure} data-tip={pill.tip} {...stylex.props(styles.measurePill, styles[pill.tone])}>
+                    {pill.short} {pill.count}
+                  </span>
+                ))}
+              </span>
+            )}
+            {sentBackCount > 0 && (
+              <span
+                data-testid="reviews-sent-back"
+                data-tip={`Drillmaster sent work back ${sentBackCount} ${sentBackCount === 1 ? 'time' : 'times'} here`}
+                {...stylex.props(styles.reviewMark, styles.reviewSentBack)}
+              >
+                <span>{sentBackCount}</span>
+                <span aria-hidden>↩</span>
+              </span>
+            )}
+            {passedCount > 0 && (
+              <span data-testid="reviews-passed" data-tip="Drillmaster passed this step" {...stylex.props(styles.reviewMark)}>
+                <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden {...stylex.props(styles.reviewCheckSvg)}>
+                  <path d="M2.2 7.4 L5.5 10.6 L11.8 3.6" />
+                </svg>
+              </span>
+            )}
+            {isHere && (
+              <span
+                data-testid="here"
+                data-tip={abandoned ? `${page.issue} was abandoned here` : `${page.issue} is here now`}
+                {...stylex.props(styles.herePill)}
+              >
+                <span>{page.key ?? page.issue}</span>
+                <span aria-hidden {...stylex.props(styles.hereDot)} />
+              </span>
+            )}
+          </>
+        ),
+      }
+    }),
+    }
+  })
+
   return (
     <>
-      <Drawing height={height} testId="route-end">
-        <StageRule y={0} />
-        {noStepMarks.length > 0 && (
-          <Opener y={NO_STEP_PILL_Y} height={36} label="what no step covers" open={noStepOpen} onToggle={() => onOpen(NO_STEP_KEY, noStepOpen ? null : 1)} testId="no-step">
-            <RowName y={NO_STEP_PILL_Y + 5}>{NO_STEP_ROW_NAME}</RowName>
-            <MeasurePills x={MEASURE_COLUMN} y={NO_STEP_PILL_Y} pills={pillsOfMarks(page, noStepMarks, '; no step of the workflow covers it')} />
-          </Opener>
-        )}
-        {noStepMarks.length > 0 && <StageRule y={top} />}
-        <Line from={0} to={top + DELIVERY_BAR_Y} tone={lineTone} />
-        <DeliveryBar y={top + DELIVERY_BAR_Y} reached={delivered !== null} />
-        {delivered && (
-          <Opener y={top + DELIVERY_BAR_Y} height={36} label="delivered" open={deliveryOpen} onToggle={() => onOpen(DELIVERY_KEY, deliveryOpen ? null : 1)} testId="delivered">
-            <LineWord x={AXIS + 26} y={top + DELIVERY_BAR_Y}>
-              delivered
-            </LineWord>
-          </Opener>
-        )}
-        {delivered && <AfterDeliveryLine from={top + DELIVERY_BAR_Y + 2} to={height} />}
-        {abandoned && (
-          <Opener y={top + DELIVERY_BAR_Y} height={36} label="abandoned" open={deliveryOpen} onToggle={() => onOpen(DELIVERY_KEY, deliveryOpen ? null : 1)} testId="abandoned">
-            <LineWord x={AXIS + 26} y={top + DELIVERY_BAR_Y}>
+      <PipelineBoard
+        testId="work-item-route"
+        ariaLabel={`route of ${page.issue}`}
+        collapsible={false}
+        stages={stages}
+        delivery={{
+          reached: delivered !== null,
+          testId: 'route-end',
+          expanded: deliveryOpen,
+          ariaLabel: delivered ? 'delivered' : abandoned ? 'abandoned' : undefined,
+          onClick: ended ? () => onOpen(DELIVERY_KEY, deliveryOpen ? null : 1) : undefined,
+          left: delivered ? (
+            <button
+              type="button"
+              data-testid="delivered"
+              onClick={stopProp(() => onOpen(DELIVERY_KEY, deliveryOpen ? null : 1))}
+              {...stylex.props(styles.deliverySummaryBtn)}
+            >
+              {deliveryOpen ? 'hide summary' : 'delivery summary'}
+            </button>
+          ) : abandoned ? (
+            <button
+              type="button"
+              data-testid="abandoned"
+              onClick={stopProp(() => onOpen(DELIVERY_KEY, deliveryOpen ? null : 1))}
+              {...stylex.props(styles.deliverySummaryBtn)}
+            >
               {abandoned.step ? `abandoned at ${abandoned.step}` : 'abandoned'}
-            </LineWord>
-          </Opener>
-        )}
-      </Drawing>
-      {(deliveryOpen || noStepOpen) && (
-        <UnderRow tone="none">
-          {deliveryOpen && abandoned && <AbandonedDetail abandoned={abandoned} />}
-          {deliveryOpen && delivered && <DeliveryDetail delivered={delivered} projectId={projectId} workItemId={page.work_item_id} />}
-          {noStepOpen && <NoStepMarksDetail marks={noStepMarks} measures={page.measures} />}
-        </UnderRow>
-      )}
+            </button>
+          ) : undefined,
+          right:
+            uncoveredPills.length > 0 ? (
+              <div {...stylex.props(styles.measuresGroup)}>
+                {uncoveredPills.map((pill) => (
+                  <button
+                    key={pill.measure}
+                    type="button"
+                    data-testid="no-step"
+                    data-measure={pill.measure}
+                    data-tip={pill.tip}
+                    aria-label={pill.tip}
+                    aria-expanded={noStepOpen}
+                    onClick={stopProp(() => onOpen(NO_STEP_KEY, noStepOpen ? null : 1))}
+                    {...stylex.props(styles.measurePill, styles.measureButton, styles[pill.tone])}
+                  >
+                    {pill.short} {pill.count}
+                  </button>
+                ))}
+              </div>
+            ) : undefined,
+          below:
+            deliveryOpen || noStepOpen ? (
+              <>
+                {deliveryOpen && abandoned && <AbandonedDetail abandoned={abandoned} />}
+                {deliveryOpen && delivered && <DeliveryDetail delivered={delivered} projectId={projectId} workItemId={page.work_item_id} />}
+                {noStepOpen && <NoStepMarksDetail marks={page.marks_no_step} measures={page.measures} />}
+              </>
+            ) : undefined,
+        }}
+      />
+
+      {modalStage && processHref && stepHref && (() => {
+        const list = page.stages.map((s) => workflowStages?.get(s.guid)).filter((s): s is WorkflowPageStage => Boolean(s))
+        const idx = list.findIndex((s) => s.guid === modalStage.guid)
+        const prevStage = idx > 0 ? list[idx - 1]! : null
+        const nextStage = idx >= 0 && idx + 1 < list.length ? list[idx + 1]! : null
+        return (
+          <StageModal
+            stage={modalStage}
+            processHref={processHref}
+            stepHref={stepHref}
+            prev={prevStage ? { label: `${String(prevStage.n).padStart(2, '0')} ${prevStage.name}`, onClick: () => setModalStage(prevStage) } : null}
+            next={nextStage ? { label: `${String(nextStage.n).padStart(2, '0')} ${nextStage.name}`, onClick: () => setModalStage(nextStage) } : null}
+            onClose={() => setModalStage(null)}
+          />
+        )
+      })()}
+
+      {modalStep && (() => {
+        const flat = page.stages.flatMap((stage) => stage.steps.map((step) => ({ stage: { n: stage.n, name: stage.name }, step })))
+        const idx = flat.findIndex((entry) => entry.step.guid === modalStep.step.guid)
+        const prevEntry = idx > 0 ? flat[idx - 1]! : null
+        const nextEntry = idx >= 0 && idx + 1 < flat.length ? flat[idx + 1]! : null
+        return (
+          <StepModal
+            stage={modalStep.stage}
+            step={modalStep.step}
+            process={stepProcesses?.get(modalStep.step.guid)}
+            workItem={{ issue: page.issue, step: modalStep.step, measures: page.measures, artifactUrl }}
+            processHref={stepHref?.(modalStep.step.guid)}
+            prev={prevEntry ? { label: `${prevEntry.stage.n}.${prevEntry.step.n} ${prevEntry.step.name}`, onClick: () => setModalStep(prevEntry) } : null}
+            next={nextEntry ? { label: `${nextEntry.stage.n}.${nextEntry.step.n} ${nextEntry.step.name}`, onClick: () => setModalStep(nextEntry) } : null}
+            onClose={() => setModalStep(null)}
+          />
+        )
+      })()}
     </>
   )
 }
-
-export function Route(props: RouteProps) {
-  return (
-    <>
-      {props.page.stages.map((stage) => (
-        <StageRows key={stage.guid} stage={stage} {...props} />
-      ))}
-      <RouteEnd {...props} />
-    </>
-  )
-}
-

@@ -7,7 +7,8 @@ const RUN_VIEWER = `http://127.0.0.1:${RUN_VIEWER_PORT}`
 const MOCK_MOMENT = '2026-11-20T19:10:16.785Z'
 
 const servedProject = async (page: Page, server: string) => ((await (await page.request.get(`${server}/api/served`)).json()) as { project: string }).project
-const walkStep = (page: Page, name: string) => page.getByTestId('walk-step').filter({ has: page.getByText(name, { exact: true }) })
+const walkStepRow = (page: Page, name: string) => page.locator('li').filter({ has: page.getByTestId('walk-step').filter({ hasText: name }) })
+const routeStepRow = (page: Page, name: string) => page.locator('li').filter({ has: page.getByRole('button', { name, exact: true }) })
 
 test('opens on the Workflow page of the one project its server serves, and no other', async ({ page, request }) => {
   await page.goto('/')
@@ -17,15 +18,16 @@ test('opens on the Workflow page of the one project its server serves, and no ot
   expect((await request.get(`/api/projects/${runProject}/workflow`)).status()).toBe(404)
 })
 
-test('lands on the overview alone; the walkthrough comes into frame below it', async ({ page }) => {
+test('lands on the overview collapsed; clicking a stage or expand all opens steps inline', async ({ page }) => {
   await page.goto(`${RUN_VIEWER}/`)
-  const viewport = page.viewportSize()!
   await expect(page.getByTestId('workflow-overview')).toBeInViewport()
   await expect(page.getByTestId('stage-row')).toHaveCount(5)
-  const firstStage = await page.getByTestId('walk-stage').first().boundingBox()
-  expect(firstStage!.y).toBeGreaterThanOrEqual(viewport.height)
-  await page.getByTestId('walk-stage').first().scrollIntoViewIfNeeded()
-  await expect(page.getByTestId('walk-stage').first()).toBeInViewport()
+  await expect(page.getByTestId('walk-step')).toHaveCount(0)
+  await page.getByTestId('stage-row').first().click()
+  await expect(page.getByTestId('walk-step')).toHaveCount(1)
+  await page.getByTestId('toggle-all-stages').click()
+  await expect(page.getByTestId('toggle-all-stages')).toHaveText('collapse all')
+  await expect(page.getByTestId('stage-expanded')).toHaveCount(5)
 })
 
 test("shows the recorded run at the mock's moment: #5 at Drillmaster's review, 4 delivered, the measures where they happened", async ({ page }) => {
@@ -36,49 +38,65 @@ test("shows the recorded run at the mock's moment: #5 at Drillmaster's review, 4
   await expect(overview.getByTestId('delivered')).toHaveAttribute('data-tip', '4 work items delivered')
   await expect(overview.getByTestId('measure-pill')).toHaveText(['PF 2', 'PC 1', 'PC 1'])
   await expect(overview.getByTestId('measure-pill').first()).toHaveAttribute('data-tip', 'policy friction 2 times in this stage. policy friction: Owner caught what a rule should have caught.')
-  await expect(overview.getByTestId('no-step-row')).toContainText('no step covers it')
+  await expect(overview.getByTestId('no-step-row').getByTestId('measure-pill')).toHaveText('PC 1')
   await expect(page.getByTestId('key')).toContainText('process friction')
-  const review = walkStep(page, 'have the change reviewed')
+  await overview.getByTestId('stage-row').nth(3).click()
+  const review = walkStepRow(page, 'have the change reviewed')
   await expect(review.getByTestId('stop')).toHaveAttribute('data-kind', 'review')
   await expect(review.getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item here now: #5')
-  await expect(review.getByTestId('reviews-passed')).toHaveText('✓ 4')
+  await expect(review.getByTestId('reviews-passed')).toHaveText('4')
 })
 
-test('explains a symbol when the pointer rests on it', async ({ page }) => {
+test('explains a symbol when the pointer rests on it and shows only on-screen symbols in the key', async ({ page }) => {
   const project = await servedProject(page, RUN_VIEWER)
   await page.goto(`${RUN_VIEWER}/#/p/${project}/workflow?at=${MOCK_MOMENT}`)
-  const spec = walkStep(page, 'write the spec')
-  await spec.scrollIntoViewIfNeeded()
+  await expect(page.getByTestId('key')).not.toContainText('Owner approves')
+  await page.getByTestId('stage-row').nth(1).click()
+  const spec = walkStepRow(page, 'write the spec')
   await spec.getByTestId('stop').hover()
   // The recorded run's old condition kind == 'feature' reads as its label.
-  await expect(page.getByTestId('tip')).toHaveText('you approve this step: feature')
+  await expect(page.getByTestId('tip')).toHaveText('Owner approves it: feature')
+  await expect(page.getByTestId('key')).toContainText('Owner approves')
+  await page.getByTestId('stage-row').nth(3).click()
   await expect(page.getByTestId('key')).toContainText('Drillmaster reviews')
 })
 
 test("shows the demo's work sent back by Drillmaster, the item at Owner's gate, and the measure Drillmaster judged", async ({ page }) => {
   await page.goto('/')
-  await expect(walkStep(page, 'describe the PR').getByTestId('reviews-sent-back')).toHaveText('↩ 1')
-  await expect(walkStep(page, 'Owner approves').getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item here now: #2: JSON export')
   await expect(page.getByTestId('workflow-overview').getByTestId('measure-pill')).toHaveAttribute('data-tip', /^missed docs once in this stage\. missed docs: /)
+  await page.getByTestId('toggle-all-stages').click()
+  await expect(walkStepRow(page, 'describe the PR').getByTestId('reviews-sent-back')).toHaveText('1↩')
+  await expect(walkStepRow(page, 'Owner approves').getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item here now: #2: JSON export')
 })
 
-test('follows a live session: a new work item appears without reloading', async ({ page, request }) => {
+test('follows a live session: a new work item appears as waiting and turns active once a report arrives', async ({ page, request }) => {
   await page.goto('/')
   const firstStage = page.getByTestId('stage-row').first()
   await expect(firstStage.getByTestId('item-box')).toHaveCount(0)
-  await request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'work_item_start', arguments: { key: '#3', title: 'live', description: 'started while the viewer is open' } } })
-  await expect(firstStage.getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item here now: #3: live', { timeout: 10_000 })
+  const started = await request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'work_item_start', arguments: { key: '#3', title: 'live', description: 'started while the viewer is open' } } })
+  const token = ((await started.json()) as { structuredContent?: { agent_token?: string } }).structuredContent?.agent_token
+  await expect(firstStage.getByTestId('item-box')).toHaveAttribute('data-state', 'waiting', { timeout: 10_000 })
+  await expect(firstStage.getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item waiting to start build: #3: live')
+  await expect(page.getByTestId('key')).toContainText('waiting to start')
+  if (token) {
+    await request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'work_item_report', arguments: { token, kind: 'assumption', text: 'live report started work' } } })
+    await expect(firstStage.getByTestId('item-box')).toHaveAttribute('data-state', 'active', { timeout: 10_000 })
+    await expect(firstStage.getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item here now: #3: live')
+  }
 })
 
-test('jumps from a stage in the overview to where that stage is drawn in full', async ({ page }) => {
+test('opens a stage popup from the stage label and steps between adjacent stages', async ({ page }) => {
   await page.goto(`${RUN_VIEWER}/`)
-  await expect(page.locator('#stage-3')).not.toBeInViewport()
-  await page.getByRole('link', { name: 'go to stage 3, build' }).click()
-  await expect(page.locator('#stage-3')).toBeInViewport()
-  await page.goto(`${RUN_VIEWER}/`)
-  await page.getByRole('link', { name: 'go to stage 4, test' }).focus()
-  await page.keyboard.press('Enter')
-  await expect(page.locator('#stage-4')).toBeInViewport()
+  await page.getByRole('button', { name: 'open stage 2, refine' }).click()
+  const popup = page.getByTestId('stage-popup')
+  await expect(popup).toBeVisible()
+  await expect(popup).toContainText('Stage 02 · refine')
+  await popup.getByTestId('stage-popup-next').click()
+  await expect(popup).toContainText('Stage 03 · build')
+  await popup.getByTestId('stage-popup-prev').click()
+  await expect(popup).toContainText('Stage 02 · refine')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('stage-popup')).toHaveCount(0)
 })
 
 test('names a past moment and its workflow, with the way back to now; live names nothing', async ({ page }) => {
@@ -90,10 +108,13 @@ test('names a past moment and its workflow, with the way back to now; live names
   await expect(page.getByTestId('moment')).toHaveCount(0)
 })
 
-test('says conditions in plain words: a split by its label, other steps in a sentence', async ({ page }) => {
+test('says conditions as compact chips with the full sentence on hover', async ({ page }) => {
   await page.goto(`${RUN_VIEWER}/`)
-  await expect(walkStep(page, 'find the cause').getByTestId('step-note')).toHaveText('bug')
-  await expect(walkStep(page, 'document it for users').getByTestId('step-note')).toHaveText('only when feature or user visible')
+  await page.getByTestId('toggle-all-stages').click()
+  await expect(walkStepRow(page, 'find the cause').getByTestId('step-note')).toHaveText('bug')
+  const docsNote = walkStepRow(page, 'document it for users').getByTestId('step-note')
+  await expect(docsNote).toHaveText('featureoruser visible')
+  await expect(docsNote).toHaveAttribute('data-tip', 'only when feature or user visible')
 })
 
 const workItemId = async (page: Page, issue: string) => {
@@ -108,19 +129,22 @@ test('opens a work item on its route: lit where it went, faded where it skipped,
   const { project, id } = await workItemId(page, '#2')
   await page.goto(`${RUN_VIEWER}/#/p/${project}/items/${id}`)
   await expect(page.getByTestId('item-state')).toHaveText(DELIVERED_2)
-  await expect(routeStep(page, '2.2 write the spec').getByTestId('stop')).toHaveAttribute('data-reached', 'skipped')
-  await expect(routeStep(page, '2.2 write the spec').getByTestId('step-note')).toHaveText('skipped: only when feature')
-  await expect(routeStep(page, '4.4 have the change reviewed').getByTestId('reviews-passed')).toHaveText('✓')
-  await expect(routeStep(page, '3.1 reproduce the bug with a failing test').getByTestId('measure-pill')).toHaveText('PF 1')
-  await expect(page.getByTestId('no-step').getByTestId('measure-pill')).toHaveText('PC 1')
+  await expect(routeStepRow(page, '2.2 write the spec').getByTestId('stop')).toHaveAttribute('data-reached', 'skipped')
+  await expect(routeStepRow(page, '2.2 write the spec').getByTestId('step-note')).toHaveText('feature')
+  await expect(routeStepRow(page, '2.2 write the spec')).toContainText('skipped')
+  await expect(routeStepRow(page, '4.4 have the change reviewed').getByTestId('reviews-passed')).toBeVisible()
+  await expect(routeStepRow(page, '3.1 reproduce the bug with a failing test').getByTestId('measure-pill')).toHaveText('PF 1')
+  await expect(page.getByTestId('route-end').getByTestId('no-step')).toHaveText('PC 1')
   await expect(page.getByTestId('key')).not.toContainText('sent back')
 })
 
-test('drills into a step one level at a time: what happened, then the evidence, then every tool call', async ({ page }) => {
+test('drills into a step in the unified step modal: what happened, then the evidence, then every tool call', async ({ page }) => {
   const { project, id } = await workItemId(page, '#2')
   await page.goto(`${RUN_VIEWER}/#/p/${project}/items/${id}`)
   await routeStep(page, '3.1 reproduce the bug with a failing test').click()
-  const detail = page.getByTestId('step-detail')
+  const popup = page.getByTestId('step-popup')
+  await expect(popup).toBeVisible()
+  const detail = popup.getByTestId('step-detail')
   await expect(detail).toContainText('policy friction')
   await expect(detail).toContainText('Show me the actual failing test output')
   await expect(detail).toContainText('why it counts')
@@ -131,8 +155,8 @@ test('drills into a step one level at a time: what happened, then the evidence, 
   await expect(detail).toContainText('test totals, as the tool printed them')
   await detail.getByRole('button', { name: 'every tool call · 3 ›' }).click()
   await expect(detail.getByTestId('call')).toHaveCount(3)
-  await routeStep(page, '3.1 reproduce the bug with a failing test').click()
-  await expect(page.getByTestId('step-detail')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('step-popup')).toHaveCount(0)
 })
 
 test('shows a work item in flight at a past moment: where it is, and what it does there', async ({ page }) => {
@@ -141,9 +165,10 @@ test('shows a work item in flight at a past moment: where it is, and what it doe
   await expect(page.getByTestId('item-state')).toHaveText('in progress at have the change reviewed')
   await expect(page.getByTestId('moment')).toHaveText('20 Nov, 19:10 UTC · workflow 2.1.0')
   await expect(page.getByTestId('here')).toHaveAttribute('data-tip', '#5 is here now')
-  await expect(routeStep(page, '4.3 show the bug is fixed').getByTestId('step-note')).toHaveText('skipped: only when bug')
+  await expect(routeStepRow(page, '4.3 show the bug is fixed').getByTestId('step-note')).toHaveText('bug')
+  await expect(routeStepRow(page, '4.3 show the bug is fixed')).toContainText('skipped')
   await routeStep(page, '4.4 have the change reviewed').click()
-  await expect(page.getByTestId('step-detail')).toContainText('Agent is working on this step')
+  await expect(page.getByTestId('step-popup')).toContainText('Agent is working on this step')
 })
 
 test('finds a work item by its key from the header, a bare number being #n, and says when there is none', async ({ page }) => {
@@ -238,7 +263,7 @@ test('explains a mark reached with the keyboard', async ({ page }) => {
   await page.goto(`${RUN_VIEWER}/#/p/${project}/workflow?at=${MOCK_MOMENT}`)
   await page.getByTestId('workflow-overview').getByTestId('item-box').focus()
   await expect(page.getByTestId('tip')).toHaveText('1 work item here now: #5')
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Workflow')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Overview')
 })
 
 const openProcess = async (page: Page) => {
@@ -250,8 +275,8 @@ const openProcess = async (page: Page) => {
 test('the menu names every page and marks the one shown', async ({ page }) => {
   await page.goto('/')
   const menu = page.getByRole('navigation', { name: 'pages' })
-  await expect(menu.getByRole('link')).toHaveText(['workflow', 'process', 'work items', 'changes', 'complaints'])
-  await expect(menu.getByRole('link', { name: 'workflow' })).toHaveAttribute('aria-current', 'page')
+  await expect(menu.getByRole('link')).toHaveText(['overview', 'process', 'policies', 'work items', 'changes', 'complaints'])
+  await expect(menu.getByRole('link', { name: 'overview' })).toHaveAttribute('aria-current', 'page')
 })
 
 test('the process page lists only stages with their purpose in Stages, and clicking one scrolls to it', async ({ page }) => {
@@ -299,25 +324,24 @@ test('a closed step shows its plain-text caption and the policies that apply, an
   await page.keyboard.press('Enter')
   await expect(describePr.getByRole('button').first()).toHaveAttribute('aria-expanded', 'true')
   const processBlock = describePr.getByTestId('step-process')
-  await expect(processBlock).toContainText('What it does')
+  await expect(processBlock).toContainText('Instruction')
   await expect(processBlock.locator('ul li')).toHaveCount(3)
   await expect(processBlock.locator('code')).toHaveText('Closes #n')
 
   const policiesBlock = describePr.getByTestId('step-policies')
-  await expect(policiesBlock).toContainText('Policies its work must meet')
-  await expect(policiesBlock.getByTestId('policy-name')).toHaveText('pr')
+  await expect(policiesBlock.getByTestId('policy-name')).toHaveText('Policy: pr')
   const rules = policiesBlock.getByTestId('rule')
   await expect(rules).toHaveCount(4)
-  await expect(rules.first().getByTestId('rule-number')).toHaveText('pr 1.1')
+  await expect(rules.first().getByTestId('rule-number')).toHaveText('§1.1')
   await expect(rules.first()).toContainText('the PR says what it changes. The first sentence names the change')
-  await expect(rules.first().getByTestId('rule-checked-by')).toHaveText('Checked by reading the PR description')
+  await expect(rules.first().getByTestId('rule-checked-by')).toHaveText('✓ reading the PR description')
 
   // Open run the tests too (more than one step may stay open), check ordered list & strong markdown.
   await runTests.getByRole('button').click()
   await expect(runTests.getByTestId('step-process').locator('ol li')).toHaveCount(4)
   await expect(runTests.getByTestId('step-process').locator('strong')).toHaveText('not')
   await expect(runTests.getByTestId('rule')).toHaveCount(5)
-  await expect(runTests.getByTestId('rule').first().getByTestId('rule-number')).toHaveText('test 1.1')
+  await expect(runTests.getByTestId('rule').first().getByTestId('rule-number')).toHaveText('§1.1')
 })
 
 test('open all steps opens every step of that stage only, and closes them again', async ({ page }) => {
@@ -350,7 +374,7 @@ test('the process page shows no tool captures, has a key for drawn symbols only,
   const key = page.getByTestId('process-key')
   await expect(key).toBeVisible()
   await expect(key).toContainText('always')
-  await expect(key).toContainText('you approve')
+  await expect(key).toContainText('Owner approves')
   await expect(key).toContainText('Drillmaster reviews')
   // No conditional step is drawn on the demo workflow, so 'if' is omitted from the key.
   await expect(key.locator('[data-key-symbol=if]')).toHaveCount(0)
@@ -439,9 +463,9 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     await expect(step('run the tests').getByTestId('step-process')).toContainText('Run npm test twice.')
     await expect(step('run the tests').getByTestId('step-process')).toContainText('Was')
     await expect(step('run the tests').getByTestId('step-process')).toContainText('Write a test for the change')
-    // Opening a step with no policy says so in words.
+    // Opening a step with no policy omits the empty policies block.
     await step('lint').getByRole('button').click()
-    await expect(step('lint').getByTestId('step-policies')).toContainText('No policy: the gate alone decides.')
+    await expect(step('lint').getByTestId('step-policies')).toHaveCount(0)
 
     // A removed step keeps its place with "was 1.2" (not a live number) and does not open.
     const removed = page.getByTestId('step-removed')
@@ -503,22 +527,51 @@ test('the workflow overview stays an overview: no steps in full, and no staged c
     await expect(page.getByTestId('workflow-overview')).toBeVisible()
     await expect(page.getByTestId('staged-band')).toHaveCount(0)
     await expect(page.getByTestId('step-process')).toHaveCount(0)
-    await expect(walkStep(page, 'lint')).toHaveCount(0)
+    await expect(walkStepRow(page, 'lint')).toHaveCount(0)
   } finally {
     await yes()
     await stage({ action: 'remove', n: 1 })
   }
 })
 
-test('overhaul: objective, trends, step & item modals, scoped hover, retrospectives, history, and filters work end to end', async ({ page, request }) => {
-  // 1. Workflow shows project objective, measure trends, and step popup modal in place.
+test('the policies page reads cleanly by policy group, folds out rule details, filters, and links back to process', async ({ page }) => {
+  await page.goto(`${RUN_VIEWER}/`)
+  await page.getByRole('navigation', { name: 'pages' }).getByRole('link', { name: 'policies' }).click()
+  await expect(page.getByRole('link', { name: 'policies' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('policies-page')).toBeVisible()
+  await expect(page.getByTestId('policy-card')).toHaveCount(5)
+  // Details are folded in by default so the page reads like a clean document.
+  await expect(page.getByTestId('policy-rule-detail')).toHaveCount(0)
+  // Opening a rule reveals Verified by, Checked at step links, and Rule History.
+  await page.getByTestId('policy-rule').first().click()
+  const detail = page.getByTestId('policy-rule-detail').first()
+  await expect(detail).toBeVisible()
+  await expect(detail.getByTestId('rule-checked-by')).toContainText('npm test totals')
+  await detail.getByRole('button', { name: /history of/i }).click()
+  await expect(page.getByTestId('step-history-modal')).toBeVisible()
+  await expect(page.getByTestId('step-history-modal')).toContainText('Rule History')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('step-history-modal')).toHaveCount(0)
+  // Filter narrows matching policies and clears cleanly on Escape.
+  const filter = page.getByTestId('policies-filter')
+  await filter.fill('handover')
+  await expect(page.getByTestId('policy-card')).toHaveCount(1)
+  await filter.press('Escape')
+  await expect(page.getByTestId('policy-card')).toHaveCount(5)
+  // Clicking a Checked at step link opens that exact step on the Process page.
+  await detail.getByRole('link', { name: /run the full suite/i }).click()
+  await expect(page).toHaveURL(/\/process\?step=/)
+  await expect(page.getByTestId('step-process')).toHaveCount(1)
+})
+
+test('overhaul: objective, measure cards, trends, unified step & stage modals, retrospectives, history, and filters work end to end', async ({ page, request }) => {
+  // 1. Overview shows project objective, measure cards, trends, and unified step popup modal in place.
   await page.goto(`${RUN_VIEWER}/`)
   await expect(page.getByTestId('project-objective')).toContainText('fix bugs')
-  await expect(page.getByTestId('workflow-summary')).toContainText('5 stages')
+  await expect(page.getByTestId('measure-cards')).toBeVisible()
   await expect(page.getByTestId('measure-trends')).toBeVisible()
-  const walkTarget = walkStep(page, 'write down what is wrong or wanted')
-  await walkTarget.scrollIntoViewIfNeeded()
-  await walkTarget.getByText('write down what is wrong or wanted', { exact: true }).click()
+  await page.getByTestId('stage-row').first().click()
+  await page.getByTestId('walk-step').filter({ hasText: 'write down what is wrong or wanted' }).click()
   await expect(page.getByTestId('step-popup')).toBeVisible()
   await expect(page.getByTestId('step-popup-instruction')).toContainText('Read the issue')
   await page.getByTestId('step-popup-process-link').click()
@@ -537,19 +590,12 @@ test('overhaul: objective, trends, step & item modals, scoped hover, retrospecti
   await filter.press('Escape')
   await expect(page.getByTestId('step-line').first()).toBeVisible()
 
-  // 3. Work item route hover stays steady across text/stop per branch, step detail shows rules inline, and delivered shows artifacts.
+  // 3. Work item route opens the unified step modal with rules and process link.
   const { project, id } = await workItemId(page, '#2')
   await page.goto(`${RUN_VIEWER}/#/p/${project}/items/${id}`)
-  const rightBranch = routeStep(page, '4.3 show the bug is fixed')
-  const leftBranch = routeStep(page, "4.2 check the spec's examples by hand")
-  await rightBranch.getByText('show the bug is fixed', { exact: true }).hover()
-  await expect(rightBranch).toHaveAttribute('data-hovered', 'true')
-  await expect(leftBranch).not.toHaveAttribute('data-hovered', 'true')
-  await rightBranch.getByTestId('stop').hover()
-  await expect(rightBranch).toHaveAttribute('data-hovered', 'true')
   await routeStep(page, '3.1 reproduce the bug with a failing test').click()
-  await expect(page.getByTestId('step-detail')).toContainText('what this step does')
-  await page.getByTestId('step-rules-link').click()
+  await expect(page.getByTestId('step-popup')).toContainText('Instruction')
+  await page.getByTestId('step-popup-process-link').click()
   await expect(page).toHaveURL(/\/process\?step=/)
 
   // 4. Work items list filters by status and search text.
@@ -642,14 +688,16 @@ test('shows the files Agent handed in with a step, and with a report', async ({ 
   await expect(handedIn.getByRole('link')).toHaveText('after.png ↗')
   await expect(handedIn.getByRole('img', { name: 'after.png' })).toBeVisible()
   expect((await page.request.get((await handedIn.getByRole('link').getAttribute('href'))!)).status()).toBe(200)
+  await page.keyboard.press('Escape')
   await routeStep(page, '1.1 run the tests').click()
   const detail = page.getByTestId('step-detail')
   await detail.getByRole('button', { name: 'assumption ›' }).click()
   await expect(detail.getByTestId('report-artifacts').getByRole('link')).toHaveText('sample.csv ↗')
   await detail.getByRole('button', { name: 'decision ›' }).click()
   await expect(detail).toContainText('small: src/csv.js and its test are one change.')
+  await page.keyboard.press('Escape')
   // The delivery keeps no files of its own now: they went with the hand-in and the report.
-  await page.getByRole('button', { name: 'delivered', exact: true }).click()
+  await page.getByTestId('delivered').click()
   await expect(page.getByTestId('delivery-detail')).toContainText('CSV export with a header line')
   await expect(page.getByTestId('delivery-detail').getByRole('button', { name: /^artifacts/ })).toHaveCount(0)
 })

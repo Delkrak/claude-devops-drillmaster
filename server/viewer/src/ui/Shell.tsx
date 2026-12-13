@@ -42,13 +42,15 @@ const styles = stylex.create({
     flexShrink: 0,
   },
   brand: {
+    display: 'block',
     fontFamily: font.brand,
     fontWeight: 800,
-    fontSize: font.sizeBrand,
-    letterSpacing: '0.12em',
+    fontSize: { default: '36px', [TOP_BAR]: font.sizeBrand },
+    letterSpacing: { default: '0.11em', [TOP_BAR]: '0.12em' },
     color: { default: colors.line, ':hover': colors.accent },
     textDecoration: 'none',
-    lineHeight: 1,
+    lineHeight: 0.95,
+    whiteSpace: 'nowrap',
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
     outlineOffset: '3px',
     borderRadius: '3px',
@@ -229,7 +231,7 @@ export function Shell({
           </a>
           <span {...stylex.props(styles.liveRow)}>
             <span aria-hidden {...stylex.props(styles.liveDot)} />
-            {version ? `v${version} · live` : 'live'}
+            live
           </span>
         </div>
         {aside && <div {...stylex.props(styles.aside)}>{aside}</div>}

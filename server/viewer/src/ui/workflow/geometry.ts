@@ -11,10 +11,13 @@ export const AFTER_SPLIT = 30
 export const ITEM_COLUMN = AXIS - 70
 export const MEASURE_COLUMN = AXIS + 44
 
-export function branchPath(leaveY: number, joinY: number, x: number) {
-  const curveHeight = 34
+export function branchPath(leaveY: number, joinY: number, x: number, curveHeight = 34) {
   return `M${AXIS} ${leaveY} C${AXIS} ${leaveY + curveHeight / 2} ${x} ${leaveY + curveHeight / 2} ${x} ${leaveY + curveHeight} V${joinY - curveHeight} C${x} ${joinY - curveHeight / 2} ${AXIS} ${joinY - curveHeight / 2} ${AXIS} ${joinY}`
 }
+
+export const SIDING_OFFSET = 26
+export const SIDING_HEIGHT = 84
+export const AFTER_SIDING = 14
 
 export const itemBoxWidth = (boxText: number | string) => 36 + String(boxText).length * 8
 

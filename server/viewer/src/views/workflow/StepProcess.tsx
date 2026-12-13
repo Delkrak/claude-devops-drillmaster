@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex'
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { AfterStep, RemovedStage, StepProcess } from '../../types'
 import { firstSentencePlain, InlineMarkdown, Markdown } from '../../ui/Markdown'
@@ -140,6 +140,18 @@ const styles = stylex.create({
     minHeight: '78px',
     flexShrink: 0,
   },
+  trackCellCompactMain: {
+    minHeight: '48px',
+  },
+  trackCellCompactAltFirst: {
+    minHeight: '52px',
+  },
+  trackCellCompactAltLast: {
+    minHeight: '62px',
+  },
+  trackCellCompactSiding: {
+    minHeight: '68px',
+  },
   trackTopSvg: {
     position: 'absolute',
     top: 0,
@@ -197,10 +209,7 @@ const styles = stylex.create({
     paddingTop: '20px',
   },
   stepHeadOpen: {
-    backgroundColor: colors.ground,
-    borderBottomWidth: shape.borderWidth,
-    borderBottomStyle: 'solid',
-    borderBottomColor: colors.rule,
+    backgroundColor: { default: 'transparent', ':hover': colors.surfaceBand },
   },
   removedRow: {
     display: 'flex',
@@ -319,7 +328,7 @@ const styles = stylex.create({
   },
   readingLine: {
     position: 'sticky',
-    top: { default: 0, [TOP_BAR]: shape.headerHeight },
+    top: { default: '64px', [TOP_BAR]: `calc(${shape.headerHeight} + 64px)` },
     zIndex: 3,
     height: '38px',
     marginBottom: '-38px',
@@ -340,7 +349,7 @@ const styles = stylex.create({
     textOverflow: 'ellipsis',
   },
   readingLineBelowStaged: {
-    top: { default: '68px', [TOP_BAR]: `calc(${shape.headerHeight} + 68px)` },
+    top: { default: '128px', [TOP_BAR]: `calc(${shape.headerHeight} + 128px)` },
   },
   readingStage: {
     color: colors.dim,
@@ -355,23 +364,40 @@ const styles = stylex.create({
     overflow: 'hidden',
     textOverflow: 'ellipsis',
   },
-  openedBody: {
-    paddingTop: space.lg,
-    paddingBottom: space.xl,
-    paddingLeft: space.sm,
-    paddingRight: space.xl,
+  specBox: {
+    paddingBlock: space.lg,
+    paddingInline: space.lg,
+    backgroundColor: colors.ground,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.rule,
+    borderRadius: shape.radiusSm,
     display: 'grid',
-    rowGap: space.xl,
+    rowGap: space.lg,
+  },
+  specBoxInset: {
+    marginTop: space.xs,
+    marginBottom: space.lg,
+    marginLeft: space.sm,
+    marginRight: space.xl,
+  },
+  specBare: {
+    display: 'grid',
+    rowGap: space.lg,
   },
   block: {
     display: 'grid',
     rowGap: space.md,
   },
   policiesBlock: {
+    display: 'grid',
+    rowGap: space.lg,
+  },
+  policySection: {
     ...hairline,
     paddingTop: space.lg,
     display: 'grid',
-    rowGap: space.lg,
+    rowGap: space.md,
   },
   blockHeader: {
     display: 'flex',
@@ -448,14 +474,15 @@ const styles = stylex.create({
   },
   rule: {
     display: 'grid',
-    gridTemplateColumns: 'minmax(72px, max-content) minmax(0, 65ch)',
+    gridTemplateColumns: 'minmax(44px, max-content) minmax(0, 65ch)',
     columnGap: space.md,
     alignItems: 'baseline',
   },
   ruleNumber: {
+    fontFamily: font.mono,
     color: colors.dim,
     fontSize: font.sizeSm,
-    fontWeight: font.weightBold,
+    fontWeight: font.weightHeavy,
     fontVariantNumeric: 'tabular-nums',
     whiteSpace: 'nowrap',
   },
@@ -472,9 +499,10 @@ const styles = stylex.create({
   checkedBy: {
     margin: 0,
     color: colors.dim,
-    fontSize: font.sizeSm,
+    fontSize: font.sizeXs,
     fontWeight: font.weightMedium,
     lineHeight: 1.4,
+    opacity: 0.82,
   },
   noPolicy: {
     margin: 0,
@@ -549,18 +577,26 @@ export type StopKind = 'always' | 'if' | 'approve' | 'review' | 'removed'
 export const stopKindOf = (gate: StepProcess['gate'], when: string | null): StopKind => (gate === 'owner' ? 'approve' : gate === 'drillmaster' ? 'review' : when ? 'if' : 'always')
 
 const STOP_TIPS: Record<StopKind, string> = {
-  always: 'Agent checks it',
-  if: 'Agent checks it; it runs only when its condition holds',
-  approve: 'you approve it',
+  always: 'Always runs',
+  if: 'Runs only when condition holds',
+  approve: 'Owner approves it',
   review: 'Drillmaster reviews it',
-  removed: 'removed by the staged change',
+  removed: 'Removed by the staged change',
 }
 
 /** A step's stop: the overview's symbol for its gate, explained on hover and keyboard focus. */
-export function GateStop({ kind, size = 18, tip }: { kind: StopKind; size?: number; tip?: string }) {
-  const explained = tip ?? STOP_TIPS[kind]
+export function GateStop({ kind, size = 18, tip }: { kind: StopKind; size?: number; tip?: string | null }) {
+  const explained = tip === undefined ? STOP_TIPS[kind] : tip
   return (
-    <span data-tip={explained} aria-label={explained} role="img" tabIndex={0} data-kind={kind} {...stylex.props(styles.stopButton)}>
+    <span
+      data-tip={explained ?? undefined}
+      aria-label={explained ?? undefined}
+      role={explained ? 'img' : undefined}
+      tabIndex={explained ? 0 : undefined}
+      aria-hidden={explained ? undefined : true}
+      data-kind={kind}
+      {...stylex.props(styles.stopButton)}
+    >
       <svg width={size} height={size} viewBox="-12 -12 24 24" aria-hidden>
         {kind === 'approve' && <path d="M0 -10 L10 0 L0 10 L-10 0 Z" {...stylex.props(styles.stopApprove)} />}
         {kind === 'review' && (
@@ -656,6 +692,46 @@ type RuleEntry =
   | { kind: 'live'; rule: StepProcess['rules'][number]; mark: 'new' | 'changed' | null; was: StepProcess['rules'][number] | null }
   | { kind: 'removed'; rule: StepProcess['rules'][number] }
 
+/** Reusable step specification body: Instruction (markdown + optional diff) and independent Policy sections. */
+export function StepSpecBody({
+  process,
+  before = null,
+  nameBefore = null,
+  actions,
+  framed = true,
+  inset = false,
+  instructionTestId = 'step-process',
+}: {
+  process: StepProcess
+  before?: StepProcess | null
+  nameBefore?: string | null
+  actions?: ReactNode
+  framed?: boolean
+  inset?: boolean
+  instructionTestId?: string
+}) {
+  const instructionBefore = before && before.instruction !== process.instruction ? before.instruction : null
+  return (
+    <div {...stylex.props(framed ? styles.specBox : styles.specBare, framed && inset && styles.specBoxInset)}>
+      <div {...stylex.props(styles.block)} data-testid={instructionTestId}>
+        <div {...stylex.props(styles.blockHeader)}>
+          <p {...stylex.props(styles.blockLabel)}>Instruction</p>
+          {actions && <div {...stylex.props(styles.blockActions)}>{actions}</div>}
+        </div>
+        <Markdown text={process.instruction} />
+        {(nameBefore || instructionBefore) && (
+          <div {...stylex.props(styles.wasBlock)}>
+            <p {...stylex.props(styles.wasLabel)}>Was</p>
+            {nameBefore && <p {...stylex.props(styles.wasName)}>{nameBefore}</p>}
+            {instructionBefore && <Markdown text={instructionBefore} dim struck />}
+          </div>
+        )}
+      </div>
+      <Policies process={process} before={before} />
+    </div>
+  )
+}
+
 export function Policies({ process, before }: { process: StepProcess; before: StepProcess | null }) {
   const beforeByRef = new Map((before?.rules ?? []).map((rule) => [rule.ref, rule]))
   const currentRefs = new Set(process.rules.map((rule) => rule.ref))
@@ -672,15 +748,14 @@ export function Policies({ process, before }: { process: StepProcess; before: St
     }
   }
 
+  if (entries.length === 0) return null
   const policies = [...new Set(entries.map((entry) => entry.rule.policy))]
   return (
     <div {...stylex.props(styles.policiesBlock)} data-testid="step-policies" aria-label="policies its work must meet">
-      <p {...stylex.props(styles.blockLabel)}>Policies its work must meet</p>
-      {entries.length === 0 && <p {...stylex.props(styles.noPolicy)}>No policy: the gate alone decides.</p>}
       {policies.map((policy) => (
-        <div key={policy} {...stylex.props(styles.policyGroup)}>
-          <p {...stylex.props(styles.policyName)} data-testid="policy-name">
-            {policy}
+        <section key={policy} {...stylex.props(styles.policySection)} aria-label={`policy ${policy}`}>
+          <p {...stylex.props(styles.blockLabel)} data-testid="policy-name">
+            Policy: {policy}
           </p>
           <ol {...stylex.props(styles.rules)} aria-label={`${policy} rules`}>
             {entries
@@ -691,7 +766,7 @@ export function Policies({ process, before }: { process: StepProcess; before: St
                   return (
                     <li key={`gone-${rule.ref}`} {...stylex.props(styles.rule, styles.faded)} data-testid="rule">
                       <span {...stylex.props(styles.ruleNumber)} data-testid="rule-number">
-                        {rule.policy} {rule.id}
+                        §{rule.id}
                       </span>
                       <div {...stylex.props(styles.ruleBody)}>
                         <div {...stylex.props(styles.ruleMarkRow)}>
@@ -699,7 +774,7 @@ export function Policies({ process, before }: { process: StepProcess; before: St
                         </div>
                         <Markdown text={rule.rule} dim struck />
                         <p {...stylex.props(styles.checkedBy)} data-testid="rule-checked-by">
-                          Checked by {rule.verified_by}
+                          ✓ {rule.verified_by}
                         </p>
                       </div>
                     </li>
@@ -710,7 +785,7 @@ export function Policies({ process, before }: { process: StepProcess; before: St
                 return (
                   <li key={`live-${rule.ref}`} {...stylex.props(styles.rule)} data-testid="rule">
                     <span {...stylex.props(styles.ruleNumber)} data-testid="rule-number">
-                      {rule.policy} {rule.id}
+                      §{rule.id}
                     </span>
                     <div {...stylex.props(styles.ruleBody)}>
                       {entry.mark && (
@@ -726,7 +801,7 @@ export function Policies({ process, before }: { process: StepProcess; before: St
                         </div>
                       )}
                       <p {...stylex.props(styles.checkedBy)} data-testid="rule-checked-by">
-                        Checked by {rule.verified_by}
+                        ✓ {rule.verified_by}
                         {oldChecked ? ` (was: ${oldChecked})` : ''}
                       </p>
                     </div>
@@ -734,16 +809,18 @@ export function Policies({ process, before }: { process: StepProcess; before: St
                 )
               })}
           </ol>
-        </div>
+        </section>
       ))}
     </div>
   )
 }
 
-type StageRow = { kind: 'step'; step: ShownStep } | { kind: 'removed'; ref: string; name: string }
+export type StageRow =
+  | { kind: 'step'; step: { alternative?: { input: string; value: string } | null; when?: string | null; process?: { when: string | null } } }
+  | { kind: 'removed'; ref: string; name: string }
 
 /** Describes how the left vertical train track enters, branches, and exits each step row. */
-interface TrackSpec {
+export interface TrackSpec {
   mode: 'main' | 'alt-first' | 'alt-mid' | 'alt-last' | 'siding' | 'removed'
   groupSize?: number
   isFirst: boolean
@@ -751,7 +828,7 @@ interface TrackSpec {
   branchLabel: string | null
 }
 
-function trackSpecsOf(rows: readonly StageRow[]): TrackSpec[] {
+export function trackSpecsOf(rows: readonly StageRow[]): TrackSpec[] {
   const specs: TrackSpec[] = []
   let i = 0
   while (i < rows.length) {
@@ -782,8 +859,9 @@ function trackSpecsOf(rows: readonly StageRow[]): TrackSpec[] {
         continue
       }
     }
-    if (row.step.process.when) {
-      specs.push({ mode: 'siding', isFirst: i === 0, isLast: i === rows.length - 1, branchLabel: `if ${row.step.process.when}` })
+    const stepWhen = row.step.process ? row.step.process.when : (row.step.when ?? null)
+    if (stepWhen) {
+      specs.push({ mode: 'siding', isFirst: i === 0, isLast: i === rows.length - 1, branchLabel: `if ${stepWhen}` })
     } else {
       specs.push({ mode: 'main', isFirst: i === 0, isLast: i === rows.length - 1, branchLabel: null })
     }
@@ -797,117 +875,221 @@ function trackSpecsOf(rows: readonly StageRow[]): TrackSpec[] {
  * Every fork, siding, and middle-lane switch keeps the exact same compact geometry whether a step
  * is folded in or opened out; only the continuing rails stretch down alongside the opened prose.
  */
-function TrackRail({ spec, stop }: { spec: TrackSpec; stop: React.ReactNode }) {
+export function TrackRail({
+  spec,
+  stop,
+  testId = 'process-track',
+  showLeader = true,
+  compact = false,
+  toneAbove = 'lit',
+  toneBelow = 'lit',
+  stepTone = 'lit',
+  bypassRailLit,
+  leftRailLit,
+  rightRailLit,
+}: {
+  spec: TrackSpec
+  stop: React.ReactNode
+  testId?: string
+  showLeader?: boolean
+  compact?: boolean
+  toneAbove?: 'lit' | 'ahead'
+  toneBelow?: 'lit' | 'ahead'
+  stepTone?: 'lit' | 'faded' | 'ahead'
+  bypassRailLit?: boolean
+  leftRailLit?: boolean
+  rightRailLit?: boolean
+}) {
   const { mode, groupSize = 2 } = spec
   const isMulti = groupSize >= 3
-  const leftX = isMulti ? WIDE_LEFT_X : LEFT_X
-  const rightX = isMulti ? WIDE_RIGHT_X : RIGHT_X
+  const isAlt = mode === 'alt-first' || mode === 'alt-mid' || mode === 'alt-last'
   const isForkTop = mode === 'alt-first' || mode === 'siding'
   const isForkBottom = mode === 'alt-last' || mode === 'siding'
   const isMid = mode === 'alt-mid'
 
-  const stopX = mode === 'alt-first' ? leftX : isMid ? CENTER_X : mode === 'alt-last' || mode === 'siding' ? rightX : CENTER_X
-  const stopY = isForkTop || isMid ? FORK_STOP_Y : STOP_Y
+  // Siding (1 conditional step): left bypass (22), right step (50).
+  // Alternatives (2+ mutually-exclusive steps): left bypass (18 or 14), then alternative lanes to its right.
+  const bypassX = mode === 'siding' ? LEFT_X : isMulti ? 14 : WIDE_LEFT_X
+  const firstAltX = isMulti ? 30 : CENTER_X
+  const midAltX = 44
+  const lastAltX = mode === 'siding' ? RIGHT_X : isMulti ? 58 : WIDE_RIGHT_X
+
+  const stopX =
+    mode === 'alt-first'
+      ? firstAltX
+      : isMid
+        ? midAltX
+        : mode === 'alt-last' || mode === 'siding'
+          ? lastAltX
+          : CENTER_X
+  const stopY = compact && mode === 'main' ? 24 : compact && mode === 'siding' ? 32 : isForkTop || isMid ? FORK_STOP_Y : STOP_Y
   const mergeTop = mode === 'alt-last' ? 36 : 42
+  const compactStyle = compact
+    ? mode === 'main' || mode === 'removed'
+      ? styles.trackCellCompactMain
+      : mode === 'siding'
+        ? styles.trackCellCompactSiding
+        : mode === 'alt-first'
+          ? styles.trackCellCompactAltFirst
+          : mode === 'alt-last'
+            ? styles.trackCellCompactAltLast
+            : styles.trackCellCompactSiding
+    : undefined
+
+  // Rail lighting: bypass rail is muted unless explicitly lit (or siding skipped); taken alternatives stay lit.
+  const bypassLit = bypassRailLit ?? (mode === 'siding' ? stepTone === 'faded' && toneAbove === 'lit' : false)
+  const firstLit = leftRailLit ?? (mode === 'siding' ? false : toneAbove === 'lit')
+  const rightLit = rightRailLit ?? (mode === 'siding' ? stepTone === 'lit' : toneAbove === 'lit')
+  const exitLit = toneBelow === 'lit'
+  const midLit = stepTone === 'lit'
+
+  // Draw muted SVG paths before lit paths so lit lines cleanly sit on top at joins.
+  const orderedPaths = (items: { d: string; lit: boolean }[]) =>
+    [...items].sort((a, b) => Number(a.lit) - Number(b.lit)).map((item, idx) => <path key={idx} d={item.d} {...stylex.props(item.lit ? styles.trackLine : styles.trackLineMuted)} />)
 
   return (
-    <div {...stylex.props(styles.trackCell)} data-testid="process-track" data-track-mode={mode}>
+    <div {...stylex.props(styles.trackCell, compactStyle)} data-testid={testId} data-track-mode={mode}>
       {/* Single centered rail for normal & removed steps */}
       {mode === 'main' && (
-        <span aria-hidden style={{ left: `${CENTER_X}px`, top: '0px', bottom: '0px' }} {...stylex.props(styles.railSegment, styles.railLit)} />
+        <>
+          <span
+            aria-hidden
+            style={{ left: `${CENTER_X}px`, top: '0px', height: `${stopY}px` }}
+            {...stylex.props(styles.railSegment, toneAbove === 'lit' ? styles.railLit : styles.railMuted)}
+          />
+          <span
+            aria-hidden
+            style={{ left: `${CENTER_X}px`, top: `${stopY}px`, bottom: '0px' }}
+            {...stylex.props(styles.railSegment, exitLit ? styles.railLit : styles.railMuted)}
+          />
+        </>
       )}
       {mode === 'removed' && (
         <span aria-hidden style={{ left: `${CENTER_X}px`, top: '0px', bottom: '0px' }} {...stylex.props(styles.railSegment, styles.railDashed)} />
       )}
 
-      {/* Continuing outer rails for alt-first & alt-mid (stretch cleanly to the next alternative row) */}
+      {/* Continuing parallel rails for alt-first & alt-mid (bypass + first alt + right collector) */}
       {(mode === 'alt-first' || isMid) && (
         <>
           <span
             aria-hidden
-            style={{ left: `${leftX}px`, top: mode === 'alt-first' ? '22px' : '0px', bottom: '0px' }}
-            {...stylex.props(styles.railSegment, styles.railLit)}
+            style={{ left: `${bypassX}px`, top: mode === 'alt-first' ? '22px' : '0px', bottom: '0px' }}
+            {...stylex.props(styles.railSegment, bypassLit ? styles.railLit : styles.railMuted)}
           />
           <span
             aria-hidden
-            style={{ left: `${rightX}px`, top: mode === 'alt-first' ? '22px' : '0px', bottom: '0px' }}
-            {...stylex.props(styles.railSegment, styles.railLit)}
+            style={{ left: `${firstAltX}px`, top: mode === 'alt-first' ? '22px' : '0px', bottom: '0px' }}
+            {...stylex.props(styles.railSegment, firstLit ? styles.railLit : styles.railMuted)}
+          />
+          <span
+            aria-hidden
+            style={{ left: `${lastAltX}px`, top: mode === 'alt-first' ? '22px' : '0px', bottom: '0px' }}
+            {...stylex.props(styles.railSegment, rightLit ? styles.railLit : styles.railMuted)}
           />
         </>
       )}
 
-      {/* Compact fixed-height center platform for alt-mid (identical size folded in or out) */}
+      {/* Compact fixed-height platform for alt-mid */}
       {isMid && (
         <span
           aria-hidden
-          style={{ left: `${CENTER_X}px`, top: '22px', height: `${mergeTop - 20}px` }}
-          {...stylex.props(styles.railSegment, styles.railLit)}
+          style={{ left: `${midAltX}px`, top: '22px', height: `${mergeTop - 20}px` }}
+          {...stylex.props(styles.railSegment, midLit ? styles.railLit : styles.railMuted)}
         />
       )}
 
-      {/* Compact fixed-height parallel section for alt-last & siding, plus stretched center exit rail */}
+      {/* Parallel section for siding & alt-last, plus center exit rail */}
       {isForkBottom && (
         <>
           <span
             aria-hidden
             style={{
-              left: `${leftX}px`,
+              left: `${bypassX}px`,
               top: mode === 'siding' ? '22px' : '0px',
               height: mode === 'siding' ? `${mergeTop - 20}px` : `${mergeTop + 2}px`,
             }}
-            {...stylex.props(styles.railSegment, mode === 'siding' ? styles.railMuted : styles.railLit)}
+            {...stylex.props(styles.railSegment, bypassLit ? styles.railLit : styles.railMuted)}
           />
+          {isAlt && (
+            <span
+              aria-hidden
+              style={{ left: `${firstAltX}px`, top: '0px', height: `${mergeTop + 2}px` }}
+              {...stylex.props(styles.railSegment, firstLit ? styles.railLit : styles.railMuted)}
+            />
+          )}
           <span
             aria-hidden
             style={{
-              left: `${rightX}px`,
+              left: `${lastAltX}px`,
               top: mode === 'siding' ? '22px' : '0px',
               height: mode === 'siding' ? `${mergeTop - 20}px` : `${mergeTop + 2}px`,
             }}
-            {...stylex.props(styles.railSegment, styles.railLit)}
+            {...stylex.props(styles.railSegment, rightLit ? styles.railLit : styles.railMuted)}
           />
           <span
             aria-hidden
             style={{ left: `${CENTER_X}px`, top: `${mergeTop + 24}px`, bottom: '0px' }}
-            {...stylex.props(styles.railSegment, styles.railLit)}
+            {...stylex.props(styles.railSegment, exitLit ? styles.railLit : styles.railMuted)}
           />
         </>
       )}
 
-      {/* Fixed-height symmetric top fork ABOVE the first alternative / conditional step */}
+      {/* Top fork ABOVE the first alternative / conditional step */}
       {isForkTop && (
         <svg viewBox={`0 0 ${RAIL_WIDTH} 40`} aria-hidden {...stylex.props(styles.trackTopSvg)}>
-          <path d={`M ${CENTER_X} 0 V 6 C ${CENTER_X} 14, ${leftX} 12, ${leftX} 22`} {...stylex.props(mode === 'siding' ? styles.trackLineMuted : styles.trackLine)} />
-          <path d={`M ${CENTER_X} 0 V 6 C ${CENTER_X} 14, ${rightX} 12, ${rightX} 22`} {...stylex.props(styles.trackLine)} />
+          {orderedPaths([
+            { d: `M ${CENTER_X} 0 V 6 C ${CENTER_X} 14, ${bypassX} 12, ${bypassX} 22`, lit: bypassLit },
+            ...(isAlt
+              ? [
+                  {
+                    d: firstAltX === CENTER_X ? `M ${CENTER_X} 0 V 22` : `M ${CENTER_X} 0 V 6 C ${CENTER_X} 14, ${firstAltX} 12, ${firstAltX} 22`,
+                    lit: firstLit,
+                  },
+                ]
+              : []),
+            { d: `M ${CENTER_X} 0 V 6 C ${CENTER_X} 14, ${lastAltX} 12, ${lastAltX} 22`, lit: rightLit },
+          ])}
         </svg>
       )}
 
-      {/* Middle alternative switches from right entry rail onto center platform ABOVE its stop */}
+      {/* Middle alternative switches from right entry rail onto its lane ABOVE its stop */}
       {isMid && (
         <svg viewBox={`0 0 ${RAIL_WIDTH} 40`} aria-hidden {...stylex.props(styles.trackTopSvg)}>
-          <path d={`M ${rightX} 2 C ${rightX} 12, ${CENTER_X} 10, ${CENTER_X} 22`} {...stylex.props(styles.trackLine)} />
+          <path d={`M ${lastAltX} 2 C ${lastAltX} 12, ${midAltX} 10, ${midAltX} 22`} {...stylex.props(midLit ? styles.trackLine : styles.trackLineMuted)} />
         </svg>
       )}
 
-      {/* Middle alternative merges immediately below its stop into left exit collector (fixed y) */}
+      {/* Middle alternative merges immediately below its stop into firstAltX collector */}
       {isMid && (
         <svg viewBox={`0 0 ${RAIL_WIDTH} 28`} aria-hidden style={{ top: `${mergeTop}px` }} {...stylex.props(styles.trackBottomSvg)}>
-          <path d={`M ${CENTER_X} 0 C ${CENTER_X} 14, ${leftX} 12, ${leftX} 26`} {...stylex.props(styles.trackLine)} />
+          <path d={`M ${midAltX} 0 C ${midAltX} 14, ${firstAltX} 12, ${firstAltX} 26`} {...stylex.props(midLit ? styles.trackLine : styles.trackLineMuted)} />
         </svg>
       )}
 
-      {/* Compact bottom merge right below alt-last / siding stop (fixed y, identical folded in or out) */}
+      {/* Bottom merge right below siding / alt-last stop */}
       {isForkBottom && (
         <svg viewBox={`0 0 ${RAIL_WIDTH} 28`} aria-hidden style={{ top: `${mergeTop}px` }} {...stylex.props(styles.trackBottomSvg)}>
-          <path d={`M ${leftX} 0 C ${leftX} 10, ${CENTER_X} 8, ${CENTER_X} 20 V 28`} {...stylex.props(mode === 'siding' ? styles.trackLineMuted : styles.trackLine)} />
-          <path d={`M ${rightX} 0 C ${rightX} 10, ${CENTER_X} 8, ${CENTER_X} 20 V 28`} {...stylex.props(styles.trackLine)} />
+          {orderedPaths([
+            { d: `M ${bypassX} 0 C ${bypassX} 10, ${CENTER_X} 8, ${CENTER_X} 20 V 28`, lit: bypassLit },
+            ...(isAlt
+              ? [
+                  {
+                    d: firstAltX === CENTER_X ? `M ${CENTER_X} 0 V 28` : `M ${firstAltX} 0 C ${firstAltX} 10, ${CENTER_X} 8, ${CENTER_X} 20 V 28`,
+                    lit: firstLit,
+                  },
+                ]
+              : []),
+            { d: `M ${lastAltX} 0 C ${lastAltX} 10, ${CENTER_X} 8, ${CENTER_X} 20 V 28`, lit: rightLit },
+          ])}
         </svg>
       )}
 
-      {/* Subtle dotted leader connecting the station stop directly to its step header */}
-      <svg viewBox={`0 0 ${RAIL_WIDTH} 44`} aria-hidden {...stylex.props(styles.trackLeaderSvg)}>
-        <line x1={stopX + 10} y1={stopY} x2={RAIL_WIDTH - 2} y2={stopY} {...stylex.props(styles.trackLeader)} />
-      </svg>
+      {/* Subtle dotted leader connecting the station stop directly to its right-side content */}
+      {showLeader && (
+        <svg viewBox={`0 0 ${RAIL_WIDTH} 44`} aria-hidden {...stylex.props(styles.trackLeaderSvg)}>
+          <line x1={stopX + 10} y1={stopY} x2={RAIL_WIDTH - 2} y2={stopY} {...stylex.props(styles.trackLeader)} />
+        </svg>
+      )}
 
       {/* Station stop anchored squarely on its lane */}
       <span style={{ left: `${stopX}px`, top: `${stopY}px` }} {...stylex.props(styles.stopAnchor)}>
@@ -917,10 +1099,12 @@ function TrackRail({ spec, stop }: { spec: TrackSpec; stop: React.ReactNode }) {
   )
 }
 
-function inPlace(steps: ShownStep[], removed: { ref: string; name: string }[]): StageRow[] {
+type ProcessStageRow = { kind: 'step'; step: ShownStep } | { kind: 'removed'; ref: string; name: string }
+
+function inPlace(steps: ShownStep[], removed: { ref: string; name: string }[]): ProcessStageRow[] {
   const nOf = (ref: string) => Number(ref.split('.')[1])
   const oldNumberOf = (step: ShownStep) => (step.mark === 'new' ? null : step.was_at ? nOf(step.was_at) : step.n)
-  const rows: StageRow[] = steps.map((step) => ({ kind: 'step', step }))
+  const rows: ProcessStageRow[] = steps.map((step) => ({ kind: 'step', step }))
   for (const gone of [...removed].sort((a, b) => nOf(a.ref) - nOf(b.ref))) {
     const next = rows.findIndex((row) => row.kind === 'step' && (oldNumberOf(row.step) ?? 0) > nOf(gone.ref))
     rows.splice(next === -1 ? rows.length : next, 0, { kind: 'removed', ...gone })
@@ -1074,7 +1258,6 @@ function StepRow({
   const before = step.was ?? null
   const kind = stopKindOf(step.gate, step.process.when)
   const gateBefore = before && (before.gate !== step.gate || before.when !== step.process.when) ? ` (was: ${STOP_TIPS[stopKindOf(before.gate, before.when)]})` : ''
-  const instructionBefore = before && before.instruction !== step.process.instruction ? before.instruction : null
   const nameBefore = before && before.name !== step.name ? before.name : null
   const caption = firstSentencePlain(step.process.instruction)
   const applies = policySummary(step.process.rules)
@@ -1145,11 +1328,14 @@ function StepRow({
                 </span>
               </div>
             )}
-            <div {...stylex.props(styles.openedBody)}>
-              <div {...stylex.props(styles.block)} data-testid="step-process">
-                <div {...stylex.props(styles.blockHeader)}>
-                  <p {...stylex.props(styles.blockLabel)}>What it does</p>
-                  <div {...stylex.props(styles.blockActions)}>
+            <StepSpecBody
+              process={step.process}
+              before={before}
+              nameBefore={nameBefore}
+              inset
+              actions={
+                (onOpenHistory || linkHash) && (
+                  <>
                     {onOpenHistory && (
                       <button type="button" data-testid="step-history-button" onClick={onOpenHistory} {...stylex.props(styles.copyLink)}>
                         history ›
@@ -1170,19 +1356,10 @@ function StepRow({
                         {copied ? 'copied' : 'copy link'}
                       </button>
                     )}
-                  </div>
-                </div>
-                <Markdown text={step.process.instruction} />
-                {(nameBefore || instructionBefore) && (
-                  <div {...stylex.props(styles.wasBlock)}>
-                    <p {...stylex.props(styles.wasLabel)}>Was</p>
-                    {nameBefore && <p {...stylex.props(styles.wasName)}>{nameBefore}</p>}
-                    {instructionBefore && <Markdown text={instructionBefore} dim struck />}
-                  </div>
-                )}
-              </div>
-              <Policies process={step.process} before={before} />
-            </div>
+                  </>
+                )
+              }
+            />
           </>
         )}
       </div>

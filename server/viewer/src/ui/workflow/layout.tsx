@@ -16,10 +16,7 @@ const styles = stylex.create({
     paddingBottom: '96px',
   },
   firstScreen: {
-    minHeight: { default: '100vh', [TOP_BAR]: `calc(100vh - ${shape.headerHeight})` },
     display: 'grid',
-    gridTemplateRows: 'auto 1fr auto',
-    alignItems: 'center',
     paddingTop: space.xl,
     paddingBottom: space.lg,
     rowGap: space.lg,
@@ -28,21 +25,6 @@ const styles = stylex.create({
     display: 'grid',
     rowGap: space.md,
   },
-  titleRow: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: space.sm,
-  },
-  eyebrow: {
-    margin: 0,
-    fontSize: '11.5px',
-    fontWeight: font.weightHeavy,
-    letterSpacing: '0.1em',
-    textTransform: 'uppercase',
-    color: colors.dim,
-  },
   objective: {
     margin: 0,
     fontSize: '15px',
@@ -50,17 +32,9 @@ const styles = stylex.create({
     color: colors.line,
     lineHeight: 1.4,
   },
-  summary: {
-    margin: 0,
-    fontFamily: font.mono,
-    fontSize: font.sizeXs,
-    fontWeight: font.weightMedium,
-    color: colors.dim,
-    fontVariantNumeric: 'tabular-nums',
-  },
   kpiGrid: {
     display: 'grid',
-    gridTemplateColumns: { default: 'repeat(4, minmax(0, 1fr))', [NARROW_KPI]: 'repeat(2, minmax(0, 1fr))' },
+    gridTemplateColumns: { default: 'repeat(auto-fit, minmax(220px, 1fr))', [NARROW_KPI]: '1fr' },
     gap: space.md,
   },
   kpiCard: {
@@ -89,12 +63,26 @@ const styles = stylex.create({
   kpiLabelSand: {
     color: colors.sand,
   },
+  kpiValueRow: {
+    display: 'flex',
+    alignItems: 'baseline',
+    gap: space.sm,
+  },
   kpiValue: {
     fontSize: '22px',
     fontWeight: font.weightHeavy,
     lineHeight: 1.15,
     fontVariantNumeric: 'tabular-nums',
     color: colors.line,
+  },
+  kpiValueHelped: {
+    color: colors.helped,
+  },
+  kpiUnit: {
+    fontFamily: font.mono,
+    fontSize: font.sizeXs,
+    fontWeight: font.weightMedium,
+    color: colors.dim,
   },
   kpiNote: {
     fontSize: font.sizeXs,
@@ -133,19 +121,21 @@ const styles = stylex.create({
 export interface KpiStat {
   label: string
   value: string
-  note: string
+  unit?: string
+  note?: string
+  tip?: string
   sand?: boolean
+  helped?: boolean
 }
 
 /** The pipeline's one column; it scrolls until its end reaches the middle of the screen. */
 export const PipelineColumn = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.column)}>{children}</div>
 
-/** A screen of its own, so the overview never shares the view with the walkthrough. */
+/** Top section of the workflow page: objective, KPI cards, pipeline overview, and sticky key. */
 export const FirstScreen = ({
   children,
   testId,
   objective,
-  summary,
   keyFormat,
   kpis = [],
   onScrollToSteps,
@@ -153,48 +143,44 @@ export const FirstScreen = ({
   children: ReactNode
   testId: string
   objective?: string
-  summary?: string
   /** The format of a work item's key, under the objective. */
   keyFormat?: ReactNode
   kpis?: readonly KpiStat[]
   onScrollToSteps?: () => void
 }) => (
   <section data-testid={testId} {...stylex.props(styles.firstScreen)}>
-    <div {...stylex.props(styles.headerBlock)}>
-      <div {...stylex.props(styles.titleRow)}>
-        <p {...stylex.props(styles.eyebrow)}>Pipeline Route Card</p>
-        {summary && (
-          <p data-testid="workflow-summary" {...stylex.props(styles.summary)}>
-            {summary}
+    {(objective || keyFormat || kpis.length > 0) && (
+      <div {...stylex.props(styles.headerBlock)}>
+        {objective && (
+          <p data-testid="project-objective" {...stylex.props(styles.objective)}>
+            <InlineMarkdown text={objective} />
           </p>
         )}
+        {keyFormat}
+        {kpis.length > 0 && (
+          <div data-testid="measure-cards" {...stylex.props(styles.kpiGrid)}>
+            {kpis.map((kpi) => (
+              <div key={kpi.label} data-tip={kpi.tip} {...stylex.props(styles.kpiCard, kpi.sand && styles.kpiCardSand)}>
+                <span {...stylex.props(styles.kpiLabel, kpi.sand && styles.kpiLabelSand)}>{kpi.label}</span>
+                <div {...stylex.props(styles.kpiValueRow)}>
+                  <span {...stylex.props(styles.kpiValue, kpi.helped && styles.kpiValueHelped)}>{kpi.value}</span>
+                  {kpi.unit && <span {...stylex.props(styles.kpiUnit)}>{kpi.unit}</span>}
+                </div>
+                {kpi.note && <span {...stylex.props(styles.kpiNote)}>{kpi.note}</span>}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
-      {objective && (
-        <p data-testid="project-objective" {...stylex.props(styles.objective)}>
-          <InlineMarkdown text={objective} />
-        </p>
-      )}
-      {keyFormat}
-      {kpis.length > 0 && (
-        <div {...stylex.props(styles.kpiGrid)}>
-          {kpis.map((kpi) => (
-            <div key={kpi.label} {...stylex.props(styles.kpiCard, kpi.sand && styles.kpiCardSand)}>
-              <span {...stylex.props(styles.kpiLabel, kpi.sand && styles.kpiLabelSand)}>{kpi.label}</span>
-              <span {...stylex.props(styles.kpiValue)}>{kpi.value}</span>
-              <span {...stylex.props(styles.kpiNote)}>{kpi.note}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-    <div {...stylex.props(styles.paperCard)}>{children}</div>
-    <div {...stylex.props(styles.firstBottom)}>
-      {onScrollToSteps && (
+    )}
+    {children}
+    {onScrollToSteps && (
+      <div {...stylex.props(styles.firstBottom)}>
         <button type="button" onClick={onScrollToSteps} {...stylex.props(styles.scrollCue)}>
           scroll for steps ↓
         </button>
-      )}
-    </div>
+      </div>
+    )}
   </section>
 )
 

@@ -3,10 +3,10 @@ import { useEffect, useState } from 'react'
 import { api, usePolled } from '../../api'
 import { href } from '../../router'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
-import type { StepProcess } from '../../types'
+import type { StepProcess, WorkflowPageStage } from '../../types'
 import { Loading } from '../../ui/Loading'
 import { Markdown } from '../../ui/Markdown'
-import { RouteSheet } from '../../ui/item/route'
+import { ItemLabels } from '../item/Labels'
 import { Route, type OpenedDepths } from '../item/Route'
 import type { DetailDepth } from '../item/StepDetail'
 import { ItemState } from '../WorkItemPage'
@@ -152,12 +152,14 @@ export function WorkItemModal({
   workItemId,
   at,
   stepProcesses,
+  workflowStages,
   onClose,
 }: {
   projectId: string
   workItemId: string
   at: string | null
   stepProcesses?: ReadonlyMap<string, StepProcess>
+  workflowStages?: ReadonlyMap<string, WorkflowPageStage>
   onClose: () => void
 }) {
   const loaded = usePolled(() => api.workItemPage(projectId, workItemId, at), `${projectId}/${workItemId}@${at ?? 'now'}`, at ? null : undefined, projectId)
@@ -201,7 +203,11 @@ export function WorkItemModal({
         <header {...stylex.props(styles.head)}>
           <div {...stylex.props(styles.headTop)}>
             <h2 {...stylex.props(styles.issue)}>{page ? page.issue : 'Work item'}</h2>
-            {page?.kind && <span {...stylex.props(styles.kind)}>{page.kind}</span>}
+            {page && Object.keys(page.labels).length > 0 ? (
+              <ItemLabels labels={page.labels} records={page.label_records} />
+            ) : (
+              page?.kind && <span {...stylex.props(styles.kind)}>{page.kind}</span>
+            )}
             {page && (
               <span data-testid="item-state" {...stylex.props(styles.state)}>
                 <ItemState page={page} />
@@ -221,9 +227,16 @@ export function WorkItemModal({
         <div {...stylex.props(styles.body)}>
           <Loading loaded={loaded}>
             {(loadedPage) => (
-              <RouteSheet>
-                <Route projectId={projectId} page={loadedPage} opened={opened} onOpen={onOpen} stepHref={(guid) => href.process(projectId, at, guid)} stepProcesses={stepProcesses} />
-              </RouteSheet>
+              <Route
+                projectId={projectId}
+                page={loadedPage}
+                opened={opened}
+                onOpen={onOpen}
+                processHref={href.process(projectId, at)}
+                stepHref={(guid) => href.process(projectId, at, guid)}
+                stepProcesses={stepProcesses}
+                workflowStages={workflowStages}
+              />
             )}
           </Loading>
         </div>

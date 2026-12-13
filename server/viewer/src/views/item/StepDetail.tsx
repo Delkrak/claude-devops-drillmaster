@@ -1,40 +1,26 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api'
 import { timeOfDay } from '../../time'
-import type { ItemMark, ShownMeasure, StepProcess, WorkItemPage, WorkItemPageStep } from '../../types'
-import { ActionRow, ArtifactList, BulletList, CallLine, CallList, DeeperButton, DeeperLink, DetailSection, KeptOutput, Label, Level, MarkCard, Para, PolicyItem, PolicyList, PrBadge, ProcessCard, ProcessHead, Quote, ReportBox, UnderStep } from '../../ui/item/route'
+import type { ItemMark, ShownMeasure, StepProcess, WorkItemArtifact, WorkItemPage, WorkItemPageStep } from '../../types'
+import { ActionRow, ArtifactList, BulletList, CallLine, CallList, DeeperButton, DeeperLink, DetailSection, KeptOutput, Label, Level, MarkCard, Para, PrBadge, ProcessHead, Quote, ReportBox, UnderStep } from '../../ui/item/route'
 import { toneOfMeasure } from '../measures'
+import { StepSpecBody } from '../workflow/StepProcess'
 import { asSentence, hasEvidence, keptOutputName, markLabel, whoDecided } from './words'
 
 export type DetailDepth = 1 | 2 | 3
 
 function StepProcessSummary({ process, processHref }: { process: StepProcess; processHref?: string }) {
   return (
-    <ProcessCard>
-      <DetailSection>
-        <ProcessHead>
-          <Label>what this step does</Label>
-          {processHref && (
-            <DeeperLink to={processHref} testId="step-rules-link">
-              go to step rules ›
-            </DeeperLink>
-          )}
-        </ProcessHead>
-        <Para>{process.instruction}</Para>
-      </DetailSection>
-      <DetailSection>
-        <Label>policies its work must meet</Label>
-        {process.rules.length === 0 ? (
-          <Para quiet>No policy: the gate alone decides.</Para>
-        ) : (
-          <PolicyList>
-            {process.rules.map((rule) => (
-              <PolicyItem key={rule.ref} ruleRef={`${rule.policy} ${rule.id}`} text={rule.rule} checkedBy={rule.verified_by} />
-            ))}
-          </PolicyList>
-        )}
-      </DetailSection>
-    </ProcessCard>
+    <StepSpecBody
+      process={process}
+      actions={
+        processHref ? (
+          <DeeperLink to={processHref} testId="step-rules-link">
+            go to step rules ›
+          </DeeperLink>
+        ) : undefined
+      }
+    />
   )
 }
 
@@ -120,6 +106,129 @@ function Evidence({ step }: { step: WorkItemPageStep }) {
         </DetailSection>
       ))}
     </>
+  )
+}
+
+export function StepRunSection({
+  step,
+  measures,
+  initialDepth = 1,
+  onOpenDeeper,
+  artifactUrl,
+}: {
+  step: WorkItemPageStep
+  measures: readonly ShownMeasure[]
+  initialDepth?: DetailDepth
+  onOpenDeeper?: (depth: DetailDepth) => void
+  artifactUrl?: (name: string) => string
+}) {
+  const isReached = step.status === 'passed' || step.status === 'here'
+  const showsEvidence = isReached && hasEvidence(step)
+  const hasCalls = isReached && step.calls.length > 0
+
+  // Group additional reported artifacts (e.g. assumptions, impediments) by kind into clean toggle pills.
+  const reportsByKind = new Map<string, WorkItemPageStep['happened']['reports']>()
+  for (const report of step.happened.reports) {
+    const list = reportsByKind.get(report.kind) ?? []
+    list.push(report)
+    reportsByKind.set(report.kind, list)
+  }
+  const reportGroups = [...reportsByKind.entries()]
+  const hasSummaryReport = Boolean(step.happened.skip || step.happened.verdicts.length || step.happened.submitted || step.marks.length || step.status === 'here')
+
+  const [showReport, setShowReport] = useState(true)
+  const [openKinds, setOpenKinds] = useState<Set<string>>(() => new Set())
+  const [showEvidence, setShowEvidence] = useState(initialDepth >= 2)
+  const [showCalls, setShowCalls] = useState(initialDepth >= 3)
+
+  const evidenceOpen = showsEvidence && showEvidence
+  const callsOpen = hasCalls && showCalls
+  const hasToggles = hasSummaryReport || reportGroups.length > 0 || showsEvidence || hasCalls
+
+  const toggleKind = (kind: string) =>
+    setOpenKinds((current) => {
+      const next = new Set(current)
+      if (next.has(kind)) next.delete(kind)
+      else next.add(kind)
+      return next
+    })
+
+  return (
+    <div data-testid="step-detail">
+      <Level>
+        {hasToggles && (
+          <ActionRow>
+            {hasSummaryReport && (
+              <DeeperButton active={showReport} onOpen={() => setShowReport((v) => !v)}>
+                report
+              </DeeperButton>
+            )}
+            {reportGroups.map(([kind, reports]) => (
+              <DeeperButton key={kind} active={openKinds.has(kind)} onOpen={() => toggleKind(kind)}>
+                {kind}
+                {reports.length > 1 ? ` · ${reports.length}` : ''} ›
+              </DeeperButton>
+            ))}
+            {showsEvidence && (
+              <DeeperButton
+                active={evidenceOpen}
+                onOpen={() => {
+                  const next = !evidenceOpen
+                  setShowEvidence(next)
+                  onOpenDeeper?.(next ? 2 : 1)
+                }}
+              >
+                the evidence ›
+              </DeeperButton>
+            )}
+            {hasCalls && (
+              <DeeperButton
+                active={callsOpen}
+                onOpen={() => {
+                  const next = !callsOpen
+                  setShowCalls(next)
+                  onOpenDeeper?.(next ? 3 : evidenceOpen ? 2 : 1)
+                }}
+              >
+                every tool call · {step.calls.length} ›
+              </DeeperButton>
+            )}
+          </ActionRow>
+        )}
+
+        {showReport && <WhatHappened step={step} measures={measures} artifactUrl={artifactUrl} />}
+      </Level>
+
+      {reportGroups
+        .filter(([kind]) => openKinds.has(kind))
+        .map(([kind, reports]) => (
+          <Level key={kind} deeper>
+            {reports.map((report, index) => (
+              <ReportBox key={index}>
+                <Label>{kind}</Label>
+                <Para>{report.text}</Para>
+                {artifactUrl && report.artifacts.length > 0 && <ArtifactList testId="report-artifacts" artifacts={report.artifacts} urlOf={artifactUrl} />}
+              </ReportBox>
+            ))}
+          </Level>
+        ))}
+
+      {evidenceOpen && (
+        <Level deeper>
+          <Evidence step={step} />
+        </Level>
+      )}
+
+      {callsOpen && (
+        <Level deeper>
+          <CallList>
+            {step.calls.map((call, index) => (
+              <CallLine key={index} time={timeOfDay(call.at)} tool={call.tool} failed={call.failed} did={call.did} />
+            ))}
+          </CallList>
+        </Level>
+      )}
+    </div>
   )
 }
 

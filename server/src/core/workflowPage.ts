@@ -46,12 +46,16 @@ export interface WorkflowPageStep {
   when: string | null
   alternative: { input: string; value: string } | null
   here_now: WorkItemRef[]
+  /** Subset of `here_now` with no reports or gate activity in this stage yet (just arrived / waiting to start). */
+  waiting_here: WorkItemRef[]
+  /** The shown measures that happened where this step should have caught them. */
+  marks: MarkCount[]
   reviews: { passed: number; sent_back: number }
   process: StepProcess
 }
 
 /** A step of the workflow after the staged change, marked by how the staged change made it. */
-export interface AfterStep extends Omit<WorkflowPageStep, 'here_now' | 'reviews'> {
+export interface AfterStep extends Omit<WorkflowPageStep, 'here_now' | 'waiting_here' | 'marks' | 'reviews'> {
   mark: 'new' | 'changed' | 'moved' | null
   /** Where a moved or changed step was, as a step number. */
   was_at: string | null
@@ -112,15 +116,33 @@ export interface WorkflowPageStage {
   if: string | null
   when: string | null
   here_now: WorkItemRef[]
+  /** Subset of `here_now` with no reports or gate activity in this stage yet (just arrived / waiting to start). */
+  waiting_here: WorkItemRef[]
   /** The shown measures that happened where a step of this stage should have caught them. */
   marks: MarkCount[]
   steps: WorkflowPageStep[]
+}
+
+export interface WorkflowPagePolicyRule {
+  guid: string
+  id: string
+  ref: string
+  rule: string
+  verified_by: string
+  steps: { ref: string; step_guid: string; stage_n: number; step_n: number; stage_name: string; step_name: string }[]
+}
+
+export interface WorkflowPagePolicy {
+  guid: string
+  name: string
+  rules: WorkflowPagePolicyRule[]
 }
 
 export interface WorkflowPage {
   at: string
   workflow_version: string
   stages: WorkflowPageStage[]
+  policies: WorkflowPagePolicy[]
   delivered: number
   /** Work items Owner had abandoned (issue #44): closed early, at no step. */
   abandoned: number
@@ -138,7 +160,7 @@ export interface WorkflowPage {
   /** Agent's question that waits for Owner, also when nothing is staged. */
   asked: AskedBand | null
   /** The workflow after the staged change, marked; null when nothing is staged or it doesn't apply. */
-  after: { workflow_version: string; stages: AfterStage[]; removed_stages: RemovedStage[]; tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[]; key_pattern: string | null } | null
+  after: { workflow_version: string; stages: AfterStage[]; policies: WorkflowPagePolicy[]; removed_stages: RemovedStage[]; tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[]; key_pattern: string | null } | null
 }
 
 function processOf(workflow: WorkflowDocument, stage: WorkStage, step: WorkStep): StepProcess {
@@ -159,6 +181,35 @@ function processOf(workflow: WorkflowDocument, stage: WorkStage, step: WorkStep)
 
 const capturesOf = (workflow: WorkflowDocument) => workflow.tool_captures.map(({ name, command, keep }) => ({ name, command, keep }))
 
+function policiesOf(workflow: WorkflowDocument): WorkflowPagePolicy[] {
+  const stepsByRuleRef = new Map<string, WorkflowPagePolicyRule['steps']>()
+  for (const stage of workflow.stages) {
+    for (const step of stage.steps) {
+      const entry = { ref: `${stage.n}.${step.n}`, step_guid: step.guid, stage_n: stage.n, step_n: step.n, stage_name: stage.name, step_name: step.name }
+      for (const ref of step.rules) {
+        const list = stepsByRuleRef.get(ref) ?? []
+        list.push(entry)
+        stepsByRuleRef.set(ref, list)
+      }
+    }
+  }
+  return workflow.policies.map((policy) => ({
+    guid: policy.guid,
+    name: policy.name,
+    rules: policy.rules.map((rule) => {
+      const ref = `${policy.name} ${rule.id}`
+      return {
+        guid: rule.guid,
+        id: rule.id,
+        ref,
+        rule: rule.rule,
+        verified_by: rule.verified_by,
+        steps: stepsByRuleRef.get(ref) ?? [],
+      }
+    }),
+  }))
+}
+
 function stepsOf(workflow: WorkflowDocument) {
   return workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ stage, step, ref: `${stage.n}.${step.n}` })))
 }
@@ -169,6 +220,7 @@ function afterView(base: WorkflowDocument, after: WorkflowDocument): NonNullable
   const afterSteps = new Set(stepsOf(after).map(({ step }) => step.guid))
   return {
     workflow_version: after.version,
+    policies: policiesOf(after),
     tool_captures: capturesOf(after),
     key_pattern: after.key_pattern ?? null,
     removed_stages: base.stages
@@ -278,6 +330,7 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
     if: stage.if ?? null,
     when: conditionTextInWords(stage.if),
     here_now: [],
+    waiting_here: [],
     marks: [],
     steps: stage.steps.map((step) => ({
       n: step.n,
@@ -288,6 +341,8 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
       when: conditionTextInWords(step.if),
       alternative: alternativeOf(workflow, step.if),
       here_now: [],
+      waiting_here: [],
+      marks: [],
       reviews: { passed: 0, sent_back: 0 },
       process: processOf(workflow, stage, step),
     })),
@@ -297,6 +352,17 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
   // A guid places a step across workflow versions; a stage number is the fallback when a step is gone.
   const stageOfStep = (stepGuid: string | null | undefined, stageNumber: number | null) =>
     (stepGuid ? stepByGuid.get(stepGuid)?.stage : undefined) ?? (stageNumber !== null ? stageByNumber.get(stageNumber) : undefined)
+
+  // Track which items have delivered at least one report or gate event in a given stage/step.
+  const progressByItem = new Map<string, { stepGuids: Set<string>; stages: Set<number> }>()
+  for (const event of eventsUntilAt) {
+    if (event.type !== 'work_reported' && event.type !== 'gate_submitted' && event.type !== 'gate_verdict') continue
+    if (event.type === 'work_reported' && event.kind === 'added_step') continue
+    let entry = progressByItem.get(event.work_item_id)
+    if (!entry) progressByItem.set(event.work_item_id, (entry = { stepGuids: new Set(), stages: new Set() }))
+    if (event.step_guid) entry.stepGuids.add(event.step_guid)
+    if (event.stage !== null) entry.stages.add(event.stage)
+  }
 
   const waitingToDeliver: WorkItemRef[] = []
   const atBuiltInStep: WorkItemRef[] = []
@@ -325,8 +391,26 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
     }
     const stepGuid = stepGuidAt(itemWorkflow, currentPosition.stage, currentPosition.step)
     const stepOnPage = stepGuid ? stepByGuid.get(stepGuid) : undefined
-    if (stepOnPage) stepOnPage.step.here_now.push(itemRef)
-    ;(stepOnPage?.stage ?? stageOfStep(null, currentPosition.stage))?.here_now.push(itemRef)
+    const targetStage = stepOnPage?.stage ?? stageOfStep(null, currentPosition.stage)
+    const itemStage = itemWorkflow.stages.find((stage) => stage.n === currentPosition.stage)
+    const stageStepGuids = new Set<string>([
+      ...(itemStage?.steps.map((step) => step.guid) ?? []),
+      ...(targetStage?.steps.map((step) => step.guid) ?? []),
+    ])
+    const progress = progressByItem.get(item.work_item_id)
+    const hasStageProgress =
+      item.passed_step_guids.some((guid) => stageStepGuids.has(guid)) ||
+      item.pending_gate?.stage === currentPosition.stage ||
+      (progress !== undefined && ([...stageStepGuids].some((guid) => progress.stepGuids.has(guid)) || progress.stages.has(currentPosition.stage)))
+
+    if (stepOnPage) {
+      stepOnPage.step.here_now.push(itemRef)
+      if (!hasStageProgress) stepOnPage.step.waiting_here.push(itemRef)
+    }
+    if (targetStage) {
+      targetStage.here_now.push(itemRef)
+      if (!hasStageProgress) targetStage.waiting_here.push(itemRef)
+    }
   }
 
   const workItemRefOf = (workItemId: string): WorkItemRef => ({ work_item_id: workItemId, issue: state.workItems[workItemId]?.issue ?? workItemId })
@@ -343,14 +427,26 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
   }
   const { measures, marks } = marksOf(eventsUntilAt, workflow)
   const noStep: MarkCount[] = []
-  for (const mark of marks) addMark((mark.step_guid ? stepByGuid.get(mark.step_guid)?.stage.marks : undefined) ?? noStep, mark)
+  for (const mark of marks) {
+    const target = mark.step_guid ? stepByGuid.get(mark.step_guid) : undefined
+    if (target) {
+      addMark(target.stage.marks, mark)
+      addMark(target.step.marks, mark)
+    } else {
+      addMark(noStep, mark)
+    }
+  }
   const inKeyOrder = (counts: MarkCount[]) => counts.sort((a, b) => measures.findIndex((measure) => measure.name === a.measure) - measures.findIndex((measure) => measure.name === b.measure))
-  for (const stage of stages) inKeyOrder(stage.marks)
+  for (const stage of stages) {
+    inKeyOrder(stage.marks)
+    for (const step of stage.steps) inKeyOrder(step.marks)
+  }
 
   return {
     at: at ?? eventsUntilAt.at(-1)?.at ?? '',
     workflow_version: workflow.version,
     stages,
+    policies: policiesOf(workflow),
     delivered: deliveredCount,
     abandoned: abandonedCount,
     waiting_to_deliver: waitingToDeliver,
