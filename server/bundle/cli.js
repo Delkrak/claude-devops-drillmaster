@@ -12062,7 +12062,7 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retro
     if (now.status !== "abandoned") {
       const question = questionNow(after, afterEvents);
       const undecidedWhy = question ? after.ownerWordsUndecided[wordsKeyOf(question)] : void 0;
-      const reason = read.error ? `Drillmaster could not read Owner's words: ${read.error}.` : read.rejected.length ? "Owner's words say not to abandon it." : undecidedWhy ? undecidedWhy : "Drillmaster did not find Owner saying to abandon it since its last move. Words Drillmaster already read without finding it don't count twice: Owner says it again, naming the work item.";
+      const reason = this.ports.reviewer instanceof UnavailableReviewer ? "Drillmaster's reviewer is off, so it reads none of Owner's words: turn it on with DRILLMASTER_REVIEWER=claude, or in a sandbox start it with --reviewer claude. Nothing is stored." : read.error ? `Drillmaster could not read Owner's words: ${read.error}${/[.!?]$/.test(read.error) ? "" : "."} Nothing is stored.` : read.rejected.length ? "Owner's words say not to abandon it." : undecidedWhy ? undecidedWhy : "Drillmaster did not find Owner saying to abandon it since its last move. Words Drillmaster already read without finding it don't count twice: Owner says it again, naming the work item.";
       throw new UserError(`Work item ${now.issue} stays open. ${reason} Owner decides an abandon in Owner's own words.`, 403);
     }
     if (!now.post_mortems.includes("drillmaster")) this.runInBackground(this.writeDrillmasterPostMortem(projectDir, workItemId, "retry at the retrospective"));

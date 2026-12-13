@@ -1352,8 +1352,10 @@ export class Drillmaster {
     if (now.status !== 'abandoned') {
       const question = questionNow(after, afterEvents)
       const undecidedWhy = question ? after.ownerWordsUndecided[wordsKeyOf(question)] : undefined
-      const reason = read.error
-        ? `Drillmaster could not read Owner's words: ${read.error}.`
+      const reason = this.ports.reviewer instanceof UnavailableReviewer
+        ? "Drillmaster's reviewer is off, so it reads none of Owner's words: turn it on with DRILLMASTER_REVIEWER=claude, or in a sandbox start it with --reviewer claude. Nothing is stored."
+        : read.error
+        ? `Drillmaster could not read Owner's words: ${read.error}${/[.!?]$/.test(read.error) ? '' : '.'} Nothing is stored.`
         : read.rejected.length
           ? "Owner's words say not to abandon it."
           : undecidedWhy

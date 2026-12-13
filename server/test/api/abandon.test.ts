@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { ScriptedReviewer } from '../../src/adapters/reviewers.js'
+import { UnavailableReviewer, type ScriptedReviewer } from '../../src/adapters/reviewers.js'
 import { Drillmaster } from '../../src/app.js'
 import { listen, type RunningServer } from '../../src/daemon/http.js'
 import { folderKey } from '../../src/adapters/projects.js'
@@ -265,5 +265,15 @@ describe('work_item_abandon: Owner has a work item abandoned (issue #44)', () =>
     const s = await state()
     expect(Object.values(s.workItems).filter((item) => item.status === 'delivered')).toEqual([])
     expect(s.workItems[dropped.id]!.status).toBe('abandoned')
+  })
+
+  it("refuses with the reviewer off, saying so, and stores nothing", async () => {
+    await start("s1", "KEE-11")
+    await ownerSays("s1", "drop it")
+    const offline = new Drillmaster({ ...ports, reviewer: new UnavailableReviewer() })
+    const result = await offline.callTool(project, "work_item_abandon", { key: "KEE-11", why: "x", post_mortem: EMPTY_POST_MORTEM })
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toContain("reviewer is off")
+    expect((await events()).some((event) => event.type === "work_item_abandoned" || event.type === "post_mortem_written")).toBe(false)
   })
 })
