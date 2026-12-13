@@ -102,7 +102,7 @@ describe('a key several open work items hold', () => {
     const dir = '/projects/one-holder'
     const { tool } = await project(dir, WORKFLOW_3)
     await tool('work_item_start', { key: 'KEE-6', title: 'CSV export', description: 'd' })
-    expect(textOf(await tool('work_item_start', { key: 'KEE-6', title: 'again', description: 'd' }))).toMatch(/Resume it with work_item_resume\(\{key: "KEE-6"\}\) instead\.$/)
+    expect(textOf(await tool('work_item_start', { key: 'KEE-6', title: 'again', description: 'd' }))).toMatch(/Resume it with work_item_resume\(\{key: "KEE-6"\}\) instead\.\nwork_item_find finds work items by words, in any state\.$/)
   })
 })
 

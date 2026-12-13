@@ -53,6 +53,7 @@ describe('stdio MCP shim', () => {
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name)).toEqual([
       'workflow_get',
+      'workflow_find',
       'workflow_setup',
       'workflow_retrospective',
       'workflow_stage',
@@ -65,6 +66,7 @@ describe('stdio MCP shim', () => {
       'work_item_deliver',
       'work_item_abandon',
       'work_item_status',
+      'work_item_find',
       'viewer_open',
       'drillmaster_upgrade',
     ])
@@ -120,10 +122,30 @@ describe('stdio MCP shim', () => {
     expect((await fetch(`${url}/`)).ok).toBe(true)
   })
 
+  it("can be told not to open the system browser, for Claude's own browser pane (issue #42)", async () => {
+    const { tools } = await client.listTools()
+    const viewerOpen = tools.find((t) => t.name === 'viewer_open')!
+    expect(viewerOpen.inputSchema.properties).toMatchObject({ system_browser: { type: 'boolean' } })
+    expect(viewerOpen.description).toMatch(/system_browser: false/)
+    const { url } = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string }
+    const result = await client.callTool({ name: 'viewer_open', arguments: { system_browser: false } })
+    expect(result.isError).toBeFalsy()
+    expect(text(result)).toBe(`Drillmaster viewer of this project: ${url}/\nNot opened in the system browser (system_browser: false): open the address in Claude's browser pane.`)
+  })
+
   it("starts the project's server when it isn't running, and says so", async () => {
     const before = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string; pid: number }
     process.kill(before.pid)
     await waitUntil(async () => !(await fetch(`${before.url}/health`).then(() => true, () => false)))
+    // A call with an argument the tool doesn't take is refused, and starts no server (issue #42).
+    for (const args of [{ browser: 'pane' }, { system_browser: 'no' }]) {
+      const refused = await client.callTool({ name: 'viewer_open', arguments: args })
+      expect(refused.isError).toBe(true)
+      expect(text(refused)).toMatch(/viewer_open takes one optional argument, system_browser \(true or false\)/)
+    }
+    // A killed server leaves its daemon.json (Windows) or removes it (SIGTERM elsewhere): no new one is announced.
+    const announced = await readFile(serverInfoFile(), 'utf8').then((info) => JSON.parse(info) as { pid: number }, () => undefined)
+    expect(announced?.pid ?? before.pid).toBe(before.pid)
     const result = await client.callTool({ name: 'viewer_open', arguments: {} })
     expect(result.isError).toBeFalsy()
     const after = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string; pid: number }

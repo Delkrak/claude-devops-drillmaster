@@ -43,6 +43,17 @@ function session() {
 }
 
 describe("Owner's inputs, each where it belongs", () => {
+  it('takes a find or a status read after Owner\'s words as no action they led to (issue #46)', () => {
+    const strip = (events: DrillmasterEvent[]) => ownerInputsOf(events).map(({ prompt: text, role, work_item_id: workItemId, after_delivery: afterDelivery }) => [text, role, workItemId, afterDelivery])
+    const plain = strip(session())
+    const withReads = session().flatMap((candidate) =>
+      candidate.type === 'work_trace' && candidate.hook === 'UserPromptSubmit'
+        ? [candidate, tool('mcp__plugin_drillmaster_drillmaster__work_item_find', candidate.work_item_id), tool('mcp__drillmaster__workflow_find', candidate.work_item_id), tool('work_item_status', candidate.work_item_id)]
+        : [candidate],
+    )
+    expect(strip(withReads)).toEqual(plain)
+  })
+
   it('gives the input that starts a work item to that one, not to the one the session was on', () => {
     expect(ownerInputsOf(session()).map(({ prompt: text, role, work_item_id: workItemId, after_delivery: afterDelivery }) => [text, role, workItemId, afterDelivery])).toEqual([
       ['do issue #1', 'start', 'wi_1', false],

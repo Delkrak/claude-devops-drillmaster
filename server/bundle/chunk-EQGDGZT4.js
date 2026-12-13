@@ -9,7 +9,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-Q5ULIOBK.js";
+} from "./chunk-NMUIVT6S.js";
 
 // src/projectServer.ts
 import { spawn as spawn2 } from "node:child_process";
@@ -48,7 +48,7 @@ function currentToolName(name) {
 var namesOfTool = (tool) => [.../* @__PURE__ */ new Set([tool, ...Object.entries(OLD_TOOL_NAMES).flatMap(([old, now]) => now === tool ? [old] : [])])];
 var tracedToolPattern = (tools) => new RegExp(`(?:^|__)(${[...new Set(tools.flatMap(namesOfTool))].join("|")})$`);
 var TAKE_UP_TOOLS = ["work_item_start", "work_item_resume"];
-var READ_ONLY_TOOLS = ["workflow_get", "work_item_status"];
+var READ_ONLY_TOOLS = ["workflow_get", "workflow_find", "work_item_status", "work_item_find"];
 var GATE_TOOL = "work_item_gate";
 
 // src/core/refs.ts
@@ -22549,6 +22549,7 @@ export {
   labelConditionOf,
   parsePipeline,
   runPipeline,
+  ITEM_MOVES,
   lastMoveOf,
   ownerInputsOf,
   isFriction,

@@ -6,6 +6,7 @@ import {
   COUNTED_MEASURES,
   GATE_TOOL,
   GateKind,
+  ITEM_MOVES,
   InvalidArtifact,
   InvalidKey,
   InvalidReference,
@@ -125,7 +126,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-WXKWOLJ2.js";
+} from "./chunk-EQGDGZT4.js";
 import {
   VERSION,
   __commonJS,
@@ -138,7 +139,7 @@ import {
   requestJson,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-Q5ULIOBK.js";
+} from "./chunk-NMUIVT6S.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -7420,60 +7421,6 @@ function judgeExperiments(workflow, deliveredItems) {
   });
 }
 
-// src/core/feedback.ts
-var FeedbackInput = external_exports.object({ refs: external_exports.array(external_exports.string().min(1)), text: external_exports.string().min(1) }).strict();
-var ReflectionInput = external_exports.object({ experiment: external_exports.number().int().positive(), text: external_exports.string().min(1) }).strict();
-var FEEDBACK_REFS_HELP = 'refs name what it is about: "step 1.2", "stage 1", "rule pr 1.1", "policy pr", "label bug", "capture tests", or "tool work_item_deliver" for Drillmaster itself. Leave refs empty for the workflow as a whole.';
-function resolveFeedback(workflow, entries, toolNames, unknownRefs) {
-  return entries.map((entry) => ({
-    text: entry.text,
-    refs: entry.refs.flatMap((text) => {
-      try {
-        const resolved = resolveRef(workflow, text, { toolNames });
-        return [{ ref: resolved.ref, guid: resolved.guid }];
-      } catch (error) {
-        if (unknownRefs === "drop" && error instanceof InvalidReference) return [];
-        throw error;
-      }
-    })
-  }));
-}
-var asFeedbackList = (value) => {
-  if (Array.isArray(value)) return value;
-  return typeof value === "string" && value.trim() ? [{ refs: [], text: value }] : [];
-};
-var inputRefs = (entries) => entries.map((entry) => ({ ...entry, refs: entry.refs.map((mention) => mention.ref.startsWith("metric ") ? { ...mention, ref: `input ${mention.ref.slice("metric ".length)}` } : mention) }));
-function migrateEvent(raw) {
-  const event = raw.type === "metric_recorded" ? { ...raw, type: "input_set" } : raw;
-  if (event.type === "post_mortem_written" && Array.isArray(event.keep)) return { ...event, keep: inputRefs(event.keep), change: inputRefs(event.change) };
-  if (event.type === "retrospective_ran" && Array.isArray(event.findings.keep)) {
-    return { ...event, findings: { ...event.findings, keep: inputRefs(event.findings.keep), improve: inputRefs(event.findings.improve) } };
-  }
-  if (event.type === "post_mortem_written") {
-    const legacy = event;
-    const { free_text: freeText, ...rest } = legacy;
-    return {
-      ...rest,
-      keep: asFeedbackList(legacy.keep),
-      change: [...asFeedbackList(legacy.change), ...asFeedbackList(freeText)],
-      experiment_reflections: asFeedbackList(legacy.experiment_reflections).map((entry) => ({ experiment: null, text: entry.text }))
-    };
-  }
-  if (event.type === "retrospective_ran") {
-    const findings = event.findings;
-    return { ...event, findings: { ...event.findings, keep: asFeedbackList(findings.keep), improve: asFeedbackList(findings.improve) } };
-  }
-  return event;
-}
-function feedbackOnDrillmaster(events) {
-  return events.flatMap((event) => {
-    const entries = event.type === "post_mortem_written" ? [...event.keep, ...event.change].map((entry) => ({ entry, from: `${event.author}'s post mortem`, workItemId: event.work_item_id })) : event.type === "retrospective_ran" ? [...event.findings.keep, ...event.findings.improve].map((entry) => ({ entry, from: `retrospective ${event.retro_id}`, workItemId: null })) : [];
-    return entries.flatMap(
-      ({ entry, from, workItemId }) => entry.refs.filter((mention) => mention.ref.startsWith("tool ")).map((mention) => ({ at: event.at, tool: currentToolName(mention.ref.slice("tool ".length)), text: entry.text, from, work_item_id: workItemId }))
-    );
-  });
-}
-
 // src/core/updates.ts
 var LEVEL_RANK = { patch: 0, minor: 1, major: 2 };
 function levelBetween(from, to) {
@@ -8027,549 +7974,70 @@ function deliverWorkItem(item, args) {
   };
 }
 
-// src/core/questions.ts
-var MAX_QUOTED_ANSWER_LENGTH = 300;
-function stagedEditOf(call) {
-  if (call.action !== "patch") return call;
-  return { action: "amend", n: call.n, ...call.patch };
-}
-function callOfEdit(edit) {
-  const { action, n, ...fields } = edit;
-  if (action === "amend") return { edit: "patch", n, patch: fields };
-  return { edit: action, ...n !== void 0 ? { n } : {}, ...fields };
-}
-function stagedEditKey(edit) {
-  let hash = 2166136261;
-  for (const char of JSON.stringify(edit)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0;
-  return `${edit.action}${"n" in edit ? `-${edit.n}` : ""}-${hash.toString(16).padStart(8, "0")}`;
-}
-var MAX_EDIT_OPS_LENGTH = 1e4;
-function stagedEditWords(state, edit) {
-  const named = "n" in edit ? state.staged?.changes[edit.n - 1]?.change : void 0;
-  if (edit.action === "add") return `change the Drillmaster workflow: ${edit.change}`;
-  if (edit.action === "remove") return `take the staged change "${named ?? `number ${edit.n}`}" out again`;
-  const parts = [
-    ...edit.change !== void 0 && edit.change !== named ? [`its line to "${edit.change}"`] : [],
-    ...edit.purpose !== void 0 ? [`its purpose to "${edit.purpose}"`] : [],
-    ...edit.ops !== void 0 ? [`its workflow operations, to the ones below`] : [],
-    ...edit.open_items !== void 0 ? [`what it means for open work items to ${edit.open_items === "go_through" ? "go through" : "redo"}`] : []
-  ];
-  return `change the staged change "${named ?? `number ${edit.n}`}": ${parts.join(", ") || "nothing"}`;
-}
-function stagedEditQuestion(state, edit) {
-  if (!state.workflow) return void 0;
-  const words = stagedEditWords(state, edit);
-  const ops = "ops" in edit && edit.ops ? JSON.stringify(edit.ops) : "";
-  return {
-    kind: "staged_edit",
-    edit: stagedEditKey(edit),
-    staging: edit,
-    on_version: state.staged?.base_version ?? state.workflow.version,
-    question: `Did Owner ask to ${words}, or say yes when Agent asked whether to? Accepted only when Owner's own words ask for, or agree to, this change to the workflow itself: its stages, steps, gates, policies, rules or labels. Words about staging, adding or committing files or code (git) are not about the workflow: leave it undecided. Owner need not say "Drillmaster": "change the workflow" counts. Rejected only when Owner said no to this edit; when Owner just did not ask for it, leave it undecided and say so.`,
-    header: "Stage it",
-    decides_on: [
-      `## The edit: ${words}`,
-      ..."purpose" in edit && edit.purpose ? ["", `Its purpose: ${edit.purpose}`] : [],
-      ..."open_items" in edit && edit.open_items ? [`Open work items: ${edit.open_items === "go_through" ? "go through" : "redo"}`] : [],
-      ...ops ? ["", "## Its workflow operations, whole", ops] : []
-    ].join("\n")
-  };
-}
-var bulletsOr = (lines, none) => lines.length ? lines.map((line) => `- ${line}`) : [`- ${none}`];
-function ownerGatePreview(workflow, item, stage, stepNumber, report) {
-  const step = stepAt(workflow, stage, stepNumber);
-  const rules = (step?.rules ?? []).map((ruleRef) => {
-    const rule = findRule(workflow, ruleRef);
-    return rule ? `${ruleRef}: ${rule.rule} (verified by ${rule.verified_by})` : ruleRef;
-  });
-  return [
-    `## ${item.issue}: step ${stage}.${stepNumber} "${step?.name ?? ""}"`,
-    ...item.description ? ["", item.description] : [],
-    "",
-    "## What Agent reports",
-    report.trim() || "Nothing.",
-    "",
-    "## Assumptions Agent made",
-    ...bulletsOr(item.assumptions.map((assumption) => assumption.text), "none"),
-    "",
-    "## The rules it must meet",
-    ...bulletsOr(rules, "none: judge it by what you want")
-  ].join("\n");
-}
-function ownerGateQuestion(state, item) {
-  const gate = item.pending_gate;
-  if (gate?.gate !== "owner") return void 0;
-  const workflow = workflowOfWorkItem(state, item);
-  const step = stepAt(workflow, gate.stage, gate.step);
-  return {
-    kind: "owner_gate",
-    work_item_id: item.work_item_id,
-    stage: gate.stage,
-    step: gate.step,
-    question: `Owner gate of ${item.work_item_id} (${item.issue}), step ${gate.stage}.${gate.step} "${step?.name ?? ""}": is this what Owner wants?`,
-    header: "Owner gate",
-    decides_on: ownerGatePreview(workflow, item, gate.stage, gate.step, gate.text)
-  };
-}
-var MAX_QUOTED_JUSTIFICATION_LENGTH = 200;
-function stepSkipQuestion(state, item) {
-  const skip = item.pending_skip;
-  if (skip?.decided_by !== "owner") return void 0;
-  const step = stepAt(workflowOfWorkItem(state, item), skip.stage, skip.step);
-  const decidesOn = [
-    `## ${item.issue}: skip step ${skip.stage}.${skip.step} "${step?.name ?? ""}"?`,
-    "",
-    "## Why Agent wants to skip it",
-    skip.why,
-    "",
-    "## What the step asks for",
-    step?.instruction || "No instruction."
-  ].join("\n");
-  return {
-    kind: "step_skip",
-    work_item_id: item.work_item_id,
-    stage: skip.stage,
-    step: skip.step,
-    step_name: step?.name ?? "",
-    question: `Skip step ${skip.stage}.${skip.step} "${step?.name ?? ""}" of ${item.work_item_id} (${item.issue})? Agent says: ${quote(skip.why, MAX_QUOTED_JUSTIFICATION_LENGTH)}`,
-    header: "Skip step",
-    decides_on: decidesOn
-  };
-}
-function stagedChangeQuestion(state) {
-  const handIn = state.staged?.hand_in;
-  if (!state.staged || !handIn || handIn.decided) return void 0;
-  return {
-    kind: "staged_change",
-    hand_in: handIn.n,
-    question: `Hand-in ${handIn.n} of the staged change: ${state.staged.changes.length} change${state.staged.changes.length === 1 ? "" : "s"} to the workflow, applied together as one version. Does Owner approve hand-in ${handIn.n}? Owner's yes counts only when it names hand-in ${handIn.n}; a no or a change request sends it back.`,
-    header: `Hand-in ${handIn.n}`,
-    decides_on: stagedPreview(state.staged, handIn)
-  };
-}
-function stagedDropQuestion(state) {
-  if (!state.staged) return void 0;
-  return {
-    kind: "staged_drop",
-    edit: state.staged.last_edit.event,
-    question: `Did Owner say to drop the staged change, all ${state.staged.changes.length} of its changes, throwing it away? Accepted only when Owner said to drop or discard the staged change itself; a no, or a change to one of its changes, is rejected.`,
-    header: "Drop",
-    decides_on: stagedPreview(state.staged, null)
-  };
-}
-function itemAbandonQuestion(state, args) {
-  const item = state.workItems[args.work_item_id];
-  if (!item || item.status !== "active") return void 0;
-  const names = [item.key, item.work_item_id, item.title ? `"${item.title}"` : void 0].filter(Boolean).join(", ");
-  return {
-    kind: "item_abandon",
-    ...args,
-    question: [
-      `Did Owner say to abandon work item ${item.issue} (${item.work_item_id}), so it ends early without being delivered?`,
-      "Accepted when Owner said to abandon, drop, close out or stop that work item, whatever Agent's reason says; a no, a pause, or a change to the work is rejected.",
-      "Don't weigh Agent's reason or whether abandoning is wise: it is Owner's call, and the reason is shown only so you know which work this is.",
-      `A line said in a session on this work item may mean it without naming it ("drop it"). A line said in any other session counts only when it shows it means this item: it names it (${names}), or it answers Agent's question just before it that named the item. A "drop it" that shows no item may be about another item or the staged change.`
-    ].join(" "),
-    header: "Abandon",
-    decides_on: [`Work item ${item.work_item_id}${item.key ? ` ${item.key}` : ""}${item.title ? ` "${item.title}"` : ""}, ${whereItemIs(item)}.`, "", "Agent's reason:", args.why].join("\n")
-  };
-}
-function stagedPreview(staged, handIn) {
-  return [
-    `## The changes (${staged.changes.length})`,
-    ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || "no purpose given"} (open work items: ${change.open_items === "go_through" ? "go through" : "redo"})`),
-    ...handIn ? [
-      "",
-      "## Drillmaster's review",
-      handIn.review || "Nothing to add.",
-      "",
-      "## How it is judged",
-      handIn.experiment_problem ? `Not measured: ${handIn.experiment_problem}` : `On ${handIn.experiment.measure}${handIn.experiment.target !== void 0 && handIn.experiment.target !== null ? `, aiming for ${handIn.experiment.target}` : ""}, after ${handIn.experiment.judge_after ?? 3} delivered work items.`,
-      ...handIn.experiment.hypothesis ? ["", "## What should happen", handIn.experiment.hypothesis] : []
-    ] : []
-  ].join("\n");
-}
-function pendingOwnerQuestions(state) {
-  const items = Object.values(state.workItems);
-  return [
-    ...items.flatMap((item) => ownerGateQuestion(state, item) ?? []),
-    ...items.flatMap((item) => stepSkipQuestion(state, item) ?? []),
-    ...[stagedChangeQuestion(state)].filter((question) => question !== void 0),
-    ...[stageAskQuestion(state)].filter((question) => question !== void 0)
-  ];
-}
-function stageAskQuestion(state) {
-  const ask = state.stageAsk;
-  if (!ask) return void 0;
-  const question = stagedEditQuestion(state, ask.staging);
-  return question?.kind === "staged_edit" ? { ...question, on_version: ask.on_version, header: "Agent asks to stage" } : void 0;
-}
-var quote = (text, maxLength = MAX_QUOTED_ANSWER_LENGTH) => text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
-var decidedVia = (chat) => ({ via: "chat", owner_words: chat.owner_words });
-var chatWhy = (chat) => `Owner ${chat.decision} in chat: "${quote(chat.quote)}"`;
-var inChat = (chat) => ` in chat ("${quote(chat.quote)}")`;
-function decideOwnerQuestion(state, question, chat) {
-  const accepted = chat.decision === "accepted";
-  switch (question.kind) {
-    case "owner_gate": {
-      const item = state.workItems[question.work_item_id];
-      const workflow = workflowOfWorkItem(state, item);
-      const passed = accepted ? nextPosition(workflow, question.stage, question.step) : { next: { stage: question.stage, step: question.step }, done: false };
-      const moved = accepted ? moveOn(state, item, workflow, passed, { doneNow: [stepGuidAt(workflow, question.stage, question.step)] }) : void 0;
-      const rules = stepAt(workflow, question.stage, question.step)?.rules ?? [];
-      const stepLabel = `step ${question.stage}.${question.step}`;
-      return {
-        events: [
-          {
-            type: "gate_verdict",
-            work_item_id: question.work_item_id,
-            ...atStep(workflow, question.stage, question.step),
-            accepted,
-            by: "owner",
-            ...decidedVia(chat),
-            why: chatWhy(chat),
-            rule: rules.length ? rules.join(", ") : null,
-            ...passed
-          },
-          ...moved?.events ?? []
-        ],
-        lines: [
-          moved ? `Owner approved the Owner gate of ${stepLabel}${inChat(chat)}. ${moved.update ? `${updateLine(describeUpdate(moved.update))} ` : ""}${nextLine(describeMove(moved), item)}` : `Owner rejected the Owner gate of ${stepLabel} in chat: "${quote(chat.quote)}". Do what Owner asks, and hand the gate in again.`
-        ]
-      };
-    }
-    case "staged_change":
-      return {
-        events: [{ type: "stage_decided", base: state.latestStagingEvent, hand_in: question.hand_in, approved: accepted, by: "owner", via: "chat", quote: chat.quote, owner_words: chat.owner_words }],
-        lines: [
-          accepted ? `Owner approved hand-in ${question.hand_in}${inChat(chat)}. Apply it: workflow_stage({action: "apply"}).` : `Owner sent hand-in ${question.hand_in} back in chat: "${quote(chat.quote)}". Talk it through with Owner, change what Owner asks, and hand it in again.`
-        ]
-      };
-    case "item_abandon": {
-      if (!accepted) return { events: [], lines: [] };
-      const item = state.workItems[question.work_item_id];
-      return {
-        events: [
-          { type: "work_item_abandoned", work_item_id: item.work_item_id, why: question.why, quote: chat.quote, owner_words: chat.owner_words, stage: item.stage, step: item.step },
-          { type: "post_mortem_written", work_item_id: item.work_item_id, author: "agent", ...question.post_mortem }
-        ],
-        lines: [`Owner had work item ${item.issue} abandoned${inChat(chat)}. It is closed, with your post mortem.`]
-      };
-    }
-    case "staged_drop":
-      return accepted ? { events: [{ type: "stage_dropped", base: state.latestStagingEvent, quote: chat.quote, owner_words: chat.owner_words }], lines: [`Owner had the staged change dropped${inChat(chat)}. Nothing is staged now.`] } : { events: [], lines: [] };
-    case "staged_edit": {
-      const { action, ...edit } = question.staging;
-      return accepted ? {
-        events: [
-          {
-            type: "change_staged",
-            base: state.latestStagingEvent,
-            edit: action,
-            ...edit,
-            on_version: question.on_version,
-            owner_words: chat.owner_words,
-            quote: chat.quote,
-            key: question.edit,
-            ...chat.quote_at !== void 0 ? { quote_at: chat.quote_at } : {},
-            ...chat.words_used ? { words_used: chat.words_used } : {}
-          }
-        ],
-        lines: [
-          `Owner agreed to ${stagedEditWords(state, question.staging)}${inChat(chat)}. ${action === "remove" ? "The change is taken out." : "It is staged."}${state.staged?.hand_in ? ` Hand-in ${state.staged.hand_in.n} is withdrawn: hand it in again when Owner is happy with it.` : ""}`
-        ]
-      } : {
-        // A no ends Agent's waiting question, when this is it.
-        events: state.stageAsk?.key === question.edit ? [{ type: "stage_ask_answered", ask: state.stageAsk.event, quote: chat.quote, owner_words: chat.owner_words }] : [],
-        lines: [`Owner said no to it in chat: "${quote(chat.quote)}". It is not staged.`]
-      };
-    }
-    case "step_skip": {
-      const item = state.workItems[question.work_item_id];
-      const decided = decideSkip(state, item, { accepted, by: "owner", ...decidedVia(chat), why: chatWhy(chat) });
-      const move = decided.answer;
-      return {
-        events: decided.events,
-        lines: [
-          accepted ? `Owner approved skipping step ${question.stage}.${question.step}${inChat(chat)}. ${move.update ? `${updateLine(move.update)} ` : ""}${nextLine(move, item)}` : `Owner rejected skipping step ${question.stage}.${question.step} in chat: "${quote(chat.quote)}". Do the step.`
-        ]
-      };
+// src/core/marks.ts
+var OLD_FRICTION = "friction (old)";
+var OLD_FRICTION_DEFINITION = "Owner's inputs a separate judge called friction, and Owner gates Owner sent back, before the workflow defined its measures.";
+function marksOf(events, workflow, workItemId) {
+  const isOfTheWorkItem = (id) => workItemId === void 0 || id === workItemId;
+  const shown = workflow.measures.filter((measure) => measure.show);
+  const promptByEventId = new Map(events.flatMap((event) => event.type === "work_trace" && event.prompt !== void 0 ? [[event.id, event.prompt]] : []));
+  const atByEventId = new Map(events.map((event) => [event.id, event.at]));
+  const occurrenceMarks = [];
+  for (const event of events) {
+    if (event.type !== "post_mortem_written" && event.type !== "late_measures_judged") continue;
+    if (event.type === "post_mortem_written" && event.author !== "drillmaster" || !isOfTheWorkItem(event.work_item_id)) continue;
+    for (const judgement of event.measured ?? []) {
+      if (!shown.some((measure) => measure.name === judgement.measure)) continue;
+      for (const occurrence of judgement.occurrences) {
+        occurrenceMarks.push({
+          measure: judgement.measure,
+          work_item_id: event.work_item_id,
+          step_guid: occurrence.step_guid,
+          at: occurrence.events.map((id) => atByEventId.get(id) ?? "").filter(Boolean).sort()[0] ?? event.at,
+          after_delivery: false,
+          why: occurrence.why,
+          placed_why: null,
+          prompts: occurrence.events.flatMap((id) => promptByEventId.get(id) ?? [])
+        });
+      }
     }
   }
-}
-var nextLine = (move, item) => move.done ? DELIVER_LINE : move.session_done ? `This session's stages are done: the work item waits at step ${move.next.stage}.${move.next.step}. Stop, and tell Owner. ${resumeLine(item)}` : move.waiting_for_labels ? `Next: step ${move.next.stage}.${move.next.step}, which can't be told without label ${move.waiting_for_labels.map((wait) => wait.label).join(", ")} (${move.waiting_for_labels[0].needed_by} needs it), not reported yet: send it as \`labels\` with work_item_skip when it makes the step not apply, or with the step's gate (work_item_gate) when it makes it apply.` : `Next: step ${move.next.stage}.${move.next.step} (work_item_status shows it).`;
-var updateLine = (update) => `The work item updated from workflow ${update.from_version} to ${update.to_version}, keeping ${update.kept.length ? `step ${update.kept.join(", ")}` : "no step"} as done.`;
-var wordsKeyOf = (question) => questionKeyOf(question);
-function wordsWindowOf(state, question) {
-  if (question.kind === "item_abandon") return { since: "event", event: question.last_move, item: question.work_item_id };
-  if (question.kind === "staged_change") return { since: "event", event: state.staged.hand_in.event };
-  if (question.kind === "staged_drop") return { since: "event", event: question.edit };
-  if (question.kind === "staged_edit") return { since: "event", event: state.stagingWordsSince, used: state.stagingWordsUsed };
-  if (question.stage === null || question.step === null) return { since: "start", work_item_id: question.work_item_id };
-  const workflow = workflowOfWorkItem(state, state.workItems[question.work_item_id]);
-  const guid = stepGuidAt(workflow, question.stage, question.step);
-  return {
-    since: "step",
-    work_item_id: question.work_item_id,
-    stage: question.stage,
-    step: question.step,
-    ...guid ? { step_guid: guid } : {},
-    afterOwnerDecision: true,
-    ...question.kind === "step_skip" ? { inAdvance: true } : {}
-  };
-}
-
-// src/core/toolCapture.ts
-var SHELL_TOOLS = /^(Bash|PowerShell)$/;
-var MAX_KEPT_ENTRIES = 50;
-var MAX_KEPT_LINE_LENGTH = 300;
-var OUTPUT_LENGTH_CLAUDE_CODE_MAY_SHORTEN = 25e3;
-var capLine = (line) => line.length > MAX_KEPT_LINE_LENGTH ? `${line.slice(0, MAX_KEPT_LINE_LENGTH)}...` : line;
-function captureToolOutput(workflow, toolName, toolInput, output, redact) {
-  if (!workflow || !toolName || !SHELL_TOOLS.test(toolName) || output === void 0) return void 0;
-  const command = toolInput && typeof toolInput === "object" ? toolInput.command : void 0;
-  if (typeof command !== "string") return void 0;
-  const rules = workflow.tool_captures.filter((rule) => new RegExp(rule.command).test(command));
-  if (rules.length === 0) return void 0;
-  const result = { captures: [], foundNothing: [], mayBeShortened: output.length >= OUTPUT_LENGTH_CLAUDE_CODE_MAY_SHORTEN };
-  for (const rule of rules) {
-    const entries = runPipeline(parsePipeline(rule.keep), output).slice(0, MAX_KEPT_ENTRIES);
-    if (entries.length === 0) {
-      result.foundNothing.push(rule.name);
-      continue;
-    }
-    result.captures.push({
-      name: rule.name,
-      lines: entries.map((entry) => redact(capLine(entry.line))),
-      fields: entries.filter((entry) => Object.keys(entry.fields).length > 0).map((entry) => Object.fromEntries(Object.entries(entry.fields).map(([field, value]) => [field, redact(capLine(value))])))
+  const judgedItemIds = new Set(judgedMeasuresOf(events).keys());
+  const judgedMarks = occurrenceMarks.filter((mark) => judgedItemIds.has(mark.work_item_id));
+  const hasOldFriction = (workItemId2, drillmasterVersion) => !judgedItemIds.has(workItemId2) && writtenBeforeMeasuresWereJudged(drillmasterVersion);
+  const oldMarks = [];
+  for (const event of events) {
+    if (event.type !== "gate_verdict" || event.by !== "owner" || event.accepted || !isOfTheWorkItem(event.work_item_id) || !hasOldFriction(event.work_item_id, event.drillmaster_version)) continue;
+    oldMarks.push({ measure: OLD_FRICTION, work_item_id: event.work_item_id, step_guid: event.step_guid ?? null, at: event.at, after_delivery: false, why: `you sent it back at your gate: ${event.why}`, placed_why: null, prompts: [] });
+  }
+  const frictionJudgements = frictionJudgementsOf(events);
+  const frictionPlacements = frictionPlacementsOf(events);
+  const versionByEventId = new Map(events.map((event) => [event.id, event.drillmaster_version]));
+  for (const input of ownerInputsOf(events)) {
+    if (!input.work_item_id || !isOfTheWorkItem(input.work_item_id) || !hasOldFriction(input.work_item_id, versionByEventId.get(input.event_id)) || !isFriction(input, frictionJudgements)) continue;
+    const placement = frictionPlacements.get(input.event_id);
+    oldMarks.push({
+      measure: OLD_FRICTION,
+      work_item_id: input.work_item_id,
+      // Unplaced, it stays where it happened.
+      step_guid: placement ? placement.step_guid : input.step_guid ?? null,
+      at: input.at,
+      after_delivery: input.after_delivery,
+      why: frictionJudgements.get(input.event_id)?.why ?? "",
+      placed_why: placement?.why ?? null,
+      prompts: [input.prompt]
     });
   }
-  return result;
-}
-
-// src/core/hooks.ts
-var HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "SubagentStop"];
-var MAX_TRACED_INPUT_LENGTH = 2e3;
-var MAX_TRACED_OUTPUT_LINES = 20;
-var MAX_TRACED_OUTPUT_LENGTH = 2e3;
-var SECRET_KEY_NAME = /token/i;
-var SECRET_IN_JSON_TEXT = /(\\?"(?:agent_)?token\\?"\s*:\s*\\?")[^"\\]+/g;
-var WELL_KNOWN_SECRETS = [
-  [/(agent_token:\s*)[A-Za-z0-9_-]+/g, "$1[redacted]"],
-  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[redacted private key]"],
-  [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, "[redacted]"],
-  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, "[redacted]"],
-  [/\bsk-[A-Za-z0-9_-]{16,}/g, "[redacted]"],
-  [/\bAKIA[0-9A-Z]{16}\b/g, "[redacted]"],
-  [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, "[redacted]"],
-  [/\b(\w*(?:password|passwd|pwd|secret|api[_-]?key))(\s*[=:]\s*)("?)[^\s"',;]+/gi, "$1$2$3[redacted]"]
-];
-var redactSecretText = (text) => WELL_KNOWN_SECRETS.reduce((redacted, [pattern, replacement]) => redacted.replace(pattern, replacement), text.replace(SECRET_IN_JSON_TEXT, "$1[redacted]"));
-function redactTokens(value) {
-  if (typeof value === "string") return redactSecretText(value);
-  if (Array.isArray(value)) return value.map(redactTokens);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, field]) => [key, SECRET_KEY_NAME.test(key) && typeof field === "string" ? "[redacted]" : redactTokens(field)])
-    );
-  }
-  return value;
-}
-function truncateForTrace(value) {
-  if (value === void 0) return void 0;
-  const text = typeof value === "string" ? value : JSON.stringify(value);
-  return text.length > MAX_TRACED_INPUT_LENGTH ? `${text.slice(0, MAX_TRACED_INPUT_LENGTH)}...` : text;
-}
-var CLAUDE_CODE_CWD_NOTE = /\s*Shell cwd was reset to [^\n]*\s*$/;
-var toolOutputText = (toolResponse) => toolResponseText(toolResponse)?.replace(CLAUDE_CODE_CWD_NOTE, "");
-function toolResponseText(toolResponse) {
-  if (toolResponse === void 0 || toolResponse === null) return void 0;
-  if (typeof toolResponse === "string") return toolResponse;
-  if (Array.isArray(toolResponse)) {
-    const texts = toolResponse.map((part) => part && typeof part === "object" && typeof part.text === "string" ? part.text : JSON.stringify(part));
-    return texts.join("\n");
-  }
-  if (typeof toolResponse === "object") {
-    const { stdout, stderr, content, error } = toolResponse;
-    const streams = [stdout, stderr].filter((stream) => typeof stream === "string" && stream !== "");
-    if (streams.length) return streams.join("\n");
-    if (typeof error === "string") return error;
-    if (typeof content === "string") return content;
-    if (Array.isArray(content)) return toolResponseText(content);
-  }
-  return JSON.stringify(toolResponse);
-}
-function outputTailForTrace(toolResponse) {
-  const text = toolResponseText(toolResponse);
-  if (!text?.trim()) return void 0;
-  const tail = text.trimEnd().split(/\r?\n/).slice(-MAX_TRACED_OUTPUT_LINES).join("\n");
-  const capped2 = tail.length > MAX_TRACED_OUTPUT_LENGTH ? `...${tail.slice(-MAX_TRACED_OUTPUT_LENGTH)}` : tail;
-  return redactSecretText(capped2);
-}
-function exitCodeOf(toolResponse) {
-  if (!toolResponse || typeof toolResponse !== "object") return void 0;
-  const { exit_code, exitCode, returnCode, code } = toolResponse;
-  const found = [exit_code, exitCode, returnCode, code].find((candidate) => typeof candidate === "number");
-  return found;
-}
-var TAKE_UP_TOOL = tracedToolPattern(TAKE_UP_TOOLS);
-var NAMED_WORK_ITEM = new RegExp(`${WORK_ITEM_ID_PATTERN.source}\\s*\\\\?"?([A-Za-z0-9_-]+)`);
-function takenUpWorkItemId(payload) {
-  if (payload.hook_event_name !== "PostToolUse" || !payload.tool_name || !TAKE_UP_TOOL.test(payload.tool_name) || toolResponseIsError(payload.tool_response)) return void 0;
-  return NAMED_WORK_ITEM.exec(JSON.stringify(payload.tool_response ?? ""))?.[1];
-}
-function toolResponseIsError(toolResponse) {
-  if (!toolResponse || typeof toolResponse !== "object") return false;
-  const { isError, is_error, error, success } = toolResponse;
-  return isError === true || is_error === true || error !== void 0 && error !== null || success === false;
-}
-function handleHook(state, hookEvent, payload, recordRaw, context = {}) {
-  if (!state.initialized || !state.workflow) return { events: [] };
-  const sessionId = payload.session_id;
-  if (!sessionId) return { events: [] };
-  const events = [];
-  const knownSession = state.sessions[sessionId];
-  if (!knownSession) {
-    events.push({ type: "session_registered", session_id: sessionId, source: hookEvent === "SessionStart" ? payload.source ?? "startup" : "implicit" });
-  }
-  let workItemId = knownSession?.work_item_id ?? null;
-  const takenUpId = takenUpWorkItemId({ ...payload, hook_event_name: hookEvent });
-  if (takenUpId && state.workItems[takenUpId]) {
-    events.push({ type: "session_bound", session_id: sessionId, work_item_id: takenUpId });
-    workItemId = takenUpId;
-  }
-  const item = workItemId ? state.workItems[workItemId] : void 0;
-  const trace = {
-    type: "work_trace",
-    session_id: sessionId,
-    work_item_id: workItemId,
-    ...item ? atStep(workflowOfWorkItem(state, item), item.stage, item.step) : { stage: null, step: null },
-    hook: hookEvent
-  };
-  if (payload.tool_name) {
-    trace.tool = payload.tool_name;
-    trace.input = truncateForTrace(redactTokens(payload.tool_input));
-  }
-  if (hookEvent === "PostToolUse" || hookEvent === "PostToolUseFailure") {
-    const failed = hookEvent === "PostToolUseFailure";
-    const response = failed ? payload.error ?? payload.tool_response : payload.tool_response;
-    const exitCode = exitCodeOf(response);
-    trace.error = failed || toolResponseIsError(response) || exitCode !== void 0 && exitCode !== 0;
-    if (exitCode !== void 0) trace.exit_code = exitCode;
-    const workflow = item ? workflowOfWorkItem(state, item) : state.workflow;
-    const captured = captureToolOutput(workflow, payload.tool_name, payload.tool_input, toolOutputText(response), (text) => redactTokens(text));
-    if (captured?.captures.length) trace.captures = captured.captures;
-    if (captured?.foundNothing.length) trace.capture_found_nothing = captured.foundNothing;
-    if (captured?.mayBeShortened) trace.output_may_be_shortened = true;
-    if (!captured?.captures.length) {
-      const output = outputTailForTrace(redactTokens(response));
-      if (output) trace.output = output;
-    }
-  }
-  if (hookEvent === "UserPromptSubmit" && typeof payload.prompt === "string") trace.prompt = redactSecretText(payload.prompt);
-  if (hookEvent === "Stop" && typeof payload.last_assistant_message === "string" && payload.last_assistant_message.trim()) {
-    trace.agent_message = capped(redactSecretText(payload.last_assistant_message.trim()), MAX_AGENT_MESSAGE_LENGTH);
-  }
-  if (hookEvent === "PreToolUse" && payload.tool_name === ASK_USER_QUESTION) {
-    const filledIn = ownerAnswersOf({ answers: (payload.tool_input ?? {}).answers });
-    if (filledIn.length) trace.agent_answers = filledIn;
-  }
-  if (hookEvent === "PostToolUse" && payload.tool_name === ASK_USER_QUESTION) {
-    const asked = questionsAskedOf(payload.tool_input);
-    if (asked.length) trace.asked = asked;
-    const answers = ownerAnswersOf(payload.tool_response);
-    const filledInByAgent = typeof payload.tool_use_id === "string" && state.agentFilledIn[payload.tool_use_id];
-    if (answers.length) trace[filledInByAgent ? "agent_answers" : "answers"] = answers;
-  }
-  if (recordRaw) trace.raw = redactTokens(payload);
-  if (typeof payload.tool_use_id === "string") trace.tool_use_id = payload.tool_use_id;
-  events.push(trace);
-  if (hookEvent === "SessionStart") return { events, output: briefSession(state, item, context) };
-  if (hookEvent === "UserPromptSubmit") return { events, output: questionsWaiting(state, workItemId) };
-  return { events };
-}
-var OWNER_DECIDES = "Owner decides Owner gates, skips and hand-ins of the staged change in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_item_status is called (for a hand-in, workflow_stage show or apply; for your question to stage a change, any workflow_stage call).";
-function questionsWaiting(state, workItemId) {
-  const waiting = pendingOwnerQuestions(state).filter((question) => "work_item_id" in question ? question.work_item_id === workItemId : true);
-  if (waiting.length === 0) return void 0;
-  const ofStaging = (question) => question.kind === "staged_change" || question.kind === "staged_edit";
-  const plan = waiting.some(ofStaging);
-  const work = waiting.some((question) => !ofStaging(question));
-  const call = work ? `work_item_status${plan ? " (for the staged change, workflow_stage show)" : ""}` : "workflow_stage show";
-  const asks = waiting.map((question) => question.header.toLowerCase()).join(", ");
-  return {
-    hookSpecificOutput: {
-      hookEventName: "UserPromptSubmit",
-      additionalContext: `Drillmaster: ${waiting.length} decision${waiting.length > 1 ? "s wait" : " waits"} for Owner (${asks}). Drillmaster reads Owner's words, and records what Owner accepted or rejected, when ${call} is called.`
-    }
-  };
-}
-var ASK_USER_QUESTION = "AskUserQuestion";
-var MAX_ANSWER_LENGTH = 2e3;
-var MAX_AGENT_MESSAGE_LENGTH = 4e3;
-var capped = (text, maxLength) => text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
-function questionsAskedOf(input) {
-  const { questions } = input ?? {};
-  return (Array.isArray(questions) ? questions : []).flatMap((question) => {
-    if (typeof question?.question !== "string") return [];
-    const options = (Array.isArray(question.options) ? question.options : []).flatMap(
-      (option) => typeof option?.label === "string" ? [capped(redactSecretText(`${option.label}${typeof option.description === "string" && option.description ? `: ${option.description}` : ""}`), MAX_ANSWER_LENGTH)] : []
-    );
-    return [{ question: capped(redactSecretText(question.question), MAX_ANSWER_LENGTH), options }];
-  });
-}
-function ownerAnswersOf(response) {
-  const { answers = {}, annotations = {} } = response ?? {};
-  return [.../* @__PURE__ */ new Set([...Object.keys(answers), ...Object.keys(annotations)])].flatMap((question) => {
-    const answer = typeof answers[question] === "string" ? redactTokens(answers[question]).slice(0, MAX_ANSWER_LENGTH) : "";
-    const notes = annotations[question]?.notes;
-    const note = typeof notes === "string" && notes.trim() ? redactTokens(notes.trim()).slice(0, MAX_ANSWER_LENGTH) : void 0;
-    return answer || note ? [{ question, answer, ...note ? { notes: note } : {} }] : [];
-  });
-}
-function stagingLine(state) {
-  const staged = state.staged;
-  if (!staged) {
-    return state.openRetroId ? `The findings of ${state.openRetroId} are open: stage each change to the Drillmaster workflow that Owner asked for or said yes to with workflow_stage add, and hand it in when Owner is happy with it.` : void 0;
-  }
-  const count = `${staged.changes.length} change${staged.changes.length === 1 ? "" : "s"}`;
-  const where = staged.retro_ids.length ? `staged in ${staged.retro_ids.join(", ")}` : "staged outside a retrospective";
-  const handIn = staged.hand_in;
-  const stands = !handIn ? "not handed in yet" : handIn.decided === "approved" ? `Owner approved hand-in ${handIn.n}: apply it (workflow_stage apply)` : handIn.decided === "declined" ? `Owner sent hand-in ${handIn.n} back` : `hand-in ${handIn.n} waits for Owner`;
-  const moved = staged.base_version !== state.workflow?.version ? ` The workflow changed under it (${staged.base_version} to ${state.workflow?.version}): rebase it.` : "";
-  return `A staged change of ${count} to workflow ${staged.base_version} is open (${where}), ${stands}. workflow_stage show shows it; Owner sees the workflow after it on the viewer's process page.${moved}`;
-}
-function briefSession(state, item, context) {
-  const workflow = state.workflow;
-  const lines = [
-    `Drillmaster runs this project (workflow version ${workflow.version}). Owner's objective: "${workflow.objective.text}".`,
-    "Every action you take is recorded in the work traces. Load the /drillmaster:concept skill if any Drillmaster term is unclear.",
-    item?.status === "abandoned" ? `Your last work item, ${item.work_item_id} (${item.issue}), was abandoned, as Owner said: it is closed. Start new work with work_item_start, or take up one from an earlier session with work_item_resume.` : item?.status === "delivered" ? `Your last work item, ${item.work_item_id} (${item.issue}), is delivered. What Owner asks for on it still counts on it; start new work with work_item_start, or take up one from an earlier session with work_item_resume.` : item ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? "no work stage yet" : `work step ${item.stage}.${item.step}`}.` : "Start every work item with the work_item_start tool, with its ticket's key (create the ticket first, or ask Owner for its key), or take up one from an earlier session with work_item_resume, and report to Drillmaster as you go. The /drillmaster:work skill shows how."
+  const measures = [
+    ...shown.map((measure) => ({ name: measure.name, short: measure.short, color: measure.color, definition: measure.definition, old: false })),
+    ...oldMarks.length ? [{ name: OLD_FRICTION, short: "F", color: "old", definition: OLD_FRICTION_DEFINITION, old: true }] : []
   ];
-  if (item?.pending_gate) {
-    lines.push(`The ${item.pending_gate.gate} gate of work step ${item.pending_gate.stage}.${item.pending_gate.step} is pending.`);
-  }
-  const ownerQuestions = pendingOwnerQuestions(state);
-  if (ownerQuestions.length) {
-    const ofStaging = ownerQuestions.filter((question) => question.kind === "staged_change" || question.kind === "staged_edit").length;
-    const shows = ofStaging === ownerQuestions.length ? "workflow_stage show shows what Owner decides on" : `work_item_status shows what Owner decides on${ofStaging ? " (for a hand-in, or your question to stage a change, workflow_stage show)" : ""}`;
-    lines.push(`${ownerQuestions.length} decision${ownerQuestions.length > 1 ? "s wait" : " waits"} for Owner (${ownerQuestions.map((question) => question.header.toLowerCase()).join(", ")}); ${shows}.`);
-  }
-  lines.push(OWNER_DECIDES);
-  const staging = stagingLine(state);
-  if (staging) lines.push(staging);
-  if (context.repositoryProblem) {
-    lines.push(`The Drillmaster repository could not be updated (${context.repositoryProblem}). Drillmaster keeps every event and tries again at the next stage end; tell Owner.`);
-  }
-  if (context.retrospectiveDue) {
-    lines.push(`A workflow retrospective is due: ${context.retrospectiveDue}. Suggest it to Owner (/drillmaster:retrospective); Owner decides when.`);
-  }
-  if (workflow.stages.length === 0) {
-    lines.push("The workflow has no work stages yet: do your best, and Owner will step in where needed. The workflow grows from that.");
-  }
-  if (context.pinNotice) lines.push(`${context.pinNotice} Tell Owner.`);
-  return { ...context.pinNotice ? { systemMessage: context.pinNotice } : {}, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join("\n") } };
+  return { measures, marks: [...judgedMarks, ...oldMarks].sort((a, b) => a.at.localeCompare(b.at)) };
 }
+var countsByMeasure = (measures, marks) => measures.flatMap((measure) => {
+  const count = marks.filter((mark) => mark.measure === measure.name).length;
+  return count ? [{ measure: measure.name, count }] : [];
+});
 
 // src/core/ownerWords.ts
 var MAX_OWNER_WORDS = 40;
@@ -8589,8 +8057,8 @@ function ownWordsOfTrace(trace) {
 var wordsOf = (text) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 function namesStepInFull(text, stage, step, name) {
   const number2 = new RegExp(`(?<![\\d.])${stage}\\.${step}(?!\\d|\\.\\d)`);
-  const words = wordsOf(name);
-  return words.trim() !== "" && number2.test(text) && wordsOf(text).includes(words);
+  const words2 = wordsOf(name);
+  return words2.trim() !== "" && number2.test(text) && wordsOf(text).includes(words2);
 }
 function agentWordsOfTrace(trace) {
   if (trace.hook === "Stop") return trace.agent_message || void 0;
@@ -8815,14 +8283,14 @@ function buildOwnerWordsPrompt(questions) {
     "decided something does not count: only Owner's own lines decide, and you cite one of them. Judge by Owner's latest",
     "words on the question. Leave a question out when Owner asked something, decided something else, or it is unclear.",
     "",
-    ...questions.flatMap(({ key, question, words }) => [
+    ...questions.flatMap(({ key, question, words: words2 }) => [
       `## Question ${key}`,
       question.question,
       "What Owner decides on:",
       question.decides_on,
       "",
       "The conversation, oldest first:",
-      ...words.flatMap(
+      ...words2.flatMap(
         (line) => line.by === "owner" ? [
           `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}`,
           ...line.in_advance ? [`  (said in advance, ${line.at_step ? `at step ${line.at_step}` : "before any step"}, before the work item reached this step)`] : [],
@@ -8868,13 +8336,13 @@ function readOwnerWordsAnswer(questions, answer) {
   const seen = /* @__PURE__ */ new Set();
   return candidates.flatMap((candidate) => {
     const asked = askedBy(questions, candidate.question);
-    const words = asked?.words.find((line) => line.by === "owner" && line.event_id === candidate.event);
+    const words2 = asked?.words.find((line) => line.by === "owner" && line.event_id === candidate.event);
     const decision = candidate.decision === "accepted" || candidate.decision === "rejected" ? candidate.decision : void 0;
-    if (!asked || !words || !decision || seen.has(asked.key)) return [];
+    if (!asked || !words2 || !decision || seen.has(asked.key)) return [];
     seen.add(asked.key);
-    const verbatim = typeof candidate.quote === "string" && candidate.quote.trim() !== "" && words.words.includes(candidate.quote.trim());
-    const quote2 = verbatim ? candidate.quote.trim() : words.words;
-    return [{ key: asked.key, decision, owner_words: words.event_id, quote: quote2.slice(0, MAX_QUOTE_LENGTH), quote_verbatim: verbatim }];
+    const verbatim = typeof candidate.quote === "string" && candidate.quote.trim() !== "" && words2.words.includes(candidate.quote.trim());
+    const quote2 = verbatim ? candidate.quote.trim() : words2.words;
+    return [{ key: asked.key, decision, owner_words: words2.event_id, quote: quote2.slice(0, MAX_QUOTE_LENGTH), quote_verbatim: verbatim }];
   });
 }
 var MAX_UNDECIDED_WHY_LENGTH = 600;
@@ -8962,6 +8430,298 @@ function readLabelsAnswer(answer) {
   return { accepted: parsed.accepted, why };
 }
 
+// src/core/questions.ts
+var MAX_QUOTED_ANSWER_LENGTH = 300;
+function stagedEditOf(call) {
+  if (call.action !== "patch") return call;
+  return { action: "amend", n: call.n, ...call.patch };
+}
+function callOfEdit(edit) {
+  const { action, n, ...fields } = edit;
+  if (action === "amend") return { edit: "patch", n, patch: fields };
+  return { edit: action, ...n !== void 0 ? { n } : {}, ...fields };
+}
+function stagedEditKey(edit) {
+  let hash = 2166136261;
+  for (const char of JSON.stringify(edit)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0;
+  return `${edit.action}${"n" in edit ? `-${edit.n}` : ""}-${hash.toString(16).padStart(8, "0")}`;
+}
+var MAX_EDIT_OPS_LENGTH = 1e4;
+function stagedEditWords(state, edit) {
+  const named = "n" in edit ? state.staged?.changes[edit.n - 1]?.change : void 0;
+  if (edit.action === "add") return `change the Drillmaster workflow: ${edit.change}`;
+  if (edit.action === "remove") return `take the staged change "${named ?? `number ${edit.n}`}" out again`;
+  const parts = [
+    ...edit.change !== void 0 && edit.change !== named ? [`its line to "${edit.change}"`] : [],
+    ...edit.purpose !== void 0 ? [`its purpose to "${edit.purpose}"`] : [],
+    ...edit.ops !== void 0 ? [`its workflow operations, to the ones below`] : [],
+    ...edit.open_items !== void 0 ? [`what it means for open work items to ${edit.open_items === "go_through" ? "go through" : "redo"}`] : []
+  ];
+  return `change the staged change "${named ?? `number ${edit.n}`}": ${parts.join(", ") || "nothing"}`;
+}
+function stagedEditQuestion(state, edit) {
+  if (!state.workflow) return void 0;
+  const words2 = stagedEditWords(state, edit);
+  const ops = "ops" in edit && edit.ops ? JSON.stringify(edit.ops) : "";
+  return {
+    kind: "staged_edit",
+    edit: stagedEditKey(edit),
+    staging: edit,
+    on_version: state.staged?.base_version ?? state.workflow.version,
+    question: `Did Owner ask to ${words2}, or say yes when Agent asked whether to? Accepted only when Owner's own words ask for, or agree to, this change to the workflow itself: its stages, steps, gates, policies, rules or labels. Words about staging, adding or committing files or code (git) are not about the workflow: leave it undecided. Owner need not say "Drillmaster": "change the workflow" counts. Rejected only when Owner said no to this edit; when Owner just did not ask for it, leave it undecided and say so.`,
+    header: "Stage it",
+    decides_on: [
+      `## The edit: ${words2}`,
+      ..."purpose" in edit && edit.purpose ? ["", `Its purpose: ${edit.purpose}`] : [],
+      ..."open_items" in edit && edit.open_items ? [`Open work items: ${edit.open_items === "go_through" ? "go through" : "redo"}`] : [],
+      ...ops ? ["", "## Its workflow operations, whole", ops] : []
+    ].join("\n")
+  };
+}
+var bulletsOr = (lines, none) => lines.length ? lines.map((line) => `- ${line}`) : [`- ${none}`];
+function ownerGatePreview(workflow, item, stage, stepNumber, report) {
+  const step = stepAt(workflow, stage, stepNumber);
+  const rules = (step?.rules ?? []).map((ruleRef) => {
+    const rule = findRule(workflow, ruleRef);
+    return rule ? `${ruleRef}: ${rule.rule} (verified by ${rule.verified_by})` : ruleRef;
+  });
+  return [
+    `## ${item.issue}: step ${stage}.${stepNumber} "${step?.name ?? ""}"`,
+    ...item.description ? ["", item.description] : [],
+    "",
+    "## What Agent reports",
+    report.trim() || "Nothing.",
+    "",
+    "## Assumptions Agent made",
+    ...bulletsOr(item.assumptions.map((assumption) => assumption.text), "none"),
+    "",
+    "## The rules it must meet",
+    ...bulletsOr(rules, "none: judge it by what you want")
+  ].join("\n");
+}
+function ownerGateQuestion(state, item) {
+  const gate = item.pending_gate;
+  if (gate?.gate !== "owner") return void 0;
+  const workflow = workflowOfWorkItem(state, item);
+  const step = stepAt(workflow, gate.stage, gate.step);
+  return {
+    kind: "owner_gate",
+    work_item_id: item.work_item_id,
+    stage: gate.stage,
+    step: gate.step,
+    question: `Owner gate of ${item.work_item_id} (${item.issue}), step ${gate.stage}.${gate.step} "${step?.name ?? ""}": is this what Owner wants?`,
+    header: "Owner gate",
+    decides_on: ownerGatePreview(workflow, item, gate.stage, gate.step, gate.text)
+  };
+}
+var MAX_QUOTED_JUSTIFICATION_LENGTH = 200;
+function stepSkipQuestion(state, item) {
+  const skip = item.pending_skip;
+  if (skip?.decided_by !== "owner") return void 0;
+  const step = stepAt(workflowOfWorkItem(state, item), skip.stage, skip.step);
+  const decidesOn = [
+    `## ${item.issue}: skip step ${skip.stage}.${skip.step} "${step?.name ?? ""}"?`,
+    "",
+    "## Why Agent wants to skip it",
+    skip.why,
+    "",
+    "## What the step asks for",
+    step?.instruction || "No instruction."
+  ].join("\n");
+  return {
+    kind: "step_skip",
+    work_item_id: item.work_item_id,
+    stage: skip.stage,
+    step: skip.step,
+    step_name: step?.name ?? "",
+    question: `Skip step ${skip.stage}.${skip.step} "${step?.name ?? ""}" of ${item.work_item_id} (${item.issue})? Agent says: ${quote(skip.why, MAX_QUOTED_JUSTIFICATION_LENGTH)}`,
+    header: "Skip step",
+    decides_on: decidesOn
+  };
+}
+function stagedChangeQuestion(state) {
+  const handIn = state.staged?.hand_in;
+  if (!state.staged || !handIn || handIn.decided) return void 0;
+  return {
+    kind: "staged_change",
+    hand_in: handIn.n,
+    question: `Hand-in ${handIn.n} of the staged change: ${state.staged.changes.length} change${state.staged.changes.length === 1 ? "" : "s"} to the workflow, applied together as one version. Does Owner approve hand-in ${handIn.n}? Owner's yes counts only when it names hand-in ${handIn.n}; a no or a change request sends it back.`,
+    header: `Hand-in ${handIn.n}`,
+    decides_on: stagedPreview(state.staged, handIn)
+  };
+}
+function stagedDropQuestion(state) {
+  if (!state.staged) return void 0;
+  return {
+    kind: "staged_drop",
+    edit: state.staged.last_edit.event,
+    question: `Did Owner say to drop the staged change, all ${state.staged.changes.length} of its changes, throwing it away? Accepted only when Owner said to drop or discard the staged change itself; a no, or a change to one of its changes, is rejected.`,
+    header: "Drop",
+    decides_on: stagedPreview(state.staged, null)
+  };
+}
+function itemAbandonQuestion(state, args) {
+  const item = state.workItems[args.work_item_id];
+  if (!item || item.status !== "active") return void 0;
+  const names = [item.key, item.work_item_id, item.title ? `"${item.title}"` : void 0].filter(Boolean).join(", ");
+  return {
+    kind: "item_abandon",
+    ...args,
+    question: [
+      `Did Owner say to abandon work item ${item.issue} (${item.work_item_id}), so it ends early without being delivered?`,
+      "Accepted when Owner said to abandon, drop, close out or stop that work item, whatever Agent's reason says; a no, a pause, or a change to the work is rejected.",
+      "Don't weigh Agent's reason or whether abandoning is wise: it is Owner's call, and the reason is shown only so you know which work this is.",
+      `A line said in a session on this work item may mean it without naming it ("drop it"). A line said in any other session counts only when it shows it means this item: it names it (${names}), or it answers Agent's question just before it that named the item. A "drop it" that shows no item may be about another item or the staged change.`
+    ].join(" "),
+    header: "Abandon",
+    decides_on: [`Work item ${item.work_item_id}${item.key ? ` ${item.key}` : ""}${item.title ? ` "${item.title}"` : ""}, ${whereItemIs(item)}.`, "", "Agent's reason:", args.why].join("\n")
+  };
+}
+function stagedPreview(staged, handIn) {
+  return [
+    `## The changes (${staged.changes.length})`,
+    ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || "no purpose given"} (open work items: ${change.open_items === "go_through" ? "go through" : "redo"})`),
+    ...handIn ? [
+      "",
+      "## Drillmaster's review",
+      handIn.review || "Nothing to add.",
+      "",
+      "## How it is judged",
+      handIn.experiment_problem ? `Not measured: ${handIn.experiment_problem}` : `On ${handIn.experiment.measure}${handIn.experiment.target !== void 0 && handIn.experiment.target !== null ? `, aiming for ${handIn.experiment.target}` : ""}, after ${handIn.experiment.judge_after ?? 3} delivered work items.`,
+      ...handIn.experiment.hypothesis ? ["", "## What should happen", handIn.experiment.hypothesis] : []
+    ] : []
+  ].join("\n");
+}
+function pendingOwnerQuestions(state) {
+  const items = Object.values(state.workItems);
+  return [
+    ...items.flatMap((item) => ownerGateQuestion(state, item) ?? []),
+    ...items.flatMap((item) => stepSkipQuestion(state, item) ?? []),
+    ...[stagedChangeQuestion(state)].filter((question) => question !== void 0),
+    ...[stageAskQuestion(state)].filter((question) => question !== void 0)
+  ];
+}
+function stageAskQuestion(state) {
+  const ask = state.stageAsk;
+  if (!ask) return void 0;
+  const question = stagedEditQuestion(state, ask.staging);
+  return question?.kind === "staged_edit" ? { ...question, on_version: ask.on_version, header: "Agent asks to stage" } : void 0;
+}
+var quote = (text, maxLength = MAX_QUOTED_ANSWER_LENGTH) => text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
+var decidedVia = (chat) => ({ via: "chat", owner_words: chat.owner_words });
+var chatWhy = (chat) => `Owner ${chat.decision} in chat: "${quote(chat.quote)}"`;
+var inChat = (chat) => ` in chat ("${quote(chat.quote)}")`;
+function decideOwnerQuestion(state, question, chat) {
+  const accepted = chat.decision === "accepted";
+  switch (question.kind) {
+    case "owner_gate": {
+      const item = state.workItems[question.work_item_id];
+      const workflow = workflowOfWorkItem(state, item);
+      const passed = accepted ? nextPosition(workflow, question.stage, question.step) : { next: { stage: question.stage, step: question.step }, done: false };
+      const moved = accepted ? moveOn(state, item, workflow, passed, { doneNow: [stepGuidAt(workflow, question.stage, question.step)] }) : void 0;
+      const rules = stepAt(workflow, question.stage, question.step)?.rules ?? [];
+      const stepLabel2 = `step ${question.stage}.${question.step}`;
+      return {
+        events: [
+          {
+            type: "gate_verdict",
+            work_item_id: question.work_item_id,
+            ...atStep(workflow, question.stage, question.step),
+            accepted,
+            by: "owner",
+            ...decidedVia(chat),
+            why: chatWhy(chat),
+            rule: rules.length ? rules.join(", ") : null,
+            ...passed
+          },
+          ...moved?.events ?? []
+        ],
+        lines: [
+          moved ? `Owner approved the Owner gate of ${stepLabel2}${inChat(chat)}. ${moved.update ? `${updateLine(describeUpdate(moved.update))} ` : ""}${nextLine(describeMove(moved), item)}` : `Owner rejected the Owner gate of ${stepLabel2} in chat: "${quote(chat.quote)}". Do what Owner asks, and hand the gate in again.`
+        ]
+      };
+    }
+    case "staged_change":
+      return {
+        events: [{ type: "stage_decided", base: state.latestStagingEvent, hand_in: question.hand_in, approved: accepted, by: "owner", via: "chat", quote: chat.quote, owner_words: chat.owner_words }],
+        lines: [
+          accepted ? `Owner approved hand-in ${question.hand_in}${inChat(chat)}. Apply it: workflow_stage({action: "apply"}).` : `Owner sent hand-in ${question.hand_in} back in chat: "${quote(chat.quote)}". Talk it through with Owner, change what Owner asks, and hand it in again.`
+        ]
+      };
+    case "item_abandon": {
+      if (!accepted) return { events: [], lines: [] };
+      const item = state.workItems[question.work_item_id];
+      return {
+        events: [
+          { type: "work_item_abandoned", work_item_id: item.work_item_id, why: question.why, quote: chat.quote, owner_words: chat.owner_words, stage: item.stage, step: item.step },
+          { type: "post_mortem_written", work_item_id: item.work_item_id, author: "agent", ...question.post_mortem }
+        ],
+        lines: [`Owner had work item ${item.issue} abandoned${inChat(chat)}. It is closed, with your post mortem.`]
+      };
+    }
+    case "staged_drop":
+      return accepted ? { events: [{ type: "stage_dropped", base: state.latestStagingEvent, quote: chat.quote, owner_words: chat.owner_words }], lines: [`Owner had the staged change dropped${inChat(chat)}. Nothing is staged now.`] } : { events: [], lines: [] };
+    case "staged_edit": {
+      const { action, ...edit } = question.staging;
+      return accepted ? {
+        events: [
+          {
+            type: "change_staged",
+            base: state.latestStagingEvent,
+            edit: action,
+            ...edit,
+            on_version: question.on_version,
+            owner_words: chat.owner_words,
+            quote: chat.quote,
+            key: question.edit,
+            ...chat.quote_at !== void 0 ? { quote_at: chat.quote_at } : {},
+            ...chat.words_used ? { words_used: chat.words_used } : {}
+          }
+        ],
+        lines: [
+          `Owner agreed to ${stagedEditWords(state, question.staging)}${inChat(chat)}. ${action === "remove" ? "The change is taken out." : "It is staged."}${state.staged?.hand_in ? ` Hand-in ${state.staged.hand_in.n} is withdrawn: hand it in again when Owner is happy with it.` : ""}`
+        ]
+      } : {
+        // A no ends Agent's waiting question, when this is it.
+        events: state.stageAsk?.key === question.edit ? [{ type: "stage_ask_answered", ask: state.stageAsk.event, quote: chat.quote, owner_words: chat.owner_words }] : [],
+        lines: [`Owner said no to it in chat: "${quote(chat.quote)}". It is not staged.`]
+      };
+    }
+    case "step_skip": {
+      const item = state.workItems[question.work_item_id];
+      const decided = decideSkip(state, item, { accepted, by: "owner", ...decidedVia(chat), why: chatWhy(chat) });
+      const move = decided.answer;
+      return {
+        events: decided.events,
+        lines: [
+          accepted ? `Owner approved skipping step ${question.stage}.${question.step}${inChat(chat)}. ${move.update ? `${updateLine(move.update)} ` : ""}${nextLine(move, item)}` : `Owner rejected skipping step ${question.stage}.${question.step} in chat: "${quote(chat.quote)}". Do the step.`
+        ]
+      };
+    }
+  }
+}
+var nextLine = (move, item) => move.done ? DELIVER_LINE : move.session_done ? `This session's stages are done: the work item waits at step ${move.next.stage}.${move.next.step}. Stop, and tell Owner. ${resumeLine(item)}` : move.waiting_for_labels ? `Next: step ${move.next.stage}.${move.next.step}, which can't be told without label ${move.waiting_for_labels.map((wait) => wait.label).join(", ")} (${move.waiting_for_labels[0].needed_by} needs it), not reported yet: send it as \`labels\` with work_item_skip when it makes the step not apply, or with the step's gate (work_item_gate) when it makes it apply.` : `Next: step ${move.next.stage}.${move.next.step} (work_item_status shows it).`;
+var updateLine = (update) => `The work item updated from workflow ${update.from_version} to ${update.to_version}, keeping ${update.kept.length ? `step ${update.kept.join(", ")}` : "no step"} as done.`;
+var wordsKeyOf = (question) => questionKeyOf(question);
+function wordsWindowOf(state, question) {
+  if (question.kind === "item_abandon") return { since: "event", event: question.last_move, item: question.work_item_id };
+  if (question.kind === "staged_change") return { since: "event", event: state.staged.hand_in.event };
+  if (question.kind === "staged_drop") return { since: "event", event: question.edit };
+  if (question.kind === "staged_edit") return { since: "event", event: state.stagingWordsSince, used: state.stagingWordsUsed };
+  if (question.stage === null || question.step === null) return { since: "start", work_item_id: question.work_item_id };
+  const workflow = workflowOfWorkItem(state, state.workItems[question.work_item_id]);
+  const guid = stepGuidAt(workflow, question.stage, question.step);
+  return {
+    since: "step",
+    work_item_id: question.work_item_id,
+    stage: question.stage,
+    step: question.step,
+    ...guid ? { step_guid: guid } : {},
+    afterOwnerDecision: true,
+    ...question.kind === "step_skip" ? { inAdvance: true } : {}
+  };
+}
+
 // src/core/judgedMeasures.ts
 function measuresToJudge(workflow) {
   if (workflow.measures.length === 0) return [];
@@ -8976,8 +8736,8 @@ var MEASURED_ANSWER_EXAMPLE = '"measured":[{"measure":"<its name>","occurrences"
 var Occurrence = external_exports.object({ step: external_exports.unknown(), events: external_exports.array(external_exports.string()).catch([]), why: external_exports.string().catch("") });
 var MeasuredAnswer = external_exports.array(external_exports.object({ measure: external_exports.string(), occurrences: external_exports.array(Occurrence.loose()).catch([]) }).loose());
 var stepGuidOfAnswer = (workflow, step) => {
-  const stepRef = typeof step === "string" ? /^(?:step\s+)?(\d+)\.(\d+)$/.exec(step.trim()) : null;
-  return stepRef ? stepGuidAt(workflow, Number(stepRef[1]), Number(stepRef[2])) ?? null : null;
+  const stepRef2 = typeof step === "string" ? /^(?:step\s+)?(\d+)\.(\d+)$/.exec(step.trim()) : null;
+  return stepRef2 ? stepGuidAt(workflow, Number(stepRef2[1]), Number(stepRef2[2])) ?? null : null;
 };
 function readMeasuredAnswer(workflow, itemEventIds, measured) {
   if (workflow.measures.length === 0) return [];
@@ -9025,6 +8785,60 @@ function buildLateMeasuresPrompt(item, workflow, unjudged) {
 function readLateMeasuresAnswer(workflow, unjudged, answer) {
   const answered = typeof answer === "string" ? extractFirstJsonObject(answer) : answer;
   return readMeasuredAnswer(workflow, new Set(unjudged.map((event) => event.id)), answered?.measured);
+}
+
+// src/core/feedback.ts
+var FeedbackInput = external_exports.object({ refs: external_exports.array(external_exports.string().min(1)), text: external_exports.string().min(1) }).strict();
+var ReflectionInput = external_exports.object({ experiment: external_exports.number().int().positive(), text: external_exports.string().min(1) }).strict();
+var FEEDBACK_REFS_HELP = 'refs name what it is about: "step 1.2", "stage 1", "rule pr 1.1", "policy pr", "label bug", "capture tests", or "tool work_item_deliver" for Drillmaster itself. Leave refs empty for the workflow as a whole.';
+function resolveFeedback(workflow, entries, toolNames, unknownRefs) {
+  return entries.map((entry) => ({
+    text: entry.text,
+    refs: entry.refs.flatMap((text) => {
+      try {
+        const resolved = resolveRef(workflow, text, { toolNames });
+        return [{ ref: resolved.ref, guid: resolved.guid }];
+      } catch (error) {
+        if (unknownRefs === "drop" && error instanceof InvalidReference) return [];
+        throw error;
+      }
+    })
+  }));
+}
+var asFeedbackList = (value) => {
+  if (Array.isArray(value)) return value;
+  return typeof value === "string" && value.trim() ? [{ refs: [], text: value }] : [];
+};
+var inputRefs = (entries) => entries.map((entry) => ({ ...entry, refs: entry.refs.map((mention) => mention.ref.startsWith("metric ") ? { ...mention, ref: `input ${mention.ref.slice("metric ".length)}` } : mention) }));
+function migrateEvent(raw) {
+  const event = raw.type === "metric_recorded" ? { ...raw, type: "input_set" } : raw;
+  if (event.type === "post_mortem_written" && Array.isArray(event.keep)) return { ...event, keep: inputRefs(event.keep), change: inputRefs(event.change) };
+  if (event.type === "retrospective_ran" && Array.isArray(event.findings.keep)) {
+    return { ...event, findings: { ...event.findings, keep: inputRefs(event.findings.keep), improve: inputRefs(event.findings.improve) } };
+  }
+  if (event.type === "post_mortem_written") {
+    const legacy = event;
+    const { free_text: freeText, ...rest } = legacy;
+    return {
+      ...rest,
+      keep: asFeedbackList(legacy.keep),
+      change: [...asFeedbackList(legacy.change), ...asFeedbackList(freeText)],
+      experiment_reflections: asFeedbackList(legacy.experiment_reflections).map((entry) => ({ experiment: null, text: entry.text }))
+    };
+  }
+  if (event.type === "retrospective_ran") {
+    const findings = event.findings;
+    return { ...event, findings: { ...event.findings, keep: asFeedbackList(findings.keep), improve: asFeedbackList(findings.improve) } };
+  }
+  return event;
+}
+function feedbackOnDrillmaster(events) {
+  return events.flatMap((event) => {
+    const entries = event.type === "post_mortem_written" ? [...event.keep, ...event.change].map((entry) => ({ entry, from: `${event.author}'s post mortem`, workItemId: event.work_item_id })) : event.type === "retrospective_ran" ? [...event.findings.keep, ...event.findings.improve].map((entry) => ({ entry, from: `retrospective ${event.retro_id}`, workItemId: null })) : [];
+    return entries.flatMap(
+      ({ entry, from, workItemId }) => entry.refs.filter((mention) => mention.ref.startsWith("tool ")).map((mention) => ({ at: event.at, tool: currentToolName(mention.ref.slice("tool ".length)), text: entry.text, from, work_item_id: workItemId }))
+    );
+  });
 }
 
 // src/core/retro.ts
@@ -9188,13 +9002,13 @@ function requireStage(workflow, stageRef) {
   const { guid } = resolveForChange(workflow, stageRef, "stage");
   return workflow.stages.find((stage) => stage.guid === guid);
 }
-function requireStep(workflow, stepRef) {
-  const { guid } = resolveForChange(workflow, stepRef, "step");
+function requireStep(workflow, stepRef2) {
+  const { guid } = resolveForChange(workflow, stepRef2, "step");
   for (const stage of workflow.stages) {
     const step = stage.steps.find((candidate) => candidate.guid === guid);
     if (step) return { stage, step };
   }
-  throw new InvalidChange(`There is no work step ${stepRef}.`);
+  throw new InvalidChange(`There is no work step ${stepRef2}.`);
 }
 function requireRule(workflow, ruleRef) {
   const { guid } = resolveForChange(workflow, ruleRef, "rule");
@@ -9279,8 +9093,8 @@ function applyWorkflowOps(current, ops, makeGuid = newGuid) {
         break;
       }
       case "change_step": {
-        const { op: _op, step: stepRef, ...stepChanges } = op;
-        const { step } = requireStep(workflow, stepRef);
+        const { op: _op, step: stepRef2, ...stepChanges } = op;
+        const { step } = requireStep(workflow, stepRef2);
         const { skippable, if: condition2, ...otherChanges } = stepChanges;
         Object.assign(step, withoutUndefined({ ...otherChanges, rules: stepChanges.rules && ruleRefsOf(stepChanges.rules) }));
         if (skippable === "no") delete step.skippable;
@@ -9508,8 +9322,8 @@ function buildRetroPrompt(state, events, tools) {
   const undecidedLines = events.flatMap(
     (event) => event.type === "owner_words_judged" && event.at > lastRetroAt ? event.judged.flatMap((judged) => {
       const said = eventsById.get(judged.last_words);
-      const words = said?.type === "work_trace" ? wordsOfTrace(said) : void 0;
-      return judged.undecided_why ? [`- ${judged.question}${words ? `, after Owner said ${JSON.stringify(words.slice(0, MAX_OWNER_WORDS_IN_LINE))}` : ""}: ${judged.undecided_why}`] : [];
+      const words2 = said?.type === "work_trace" ? wordsOfTrace(said) : void 0;
+      return judged.undecided_why ? [`- ${judged.question}${words2 ? `, after Owner said ${JSON.stringify(words2.slice(0, MAX_OWNER_WORDS_IN_LINE))}` : ""}: ${judged.undecided_why}`] : [];
     }) : []
   );
   const judgedMeasures = judgedMeasuresOf(events);
@@ -9992,13 +9806,929 @@ function checkRebase(oldBase, oldChanges, newBase, newChanges) {
   return result;
 }
 
+// src/core/workflowPage.ts
+function processOf(workflow, stage, step) {
+  return {
+    instruction: step.instruction,
+    gate: step.gate,
+    report: step.report,
+    skippable: step.skippable ?? null,
+    update: step.update ?? null,
+    when: conditionTextInWords(step.if),
+    labels: [...new Set([stage.if, step.if].flatMap((condition) => condition ? labelsOf(parseCondition(condition)) : []))].map((name) => ({ name, description: workflow.labels.find((label) => label.name === name)?.description ?? "" })),
+    rules: step.rules.map((ref) => {
+      const rule = findRule(workflow, ref);
+      return rule ? { ref, policy: rule.policy, id: rule.id, rule: rule.rule, verified_by: rule.verified_by } : { ref, policy: ref.split(" ")[0] ?? ref, id: ref.split(" ")[1] ?? "", rule: "(no such rule)", verified_by: "" };
+    })
+  };
+}
+var capturesOf = (workflow) => workflow.tool_captures.map(({ name, command, keep }) => ({ name, command, keep }));
+function stepsOf3(workflow) {
+  return workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ stage, step, ref: `${stage.n}.${step.n}` })));
+}
+function afterView(base, after) {
+  const before = stepsOf3(base);
+  const afterSteps = new Set(stepsOf3(after).map(({ step }) => step.guid));
+  return {
+    workflow_version: after.version,
+    tool_captures: capturesOf(after),
+    key_pattern: after.key_pattern ?? null,
+    removed_stages: base.stages.filter((stage) => !after.stages.some((candidate) => candidate.guid === stage.guid)).map((stage) => ({ n: stage.n, name: stage.name, steps: stage.steps.map((step) => ({ ref: `${stage.n}.${step.n}`, name: step.name })) })),
+    stages: after.stages.map((stage) => {
+      const earlierStage = base.stages.find((candidate) => candidate.guid === stage.guid);
+      return {
+        n: stage.n,
+        guid: stage.guid,
+        name: stage.name,
+        purpose: stage.purpose,
+        if: stage.if ?? null,
+        when: conditionTextInWords(stage.if),
+        mark: !earlierStage ? "new" : earlierStage.name !== stage.name || earlierStage.purpose !== stage.purpose || earlierStage.if !== stage.if ? "changed" : null,
+        removed: earlierStage ? earlierStage.steps.filter((step) => !afterSteps.has(step.guid)).map((step) => ({ ref: `${earlierStage.n}.${step.n}`, name: step.name })) : [],
+        steps: stage.steps.map((step) => {
+          const earlier = before.find((candidate) => candidate.step.guid === step.guid);
+          const ref = `${stage.n}.${step.n}`;
+          const changed = earlier !== void 0 && !stepUnchanged(base, after, step.guid);
+          return {
+            n: step.n,
+            guid: step.guid,
+            name: step.name,
+            gate: step.gate,
+            if: step.if ?? null,
+            when: conditionTextInWords(step.if),
+            alternative: alternativeOf(after, step.if),
+            process: processOf(after, stage, step),
+            mark: !earlier ? "new" : changed ? "changed" : earlier.ref !== ref ? "moved" : null,
+            was_at: earlier && earlier.ref !== ref ? earlier.ref : null,
+            was: changed ? { name: earlier.step.name, ...processOf(base, earlier.stage, earlier.step) } : null
+          };
+        })
+      };
+    })
+  };
+}
+function stagedViews(state) {
+  const staged = state.staged;
+  const workflow = state.workflow;
+  if (!staged || !workflow) return { staged: null, after: null };
+  const base = findVersion(state, staged.base_version) ?? workflow;
+  let applied;
+  let problem = null;
+  try {
+    applied = applyStagedChanges(base, staged.changes);
+  } catch (error) {
+    problem = error.message;
+  }
+  const handIn = staged.hand_in;
+  const waiting = pendingOwnerQuestions(state).some((question) => question.kind === "staged_change");
+  return {
+    staged: {
+      base_version: staged.base_version,
+      after_version: applied?.workflow.version ?? null,
+      level: applied?.level ?? null,
+      does_not_apply: problem,
+      workflow_moved: staged.base_version !== workflow.version ? { from: staged.base_version, to: workflow.version } : null,
+      retro_ids: staged.retro_ids,
+      changes: staged.changes.map((change, index) => ({
+        n: index + 1,
+        change: change.change,
+        purpose: change.purpose,
+        open_items: change.open_items,
+        level: (() => {
+          const ops = external_exports.array(WorkflowOp).safeParse(change.ops);
+          return ops.success ? levelOfOps(ops.data) : "?";
+        })()
+      })),
+      hand_in: handIn ? { n: handIn.n, review: handIn.review, experiment: handIn.experiment, experiment_problem: handIn.experiment_problem ?? null, decided: handIn.decided, waiting_for_owner: waiting } : null
+    },
+    after: applied ? afterView(base, applied.workflow) : null
+  };
+}
+function alternativeOf(workflow, condition) {
+  if (!condition) return null;
+  const parsed = parseCondition(condition);
+  const name = parsed.kind === "label" ? parsed.name : parsed.kind === "not" && parsed.operand.kind === "label" ? parsed.operand.name : void 0;
+  if (name === void 0) return null;
+  const label = workflow.labels.find((candidate) => candidate.name === name);
+  return { input: label?.from_input?.name ?? name, value: conditionInWords(parsed) };
+}
+var conditionTextInWords = (condition) => condition ? conditionInWords(parseCondition(condition)) : null;
+function workflowPageView(events, at) {
+  const eventsUntilAt = at ? events.filter((event) => event.at <= at) : events;
+  const state = foldState(eventsUntilAt);
+  const workflow = state.workflow;
+  if (!workflow) return void 0;
+  const stages = workflow.stages.map((stage) => ({
+    n: stage.n,
+    guid: stage.guid,
+    name: stage.name,
+    purpose: stage.purpose,
+    if: stage.if ?? null,
+    when: conditionTextInWords(stage.if),
+    here_now: [],
+    marks: [],
+    steps: stage.steps.map((step) => ({
+      n: step.n,
+      guid: step.guid,
+      name: step.name,
+      gate: step.gate,
+      if: step.if ?? null,
+      when: conditionTextInWords(step.if),
+      alternative: alternativeOf(workflow, step.if),
+      here_now: [],
+      reviews: { passed: 0, sent_back: 0 },
+      process: processOf(workflow, stage, step)
+    }))
+  }));
+  const stepByGuid = new Map(stages.flatMap((stage) => stage.steps.map((step) => [step.guid, { stage, step }])));
+  const stageByNumber = new Map(stages.map((stage) => [stage.n, stage]));
+  const stageOfStep = (stepGuid, stageNumber) => (stepGuid ? stepByGuid.get(stepGuid)?.stage : void 0) ?? (stageNumber !== null ? stageByNumber.get(stageNumber) : void 0);
+  const waitingToDeliver = [];
+  const atBuiltInStep = [];
+  let deliveredCount = 0;
+  let abandonedCount = 0;
+  for (const item of Object.values(state.workItems)) {
+    if (item.status === "delivered") {
+      deliveredCount++;
+      continue;
+    }
+    if (item.status === "abandoned") {
+      abandonedCount++;
+      continue;
+    }
+    const itemRef = { work_item_id: item.work_item_id, issue: item.issue };
+    const itemWorkflow = workflowOfWorkItem(state, item);
+    const currentPosition = item.stage === null ? item : firstApplyingPosition(itemWorkflow, item, labelValuesOf(itemWorkflow, item.labels));
+    if (currentPosition.stage === null || currentPosition.step === null) {
+      waitingToDeliver.push(itemRef);
+      continue;
+    }
+    if (currentPosition.stage === BUILT_IN_STEP.stage) {
+      atBuiltInStep.push(itemRef);
+      continue;
+    }
+    const stepGuid = stepGuidAt(itemWorkflow, currentPosition.stage, currentPosition.step);
+    const stepOnPage = stepGuid ? stepByGuid.get(stepGuid) : void 0;
+    if (stepOnPage) stepOnPage.step.here_now.push(itemRef);
+    (stepOnPage?.stage ?? stageOfStep(null, currentPosition.stage))?.here_now.push(itemRef);
+  }
+  const workItemRefOf = (workItemId) => ({ work_item_id: workItemId, issue: state.workItems[workItemId]?.issue ?? workItemId });
+  const addMark = (counts, mark) => {
+    let count = counts.find((candidate) => candidate.measure === mark.measure);
+    if (!count) counts.push(count = { measure: mark.measure, count: 0, items: [] });
+    count.count++;
+    if (!count.items.some((item) => item.work_item_id === mark.work_item_id)) count.items.push(workItemRefOf(mark.work_item_id));
+  };
+  for (const event of eventsUntilAt) {
+    if (event.type !== "gate_verdict" || event.by !== "drillmaster") continue;
+    const stepOnPage = event.step_guid ? stepByGuid.get(event.step_guid) : void 0;
+    if (stepOnPage) stepOnPage.step.reviews[event.accepted ? "passed" : "sent_back"]++;
+  }
+  const { measures, marks } = marksOf(eventsUntilAt, workflow);
+  const noStep = [];
+  for (const mark of marks) addMark((mark.step_guid ? stepByGuid.get(mark.step_guid)?.stage.marks : void 0) ?? noStep, mark);
+  const inKeyOrder = (counts) => counts.sort((a, b) => measures.findIndex((measure) => measure.name === a.measure) - measures.findIndex((measure) => measure.name === b.measure));
+  for (const stage of stages) inKeyOrder(stage.marks);
+  return {
+    at: at ?? eventsUntilAt.at(-1)?.at ?? "",
+    workflow_version: workflow.version,
+    stages,
+    delivered: deliveredCount,
+    abandoned: abandonedCount,
+    waiting_to_deliver: waitingToDeliver,
+    at_built_in_step: atBuiltInStep,
+    measures,
+    no_step: inKeyOrder(noStep),
+    tool_captures: capturesOf(workflow),
+    key_pattern: workflow.key_pattern ?? null,
+    ...stagedViews(state),
+    asked: askedBand(state)
+  };
+}
+function askedBand(state) {
+  const ask = state.stageAsk;
+  if (!ask) return null;
+  const does = stagedAskEffect(state);
+  const named = ask.staging.n ? state.staged?.changes[ask.staging.n - 1]?.change : void 0;
+  return {
+    ask: ask.ask,
+    edit: ask.staging.action === "amend" ? "patch" : ask.staging.action,
+    change: ask.staging.change ?? named ?? null,
+    purpose: ask.staging.purpose ?? null,
+    does: Array.isArray(does) ? does : [],
+    does_not_apply: Array.isArray(does) ? null : does.error,
+    asked_at: ask.at
+  };
+}
+
+// src/core/workItemPage.ts
+var MAX_CALL_TEXT_LENGTH = 110;
+var shortened = (text, max = MAX_CALL_TEXT_LENGTH) => text.length > max ? `${text.slice(0, max - 1)}\u2026` : text;
+var shownToolName = (tool) => currentToolName(tool.replace(/^mcp__.*?__/, ""));
+var GATE_TOOL_NAME = tracedToolPattern([GATE_TOOL]);
+var FINISHED_CALL_HOOKS = /* @__PURE__ */ new Set(["PostToolUse", "PostToolUseFailure"]);
+function whatCallDid(input, projectDir) {
+  if (!input) return "";
+  let callArguments;
+  try {
+    callArguments = JSON.parse(input);
+  } catch {
+    return shortened(input);
+  }
+  const relativeToProject = (text) => [projectDir, projectDir.replace(/\\/g, "/")].reduce((result, dir) => dir ? result.split(`"${dir}"`).join(".").split(dir).join(".") : result, text).replace(/\.[\\/]/g, "");
+  if (typeof callArguments.command === "string") return shortened(relativeToProject(callArguments.command).replace(/^cd \. && /, ""));
+  if (typeof callArguments.file_path === "string") return relativeToProject(callArguments.file_path).replace(/\\/g, "/");
+  if (typeof callArguments.kind === "string" && typeof callArguments.text === "string") return shortened(`${callArguments.kind}: ${callArguments.text}`);
+  if (typeof callArguments.step === "string") return `step ${callArguments.step.replace(/^step\s+/, "")}`;
+  if (typeof callArguments.key === "string") return typeof callArguments.title === "string" ? `${callArguments.key}: ${callArguments.title}` : callArguments.key;
+  if (typeof callArguments.title === "string") return callArguments.title;
+  if (typeof callArguments.work_item_id === "string") return callArguments.work_item_id;
+  if (typeof callArguments.issue === "string") return callArguments.issue;
+  return shortened(input);
+}
+function workItemPageView(events, workItemId, at) {
+  const eventsUntilAt = at ? events.filter((event) => event.at <= at) : events;
+  const state = foldState(eventsUntilAt);
+  const item = state.workItems[workItemId];
+  if (!item) return void 0;
+  const workflow = workflowOfWorkItem(state, item);
+  const projectDir = eventsUntilAt.find((event) => event.type === "project_initialized")?.dir ?? "";
+  const itemEvents = eventsUntilAt.filter((event) => "work_item_id" in event && event.work_item_id === workItemId);
+  const labelValues = labelValuesOf(workflow, item.labels);
+  const currentPosition = item.status === "delivered" || item.stage === null ? null : firstApplyingPosition(workflow, item, labelValues);
+  const { measures, marks } = marksOf(eventsUntilAt, state.workflow, workItemId);
+  const itemMark = ({ work_item_id: _workItemId, step_guid: _stepGuid, ...mark }) => mark;
+  const submittedStepRefByTraceId = /* @__PURE__ */ new Map();
+  for (const event of itemEvents) {
+    if (event.type !== "work_trace" || !event.tool || !GATE_TOOL_NAME.test(event.tool) || !event.input) continue;
+    try {
+      const submittedStepRef = JSON.parse(event.input).step;
+      if (typeof submittedStepRef === "string") submittedStepRefByTraceId.set(event.id, submittedStepRef.replace(/^step\s+/, "").trim());
+    } catch {
+    }
+  }
+  const passedStepGuids = new Set(item.passed_step_guids);
+  const skippedStepGuids = new Set(item.skipped_step_guids);
+  const stages = workflow.stages.map((stage) => ({
+    n: stage.n,
+    guid: stage.guid,
+    name: stage.name,
+    steps: stage.steps.map((step) => {
+      const stepRef2 = `${stage.n}.${step.n}`;
+      const isBuiltIn = step.guid === "";
+      const isAtStep2 = (event) => isBuiltIn ? !event.step_guid && event.stage === stage.n && event.step === step.n : event.step_guid === step.guid;
+      const verdicts = itemEvents.filter((event) => event.type === "gate_verdict" && isAtStep2(event));
+      const skipDecision = itemEvents.find((event) => event.type === "step_skip_decided" && isAtStep2(event) && event.accepted);
+      const submissions = itemEvents.filter((event) => event.type === "gate_submitted" && isAtStep2(event));
+      const lastSubmission = submissions.at(-1);
+      const calls = itemEvents.filter(
+        (event) => event.type === "work_trace" && FINISHED_CALL_HOOKS.has(event.hook) && (submittedStepRefByTraceId.has(event.id) ? submittedStepRefByTraceId.get(event.id) === stepRef2 : isAtStep2(event))
+      );
+      const skipped = isBuiltIn ? skipDecision !== void 0 : skippedStepGuids.has(step.guid);
+      const passed = isBuiltIn ? verdicts.some((verdict) => verdict.accepted) || item.gates_done && !skipped : passedStepGuids.has(step.guid);
+      const isHere = currentPosition !== null && currentPosition.stage === stage.n && currentPosition.step === step.n;
+      const isBeforeCurrent = currentPosition !== null && currentPosition.stage !== null && currentPosition.step !== null && (stage.n < currentPosition.stage || stage.n === currentPosition.stage && step.n < currentPosition.step);
+      const passedOver = !skipped && !passed && isBeforeCurrent;
+      const conditionSkipWhy = step.if ? `only when ${conditionInWords(parseCondition(step.if))}; ${describeLabelsOf(parseCondition(step.if), labelValues)}` : "";
+      const keptTraceIds = new Map(submissions.flatMap((submission) => submission.capture_traces ?? []).map((id) => [id, true]));
+      return {
+        n: step.n,
+        guid: step.guid,
+        name: step.name,
+        gate: step.gate,
+        if: step.if ?? null,
+        when: step.if ? conditionInWords(parseCondition(step.if)) : null,
+        alternative: alternativeOf(workflow, step.if),
+        status: skipped || passedOver ? "skipped" : isHere ? "here" : passed ? "passed" : "ahead",
+        happened: {
+          skip: skipped && skipDecision ? { by: skipDecision.by, why: skipDecision.by === "condition" ? conditionSkipWhy : skipDecision.why } : skipped || passedOver ? { by: "condition", why: conditionSkipWhy } : null,
+          verdicts: verdicts.map((verdict) => ({ at: verdict.at, by: verdict.by, accepted: verdict.accepted, why: verdict.why })),
+          reports: itemEvents.filter((event) => event.type === "work_reported" && isAtStep2(event)).map((report) => ({ kind: report.kind, text: report.text, artifacts: report.artifacts ?? [] })),
+          submitted: lastSubmission?.text ?? null,
+          submitted_artifacts: lastSubmission?.artifacts ?? [],
+          waiting_for: isHere && item.pending_gate && item.pending_gate.stage === stage.n && item.pending_gate.step === step.n ? item.pending_gate.gate : null
+        },
+        evidence: {
+          self_check: (lastSubmission?.self_check ?? []).map((check) => ({ rule: check.rule, accepted: check.accepted, evidence: check.evidence })),
+          kept_output: itemEvents.filter((event) => event.type === "work_trace" && keptTraceIds.has(event.id)).flatMap((trace) => (trace.captures ?? []).map((capture) => ({ tool: shownToolName(trace.tool ?? ""), name: capture.name, lines: [...new Set(capture.lines)] })))
+        },
+        calls: calls.map((call) => ({ at: call.at, tool: shownToolName(call.tool ?? ""), did: whatCallDid(call.input, projectDir), failed: call.error === true || call.hook === "PostToolUseFailure" })),
+        marks: marks.filter((mark) => mark.step_guid === step.guid).map(itemMark)
+      };
+    })
+  }));
+  const stepGuidsOnRoute = new Set(stages.flatMap((stage) => stage.steps.map((step) => step.guid)));
+  const delivery = item.status === "abandoned" ? void 0 : itemEvents.find((event) => event.type === "work_item_delivered");
+  const postMortems = itemEvents.flatMap((event) => event.type === "post_mortem_written" ? [{ author: event.author, keep: event.keep.map((feedback) => feedback.text), change: event.change.map((feedback) => feedback.text) }] : []);
+  return {
+    at: at ?? eventsUntilAt.at(-1)?.at ?? "",
+    work_item_id: workItemId,
+    issue: item.issue,
+    key: item.key,
+    title: item.title,
+    kind: labelsOfItem(state, item),
+    description: item.description,
+    status: item.status,
+    workflow_version: item.workflow_version,
+    stages,
+    delivered: delivery ? {
+      at: delivery.at,
+      summary: delivery.summary ?? null,
+      artifacts: delivery.artifacts ?? [],
+      added_steps: itemEvents.flatMap((event) => event.type === "work_reported" && event.kind === "added_step" ? [{ at: event.at, text: event.text, why: event.why ?? "" }] : []),
+      post_mortems: postMortems
+    } : null,
+    abandoned: item.abandoned ? { at: item.abandoned.at, why: item.abandoned.why, quote: item.abandoned.quote, step: item.abandoned.stage === null ? null : `${item.abandoned.stage}.${item.abandoned.step}`, post_mortems: postMortems } : null,
+    measures,
+    marks_no_step: marks.filter((mark) => mark.step_guid == null || !stepGuidsOnRoute.has(mark.step_guid)).map(itemMark),
+    labels: labelDictionaryOf(state, item, workflow),
+    label_records: labelRecordsOf(eventsUntilAt, workItemId).map((record2) => {
+      const common = { at: record2.at, at_start: !record2.work_item_id, step: record2.stage === null ? null : `${record2.stage}.${record2.step}` };
+      const nameOf2 = (label) => labelNameOf(state, item, label.guid, label.name);
+      return record2.type === "labels_checked" ? { type: record2.type, ...common, labels: record2.labels.map((label) => ({ name: nameOf2(label), value: label.value })), accepted: record2.accepted, why: record2.why, error: record2.error ?? null } : { type: record2.type, ...common, labels: record2.labels.map((label) => ({ name: nameOf2(label) })), needed_by: { kind: record2.needed_by.kind, name: record2.needed_by.name } };
+    })
+  };
+}
+var SUMMARY_LENGTH = 90;
+var oneLineSummaryOf = (description) => shortened(
+  description.split(/(?<=\.)\s|\n/)[0].replace(/^\w+:\s*/, "").replace(/\.$/, ""),
+  SUMMARY_LENGTH
+);
+function workItemsListView(events, at) {
+  const eventsUntilAt = at ? events.filter((event) => event.at <= at) : events;
+  const state = foldState(eventsUntilAt);
+  const { measures, marks } = state.workflow ? marksOf(eventsUntilAt, state.workflow) : { measures: [], marks: [] };
+  const marksByItemId = /* @__PURE__ */ new Map();
+  for (const mark of marks) marksByItemId.set(mark.work_item_id, [...marksByItemId.get(mark.work_item_id) ?? [], mark]);
+  const items = Object.values(state.workItems).sort((a, b) => b.started_at.localeCompare(a.started_at)).map((item) => {
+    const workflow = workflowOfWorkItem(state, item);
+    const currentPosition = item.status === "delivered" || item.stage === null ? null : firstApplyingPosition(workflow, item, labelValuesOf(workflow, item.labels));
+    const currentStep = currentPosition?.stage != null && currentPosition.step != null ? workflow.stages.find((stage) => stage.n === currentPosition.stage)?.steps.find((candidate) => candidate.n === currentPosition.step) : void 0;
+    return {
+      work_item_id: item.work_item_id,
+      issue: item.issue,
+      key: item.key,
+      title: item.title,
+      kind: labelsOfItem(state, item),
+      summary: item.abandoned ? shortened(item.abandoned.why, SUMMARY_LENGTH) : oneLineSummaryOf(item.description),
+      status: item.status,
+      started_at: item.started_at,
+      at_step: currentStep ? currentStep.name : null,
+      marks: countsByMeasure(measures, marksByItemId.get(item.work_item_id) ?? [])
+    };
+  });
+  return { measures, items };
+}
+function labelsOfItem(state, item) {
+  const applying = namedLabelsOf(state, item).filter((label) => label.value).map((label) => label.name);
+  return applying.length ? applying.join(", ") : null;
+}
+function labelDictionaryOf(state, item, workflow) {
+  const reported = namedLabelsOf(state, item);
+  const listed = workflow.labels.map((label) => {
+    const report = reported.find((candidate) => candidate.guid === label.guid);
+    return { name: report?.name ?? label.name, description: label.description, value: report?.value ?? null };
+  });
+  const others = reported.filter((report) => !workflow.labels.some((label) => label.guid === report.guid)).map((report) => ({ name: report.name, description: state.workflow?.labels.find((label) => label.guid === report.guid)?.description ?? "", value: report.value }));
+  return [...listed, ...others];
+}
+
+// src/core/find.ts
+var ITEM_STATES = ["active", "delivered", "abandoned"];
+var WAITING_FOR = ["owner", "drillmaster", "agent", "labels", "deliver", "post_mortem", "none"];
+var DEFAULT_LIMIT = 30;
+var MAX_LIMIT = 200;
+var STALE_OWNER_NOTE = 'waiting "owner" is as Drillmaster last knew it: Owner may have answered in chat since; work_item_status reads it.';
+var DRILLMASTER_TOOL = /(?:^|__)(workflow_\w+|work_\w+|viewer_open|drillmaster_upgrade)$/;
+var DECISIONS = /* @__PURE__ */ new Set(["gate_verdict", "step_skip_decided", "work_item_updated", "work_item_delivered", "work_item_abandoned"]);
+function activityOf(events) {
+  const last = /* @__PURE__ */ new Map();
+  const deliveredAt = /* @__PURE__ */ new Map();
+  for (const event of events) {
+    if (!("work_item_id" in event) || !event.work_item_id) continue;
+    const id = event.work_item_id;
+    if (event.type === "work_item_delivered" && !deliveredAt.has(id)) deliveredAt.set(id, event.at);
+    const counts = ITEM_MOVES.has(event.type) || DECISIONS.has(event.type) || event.type === "work_trace" && !(event.tool && DRILLMASTER_TOOL.test(event.tool));
+    if (counts && event.at > (last.get(id) ?? "")) last.set(id, event.at);
+  }
+  return { last, deliveredAt };
+}
+var words = (text) => (text ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+var stepLabel = (stage, step, name) => `${stage}.${step} ${name}`;
+function positionOf(item, workflow) {
+  if (item.status !== "active" || item.stage === null || item.step === null) return null;
+  if (item.pending_gate) return { stage: item.pending_gate.stage, step: item.pending_gate.step };
+  const position = firstApplyingPosition(workflow, { stage: item.stage, step: item.step }, labelValuesOf(workflow, item.labels));
+  return position.stage === null ? null : position;
+}
+function latestPlaceOf(latest, workflow, position) {
+  const guid = stepGuidAt(workflow, position.stage, position.step);
+  if (position.stage === 0 && !guid) return { stepGuid: null, stageGuid: null, at: "0.1", builtIn: true };
+  const stage = latest?.stages.find((candidate) => candidate.steps.some((candidate2) => candidate2.guid === guid));
+  const step = stage?.steps.find((candidate) => candidate.guid === guid);
+  return { stepGuid: guid ?? null, stageGuid: stage?.guid ?? null, at: stage && step ? `${stage.n}.${step.n}` : null, builtIn: false };
+}
+function waitingOf(item, position, labelWaits) {
+  if (item.status === "delivered" && !item.post_mortems.includes("agent")) return "post_mortem";
+  if (item.status !== "active") return void 0;
+  if (item.pending_gate?.gate === "owner" || item.pending_skip?.decided_by === "owner") return "owner";
+  if (item.pending_gate?.review_failed) return "agent";
+  if (item.pending_gate || item.pending_skip) return "drillmaster";
+  if (labelWaits.length) return "labels";
+  if (position === null) return "deliver";
+  return "none";
+}
+function candidateOf(state, item, activity) {
+  const workflow = workflowOfWorkItem(state, item);
+  const position = positionOf(item, workflow);
+  const place = position ? latestPlaceOf(state.workflow, workflow, position) : null;
+  const labelWaits = item.status === "active" ? [...new Set(waitingForLabelsOf(state, item).map((wait) => wait.name))] : [];
+  const waiting = waitingOf(item, position, labelWaits);
+  const named = (stage, step) => {
+    const found = workflow.stages.find((candidate) => candidate.n === stage);
+    const name = found?.steps.find((candidate) => candidate.n === step)?.name;
+    return { stage: found ? `${found.n} ${found.name}` : null, step: name ? stepLabel(stage, step, name) : null };
+  };
+  const common = {
+    key: item.key,
+    title: item.title,
+    summary: oneLineSummaryOf(item.description),
+    work_item_id: item.work_item_id,
+    state: item.status
+  };
+  const tail = {
+    labels: Object.fromEntries(namedLabelsOf(state, item).map((label) => [label.name, label.value])),
+    started_at: item.started_at,
+    last_activity: activity.last.get(item.work_item_id) ?? item.started_at,
+    workflow_version: item.workflow_version
+  };
+  let row;
+  if (item.status === "active") {
+    const shown = position ? named(position.stage, position.step) : { stage: null, step: null };
+    row = { ...common, ...shown, at: place?.at ?? null, waiting, ...labelWaits.length ? { waiting_for_labels: labelWaits } : {}, ...tail };
+  } else if (item.status === "delivered") {
+    row = { ...common, ...waiting ? { waiting } : {}, ...tail, delivered_at: activity.deliveredAt.get(item.work_item_id) ?? tail.last_activity };
+  } else {
+    const stopped = item.abandoned;
+    const stoppedAt = stopped && stopped.stage !== null && stopped.step !== null ? named(stopped.stage, stopped.step).step : null;
+    row = { ...common, ...tail, abandoned_at: stopped?.at ?? tail.last_activity, abandoned_at_step: stoppedAt, abandoned_why: stopped ? firstLine2(stopped.why) : "" };
+  }
+  return { item, row, place };
+}
+var firstLine2 = (text) => text.trim().split("\n")[0].trim();
+function listOfStages(latest) {
+  return latest.stages.map((stage) => `${stage.n} ${stage.name} (${stage.steps.map((step) => stepLabel(stage.n, step.n, step.name)).join(", ")})`).join("; ");
+}
+function atEntryOf(latest, entry) {
+  const text = entry.trim().replace(/^(stage|step)\s+/i, "");
+  if (text === "0" || text === "0.1") return { kind: "built-in" };
+  const stages = latest?.stages ?? [];
+  const refuse = (why) => new Refused(
+    `${why} ${stages.length ? `The stages and steps of workflow ${latest.version}: ${listOfStages(latest)}.` : `Workflow ${latest?.version ?? ""} has no work stages yet.`.replace("  ", " ")} "0.1", the built-in step of a workflow version without stages, is always accepted.`
+  );
+  const stepMatch = /^(\d+)\.(\d+)$/.exec(text);
+  if (stepMatch) {
+    const step = stages.find((stage) => stage.n === Number(stepMatch[1]))?.steps.find((candidate) => candidate.n === Number(stepMatch[2]));
+    if (!step) throw refuse(`There is no stage or step "${entry}" in the latest workflow.`);
+    return { kind: "step", guid: step.guid };
+  }
+  if (/^\d+$/.test(text)) {
+    const stage = stages.find((candidate) => candidate.n === Number(text));
+    if (!stage) throw refuse(`There is no stage or step "${entry}" in the latest workflow.`);
+    return { kind: "stage", guid: stage.guid };
+  }
+  const byName = stages.filter((stage) => stage.name === text);
+  if (byName.length === 1) return { kind: "stage", guid: byName[0].guid };
+  if (byName.length > 1) throw new Refused(`Several stages of workflow ${latest.version} are named "${text}": name it by its number, ${byName.map((stage) => stage.n).join(", ")}.`);
+  throw refuse(`There is no stage or step "${entry}" in the latest workflow: a stage is named by its number or its exact name, a step by <stage>.<step>.`);
+}
+var isAt = (place, entry) => {
+  if (!place) return false;
+  if (entry.kind === "built-in") return place.builtIn;
+  return entry.kind === "step" ? place.stepGuid === entry.guid : place.stageGuid === entry.guid;
+};
+function labelGuidFor(state, item, name) {
+  const own = findVersion(state, item.workflow_version)?.labels.find((label) => label.name === name);
+  if (own) return own.guid;
+  const latest = state.workflow?.labels.find((label) => label.name === name);
+  if (latest) return latest.guid;
+  return namedLabelsOf(state, item).find((label) => label.name === name)?.guid;
+}
+function refuseUnknownLabels(state, names) {
+  const known = /* @__PURE__ */ new Set([...state.versions.flatMap((version) => version.labels.map((label) => label.name)), ...Object.values(state.workItems).flatMap((item) => namedLabelsOf(state, item).map((label) => label.name))]);
+  const unknown2 = names.filter((name) => !known.has(name));
+  if (!unknown2.length) return;
+  const latest = state.workflow?.labels.map((label) => label.name) ?? [];
+  throw new Refused(`There is no label ${unknown2.map((name) => `"${name}"`).join(", ")} in any workflow version.${latest.length ? ` The labels of workflow ${state.workflow.version}: ${latest.join(", ")}.` : ""}`);
+}
+function rankOf(item, query) {
+  if (query.some((word) => item.key !== null && sameKey(item.key, word) || item.work_item_id.toLowerCase() === word)) return 0;
+  const title = item.title.toLowerCase();
+  return query.every((word) => title.includes(word)) ? 1 : 2;
+}
+function findWorkItems(events, query) {
+  const state = foldState(events);
+  const atEntries = query.at?.map((entry) => atEntryOf(state.workflow, entry));
+  const labelFilter = Object.entries(query.labels ?? {});
+  refuseUnknownLabels(
+    state,
+    labelFilter.map(([name]) => name)
+  );
+  const query_ = words(query.text);
+  const states = query.states ?? (query.keys ? ITEM_STATES : void 0);
+  const activity = activityOf(events);
+  const passesAllButStates = (candidate) => {
+    const { item, row, place } = candidate;
+    if (query_.length) {
+      const haystack = [item.key ?? "", item.work_item_id, item.title, item.description].map((text) => text.toLowerCase());
+      if (!query_.every((word) => haystack.some((text) => text.includes(word)))) return false;
+    }
+    if (query.keys && !query.keys.some((key) => item.key !== null && sameKey(item.key, key))) return false;
+    if (atEntries && !atEntries.some((entry) => isAt(place, entry))) return false;
+    if (query.waiting && !(row.waiting && query.waiting.includes(row.waiting))) return false;
+    for (const [name, wanted] of labelFilter) {
+      const guid = labelGuidFor(state, item, name);
+      if (!guid || (item.labels[guid]?.value ?? null) !== wanted) return false;
+    }
+    return true;
+  };
+  const inStates = (item) => states ? states.includes(item.status) : isOpen(item);
+  const matching = Object.values(state.workItems).map((item) => candidateOf(state, item, activity)).filter(passesAllButStates);
+  const notShown = {};
+  for (const { item } of matching.filter((candidate) => !inStates(candidate.item))) notShown[item.status] = (notShown[item.status] ?? 0) + 1;
+  const shown = matching.filter((candidate) => inStates(candidate.item)).sort(
+    (a, b) => (query_.length ? rankOf(a.item, query_) - rankOf(b.item, query_) : 0) || b.row.last_activity.localeCompare(a.row.last_activity) || a.item.work_item_id.localeCompare(b.item.work_item_id)
+  );
+  const limit = query.limit ?? DEFAULT_LIMIT;
+  const items = shown.slice(0, limit).map((candidate) => candidate.row);
+  return { items, more: shown.length - items.length, not_shown: notShown, ...items.some((row) => row.waiting === "owner") ? { note: STALE_OWNER_NOTE } : {} };
+}
+var stepRef = (stage, step) => `step ${stage.n}.${step.n}`;
+var ruleRefOf = (policyName, ruleId) => `rule ${policyName} ${ruleId}`;
+function labelRefsOf(condition) {
+  if (!condition) return [];
+  try {
+    return labelsOf(parseCondition(condition)).map((name) => `label ${name}`);
+  } catch {
+    return [];
+  }
+}
+function partsOf2(workflow) {
+  const steps = workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ stage, step })));
+  const checkedBy = (policyName, ruleId) => steps.filter(({ step }) => step.rules.includes(`${policyName} ${ruleId}`)).map(({ stage, step }) => ({ ref: stepRef(stage, step), name: step.name, gate: step.gate }));
+  const rulePart = (policy, rule) => ({
+    kind: "rule",
+    ref: ruleRefOf(policy.name, rule.id),
+    policy: `policy ${policy.name}`,
+    rule: rule.rule,
+    verified_by: rule.verified_by,
+    checked_by: checkedBy(policy.name, rule.id)
+  });
+  const stepPart = (stage, step) => ({
+    kind: "step",
+    ref: stepRef(stage, step),
+    name: step.name,
+    stage: { ref: `stage ${stage.n}`, name: stage.name },
+    instruction: step.instruction,
+    gate: step.gate,
+    ...step.skippable ? { skippable: step.skippable } : {},
+    ...step.update ? { update: step.update } : {},
+    ...step.if ? { if: step.if } : {},
+    report: step.report,
+    rules: step.rules.map((ruleRef) => {
+      const [policyName, ruleId] = ruleRef.split(" ");
+      const rule = workflow.policies.find((policy) => policy.name === policyName)?.rules.find((candidate) => candidate.id === ruleId);
+      return { ref: `rule ${ruleRef}`, rule: rule?.rule ?? null, verified_by: rule?.verified_by ?? null };
+    }),
+    labels: labelRefsOf(step.if),
+    experiments: (workflow.experiments ?? []).filter((experiment) => !experiment.affects || experiment.affects.includes(step.guid)).map((experiment) => ({ id: experiment.id, change: experiment.change, ...experiment.affects ? {} : { affects: "every step" } }))
+  });
+  const stagePart = (stage) => ({
+    kind: "stage",
+    ref: `stage ${stage.n}`,
+    name: stage.name,
+    purpose: stage.purpose,
+    ...stage.if ? { if: stage.if } : {},
+    steps: stage.steps.map((step) => ({ ref: stepRef(stage, step), name: step.name, gate: step.gate })),
+    labels: labelRefsOf(stage.if)
+  });
+  const labelPart = (label) => ({
+    kind: "label",
+    ref: `label ${label.name}`,
+    description: label.description,
+    used_by: [...workflow.stages.filter((stage) => labelRefsOf(stage.if).includes(`label ${label.name}`)).map((stage) => `stage ${stage.n}`), ...steps.filter(({ step }) => labelRefsOf(step.if).includes(`label ${label.name}`)).map(({ stage, step }) => stepRef(stage, step))]
+  });
+  const policyPart = (policy) => ({
+    kind: "policy",
+    ref: `policy ${policy.name}`,
+    rules: policy.rules.map((rule) => {
+      const { kind: _kind, policy: _policy, ...inline } = rulePart(policy, rule);
+      return inline;
+    })
+  });
+  const capturePart = (capture) => ({ kind: "capture", ref: `capture ${capture.name}`, command: capture.command, keep: capture.keep });
+  const all = [
+    ...workflow.stages.flatMap((stage) => [
+      { kind: "stage", guid: stage.guid, texts: [stage.name, stage.purpose], part: stagePart(stage) },
+      ...stage.steps.map((step) => ({ kind: "step", guid: step.guid, texts: [step.name, step.instruction, ...step.report, step.gate], part: stepPart(stage, step) }))
+    ]),
+    ...workflow.policies.flatMap((policy) => [
+      { kind: "policy", guid: policy.guid, texts: [], part: policyPart(policy) },
+      ...policy.rules.map((rule) => ({ kind: "rule", guid: rule.guid, texts: [rule.rule, rule.verified_by, rule.id, policy.name], part: rulePart(policy, rule) }))
+    ]),
+    ...workflow.labels.map((label) => ({ kind: "label", guid: label.guid, texts: [label.name, label.description], part: labelPart(label) })),
+    ...workflow.tool_captures.map((capture) => ({ kind: "capture", guid: capture.guid, texts: [capture.name, capture.command, capture.keep], part: capturePart(capture) }))
+  ];
+  return all;
+}
+function findWorkflowParts(state, query) {
+  if (!state.workflow) throw new WorkflowQueryError("This project has no workflow yet. Owner sets the objective first (/drillmaster:setup, which calls workflow_setup).");
+  const found = query.version === void 0 ? state.workflow : findVersion(state, toSemver(query.version));
+  if (!found) throw new WorkflowQueryError(`There is no workflow version ${query.version}; the latest is ${state.workflow.version}.`);
+  const refs = query.refs ?? [];
+  const query_ = words(query.text);
+  if (!refs.length && !query_.length) throw new Refused("workflow_find needs `refs` or `text`: the parts refs name, or the parts words find. workflow_get describes the whole workflow, or one stage.");
+  const workflow = withBuiltInStep(found);
+  const all = partsOf2(workflow);
+  const chosen = [];
+  const add = (entry) => {
+    if (!chosen.includes(entry)) chosen.push(entry);
+  };
+  for (const ref of refs) {
+    if (parseRef(ref).kind === "tool") throw new Refused(`"${ref}" names a Drillmaster tool, not a part of the workflow: workflow_find reads stages, steps, policies, rules, labels and captures.`);
+    const resolved = resolveRef(workflow, ref);
+    const named = all.filter((entry) => entry.kind === resolved.kind && entry.guid === resolved.guid);
+    const options = resolved.kind === "label" && !named.length ? all.filter((entry) => entry.kind === "label" && workflow.labels.some((label) => label.guid === entry.guid && label.from_input?.guid === resolved.guid)) : [];
+    for (const entry of [...named, ...options]) add(entry);
+  }
+  if (query_.length) {
+    for (const entry of all) {
+      const texts = entry.texts.map((text) => text.toLowerCase());
+      if (query_.every((word) => texts.some((text) => text.includes(word)))) add(entry);
+    }
+  }
+  return { version: found.version, parts: chosen.map((entry) => entry.part) };
+}
+
+// src/core/toolCapture.ts
+var SHELL_TOOLS = /^(Bash|PowerShell)$/;
+var MAX_KEPT_ENTRIES = 50;
+var MAX_KEPT_LINE_LENGTH = 300;
+var OUTPUT_LENGTH_CLAUDE_CODE_MAY_SHORTEN = 25e3;
+var capLine = (line) => line.length > MAX_KEPT_LINE_LENGTH ? `${line.slice(0, MAX_KEPT_LINE_LENGTH)}...` : line;
+function captureToolOutput(workflow, toolName, toolInput, output, redact) {
+  if (!workflow || !toolName || !SHELL_TOOLS.test(toolName) || output === void 0) return void 0;
+  const command = toolInput && typeof toolInput === "object" ? toolInput.command : void 0;
+  if (typeof command !== "string") return void 0;
+  const rules = workflow.tool_captures.filter((rule) => new RegExp(rule.command).test(command));
+  if (rules.length === 0) return void 0;
+  const result = { captures: [], foundNothing: [], mayBeShortened: output.length >= OUTPUT_LENGTH_CLAUDE_CODE_MAY_SHORTEN };
+  for (const rule of rules) {
+    const entries = runPipeline(parsePipeline(rule.keep), output).slice(0, MAX_KEPT_ENTRIES);
+    if (entries.length === 0) {
+      result.foundNothing.push(rule.name);
+      continue;
+    }
+    result.captures.push({
+      name: rule.name,
+      lines: entries.map((entry) => redact(capLine(entry.line))),
+      fields: entries.filter((entry) => Object.keys(entry.fields).length > 0).map((entry) => Object.fromEntries(Object.entries(entry.fields).map(([field, value]) => [field, redact(capLine(value))])))
+    });
+  }
+  return result;
+}
+
+// src/core/hooks.ts
+var HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "SubagentStop"];
+var MAX_TRACED_INPUT_LENGTH = 2e3;
+var MAX_TRACED_OUTPUT_LINES = 20;
+var MAX_TRACED_OUTPUT_LENGTH = 2e3;
+var SECRET_KEY_NAME = /token/i;
+var SECRET_IN_JSON_TEXT = /(\\?"(?:agent_)?token\\?"\s*:\s*\\?")[^"\\]+/g;
+var WELL_KNOWN_SECRETS = [
+  [/(agent_token:\s*)[A-Za-z0-9_-]+/g, "$1[redacted]"],
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[redacted private key]"],
+  [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, "[redacted]"],
+  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, "[redacted]"],
+  [/\bsk-[A-Za-z0-9_-]{16,}/g, "[redacted]"],
+  [/\bAKIA[0-9A-Z]{16}\b/g, "[redacted]"],
+  [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, "[redacted]"],
+  [/\b(\w*(?:password|passwd|pwd|secret|api[_-]?key))(\s*[=:]\s*)("?)[^\s"',;]+/gi, "$1$2$3[redacted]"]
+];
+var redactSecretText = (text) => WELL_KNOWN_SECRETS.reduce((redacted, [pattern, replacement]) => redacted.replace(pattern, replacement), text.replace(SECRET_IN_JSON_TEXT, "$1[redacted]"));
+function redactTokens(value) {
+  if (typeof value === "string") return redactSecretText(value);
+  if (Array.isArray(value)) return value.map(redactTokens);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, field]) => [key, SECRET_KEY_NAME.test(key) && typeof field === "string" ? "[redacted]" : redactTokens(field)])
+    );
+  }
+  return value;
+}
+function truncateForTrace(value) {
+  if (value === void 0) return void 0;
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return text.length > MAX_TRACED_INPUT_LENGTH ? `${text.slice(0, MAX_TRACED_INPUT_LENGTH)}...` : text;
+}
+var CLAUDE_CODE_CWD_NOTE = /\s*Shell cwd was reset to [^\n]*\s*$/;
+var toolOutputText = (toolResponse) => toolResponseText(toolResponse)?.replace(CLAUDE_CODE_CWD_NOTE, "");
+function toolResponseText(toolResponse) {
+  if (toolResponse === void 0 || toolResponse === null) return void 0;
+  if (typeof toolResponse === "string") return toolResponse;
+  if (Array.isArray(toolResponse)) {
+    const texts = toolResponse.map((part) => part && typeof part === "object" && typeof part.text === "string" ? part.text : JSON.stringify(part));
+    return texts.join("\n");
+  }
+  if (typeof toolResponse === "object") {
+    const { stdout, stderr, content, error } = toolResponse;
+    const streams = [stdout, stderr].filter((stream) => typeof stream === "string" && stream !== "");
+    if (streams.length) return streams.join("\n");
+    if (typeof error === "string") return error;
+    if (typeof content === "string") return content;
+    if (Array.isArray(content)) return toolResponseText(content);
+  }
+  return JSON.stringify(toolResponse);
+}
+function outputTailForTrace(toolResponse) {
+  const text = toolResponseText(toolResponse);
+  if (!text?.trim()) return void 0;
+  const tail = text.trimEnd().split(/\r?\n/).slice(-MAX_TRACED_OUTPUT_LINES).join("\n");
+  const capped2 = tail.length > MAX_TRACED_OUTPUT_LENGTH ? `...${tail.slice(-MAX_TRACED_OUTPUT_LENGTH)}` : tail;
+  return redactSecretText(capped2);
+}
+function exitCodeOf(toolResponse) {
+  if (!toolResponse || typeof toolResponse !== "object") return void 0;
+  const { exit_code, exitCode, returnCode, code } = toolResponse;
+  const found = [exit_code, exitCode, returnCode, code].find((candidate) => typeof candidate === "number");
+  return found;
+}
+var TAKE_UP_TOOL = tracedToolPattern(TAKE_UP_TOOLS);
+var NAMED_WORK_ITEM = new RegExp(`${WORK_ITEM_ID_PATTERN.source}\\s*\\\\?"?([A-Za-z0-9_-]+)`);
+function takenUpWorkItemId(payload) {
+  if (payload.hook_event_name !== "PostToolUse" || !payload.tool_name || !TAKE_UP_TOOL.test(payload.tool_name) || toolResponseIsError(payload.tool_response)) return void 0;
+  return NAMED_WORK_ITEM.exec(JSON.stringify(payload.tool_response ?? ""))?.[1];
+}
+function toolResponseIsError(toolResponse) {
+  if (!toolResponse || typeof toolResponse !== "object") return false;
+  const { isError, is_error, error, success } = toolResponse;
+  return isError === true || is_error === true || error !== void 0 && error !== null || success === false;
+}
+function handleHook(state, hookEvent, payload, recordRaw, context = {}) {
+  if (!state.initialized || !state.workflow) return { events: [] };
+  const sessionId = payload.session_id;
+  if (!sessionId) return { events: [] };
+  const events = [];
+  const knownSession = state.sessions[sessionId];
+  if (!knownSession) {
+    events.push({ type: "session_registered", session_id: sessionId, source: hookEvent === "SessionStart" ? payload.source ?? "startup" : "implicit" });
+  }
+  let workItemId = knownSession?.work_item_id ?? null;
+  const takenUpId = takenUpWorkItemId({ ...payload, hook_event_name: hookEvent });
+  if (takenUpId && state.workItems[takenUpId]) {
+    events.push({ type: "session_bound", session_id: sessionId, work_item_id: takenUpId });
+    workItemId = takenUpId;
+  }
+  const item = workItemId ? state.workItems[workItemId] : void 0;
+  const trace = {
+    type: "work_trace",
+    session_id: sessionId,
+    work_item_id: workItemId,
+    ...item ? atStep(workflowOfWorkItem(state, item), item.stage, item.step) : { stage: null, step: null },
+    hook: hookEvent
+  };
+  if (payload.tool_name) {
+    trace.tool = payload.tool_name;
+    trace.input = truncateForTrace(redactTokens(payload.tool_input));
+  }
+  if (hookEvent === "PostToolUse" || hookEvent === "PostToolUseFailure") {
+    const failed = hookEvent === "PostToolUseFailure";
+    const response = failed ? payload.error ?? payload.tool_response : payload.tool_response;
+    const exitCode = exitCodeOf(response);
+    trace.error = failed || toolResponseIsError(response) || exitCode !== void 0 && exitCode !== 0;
+    if (exitCode !== void 0) trace.exit_code = exitCode;
+    const workflow = item ? workflowOfWorkItem(state, item) : state.workflow;
+    const captured = captureToolOutput(workflow, payload.tool_name, payload.tool_input, toolOutputText(response), (text) => redactTokens(text));
+    if (captured?.captures.length) trace.captures = captured.captures;
+    if (captured?.foundNothing.length) trace.capture_found_nothing = captured.foundNothing;
+    if (captured?.mayBeShortened) trace.output_may_be_shortened = true;
+    if (!captured?.captures.length) {
+      const output = outputTailForTrace(redactTokens(response));
+      if (output) trace.output = output;
+    }
+  }
+  if (hookEvent === "UserPromptSubmit" && typeof payload.prompt === "string") trace.prompt = redactSecretText(payload.prompt);
+  if (hookEvent === "Stop" && typeof payload.last_assistant_message === "string" && payload.last_assistant_message.trim()) {
+    trace.agent_message = capped(redactSecretText(payload.last_assistant_message.trim()), MAX_AGENT_MESSAGE_LENGTH);
+  }
+  if (hookEvent === "PreToolUse" && payload.tool_name === ASK_USER_QUESTION) {
+    const filledIn = ownerAnswersOf({ answers: (payload.tool_input ?? {}).answers });
+    if (filledIn.length) trace.agent_answers = filledIn;
+  }
+  if (hookEvent === "PostToolUse" && payload.tool_name === ASK_USER_QUESTION) {
+    const asked = questionsAskedOf(payload.tool_input);
+    if (asked.length) trace.asked = asked;
+    const answers = ownerAnswersOf(payload.tool_response);
+    const filledInByAgent = typeof payload.tool_use_id === "string" && state.agentFilledIn[payload.tool_use_id];
+    if (answers.length) trace[filledInByAgent ? "agent_answers" : "answers"] = answers;
+  }
+  if (recordRaw) trace.raw = redactTokens(payload);
+  if (typeof payload.tool_use_id === "string") trace.tool_use_id = payload.tool_use_id;
+  events.push(trace);
+  if (hookEvent === "SessionStart") return { events, output: briefSession(state, item, context) };
+  if (hookEvent === "UserPromptSubmit") return { events, output: questionsWaiting(state, workItemId) };
+  return { events };
+}
+var OWNER_DECIDES = "Owner decides Owner gates, skips and hand-ins of the staged change in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_item_status is called (for a hand-in, workflow_stage show or apply; for your question to stage a change, any workflow_stage call).";
+function questionsWaiting(state, workItemId) {
+  const waiting = pendingOwnerQuestions(state).filter((question) => "work_item_id" in question ? question.work_item_id === workItemId : true);
+  if (waiting.length === 0) return void 0;
+  const ofStaging = (question) => question.kind === "staged_change" || question.kind === "staged_edit";
+  const plan = waiting.some(ofStaging);
+  const work = waiting.some((question) => !ofStaging(question));
+  const call = work ? `work_item_status${plan ? " (for the staged change, workflow_stage show)" : ""}` : "workflow_stage show";
+  const asks = waiting.map((question) => question.header.toLowerCase()).join(", ");
+  return {
+    hookSpecificOutput: {
+      hookEventName: "UserPromptSubmit",
+      additionalContext: `Drillmaster: ${waiting.length} decision${waiting.length > 1 ? "s wait" : " waits"} for Owner (${asks}). Drillmaster reads Owner's words, and records what Owner accepted or rejected, when ${call} is called.`
+    }
+  };
+}
+var ASK_USER_QUESTION = "AskUserQuestion";
+var MAX_ANSWER_LENGTH = 2e3;
+var MAX_AGENT_MESSAGE_LENGTH = 4e3;
+var capped = (text, maxLength) => text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
+function questionsAskedOf(input) {
+  const { questions } = input ?? {};
+  return (Array.isArray(questions) ? questions : []).flatMap((question) => {
+    if (typeof question?.question !== "string") return [];
+    const options = (Array.isArray(question.options) ? question.options : []).flatMap(
+      (option) => typeof option?.label === "string" ? [capped(redactSecretText(`${option.label}${typeof option.description === "string" && option.description ? `: ${option.description}` : ""}`), MAX_ANSWER_LENGTH)] : []
+    );
+    return [{ question: capped(redactSecretText(question.question), MAX_ANSWER_LENGTH), options }];
+  });
+}
+function ownerAnswersOf(response) {
+  const { answers = {}, annotations = {} } = response ?? {};
+  return [.../* @__PURE__ */ new Set([...Object.keys(answers), ...Object.keys(annotations)])].flatMap((question) => {
+    const answer = typeof answers[question] === "string" ? redactTokens(answers[question]).slice(0, MAX_ANSWER_LENGTH) : "";
+    const notes = annotations[question]?.notes;
+    const note = typeof notes === "string" && notes.trim() ? redactTokens(notes.trim()).slice(0, MAX_ANSWER_LENGTH) : void 0;
+    return answer || note ? [{ question, answer, ...note ? { notes: note } : {} }] : [];
+  });
+}
+function stagingLine(state) {
+  const staged = state.staged;
+  if (!staged) {
+    return state.openRetroId ? `The findings of ${state.openRetroId} are open: stage each change to the Drillmaster workflow that Owner asked for or said yes to with workflow_stage add, and hand it in when Owner is happy with it.` : void 0;
+  }
+  const count = `${staged.changes.length} change${staged.changes.length === 1 ? "" : "s"}`;
+  const where = staged.retro_ids.length ? `staged in ${staged.retro_ids.join(", ")}` : "staged outside a retrospective";
+  const handIn = staged.hand_in;
+  const stands = !handIn ? "not handed in yet" : handIn.decided === "approved" ? `Owner approved hand-in ${handIn.n}: apply it (workflow_stage apply)` : handIn.decided === "declined" ? `Owner sent hand-in ${handIn.n} back` : `hand-in ${handIn.n} waits for Owner`;
+  const moved = staged.base_version !== state.workflow?.version ? ` The workflow changed under it (${staged.base_version} to ${state.workflow?.version}): rebase it.` : "";
+  return `A staged change of ${count} to workflow ${staged.base_version} is open (${where}), ${stands}. workflow_stage show shows it; Owner sees the workflow after it on the viewer's process page.${moved}`;
+}
+function briefSession(state, item, context) {
+  const workflow = state.workflow;
+  const lines = [
+    `Drillmaster runs this project (workflow version ${workflow.version}). Owner's objective: "${workflow.objective.text}".`,
+    "Every action you take is recorded in the work traces. Load the /drillmaster:concept skill if any Drillmaster term is unclear.",
+    item?.status === "abandoned" ? `Your last work item, ${item.work_item_id} (${item.issue}), was abandoned, as Owner said: it is closed. Start new work with work_item_start, or take up one from an earlier session with work_item_resume.` : item?.status === "delivered" ? `Your last work item, ${item.work_item_id} (${item.issue}), is delivered. What Owner asks for on it still counts on it; start new work with work_item_start, or take up one from an earlier session with work_item_resume.` : item ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? "no work stage yet" : `work step ${item.stage}.${item.step}`}.` : "Start every work item with the work_item_start tool, with its ticket's key (create the ticket first, or ask Owner for its key), or take up one from an earlier session with work_item_resume, and report to Drillmaster as you go. The /drillmaster:work skill shows how."
+  ];
+  if (item?.pending_gate) {
+    lines.push(`The ${item.pending_gate.gate} gate of work step ${item.pending_gate.stage}.${item.pending_gate.step} is pending.`);
+  }
+  const ownerQuestions = pendingOwnerQuestions(state);
+  if (ownerQuestions.length) {
+    const ofStaging = ownerQuestions.filter((question) => question.kind === "staged_change" || question.kind === "staged_edit").length;
+    const shows = ofStaging === ownerQuestions.length ? "workflow_stage show shows what Owner decides on" : `work_item_status shows what Owner decides on${ofStaging ? " (for a hand-in, or your question to stage a change, workflow_stage show)" : ""}`;
+    lines.push(`${ownerQuestions.length} decision${ownerQuestions.length > 1 ? "s wait" : " waits"} for Owner (${ownerQuestions.map((question) => question.header.toLowerCase()).join(", ")}); ${shows}.`);
+  }
+  lines.push(OWNER_DECIDES);
+  const staging = stagingLine(state);
+  if (staging) lines.push(staging);
+  if (context.repositoryProblem) {
+    lines.push(`The Drillmaster repository could not be updated (${context.repositoryProblem}). Drillmaster keeps every event and tries again at the next stage end; tell Owner.`);
+  }
+  if (context.retrospectiveDue) {
+    lines.push(`A workflow retrospective is due: ${context.retrospectiveDue}. Suggest it to Owner (/drillmaster:retrospective); Owner decides when.`);
+  }
+  if (workflow.stages.length === 0) {
+    lines.push("The workflow has no work stages yet: do your best, and Owner will step in where needed. The workflow grows from that.");
+  }
+  if (context.pinNotice) lines.push(`${context.pinNotice} Tell Owner.`);
+  return { ...context.pinNotice ? { systemMessage: context.pinNotice } : {}, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: lines.join("\n") } };
+}
+
 // src/core/stagingWords.ts
 var BARE_WORDS = new Set(
   "yes yeah yep yup ya ok okay k sure fine good great nice perfect cool alright right correct agreed agree absolutely definitely certainly indeed please pls thanks thank you go ahead on do it that this those these them both all too also and the a an of to one ones other others same sounds looks seems like lets let's let us me we i please then now so well sir it's that's is are be will would should could can just really very much lot lots love idea ideas suggestion suggestions proposal proposals plan change changes changed make made add added stage staged update apply do does done workflow drillmaster with in for my your our you it's yes".split(/\s+/)
 );
 function namesSomething(quote2) {
-  const words = quote2.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
-  return words.some((word) => !BARE_WORDS.has(word));
+  const words2 = quote2.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+  return words2.some((word) => !BARE_WORDS.has(word));
 }
 function placeOfQuote(line, quote2, verbatim) {
   if (!line.used) return { at: verbatim ? Math.max(0, line.words.indexOf(quote2)) : -1 };
@@ -10426,71 +11156,6 @@ function workItemView(events, workItemId) {
   };
 }
 
-// src/core/marks.ts
-var OLD_FRICTION = "friction (old)";
-var OLD_FRICTION_DEFINITION = "Owner's inputs a separate judge called friction, and Owner gates Owner sent back, before the workflow defined its measures.";
-function marksOf(events, workflow, workItemId) {
-  const isOfTheWorkItem = (id) => workItemId === void 0 || id === workItemId;
-  const shown = workflow.measures.filter((measure) => measure.show);
-  const promptByEventId = new Map(events.flatMap((event) => event.type === "work_trace" && event.prompt !== void 0 ? [[event.id, event.prompt]] : []));
-  const atByEventId = new Map(events.map((event) => [event.id, event.at]));
-  const occurrenceMarks = [];
-  for (const event of events) {
-    if (event.type !== "post_mortem_written" && event.type !== "late_measures_judged") continue;
-    if (event.type === "post_mortem_written" && event.author !== "drillmaster" || !isOfTheWorkItem(event.work_item_id)) continue;
-    for (const judgement of event.measured ?? []) {
-      if (!shown.some((measure) => measure.name === judgement.measure)) continue;
-      for (const occurrence of judgement.occurrences) {
-        occurrenceMarks.push({
-          measure: judgement.measure,
-          work_item_id: event.work_item_id,
-          step_guid: occurrence.step_guid,
-          at: occurrence.events.map((id) => atByEventId.get(id) ?? "").filter(Boolean).sort()[0] ?? event.at,
-          after_delivery: false,
-          why: occurrence.why,
-          placed_why: null,
-          prompts: occurrence.events.flatMap((id) => promptByEventId.get(id) ?? [])
-        });
-      }
-    }
-  }
-  const judgedItemIds = new Set(judgedMeasuresOf(events).keys());
-  const judgedMarks = occurrenceMarks.filter((mark) => judgedItemIds.has(mark.work_item_id));
-  const hasOldFriction = (workItemId2, drillmasterVersion) => !judgedItemIds.has(workItemId2) && writtenBeforeMeasuresWereJudged(drillmasterVersion);
-  const oldMarks = [];
-  for (const event of events) {
-    if (event.type !== "gate_verdict" || event.by !== "owner" || event.accepted || !isOfTheWorkItem(event.work_item_id) || !hasOldFriction(event.work_item_id, event.drillmaster_version)) continue;
-    oldMarks.push({ measure: OLD_FRICTION, work_item_id: event.work_item_id, step_guid: event.step_guid ?? null, at: event.at, after_delivery: false, why: `you sent it back at your gate: ${event.why}`, placed_why: null, prompts: [] });
-  }
-  const frictionJudgements = frictionJudgementsOf(events);
-  const frictionPlacements = frictionPlacementsOf(events);
-  const versionByEventId = new Map(events.map((event) => [event.id, event.drillmaster_version]));
-  for (const input of ownerInputsOf(events)) {
-    if (!input.work_item_id || !isOfTheWorkItem(input.work_item_id) || !hasOldFriction(input.work_item_id, versionByEventId.get(input.event_id)) || !isFriction(input, frictionJudgements)) continue;
-    const placement = frictionPlacements.get(input.event_id);
-    oldMarks.push({
-      measure: OLD_FRICTION,
-      work_item_id: input.work_item_id,
-      // Unplaced, it stays where it happened.
-      step_guid: placement ? placement.step_guid : input.step_guid ?? null,
-      at: input.at,
-      after_delivery: input.after_delivery,
-      why: frictionJudgements.get(input.event_id)?.why ?? "",
-      placed_why: placement?.why ?? null,
-      prompts: [input.prompt]
-    });
-  }
-  const measures = [
-    ...shown.map((measure) => ({ name: measure.name, short: measure.short, color: measure.color, definition: measure.definition, old: false })),
-    ...oldMarks.length ? [{ name: OLD_FRICTION, short: "F", color: "old", definition: OLD_FRICTION_DEFINITION, old: true }] : []
-  ];
-  return { measures, marks: [...judgedMarks, ...oldMarks].sort((a, b) => a.at.localeCompare(b.at)) };
-}
-var countsByMeasure = (measures, marks) => measures.flatMap((measure) => {
-  const count = marks.filter((mark) => mark.measure === measure.name).length;
-  return count ? [{ measure: measure.name, count }] : [];
-});
-
 // src/core/drillmasterPage.ts
 var COMPLAINT_GROUPING_REVIEW_KIND = "complaint_grouping";
 var TOOL_REF = /^tool (\S+)$/;
@@ -10560,393 +11225,6 @@ function readComplaintGroupingAnswer(complaintsOfTool, answer) {
     complaintIds.forEach((id) => groupedIds.add(id));
     return complaintIds.length > 0 ? [{ tool: group.tool, summary: group.summary.trim(), complaints: complaintIds }] : [];
   });
-}
-
-// src/core/workflowPage.ts
-function processOf(workflow, stage, step) {
-  return {
-    instruction: step.instruction,
-    gate: step.gate,
-    report: step.report,
-    skippable: step.skippable ?? null,
-    update: step.update ?? null,
-    when: conditionTextInWords(step.if),
-    labels: [...new Set([stage.if, step.if].flatMap((condition) => condition ? labelsOf(parseCondition(condition)) : []))].map((name) => ({ name, description: workflow.labels.find((label) => label.name === name)?.description ?? "" })),
-    rules: step.rules.map((ref) => {
-      const rule = findRule(workflow, ref);
-      return rule ? { ref, policy: rule.policy, id: rule.id, rule: rule.rule, verified_by: rule.verified_by } : { ref, policy: ref.split(" ")[0] ?? ref, id: ref.split(" ")[1] ?? "", rule: "(no such rule)", verified_by: "" };
-    })
-  };
-}
-var capturesOf = (workflow) => workflow.tool_captures.map(({ name, command, keep }) => ({ name, command, keep }));
-function stepsOf3(workflow) {
-  return workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ stage, step, ref: `${stage.n}.${step.n}` })));
-}
-function afterView(base, after) {
-  const before = stepsOf3(base);
-  const afterSteps = new Set(stepsOf3(after).map(({ step }) => step.guid));
-  return {
-    workflow_version: after.version,
-    tool_captures: capturesOf(after),
-    key_pattern: after.key_pattern ?? null,
-    removed_stages: base.stages.filter((stage) => !after.stages.some((candidate) => candidate.guid === stage.guid)).map((stage) => ({ n: stage.n, name: stage.name, steps: stage.steps.map((step) => ({ ref: `${stage.n}.${step.n}`, name: step.name })) })),
-    stages: after.stages.map((stage) => {
-      const earlierStage = base.stages.find((candidate) => candidate.guid === stage.guid);
-      return {
-        n: stage.n,
-        guid: stage.guid,
-        name: stage.name,
-        purpose: stage.purpose,
-        if: stage.if ?? null,
-        when: conditionTextInWords(stage.if),
-        mark: !earlierStage ? "new" : earlierStage.name !== stage.name || earlierStage.purpose !== stage.purpose || earlierStage.if !== stage.if ? "changed" : null,
-        removed: earlierStage ? earlierStage.steps.filter((step) => !afterSteps.has(step.guid)).map((step) => ({ ref: `${earlierStage.n}.${step.n}`, name: step.name })) : [],
-        steps: stage.steps.map((step) => {
-          const earlier = before.find((candidate) => candidate.step.guid === step.guid);
-          const ref = `${stage.n}.${step.n}`;
-          const changed = earlier !== void 0 && !stepUnchanged(base, after, step.guid);
-          return {
-            n: step.n,
-            guid: step.guid,
-            name: step.name,
-            gate: step.gate,
-            if: step.if ?? null,
-            when: conditionTextInWords(step.if),
-            alternative: alternativeOf(after, step.if),
-            process: processOf(after, stage, step),
-            mark: !earlier ? "new" : changed ? "changed" : earlier.ref !== ref ? "moved" : null,
-            was_at: earlier && earlier.ref !== ref ? earlier.ref : null,
-            was: changed ? { name: earlier.step.name, ...processOf(base, earlier.stage, earlier.step) } : null
-          };
-        })
-      };
-    })
-  };
-}
-function stagedViews(state) {
-  const staged = state.staged;
-  const workflow = state.workflow;
-  if (!staged || !workflow) return { staged: null, after: null };
-  const base = findVersion(state, staged.base_version) ?? workflow;
-  let applied;
-  let problem = null;
-  try {
-    applied = applyStagedChanges(base, staged.changes);
-  } catch (error) {
-    problem = error.message;
-  }
-  const handIn = staged.hand_in;
-  const waiting = pendingOwnerQuestions(state).some((question) => question.kind === "staged_change");
-  return {
-    staged: {
-      base_version: staged.base_version,
-      after_version: applied?.workflow.version ?? null,
-      level: applied?.level ?? null,
-      does_not_apply: problem,
-      workflow_moved: staged.base_version !== workflow.version ? { from: staged.base_version, to: workflow.version } : null,
-      retro_ids: staged.retro_ids,
-      changes: staged.changes.map((change, index) => ({
-        n: index + 1,
-        change: change.change,
-        purpose: change.purpose,
-        open_items: change.open_items,
-        level: (() => {
-          const ops = external_exports.array(WorkflowOp).safeParse(change.ops);
-          return ops.success ? levelOfOps(ops.data) : "?";
-        })()
-      })),
-      hand_in: handIn ? { n: handIn.n, review: handIn.review, experiment: handIn.experiment, experiment_problem: handIn.experiment_problem ?? null, decided: handIn.decided, waiting_for_owner: waiting } : null
-    },
-    after: applied ? afterView(base, applied.workflow) : null
-  };
-}
-function alternativeOf(workflow, condition) {
-  if (!condition) return null;
-  const parsed = parseCondition(condition);
-  const name = parsed.kind === "label" ? parsed.name : parsed.kind === "not" && parsed.operand.kind === "label" ? parsed.operand.name : void 0;
-  if (name === void 0) return null;
-  const label = workflow.labels.find((candidate) => candidate.name === name);
-  return { input: label?.from_input?.name ?? name, value: conditionInWords(parsed) };
-}
-var conditionTextInWords = (condition) => condition ? conditionInWords(parseCondition(condition)) : null;
-function workflowPageView(events, at) {
-  const eventsUntilAt = at ? events.filter((event) => event.at <= at) : events;
-  const state = foldState(eventsUntilAt);
-  const workflow = state.workflow;
-  if (!workflow) return void 0;
-  const stages = workflow.stages.map((stage) => ({
-    n: stage.n,
-    guid: stage.guid,
-    name: stage.name,
-    purpose: stage.purpose,
-    if: stage.if ?? null,
-    when: conditionTextInWords(stage.if),
-    here_now: [],
-    marks: [],
-    steps: stage.steps.map((step) => ({
-      n: step.n,
-      guid: step.guid,
-      name: step.name,
-      gate: step.gate,
-      if: step.if ?? null,
-      when: conditionTextInWords(step.if),
-      alternative: alternativeOf(workflow, step.if),
-      here_now: [],
-      reviews: { passed: 0, sent_back: 0 },
-      process: processOf(workflow, stage, step)
-    }))
-  }));
-  const stepByGuid = new Map(stages.flatMap((stage) => stage.steps.map((step) => [step.guid, { stage, step }])));
-  const stageByNumber = new Map(stages.map((stage) => [stage.n, stage]));
-  const stageOfStep = (stepGuid, stageNumber) => (stepGuid ? stepByGuid.get(stepGuid)?.stage : void 0) ?? (stageNumber !== null ? stageByNumber.get(stageNumber) : void 0);
-  const waitingToDeliver = [];
-  const atBuiltInStep = [];
-  let deliveredCount = 0;
-  let abandonedCount = 0;
-  for (const item of Object.values(state.workItems)) {
-    if (item.status === "delivered") {
-      deliveredCount++;
-      continue;
-    }
-    if (item.status === "abandoned") {
-      abandonedCount++;
-      continue;
-    }
-    const itemRef = { work_item_id: item.work_item_id, issue: item.issue };
-    const itemWorkflow = workflowOfWorkItem(state, item);
-    const currentPosition = item.stage === null ? item : firstApplyingPosition(itemWorkflow, item, labelValuesOf(itemWorkflow, item.labels));
-    if (currentPosition.stage === null || currentPosition.step === null) {
-      waitingToDeliver.push(itemRef);
-      continue;
-    }
-    if (currentPosition.stage === BUILT_IN_STEP.stage) {
-      atBuiltInStep.push(itemRef);
-      continue;
-    }
-    const stepGuid = stepGuidAt(itemWorkflow, currentPosition.stage, currentPosition.step);
-    const stepOnPage = stepGuid ? stepByGuid.get(stepGuid) : void 0;
-    if (stepOnPage) stepOnPage.step.here_now.push(itemRef);
-    (stepOnPage?.stage ?? stageOfStep(null, currentPosition.stage))?.here_now.push(itemRef);
-  }
-  const workItemRefOf = (workItemId) => ({ work_item_id: workItemId, issue: state.workItems[workItemId]?.issue ?? workItemId });
-  const addMark = (counts, mark) => {
-    let count = counts.find((candidate) => candidate.measure === mark.measure);
-    if (!count) counts.push(count = { measure: mark.measure, count: 0, items: [] });
-    count.count++;
-    if (!count.items.some((item) => item.work_item_id === mark.work_item_id)) count.items.push(workItemRefOf(mark.work_item_id));
-  };
-  for (const event of eventsUntilAt) {
-    if (event.type !== "gate_verdict" || event.by !== "drillmaster") continue;
-    const stepOnPage = event.step_guid ? stepByGuid.get(event.step_guid) : void 0;
-    if (stepOnPage) stepOnPage.step.reviews[event.accepted ? "passed" : "sent_back"]++;
-  }
-  const { measures, marks } = marksOf(eventsUntilAt, workflow);
-  const noStep = [];
-  for (const mark of marks) addMark((mark.step_guid ? stepByGuid.get(mark.step_guid)?.stage.marks : void 0) ?? noStep, mark);
-  const inKeyOrder = (counts) => counts.sort((a, b) => measures.findIndex((measure) => measure.name === a.measure) - measures.findIndex((measure) => measure.name === b.measure));
-  for (const stage of stages) inKeyOrder(stage.marks);
-  return {
-    at: at ?? eventsUntilAt.at(-1)?.at ?? "",
-    workflow_version: workflow.version,
-    stages,
-    delivered: deliveredCount,
-    abandoned: abandonedCount,
-    waiting_to_deliver: waitingToDeliver,
-    at_built_in_step: atBuiltInStep,
-    measures,
-    no_step: inKeyOrder(noStep),
-    tool_captures: capturesOf(workflow),
-    key_pattern: workflow.key_pattern ?? null,
-    ...stagedViews(state),
-    asked: askedBand(state)
-  };
-}
-function askedBand(state) {
-  const ask = state.stageAsk;
-  if (!ask) return null;
-  const does = stagedAskEffect(state);
-  const named = ask.staging.n ? state.staged?.changes[ask.staging.n - 1]?.change : void 0;
-  return {
-    ask: ask.ask,
-    edit: ask.staging.action === "amend" ? "patch" : ask.staging.action,
-    change: ask.staging.change ?? named ?? null,
-    purpose: ask.staging.purpose ?? null,
-    does: Array.isArray(does) ? does : [],
-    does_not_apply: Array.isArray(does) ? null : does.error,
-    asked_at: ask.at
-  };
-}
-
-// src/core/workItemPage.ts
-var MAX_CALL_TEXT_LENGTH = 110;
-var shortened = (text, max = MAX_CALL_TEXT_LENGTH) => text.length > max ? `${text.slice(0, max - 1)}\u2026` : text;
-var shownToolName = (tool) => currentToolName(tool.replace(/^mcp__.*?__/, ""));
-var GATE_TOOL_NAME = tracedToolPattern([GATE_TOOL]);
-var FINISHED_CALL_HOOKS = /* @__PURE__ */ new Set(["PostToolUse", "PostToolUseFailure"]);
-function whatCallDid(input, projectDir) {
-  if (!input) return "";
-  let callArguments;
-  try {
-    callArguments = JSON.parse(input);
-  } catch {
-    return shortened(input);
-  }
-  const relativeToProject = (text) => [projectDir, projectDir.replace(/\\/g, "/")].reduce((result, dir) => dir ? result.split(`"${dir}"`).join(".").split(dir).join(".") : result, text).replace(/\.[\\/]/g, "");
-  if (typeof callArguments.command === "string") return shortened(relativeToProject(callArguments.command).replace(/^cd \. && /, ""));
-  if (typeof callArguments.file_path === "string") return relativeToProject(callArguments.file_path).replace(/\\/g, "/");
-  if (typeof callArguments.kind === "string" && typeof callArguments.text === "string") return shortened(`${callArguments.kind}: ${callArguments.text}`);
-  if (typeof callArguments.step === "string") return `step ${callArguments.step.replace(/^step\s+/, "")}`;
-  if (typeof callArguments.key === "string") return typeof callArguments.title === "string" ? `${callArguments.key}: ${callArguments.title}` : callArguments.key;
-  if (typeof callArguments.title === "string") return callArguments.title;
-  if (typeof callArguments.work_item_id === "string") return callArguments.work_item_id;
-  if (typeof callArguments.issue === "string") return callArguments.issue;
-  return shortened(input);
-}
-function workItemPageView(events, workItemId, at) {
-  const eventsUntilAt = at ? events.filter((event) => event.at <= at) : events;
-  const state = foldState(eventsUntilAt);
-  const item = state.workItems[workItemId];
-  if (!item) return void 0;
-  const workflow = workflowOfWorkItem(state, item);
-  const projectDir = eventsUntilAt.find((event) => event.type === "project_initialized")?.dir ?? "";
-  const itemEvents = eventsUntilAt.filter((event) => "work_item_id" in event && event.work_item_id === workItemId);
-  const labelValues = labelValuesOf(workflow, item.labels);
-  const currentPosition = item.status === "delivered" || item.stage === null ? null : firstApplyingPosition(workflow, item, labelValues);
-  const { measures, marks } = marksOf(eventsUntilAt, state.workflow, workItemId);
-  const itemMark = ({ work_item_id: _workItemId, step_guid: _stepGuid, ...mark }) => mark;
-  const submittedStepRefByTraceId = /* @__PURE__ */ new Map();
-  for (const event of itemEvents) {
-    if (event.type !== "work_trace" || !event.tool || !GATE_TOOL_NAME.test(event.tool) || !event.input) continue;
-    try {
-      const submittedStepRef = JSON.parse(event.input).step;
-      if (typeof submittedStepRef === "string") submittedStepRefByTraceId.set(event.id, submittedStepRef.replace(/^step\s+/, "").trim());
-    } catch {
-    }
-  }
-  const passedStepGuids = new Set(item.passed_step_guids);
-  const skippedStepGuids = new Set(item.skipped_step_guids);
-  const stages = workflow.stages.map((stage) => ({
-    n: stage.n,
-    guid: stage.guid,
-    name: stage.name,
-    steps: stage.steps.map((step) => {
-      const stepRef = `${stage.n}.${step.n}`;
-      const isBuiltIn = step.guid === "";
-      const isAtStep2 = (event) => isBuiltIn ? !event.step_guid && event.stage === stage.n && event.step === step.n : event.step_guid === step.guid;
-      const verdicts = itemEvents.filter((event) => event.type === "gate_verdict" && isAtStep2(event));
-      const skipDecision = itemEvents.find((event) => event.type === "step_skip_decided" && isAtStep2(event) && event.accepted);
-      const submissions = itemEvents.filter((event) => event.type === "gate_submitted" && isAtStep2(event));
-      const lastSubmission = submissions.at(-1);
-      const calls = itemEvents.filter(
-        (event) => event.type === "work_trace" && FINISHED_CALL_HOOKS.has(event.hook) && (submittedStepRefByTraceId.has(event.id) ? submittedStepRefByTraceId.get(event.id) === stepRef : isAtStep2(event))
-      );
-      const skipped = isBuiltIn ? skipDecision !== void 0 : skippedStepGuids.has(step.guid);
-      const passed = isBuiltIn ? verdicts.some((verdict) => verdict.accepted) || item.gates_done && !skipped : passedStepGuids.has(step.guid);
-      const isHere = currentPosition !== null && currentPosition.stage === stage.n && currentPosition.step === step.n;
-      const isBeforeCurrent = currentPosition !== null && currentPosition.stage !== null && currentPosition.step !== null && (stage.n < currentPosition.stage || stage.n === currentPosition.stage && step.n < currentPosition.step);
-      const passedOver = !skipped && !passed && isBeforeCurrent;
-      const conditionSkipWhy = step.if ? `only when ${conditionInWords(parseCondition(step.if))}; ${describeLabelsOf(parseCondition(step.if), labelValues)}` : "";
-      const keptTraceIds = new Map(submissions.flatMap((submission) => submission.capture_traces ?? []).map((id) => [id, true]));
-      return {
-        n: step.n,
-        guid: step.guid,
-        name: step.name,
-        gate: step.gate,
-        if: step.if ?? null,
-        when: step.if ? conditionInWords(parseCondition(step.if)) : null,
-        alternative: alternativeOf(workflow, step.if),
-        status: skipped || passedOver ? "skipped" : isHere ? "here" : passed ? "passed" : "ahead",
-        happened: {
-          skip: skipped && skipDecision ? { by: skipDecision.by, why: skipDecision.by === "condition" ? conditionSkipWhy : skipDecision.why } : skipped || passedOver ? { by: "condition", why: conditionSkipWhy } : null,
-          verdicts: verdicts.map((verdict) => ({ at: verdict.at, by: verdict.by, accepted: verdict.accepted, why: verdict.why })),
-          reports: itemEvents.filter((event) => event.type === "work_reported" && isAtStep2(event)).map((report) => ({ kind: report.kind, text: report.text, artifacts: report.artifacts ?? [] })),
-          submitted: lastSubmission?.text ?? null,
-          submitted_artifacts: lastSubmission?.artifacts ?? [],
-          waiting_for: isHere && item.pending_gate && item.pending_gate.stage === stage.n && item.pending_gate.step === step.n ? item.pending_gate.gate : null
-        },
-        evidence: {
-          self_check: (lastSubmission?.self_check ?? []).map((check) => ({ rule: check.rule, accepted: check.accepted, evidence: check.evidence })),
-          kept_output: itemEvents.filter((event) => event.type === "work_trace" && keptTraceIds.has(event.id)).flatMap((trace) => (trace.captures ?? []).map((capture) => ({ tool: shownToolName(trace.tool ?? ""), name: capture.name, lines: [...new Set(capture.lines)] })))
-        },
-        calls: calls.map((call) => ({ at: call.at, tool: shownToolName(call.tool ?? ""), did: whatCallDid(call.input, projectDir), failed: call.error === true || call.hook === "PostToolUseFailure" })),
-        marks: marks.filter((mark) => mark.step_guid === step.guid).map(itemMark)
-      };
-    })
-  }));
-  const stepGuidsOnRoute = new Set(stages.flatMap((stage) => stage.steps.map((step) => step.guid)));
-  const delivery = item.status === "abandoned" ? void 0 : itemEvents.find((event) => event.type === "work_item_delivered");
-  const postMortems = itemEvents.flatMap((event) => event.type === "post_mortem_written" ? [{ author: event.author, keep: event.keep.map((feedback) => feedback.text), change: event.change.map((feedback) => feedback.text) }] : []);
-  return {
-    at: at ?? eventsUntilAt.at(-1)?.at ?? "",
-    work_item_id: workItemId,
-    issue: item.issue,
-    key: item.key,
-    title: item.title,
-    kind: labelsOfItem(state, item),
-    description: item.description,
-    status: item.status,
-    workflow_version: item.workflow_version,
-    stages,
-    delivered: delivery ? {
-      at: delivery.at,
-      summary: delivery.summary ?? null,
-      artifacts: delivery.artifacts ?? [],
-      added_steps: itemEvents.flatMap((event) => event.type === "work_reported" && event.kind === "added_step" ? [{ at: event.at, text: event.text, why: event.why ?? "" }] : []),
-      post_mortems: postMortems
-    } : null,
-    abandoned: item.abandoned ? { at: item.abandoned.at, why: item.abandoned.why, quote: item.abandoned.quote, step: item.abandoned.stage === null ? null : `${item.abandoned.stage}.${item.abandoned.step}`, post_mortems: postMortems } : null,
-    measures,
-    marks_no_step: marks.filter((mark) => mark.step_guid == null || !stepGuidsOnRoute.has(mark.step_guid)).map(itemMark),
-    labels: labelDictionaryOf(state, item, workflow),
-    label_records: labelRecordsOf(eventsUntilAt, workItemId).map((record2) => {
-      const common = { at: record2.at, at_start: !record2.work_item_id, step: record2.stage === null ? null : `${record2.stage}.${record2.step}` };
-      const nameOf2 = (label) => labelNameOf(state, item, label.guid, label.name);
-      return record2.type === "labels_checked" ? { type: record2.type, ...common, labels: record2.labels.map((label) => ({ name: nameOf2(label), value: label.value })), accepted: record2.accepted, why: record2.why, error: record2.error ?? null } : { type: record2.type, ...common, labels: record2.labels.map((label) => ({ name: nameOf2(label) })), needed_by: { kind: record2.needed_by.kind, name: record2.needed_by.name } };
-    })
-  };
-}
-var SUMMARY_LENGTH = 90;
-var oneLineSummaryOf = (description) => shortened(
-  description.split(/(?<=\.)\s|\n/)[0].replace(/^\w+:\s*/, "").replace(/\.$/, ""),
-  SUMMARY_LENGTH
-);
-function workItemsListView(events, at) {
-  const eventsUntilAt = at ? events.filter((event) => event.at <= at) : events;
-  const state = foldState(eventsUntilAt);
-  const { measures, marks } = state.workflow ? marksOf(eventsUntilAt, state.workflow) : { measures: [], marks: [] };
-  const marksByItemId = /* @__PURE__ */ new Map();
-  for (const mark of marks) marksByItemId.set(mark.work_item_id, [...marksByItemId.get(mark.work_item_id) ?? [], mark]);
-  const items = Object.values(state.workItems).sort((a, b) => b.started_at.localeCompare(a.started_at)).map((item) => {
-    const workflow = workflowOfWorkItem(state, item);
-    const currentPosition = item.status === "delivered" || item.stage === null ? null : firstApplyingPosition(workflow, item, labelValuesOf(workflow, item.labels));
-    const currentStep = currentPosition?.stage != null && currentPosition.step != null ? workflow.stages.find((stage) => stage.n === currentPosition.stage)?.steps.find((candidate) => candidate.n === currentPosition.step) : void 0;
-    return {
-      work_item_id: item.work_item_id,
-      issue: item.issue,
-      key: item.key,
-      title: item.title,
-      kind: labelsOfItem(state, item),
-      summary: item.abandoned ? shortened(item.abandoned.why, SUMMARY_LENGTH) : oneLineSummaryOf(item.description),
-      status: item.status,
-      started_at: item.started_at,
-      at_step: currentStep ? currentStep.name : null,
-      marks: countsByMeasure(measures, marksByItemId.get(item.work_item_id) ?? [])
-    };
-  });
-  return { measures, items };
-}
-function labelsOfItem(state, item) {
-  const applying = namedLabelsOf(state, item).filter((label) => label.value).map((label) => label.name);
-  return applying.length ? applying.join(", ") : null;
-}
-function labelDictionaryOf(state, item, workflow) {
-  const reported = namedLabelsOf(state, item);
-  const listed = workflow.labels.map((label) => {
-    const report = reported.find((candidate) => candidate.guid === label.guid);
-    return { name: report?.name ?? label.name, description: label.description, value: report?.value ?? null };
-  });
-  const others = reported.filter((report) => !workflow.labels.some((label) => label.guid === report.guid)).map((report) => ({ name: report.name, description: state.workflow?.labels.find((label) => label.guid === report.guid)?.description ?? "", value: report.value }));
-  return [...listed, ...others];
 }
 
 // src/app.ts
@@ -11040,7 +11318,7 @@ var WORK_CALLS = {
   work_item_gate: "work_item_gate({token, step, text, self_check_report?, labels?, artifacts?})",
   work_item_deliver: "work_item_deliver({token, post_mortem: {keep, change, experiment_reflections}})",
   work_item_abandon: "work_item_abandon({key} or {work_item_id}, with why and post_mortem beside it)",
-  work_item_status: "work_item_status({token, stage?, step?})"
+  work_item_status: "work_item_status({token} or {key} or {work_item_id}, with stage? or step? beside it)"
 };
 var KEY_AND_TITLE = "the work item's key goes in `key` (its ticket's, such as KEE-12 or #12) and what it is in `title`";
 var TARGET_STAGE = "`target_stage` names the last stage this session works on (left out, the whole work item)";
@@ -11063,7 +11341,18 @@ function refusalOfOldTool(toolName) {
   const why = now === "work_item_deliver" ? " Delivery and your post mortem are one call now." : "";
   return `${toolName} is now ${now}: the work tools are work_item_* (issue #39).${why} Call ${WORK_CALLS[now]}.`;
 }
-var WorkItemStatusArgs = external_exports.object({ token: tokenField, stage: StageRefArg.optional(), step: StepRefArg.optional() }).strict();
+var WorkItemStatusArgs = external_exports.object({ token: tokenField.optional(), key: external_exports.string().min(1).optional(), work_item_id: external_exports.string().min(1).optional(), stage: StageRefArg.optional(), step: StepRefArg.optional() }).strict();
+var WorkItemFindArgs = external_exports.object({
+  text: external_exports.string().optional(),
+  keys: external_exports.array(external_exports.string().min(1)).optional(),
+  states: external_exports.array(external_exports.enum(ITEM_STATES)).optional(),
+  at: external_exports.array(external_exports.string().min(1)).optional(),
+  waiting: external_exports.array(external_exports.enum(WAITING_FOR)).optional(),
+  labels: external_exports.record(external_exports.string().min(1), external_exports.boolean().nullable()).optional(),
+  limit: external_exports.number().int().min(1).max(MAX_LIMIT).optional()
+}).strict();
+var WorkflowFindArgs = external_exports.object({ refs: external_exports.array(external_exports.string().min(1)).optional(), text: external_exports.string().optional(), version: external_exports.union([external_exports.string(), external_exports.number().int().nonnegative()]).optional() }).strict();
+var FIND_POINTER = "work_item_find finds work items by words, in any state.";
 var MARKDOWN_FIELDS = "Text fields are markdown: paragraphs, lists, `code` for paths, commands and names, **bold** for what matters.";
 var MARKDOWN = "Markdown.";
 var tokenProperty = { token: { type: "string", description: "Your agent_token from work_item_start or work_item_resume." } };
@@ -11119,6 +11408,23 @@ var TOOLS = [
         stage: { type: "string", description: 'The work stage, by number, e.g. "1".' },
         full: { type: "boolean", description: "Return the whole workflow." },
         version: { type: "string", description: "An earlier workflow version (major.minor.patch); 0.0.0 is the first." }
+      }
+    }
+  },
+  {
+    name: "workflow_find",
+    description: [
+      "Returns the parts of the workflow that refs name or words find, each with its full text and its links both ways: the steps that check a rule, the stages and steps whose if reads a label, a step's stage, its rules with their text and the experiments touching it, a stage's steps, a policy's rules. It changes nothing.",
+      "Use it to read the part a ref names (in a retrospective finding, a refusal or Owner's feedback), to check a ref before you put it in feedback, and to see what checks a rule or reads a label before a staged change.",
+      '`refs`: parts by reference, e.g. "rule pr 1.1", "step 2.1", "stage 2", "policy pr", "label ui", "capture tests". `text`: words that must each appear, without case, in one part\'s text. `version`: an earlier workflow version, e.g. "1.0.0"; the latest by default.',
+      "Give refs, text or both: the parts the refs name, in their order, then those the words find. workflow_get describes the whole workflow, or one stage."
+    ].join(" "),
+    inputSchema: {
+      type: "object",
+      properties: {
+        refs: { type: "array", items: { type: "string" }, description: 'References to parts, e.g. ["rule pr 1.1", "step 2.1", "label ui"].' },
+        text: { type: "string", description: 'Words to find, e.g. "npm test": each must appear in one part.' },
+        version: { type: "string", description: "An earlier workflow version (major.minor.patch); the latest by default." }
       }
     }
   },
@@ -11345,15 +11651,41 @@ var TOOLS = [
   },
   {
     name: "work_item_status",
-    description: 'Where a work item is: its key and title, its work stage, work step and pending work gate, its labels and the labels it waits for. With `step` (e.g. "1.2") or `stage` (e.g. "1"): also the work reports and work traces captured there.',
+    description: [
+      "Where a work item is: its key and title, its work stage, work step and pending work gate, its labels and the labels it waits for, and what waits for Owner. Drillmaster first reads Owner's words on the work item, and decided_in_chat says what they decided.",
+      "Name the work item by exactly one of `token`, your agent_token, for your own work item; `key` or `work_item_id`, for any work item of the project (another session's, or one work_item_find listed), without taking it over: the session working on it keeps its token. By key: the open work item with it, else the abandoned one, else the delivered one.",
+      'With `step` (e.g. "1.2") or `stage` (e.g. "1"): also the work reports and work traces captured there.'
+    ].join(" "),
     inputSchema: {
       type: "object",
       properties: {
-        ...tokenProperty,
+        token: { type: "string", description: "Your agent_token from work_item_start or work_item_resume; or `key` / `work_item_id` instead." },
+        key: { type: "string", description: 'The key of a work item, e.g. "KEE-12".' },
+        work_item_id: { type: "string", description: 'The id of a work item, e.g. "wi_1a2b3c4d", in any state.' },
         stage: { type: "string", description: 'A work stage, e.g. "1".' },
         step: { type: "string", description: 'A work step, e.g. "1.2".' }
-      },
-      required: ["token"]
+      }
+    }
+  },
+  {
+    name: "work_item_find",
+    description: [
+      "Lists the work items of the project and finds them, in any session, without a token. It changes nothing.",
+      'Use it to find the work item Owner names by words ("the login one") before work_item_resume, to see whether a ticket already has a work item before work_item_start, to see what is open or waits for Owner, and which work items are at a step.',
+      'Every argument narrows the list; within a list, a work item passes when it matches any entry. `text`: words that must each appear, without case, in the key, id, title or description. `keys`: exact keys, in any state unless `states` is given. `states`: left out, the open work items. `at`: where the work item is, by the latest workflow\'s numbers: "2" or a stage\'s exact name for a stage, "2.1" for a step, "0.1" for the built-in step. `waiting`: what it waits for. `labels`: {"<name>": true, false, or null for not reported}. `limit`: at most this many (default 30).',
+      'Each row says where the work item is, what it waits for and when it last moved, most recent first; `more` counts the rows past the limit, and `not_shown` the closed work items that match but `states` left out. waiting "owner" is as Drillmaster last knew it: Owner may have answered in chat since, which work_item_status reads. For one work item\'s details, call work_item_status with its key or work_item_id.'
+    ].join(" "),
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: 'Words to find, e.g. "login page".' },
+        keys: { type: "array", items: { type: "string" }, description: 'Keys, e.g. ["KEE-12", "#118"].' },
+        states: { type: "array", items: { type: "string", enum: [...ITEM_STATES] }, description: "The states to list; left out, the open work items (every state with keys)." },
+        at: { type: "array", items: { type: "string" }, description: 'Stages and steps, e.g. ["2", "3.1", "Build"].' },
+        waiting: { type: "array", items: { type: "string", enum: [...WAITING_FOR] }, description: "What the work items wait for: owner, drillmaster, agent (a review failed: hand the gate in again), labels, deliver, post_mortem, or none (the agent on it is doing its step)." },
+        labels: { type: "object", additionalProperties: { type: ["boolean", "null"] }, description: "Labels by name, each true, false, or null for not reported." },
+        limit: { type: "integer", minimum: 1, maximum: MAX_LIMIT, description: "At most this many work items; 30 by default." }
+      }
     }
   }
 ];
@@ -11532,9 +11864,9 @@ var Drillmaster = class {
     if (!publisher) throw new UserError("This project has no Drillmaster repository to pin a version in.", 409);
     const events = await this.ports.store.read(project.key);
     const latest = events.findLast((event) => event.type === "work_trace" && event.hook === "UserPromptSubmit");
-    const words = latest?.type === "work_trace" ? wordsOfTrace(latest) : void 0;
-    if (!words || !isUpgradeCommand(words)) {
-      const said = words ? `; Owner's latest message is "${words.length > 80 ? `${words.slice(0, 80)}...` : words}"` : "";
+    const words2 = latest?.type === "work_trace" ? wordsOfTrace(latest) : void 0;
+    if (!words2 || !isUpgradeCommand(words2)) {
+      const said = words2 ? `; Owner's latest message is "${words2.length > 80 ? `${words2.slice(0, 80)}...` : words2}"` : "";
       throw new UserError(`Drillmaster moves the pin only when Owner's latest message is the command ${UPGRADE_SKILL}${said}. Nothing moved. Ask Owner to type it (again, if Owner just did: a message can be missed).`, 403);
     }
     return this.inRepositoryChain(project, async () => {
@@ -11728,10 +12060,16 @@ var Drillmaster = class {
           return await this.abandon(projectDir, parseToolArgs(WorkItemAbandonArgs, toolArgs));
         case "work_item_status": {
           const statusArgs = parseToolArgs(WorkItemStatusArgs, toolArgs);
-          const statusItem = findWorkItemByTokenHash(await this.state(projectDir), hashToken(statusArgs.token));
-          const decidedInChat = statusItem ? await this.decideFromOwnerWords(projectDir, (question) => "work_item_id" in question && question.work_item_id === statusItem.work_item_id) : [];
-          const status = await this.buildWorkStatus(projectDir, statusArgs);
+          const statusItem = statusItemOf(await this.state(projectDir), statusArgs);
+          const decidedInChat = await this.decideFromOwnerWords(projectDir, (question) => "work_item_id" in question && question.work_item_id === statusItem.work_item_id);
+          const status = await this.buildWorkStatus(projectDir, statusItem.work_item_id, statusArgs);
           return jsonResult(decidedInChat.length ? { decided_in_chat: decidedInChat, ...status } : status);
+        }
+        case "work_item_find":
+          return jsonResult(findWorkItems(await this.events(projectDir), parseToolArgs(WorkItemFindArgs, toolArgs)));
+        case "workflow_find": {
+          const findArgs = parseToolArgs(WorkflowFindArgs, toolArgs);
+          return jsonResult(findWorkflowParts(foldState(await this.events(projectDir)), findArgs));
         }
         case "workflow_setup": {
           const setupArgs = parseToolArgs(SetupArgs, toolArgs);
@@ -12117,9 +12455,9 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retro
     const state = foldState(events);
     const toRead = questionsOf(state, events).filter(isOfInterest).flatMap((question) => {
       const key = wordsKeyOf(question);
-      const words = ownerWordsIn(events, wordsWindowOf(state, question));
-      const lastOwnerWords = words.findLast((line) => line.by === "owner");
-      return lastOwnerWords && state.ownerWordsJudged[key] !== lastOwnerWords.event_id ? [{ key, question, words, lastOwnerWords: lastOwnerWords.event_id }] : [];
+      const words2 = ownerWordsIn(events, wordsWindowOf(state, question));
+      const lastOwnerWords = words2.findLast((line) => line.by === "owner");
+      return lastOwnerWords && state.ownerWordsJudged[key] !== lastOwnerWords.event_id ? [{ key, question, words: words2, lastOwnerWords: lastOwnerWords.event_id }] : [];
     });
     if (toRead.length === 0) return { lines: [], rejected: [] };
     let decisions = [];
@@ -12165,14 +12503,14 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retro
             unread.add(decision.key);
             continue;
           }
-          const words = toRead.find((read) => read.key === decision.key).words;
-          const line = words.find((candidate) => candidate.by === "owner" && candidate.event_id === decision.owner_words);
+          const words2 = toRead.find((read) => read.key === decision.key).words;
+          const line = words2.find((candidate) => candidate.by === "owner" && candidate.event_id === decision.owner_words);
           const place = placeOfQuote(line, decision.quote, decision.quote_verbatim);
           if ("why" in place) {
             undecided[decision.key] = place.why;
             continue;
           }
-          const usedUp = words.filter((candidate) => candidate.by === "owner" && !candidate.used).map((candidate) => candidate.event_id);
+          const usedUp = words2.filter((candidate) => candidate.by === "owner" && !candidate.used).map((candidate) => candidate.event_id);
           chat = { ...decision, quote_at: place.at, words_used: [.../* @__PURE__ */ new Set([...usedUp, line.event_id])] };
           stagedOne = true;
         }
@@ -12661,11 +12999,11 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retro
       };
     });
   }
-  async buildWorkStatus(projectDir, args) {
+  /** The status of a work item, whichever way the call named it. */
+  async buildWorkStatus(projectDir, workItemId, args) {
     const events = await this.events(projectDir);
     const state = foldState(events);
-    const item = findWorkItemByTokenHash(state, hashToken(args.token));
-    if (!item) throw new UserError(UNKNOWN_TOKEN, 403);
+    const item = state.workItems[workItemId];
     const waitingForLabels = waitingForLabelsOf(state, item).map(describeWait);
     const status = {
       work_item_id: item.work_item_id,
@@ -12710,6 +13048,31 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retro
     return status;
   }
 };
+function statusItemOf(state, args) {
+  const given = ["token", "key", "work_item_id"].filter((field) => args[field] !== void 0);
+  if (given.length !== 1) {
+    throw new UserError(
+      `Name the work item by exactly one of \`token\`, \`key\` and \`work_item_id\`: work_item_status({token}) for your own work item, or {key: "KEE-12"} or {work_item_id} for any work item of the project, with stage? or step? beside it${given.length ? `, not ${given.join(" and ")}` : ""}.`
+    );
+  }
+  if (args.token !== void 0) {
+    const item = findWorkItemByTokenHash(state, hashToken(args.token));
+    if (!item) throw new UserError(UNKNOWN_TOKEN, 403);
+    return item;
+  }
+  if (args.work_item_id !== void 0) {
+    const item = state.workItems[args.work_item_id.trim()];
+    if (!item) throw new UserError(`There is no work item ${args.work_item_id}. ${FIND_POINTER}`);
+    return item;
+  }
+  const key = args.key.trim();
+  const delivered = Object.values(state.workItems).filter((item) => item.status === "delivered" && !isOpen(item) && item.key !== null && sameKey(item.key, key));
+  const ranks = [openItemsWithKey(state, key), abandonedItemsWithKey(state, key), delivered];
+  const found = ranks.find((items) => items.length > 0);
+  if (!found) throw new UserError(`No work item has key ${key}. ${FIND_POINTER}`);
+  if (found.length > 1) throw new UserError([`Several work items have key ${key}, so it doesn't tell which to show:`, ...found.map((item) => itemLine(item)), "Name one by its work_item_id instead."].join("\n"), 409);
+  return found[0];
+}
 function targetStageOf(workflow, ref) {
   const text = ref.trim().replace(/^stage\s+/i, "");
   const byNumber = /^\d+$/.test(text) ? workflow.stages.find((stage2) => stage2.n === Number(text)) : void 0;
@@ -12726,14 +13089,14 @@ function refuseKeyOfOpenItem(state, key, except) {
   if (!open2.length) {
     if (!holders.length) return;
     throw new UserError(
-      [`Key ${key} is held by an abandoned work item, which keeps its key:`, ...holders.map((item) => itemLine(item)), "Reopening a closed work item isn't possible yet: ask Owner for the key to use instead."].join("\n"),
+      [`Key ${key} is held by an abandoned work item, which keeps its key:`, ...holders.map((item) => itemLine(item)), "Reopening a closed work item isn't possible yet: ask Owner for the key to use instead.", FIND_POINTER].join("\n"),
       409
     );
   }
   const one = open2.length === 1;
   const resume = one ? `Resume it with work_item_resume({key: "${key}"}) instead.` : "Resume one of them by its work item id: work_item_resume({work_item_id}) instead.";
   const holding = one ? "An open work item already has" : `${open2.length} open work items already have`;
-  throw new UserError([`${holding} key ${key}: a key is unique among open work items.`, ...open2.map((item) => itemLine(item)), resume].join("\n"), 409);
+  throw new UserError([`${holding} key ${key}: a key is unique among open work items.`, ...open2.map((item) => itemLine(item)), resume, FIND_POINTER].join("\n"), 409);
 }
 function refuseTitleOfKey(title, key) {
   if (sameKey(title, key)) throw new InvalidKey(`The title "${title}" is the new key ${key}: give a title that says what the work item is, in \`patch.title\`.`);
@@ -12749,7 +13112,7 @@ function openItemOf(state, args, options = {}) {
   const openList = open2.length ? ["The open work items:", ...open2.map((item) => itemLine(item, lastMovedAt(item)))] : ["There are no open work items."];
   if (args.work_item_id !== void 0) {
     const item = state.workItems[args.work_item_id.trim()];
-    if (!item) throw new UserError([`There is no work item ${args.work_item_id}.`, ...openList].join("\n"));
+    if (!item) throw new UserError([`There is no work item ${args.work_item_id}.`, ...openList, FIND_POINTER].join("\n"));
     if (item.status === "abandoned") throw new UserError(`${abandonedLine(item)} Its key stays with it.`);
     if (!isOpen(item)) throw new UserError(`Work item ${item.work_item_id} is closed: it was delivered, with your post mortem.${action === "resume" ? " Start new work with work_item_start." : ""}`);
     return item;
@@ -12760,16 +13123,16 @@ function openItemOf(state, args, options = {}) {
   if (matching.length > 1) throw new UserError([`Several open work items have key ${key.trim()}, so it doesn't tell which to ${action}:`, ...matching.map((item) => itemLine(item)), action === "resume" ? "Resume one of them by its work item id instead." : "Abandon one of them by its work item id instead."].join("\n"), 409);
   const abandoned = abandonedItemsWithKey(state, key);
   if (abandoned.length) {
-    throw new UserError([`No open work item has key ${key.trim()}. It is held by abandoned work, which keeps its key; reopening a closed work item isn't possible yet:`, ...abandoned.map((item) => itemLine(item))].join("\n"));
+    throw new UserError([`No open work item has key ${key.trim()}. It is held by abandoned work, which keeps its key; reopening a closed work item isn't possible yet:`, ...abandoned.map((item) => itemLine(item)), FIND_POINTER].join("\n"));
   }
-  throw new UserError([`No open work item has key ${key.trim()}.`, ...openList, action === "resume" ? "Start a new work item with work_item_start, or resume an open one by its key or its work item id." : "Abandon an open one by its key or its work item id."].join("\n"));
+  throw new UserError([`No open work item has key ${key.trim()}.`, ...openList, action === "resume" ? "Start a new work item with work_item_start, or resume an open one by its key or its work item id." : "Abandon an open one by its key or its work item id.", FIND_POINTER].join("\n"));
 }
 var readFromWorkFolder = (projectDir, paths) => Promise.all((paths ?? []).map((artifactPath) => readArtifactFromWorkFolder(projectDir, artifactPath)));
 var stepNamesOf = (workflow, guids) => guids.map((guid) => refOfGuid(workflow, guid)?.name ?? guid);
 var CHANGED_WHILE_CHECKED = "The work item changed while Drillmaster checked the labels, so nothing is stored. Call again.";
 var START_CHANGED_WHILE_CHECKED = "The project changed while Drillmaster checked the labels of the start, so nothing is stored. Start again.";
-function stepOfRef(workflow, stepRef) {
-  return stepPosition(resolveRef(workflow, stepRef, { impliedKind: "step" }).name);
+function stepOfRef(workflow, stepRef2) {
+  return stepPosition(resolveRef(workflow, stepRef2, { impliedKind: "step" }).name);
 }
 function parseToolArgs(schema, toolArgs) {
   const parsed = schema.safeParse(toolArgs ?? {});
@@ -12781,19 +13144,19 @@ function levelOf(ops) {
   return parsed.success ? levelOfOps(parsed.data) : "?";
 }
 function showsItem(read, decision, item) {
-  const words = read.find((question) => question.key === decision.key)?.words ?? [];
-  const index = words.findIndex((line2) => line2.by === "owner" && line2.event_id === decision.owner_words);
-  const line = words[index];
+  const words2 = read.find((question) => question.key === decision.key)?.words ?? [];
+  const index = words2.findIndex((line2) => line2.by === "owner" && line2.event_id === decision.owner_words);
+  const line = words2[index];
   if (!line) return false;
   if (line.on_item) return true;
-  const agentBefore = index > 0 && words[index - 1].by === "agent" ? words[index - 1].words : "";
+  const agentBefore = index > 0 && words2[index - 1].by === "agent" ? words2[index - 1].words : "";
   const plain = (text) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}#_-]+/gu, " ").trim()} `;
   const said = plain([line.words, decision.quote, agentBefore].join(" "));
   return [item.key, item.work_item_id, item.title].some((name) => name && plain(name).trim() !== "" && said.includes(plain(name)));
 }
 function namesHandIn(read, decision, handIn) {
-  const words = read.find((question) => question.key === decision.key)?.words.find((line) => line.by === "owner" && line.event_id === decision.owner_words)?.words ?? "";
-  return new RegExp(`hand[\\s-]?in\\s*(?:#|no\\.?\\s*|number\\s*)?${handIn}(?!\\d|\\.\\d)`, "i").test(words);
+  const words2 = read.find((question) => question.key === decision.key)?.words.find((line) => line.by === "owner" && line.event_id === decision.owner_words)?.words ?? "";
+  return new RegExp(`hand[\\s-]?in\\s*(?:#|no\\.?\\s*|number\\s*)?${handIn}(?!\\d|\\.\\d)`, "i").test(words2);
 }
 var jsonResult = (value) => ({
   content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
@@ -16506,22 +16869,38 @@ async function upgradeInSession(projectDir, env, serverUrlOf) {
 import { spawn } from "node:child_process";
 var VIEWER_OPEN_TOOL = {
   name: "viewer_open",
-  description: "Opens this project's read-only Drillmaster viewer in Owner's default browser, and gives its address. Starts the project's server first when it isn't running. Show Owner the address as a link.",
-  inputSchema: { type: "object", properties: {} }
+  description: "Opens this project's read-only Drillmaster viewer in Owner's default browser, unless system_browser is false, and gives its address. Starts the project's server first when it isn't running. Pass system_browser: false when you open the address in a browser inside Claude yourself. Show Owner the address as a link.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      system_browser: {
+        type: "boolean",
+        description: "Whether to open the viewer in Owner's default browser (default true). False when you open the address in Claude's own browser pane, so it doesn't open twice."
+      }
+    }
+  }
 };
+var VIEWER_OPEN_ARGUMENTS = "viewer_open takes one optional argument, system_browser (true or false): nothing was opened. Call viewer_open({}) or viewer_open({system_browser: false}).";
+function systemBrowserOf(args) {
+  const keys = Object.keys(args);
+  if (keys.some((name) => name !== "system_browser")) return void 0;
+  if (args.system_browser === void 0) return { systemBrowser: true };
+  return typeof args.system_browser === "boolean" ? { systemBrowser: args.system_browser } : void 0;
+}
 var NOT_A_PROJECT_TO_VIEW = "This folder is not a Drillmaster project: it has no .drillmaster file, so there is no viewer to open. Owner sets it up with /drillmaster:setup.";
-async function openViewer(projectDir, env = process.env) {
+async function openViewer(projectDir, env = process.env, options = {}) {
+  const { systemBrowser = true, open: open2 = openInBrowser, startCommand } = options;
   const project = projectToServe(projectDir);
   if (!project) return { text: NOT_A_PROJECT_TO_VIEW };
   const before = await runningProjectServerOf(project.key, env);
-  const serverUrl = await findOrStartProjectServer(project, env);
+  const serverUrl = await findOrStartProjectServer(project, env, startCommand);
   const url = `${serverUrl}/`;
-  const opens = env.DRILLMASTER_BROWSER !== "none";
-  if (opens) openInBrowser(url);
+  const opens = systemBrowser && env.DRILLMASTER_BROWSER !== "none";
+  if (opens) open2(url);
   const lines = [
     `Drillmaster viewer of this project: ${url}`,
     ...serverChange(before, serverUrl),
-    opens ? "Asked the default browser to open it." : "Not opened in a browser (DRILLMASTER_BROWSER=none): open the address."
+    opens ? "Asked the default browser to open it." : !systemBrowser ? "Not opened in the system browser (system_browser: false): open the address in Claude's browser pane." : "Not opened in a browser (DRILLMASTER_BROWSER=none): open the address."
   ];
   return { url, text: lines.join("\n") };
 }
@@ -16555,9 +16934,11 @@ async function runShim(env = process.env) {
     return url;
   };
   const mcp = new Server({ name: "drillmaster", version: VERSION }, { capabilities: { tools: {} } });
-  const viewerOpen = async () => {
+  const viewerOpen = async (args) => {
+    const asked = systemBrowserOf(args);
+    if (!asked) return errorResult(VIEWER_OPEN_ARGUMENTS);
     try {
-      const { text } = await openViewer(projectDir, env);
+      const { text } = await openViewer(projectDir, env, asked);
       const project = projectToServe(projectDir);
       if (project) serverUrlByProject.delete(project.key);
       return { content: [{ type: "text", text }] };
@@ -16583,7 +16964,7 @@ async function runShim(env = process.env) {
     }
   });
   mcp.setRequestHandler(CallToolRequestSchema, async (request) => {
-    if (request.params.name === VIEWER_OPEN_TOOL.name) return viewerOpen();
+    if (request.params.name === VIEWER_OPEN_TOOL.name) return viewerOpen(request.params.arguments ?? {});
     if (request.params.name === UPGRADE_TOOL.name) return upgrade();
     const toolArgs = request.params.arguments ?? {};
     const project = projectToServe(projectDir, setupPlaceOf(projectDir, request.params.name, toolArgs));
@@ -16614,7 +16995,8 @@ Usage:
                                         the folder of the Drillmaster repository, named in .drillmaster.
   drillmaster inspect [--project <dir>] [--json]
                                         Show the project's events and folded state.
-  drillmaster open [--project <dir>]    Open the project's read-only viewer in the browser, and give its address
+  drillmaster open-viewer [--project <dir>]
+                                        Open the project's read-only viewer in the browser, and give its address
                                         (starts the project's server when it isn't running).
   drillmaster upgrade [--project <dir>]
                                         Pin the project to this Drillmaster, ${VERSION}, never back: the
@@ -16681,7 +17063,11 @@ ${USAGE}`);
 ${JSON.stringify(inspection.state, null, 2)}`);
       return;
     }
-    case "open": {
+    case "open":
+      throw new Error(`drillmaster open is now drillmaster open-viewer.
+
+${USAGE}`);
+    case "open-viewer": {
       const { values } = parseArgs({ args: commandArgs, options: { project: { type: "string" } } });
       const projectDir = values.project ?? process.cwd();
       requireProject(projectDir);
