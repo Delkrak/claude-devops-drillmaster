@@ -9,7 +9,7 @@ describe('workflow document', () => {
       objective: OBJECTIVE,
       stages: [],
       policies: [],
-      inputs: [],
+      labels: [],
       tool_captures: [],
       measures: [],
       experiments: [],
@@ -55,12 +55,12 @@ describe('workflow document', () => {
     expect(() => WorkflowDocument.parse(bad)).toThrow(/unknown rule \\"pr 9.9\\"/)
   })
 
-  it('rejects an input at a work step that does not exist, or with a repeated option', () => {
-    const input = { guid: 'guid-size', name: 'size', options: [{ value: 's', description: 'small' }, { value: 'l', description: 'large' }], set_at: '1.1', by: 'agent' as const, instruction: 'pick' }
-    expect(() => WorkflowDocument.parse({ ...WORKFLOW_2, inputs: [input] })).not.toThrow()
-    expect(() => WorkflowDocument.parse({ ...WORKFLOW_2, inputs: [{ ...input, set_at: 'start' }] })).not.toThrow()
-    expect(() => WorkflowDocument.parse({ ...WORKFLOW_2, inputs: [{ ...input, set_at: '1.9' }] })).toThrow(/work step 1.9, which does not exist/)
-    expect(() => WorkflowDocument.parse({ ...WORKFLOW_2, inputs: [{ ...input, options: [input.options[0], input.options[0]] }] })).toThrow(/repeats an option/)
+  it('rejects a label defined twice, or named like a keyword, and drops where an old one was decided', () => {
+    const label = { guid: 'guid-large', name: 'large', description: 'It touches several files.' }
+    expect(WorkflowDocument.parse({ ...WORKFLOW_2, labels: [label] }).labels).toEqual([label])
+    expect(WorkflowDocument.parse({ ...WORKFLOW_2, labels: [{ ...label, set_at: '1.9' }] }).labels).toEqual([label])
+    expect(() => WorkflowDocument.parse({ ...WORKFLOW_2, labels: [label, { ...label, guid: 'guid-other' }] })).toThrow(/is defined twice/)
+    expect(() => WorkflowDocument.parse({ ...WORKFLOW_2, labels: [{ ...label, name: 'or' }] })).toThrow(/not label names/)
   })
 
   it('reads an old document: whole-number version, no purpose, instruction, inputs or hypotheses', () => {
@@ -72,7 +72,7 @@ describe('workflow document', () => {
       experiments: [{ id: 1, change: 'c', purpose: 'p', measure: 'owner_friction_per_item', baseline: 1, started: '2026-11-01' }],
     }
     const migrated = WorkflowDocument.parse(migrateWorkflow(old))
-    expect(migrated).toMatchObject({ version: '2.0.0', inputs: [], stages: [{ purpose: '', steps: [{ instruction: '' }] }] })
+    expect(migrated).toMatchObject({ version: '2.0.0', labels: [], stages: [{ purpose: '', steps: [{ instruction: '' }] }] })
     expect(migrated.experiments[0]).toMatchObject({ hypothesis: '', baseline_sd: 0, target: null, judge_after: 3, version: '2.0.0' })
   })
 

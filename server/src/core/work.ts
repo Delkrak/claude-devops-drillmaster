@@ -1,10 +1,10 @@
-import { describeInputsOf, evaluateCondition, parseCondition, type InputValues } from './conditions.js'
-import type { Artifact, InputAnswer, NewEvent, Position, ReportKind, SelfCheck } from './events.js'
+import { describeLabelsOf, evaluateCondition, parseCondition, type LabelValues } from './conditions.js'
+import type { Artifact, InputAnswer, NewEvent, Position, ReportedLabel, ReportKind, SelfCheck } from './events.js'
 import type { ExperimentReflection, Feedback } from './feedback.js'
-import { stepGuidAt, stepName, stepPosition } from './refs.js'
+import { stepGuidAt, stepName } from './refs.js'
 import { findVersion, type ProjectState, type WorkItemState } from './state.js'
 import { updateOnReaching, type ItemUpdate } from './updates.js'
-import { AT_START, type WorkflowDocument, type WorkItemInput, type WorkStep } from './workflow.js'
+import type { WorkflowDocument, WorkItemLabel, WorkStep } from './workflow.js'
 
 export class Refused extends Error {}
 
@@ -24,7 +24,7 @@ export type ReportArgs = {
   asked?: string
   answer?: string
 }
-export type GateArgs = { stage: number; step: number; self_check: SelfCheck[]; text: string; inputs?: InputAnswer[] }
+export type GateArgs = { stage: number; step: number; self_check: SelfCheck[]; text: string }
 export type DeliverArgs = { pr: string; summary: string; artifacts: Artifact[] }
 export type PostMortemArgs = { keep: Feedback[]; change: Feedback[]; experiment_reflections: ExperimentReflection[] }
 /** A work item runs on its own workflow version; it moves to a newer one only at an update step. */
@@ -73,103 +73,173 @@ export function atStep<Stage extends number | null, Step extends number | null>(
 
 const describePosition = (position: Position) => (position.stage === null ? 'past the last work stage' : `work step ${position.stage}.${position.step}`)
 
-/** The work item inputs set at a step ("1.2"), or at work_start (`AT_START`). */
-export const inputsSetAt = (workflow: WorkflowDocument, setAt: string, by?: WorkItemInput['by']) =>
-  workflow.inputs.filter((input) => input.set_at === setAt && (by === undefined || input.by === by))
-
-const optionsOf = (input: WorkItemInput) => input.options.map((option) => option.value)
+/** An item's labels: what Agent reported, by label GUID. */
+export type LabelDictionary = Readonly<Record<string, { name: string; value: boolean }>>
 
 /**
- * The input_set events for what Agent gives where its inputs are due: every one of them, each one of
- * its options, and nothing else. `where` names the place for the refusals.
+ * The labels of a dictionary by their names in `workflow`, read by GUID, so a renamed label keeps
+ * its value: the values a condition of that version reads. A label not reported is undefined.
  */
-export function agentInputEvents(workflow: WorkflowDocument, workItemId: string, setAt: string, answers: readonly InputAnswer[], where: string): NewEvent[] {
-  const due = inputsSetAt(workflow, setAt, 'agent')
-  const unknown = answers.filter((answer) => !due.some((input) => input.name === answer.name))
-  if (unknown.length) throw new Refused(`No input ${unknown.map((answer) => answer.name).join(', ')} is yours to set ${where}.`)
-  const at = stepPosition(setAt)
-  return due.map((input) => {
-    const answer = answers.find((candidate) => candidate.name === input.name)
-    if (!answer || !optionsOf(input).includes(answer.value)) {
-      throw new Refused(`Work can't go on without input "${input.name}": set it ${where}. ${input.instruction} Pick one of: ${optionsOf(input).join(', ')}.`)
-    }
-    return inputSetEvent(workflow, workItemId, at ?? null, { ...answer, by: 'agent' })
-  })
+export function labelValuesOf(workflow: WorkflowDocument, labels: LabelDictionary): LabelValues {
+  return Object.fromEntries(workflow.labels.map((label) => [label.name, labels[label.guid]?.value]))
 }
 
-export const inputSetEvent = (workflow: WorkflowDocument, workItemId: string, at: { stage: number; step: number } | null, answer: InputAnswer & { by: 'agent' | 'drillmaster' | 'owner'; owner_words?: string }): NewEvent => ({
-  type: 'input_set',
+/** A work item as it is once `patch` is reported: every test of a call reads its labels this way. */
+export const withLabels = <Item extends { labels: LabelDictionary }>(item: Item, patch: readonly ReportedLabel[]): Item => ({
+  ...item,
+  labels: { ...item.labels, ...Object.fromEntries(patch.map((label) => [label.guid, { name: label.name, value: label.value }])) },
+})
+
+/** The entries of a patch that add or flip a label: those it leaves unchanged are dropped, neither stored nor checked. */
+export const changedLabels = (labels: LabelDictionary, patch: readonly ReportedLabel[]) => patch.filter((label) => labels[label.guid]?.value !== label.value)
+
+export const labelsReportedEvent = (workflow: WorkflowDocument, workItemId: string, at: Position, labels: readonly ReportedLabel[]): NewEvent => ({
+  type: 'labels_reported',
   work_item_id: workItemId,
-  ...(at ? atStep(workflow, at.stage, at.step) : { stage: null, step: null }),
-  name: answer.name,
-  value: answer.value,
-  ...(answer.explanation ? { explanation: answer.explanation } : {}),
-  by: answer.by,
-  ...(answer.owner_words ? { owner_words: answer.owner_words } : {}),
+  ...atStep(workflow, at.stage, at.step),
+  labels: [...labels],
 })
 
-export const inputValuesOf = (item: WorkItemState, alsoSet: readonly InputAnswer[] = []): InputValues => ({
-  ...Object.fromEntries(Object.entries(item.inputs).map(([name, input]) => [name, input.value])),
-  ...Object.fromEntries(alsoSet.map((answer) => [answer.name, answer.value])),
-})
+const inputNameOf = (label: WorkItemLabel) => label.from_input?.name ?? label.name
 
-type Applicability = { applies: true } | { applies: false; why: string } | { applies: 'unknown'; missing: string[] }
+/**
+ * The labels an input of the tools before labels names, in the first of `workflows` that has it:
+ * an input's labels, with its options, else the label of that name, yes or no.
+ */
+function labelsOfInputName(workflows: readonly WorkflowDocument[], name: string): { labels: WorkItemLabel[]; byOption: boolean } | undefined {
+  for (const workflow of workflows) {
+    const ofInput = workflow.labels.filter((label) => inputNameOf(label) === name)
+    if (ofInput.length) return { labels: ofInput, byOption: ofInput.some((label) => label.from_input?.option !== undefined) }
+    const own = workflow.labels.find((label) => label.name === name)
+    if (own) return { labels: [own], byOption: false }
+  }
+  return undefined
+}
 
-/** Whether a step applies to a work item with these inputs: its stage's `if` and its own. */
-export function applicabilityOf(workflow: WorkflowDocument, stageNumber: number, stepNumber: number, inputs: InputValues): Applicability {
+/**
+ * Phase 2 of round 17: the labels patch Agent's `inputs` (the tools before labels) report. A yes/no
+ * input, or a label of its own name, is that label, yes or no; an option is that option's label
+ * true, and the input's other labels false. A name is read in `workflows` in order: the item's own
+ * version, then the project's latest, so a label a newer version adds can be reported early.
+ */
+export function patchOfInputs(workflows: readonly WorkflowDocument[], inputs: readonly InputAnswer[]): ReportedLabel[] {
+  const patch = new Map<string, ReportedLabel>()
+  for (const input of inputs) {
+    const named = labelsOfInputName(workflows, input.name)
+    if (!named) {
+      const known = [...new Set(workflows.flatMap((workflow) => workflow.labels.map(inputNameOf)))]
+      throw new Refused(`The workflow lists no label or input "${input.name}"${known.length ? `; its inputs are ${known.join(', ')}` : ''}.`)
+    }
+    const options = named.byOption ? named.labels.map((label) => label.from_input!.option!) : ['yes', 'no']
+    if (!options.includes(input.value)) throw new Refused(`"${input.value}" is not an option of input "${input.name}": pick one of ${options.join(', ')}.`)
+    for (const label of named.labels) patch.set(label.guid, { guid: label.guid, name: label.name, value: named.byOption ? label.from_input!.option === input.value : input.value === 'yes' })
+  }
+  return [...patch.values()]
+}
+
+/** The stage or step whose `if` can't be told: what a label not reported is needed by. */
+export interface NeededBy {
+  kind: 'stage' | 'step'
+  guid: string
+  name: string
+  /** How texts name it: `step 1.3 "escalate"`, `stage 2 "refine"`. */
+  ref: string
+}
+
+/** A label not reported that a stage's or step's `if` can't be told without. */
+export interface LabelWait {
+  guid: string
+  name: string
+  description: string
+  /** The workflow version whose condition needs it, which defines it. */
+  version: string
+  needed_by: NeededBy
+}
+
+type Applicability = { applies: true } | { applies: false; why: string } | { applies: 'unknown'; waits: LabelWait[] }
+
+/**
+ * Whether a step applies to a work item with these labels: its stage's `if`, read first, and its
+ * own, with names read in `workflow`. Unknown while a label it can't be told without is not reported.
+ */
+export function applicabilityOf(workflow: WorkflowDocument, stageNumber: number, stepNumber: number, labels: LabelValues): Applicability {
   const stage = workflow.stages.find((candidate) => candidate.n === stageNumber)!
   const step = stage.steps.find((candidate) => candidate.n === stepNumber)!
-  const conditions: [string, string | undefined][] = [
-    [`stage ${stage.n} "${stage.name}"`, stage.if],
-    [`step ${stage.n}.${step.n} "${step.name}"`, step.if],
+  const conditions: [NeededBy, string | undefined][] = [
+    [{ kind: 'stage', guid: stage.guid, name: stage.name, ref: `stage ${stage.n} "${stage.name}"` }, stage.if],
+    [{ kind: 'step', guid: step.guid, name: step.name, ref: `step ${stage.n}.${step.n} "${step.name}"` }, step.if],
   ]
-  for (const [what, text] of conditions) {
+  for (const [neededBy, text] of conditions) {
     if (!text) continue
     const condition = parseCondition(text)
-    const result = evaluateCondition(condition, inputs)
-    if (result === false) return { applies: false, why: `${what} applies only when ${text}, and ${describeInputsOf(condition, inputs)}.` }
-    if (result !== true) return { applies: 'unknown', missing: result.missing }
+    const result = evaluateCondition(condition, labels)
+    if (result === false) return { applies: false, why: `${neededBy.ref} applies only when ${text}, and ${describeLabelsOf(condition, labels)}.` }
+    if (result !== true) {
+      const waits = result.missing.map((name) => {
+        const label = workflow.labels.find((candidate) => candidate.name === name)
+        return { guid: label?.guid ?? name, name, description: label?.description ?? '', version: workflow.version, needed_by: neededBy }
+      })
+      return { applies: 'unknown', waits }
+    }
   }
   return { applies: true }
 }
 
-/** Where a work item with these inputs starts: its first step that applies, or that waits for an input to tell. */
-export function startPosition(workflow: WorkflowDocument, inputs: InputValues): Position {
-  for (const stage of workflow.stages) {
-    for (const step of stage.steps) if (applicabilityOf(workflow, stage.n, step.n, inputs).applies !== false) return { stage: stage.n, step: step.n }
-  }
-  return { stage: null, step: null }
+interface Walked {
+  position: { next: Position; done: boolean }
+  skipped: { stage: number; step: number; why: string; after: { next: Position; done: boolean } }[]
+  /** The labels the step it stops at waits for, when one of them decides whether it applies. */
+  waitingFor: LabelWait[]
 }
 
-export function firstApplyingPosition(workflow: WorkflowDocument, from: Position, inputs: InputValues): Position {
-  let position = from
-  while (position.stage !== null && position.step !== null && applicabilityOf(workflow, position.stage, position.step, inputs).applies === false) {
-    position = nextPosition(workflow, position.stage, position.step).next
+/** The walk from `from` past the steps whose stage's or step's `if` is false, stopping at one that applies or can't be told. */
+function walk(workflow: WorkflowDocument, from: { next: Position; done: boolean }, labels: LabelValues): Walked {
+  const walked: Walked = { position: from, skipped: [], waitingFor: [] }
+  while (walked.position.next.stage !== null && walked.position.next.step !== null) {
+    const { stage, step } = walked.position.next
+    const applicability = applicabilityOf(workflow, stage, step, labels)
+    if (applicability.applies === true) break
+    if (applicability.applies === 'unknown') return { ...walked, waitingFor: applicability.waits }
+    const after = nextPosition(workflow, stage, step)
+    walked.skipped.push({ stage, step, why: applicability.why, after })
+    walked.position = after
   }
-  return position
+  return walked
+}
+
+const firstPosition = (workflow: WorkflowDocument): { next: Position; done: boolean } => {
+  const firstStage = workflow.stages.find((stage) => stage.steps.length > 0)
+  return firstStage ? { next: { stage: firstStage.n, step: 1 }, done: false } : { next: { stage: null, step: null }, done: true }
+}
+
+/** Where a work item with these labels starts: its first step that applies, or that waits for a label to tell. */
+export const startPosition = (workflow: WorkflowDocument, labels: LabelValues): Position => walk(workflow, firstPosition(workflow), labels).position.next
+
+/** Where a start with these labels goes: its first step that applies, and the labels a step it can't tell needs. */
+export function startWalk(workflow: WorkflowDocument, labels: LabelValues) {
+  const walked = walk(workflow, firstPosition(workflow), labels)
+  return { first: firstPosition(workflow), startsAt: walked.position.next, waitingFor: walked.waitingFor }
+}
+
+export function firstApplyingPosition(workflow: WorkflowDocument, from: Position, labels: LabelValues): Position {
+  return from.stage === null ? from : walk(workflow, { next: from, done: false }, labels).position.next
 }
 
 interface StepsSkipped {
   events: NewEvent[]
   position: { next: Position; done: boolean }
   skippedGuids: string[]
-  /** The inputs the step it stops at waits for, when one of them decides whether it applies. */
-  waitingFor: string[]
+  waitingFor: LabelWait[]
 }
 
-function skipStepsThatDontApply(workflow: WorkflowDocument, item: WorkItemState, from: { next: Position; done: boolean }, inputs: InputValues): StepsSkipped {
-  const skipped: StepsSkipped = { events: [], position: from, skippedGuids: [], waitingFor: [] }
-  while (skipped.position.next.stage !== null && skipped.position.next.step !== null) {
-    const { stage, step } = skipped.position.next
-    const applicability = applicabilityOf(workflow, stage, step, inputs)
-    if (applicability.applies === true) break
-    if (applicability.applies === 'unknown') return { ...skipped, waitingFor: applicability.missing }
-    const after = nextPosition(workflow, stage, step)
-    skipped.events.push({ type: 'step_skip_decided', work_item_id: item.work_item_id, ...atStep(workflow, stage, step), accepted: true, by: 'condition', why: applicability.why, ...after })
-    skipped.skippedGuids.push(stepGuidAt(workflow, stage, step)!)
-    skipped.position = after
+function skipStepsThatDontApply(workflow: WorkflowDocument, item: WorkItemState, from: { next: Position; done: boolean }): StepsSkipped {
+  const walked = walk(workflow, from, labelValuesOf(workflow, item.labels))
+  return {
+    events: walked.skipped.map(({ stage, step, why, after }) => ({ type: 'step_skip_decided', work_item_id: item.work_item_id, ...atStep(workflow, stage, step), accepted: true, by: 'condition', why, ...after })),
+    position: walked.position,
+    skippedGuids: walked.skipped.map(({ stage, step }) => stepGuidAt(workflow, stage, step)!),
+    waitingFor: walked.waitingFor,
   }
-  return skipped
 }
 
 export interface MovedOn {
@@ -178,30 +248,24 @@ export interface MovedOn {
   done: boolean
   sessionDone: boolean
   update?: ItemUpdate
-  waitingFor: string[]
+  /** The labels the step it stops at can't be told without: a call that makes this move is refused. */
+  waitingFor: LabelWait[]
 }
 
 /**
- * Moves a work item on to `from`: past the steps that don't apply to its inputs, then through the
- * update the step it lands on asks for, and past the steps of the newer version that don't apply.
- * `doneNow` are the GUIDs of the steps done with this move. An item that is `alreadyThere` only
- * checks for an update when its step no longer applies.
+ * Moves a work item on to `from`: past the steps that don't apply to its labels, then through the
+ * update the step it lands on asks for, and past the steps of the newer version that don't apply,
+ * read in that version. `doneNow` are the GUIDs of the steps done with this move. An item that is
+ * `alreadyThere` only checks for an update when its step no longer applies.
  */
-export function moveOn(
-  state: ProjectState,
-  item: WorkItemState,
-  workflow: WorkflowDocument,
-  from: { next: Position; done: boolean },
-  options: { doneNow?: readonly string[]; inputs?: InputValues; alreadyThere?: boolean } = {},
-): MovedOn {
-  const inputs = options.inputs ?? inputValuesOf(item)
-  const first = skipStepsThatDontApply(workflow, item, from, inputs)
+export function moveOn(state: ProjectState, item: WorkItemState, workflow: WorkflowDocument, from: { next: Position; done: boolean }, options: { doneNow?: readonly string[]; alreadyThere?: boolean } = {}): MovedOn {
+  const first = skipStepsThatDontApply(workflow, item, from)
   const reachedAnotherStep = !options.alreadyThere || first.events.length > 0
   const update = reachedAnotherStep ? updateOnReaching(state, item, workflow, first.position.next, [...(options.doneNow ?? []), ...first.skippedGuids]) : undefined
   if (!update) {
     return { events: first.events, ...first.position, waitingFor: first.waitingFor, sessionDone: outsideSessionStages(workflow, item, first.position.next) }
   }
-  const second = skipStepsThatDontApply(update.to, item, { next: update.next, done: update.done }, inputs)
+  const second = skipStepsThatDontApply(update.to, item, { next: update.next, done: update.done })
   return {
     events: [...first.events, update.event, ...second.events],
     ...second.position,
@@ -215,6 +279,10 @@ export function moveOn(
 export const skippedByCondition = (events: readonly NewEvent[]) =>
   events.flatMap((event) => (event.type === 'step_skip_decided' && event.by === 'condition' ? [{ step: stepName(event.stage, event.step), why: event.why }] : []))
 
+/** A label a call is waiting for, as results show it. In phase 2 of round 17 the results' field is still `waiting_for_inputs`. */
+export const describeWait = (wait: LabelWait) => ({ label: wait.name, description: wait.description, needed_by: wait.needed_by.ref })
+export type DescribedWait = ReturnType<typeof describeWait>
+
 /** The answer fields of a move, as the tools give them. */
 export function describeMove(moved: MovedOn) {
   const skipped = skippedByCondition(moved.events)
@@ -223,73 +291,117 @@ export function describeMove(moved: MovedOn) {
     done: moved.done,
     session_done: moved.sessionDone,
     ...(skipped.length ? { skipped_by_condition: skipped } : {}),
-    ...(moved.waitingFor.length ? { waiting_for_inputs: moved.waitingFor } : {}),
+    ...(moved.waitingFor.length ? { waiting_for_inputs: moved.waitingFor.map(describeWait) } : {}),
     ...(moved.update ? { update: describeUpdate(moved.update) } : {}),
   }
 }
 
-function refuseUnlessStepApplies(workflow: WorkflowDocument, item: WorkItemState, stage: number, step: number) {
-  const applicability = applicabilityOf(workflow, stage, step, inputValuesOf(item))
-  if (applicability.applies === true) return
-  if (applicability.applies === false) throw new Refused(`${applicability.why[0]!.toUpperCase()}${applicability.why.slice(1)} Check work_status.`)
-  const who = applicability.missing.map((name) => {
-    const input = workflow.inputs.find((candidate) => candidate.name === name)!
-    return input.by === 'agent' ? `"${name}" is yours to set (work_input)` : `"${name}" is ${input.by === 'owner' ? "Owner's" : "Drillmaster's"} to set`
-  })
-  throw new Refused(`Whether step ${stage}.${step} applies depends on ${applicability.missing.join(', ')}, which isn't set yet: ${who.join('; ')}. Work can't go on without it.`)
-}
+/** The labels and what needs them, as a refusal and a result name them. */
+export const labelsWaitedFor = (waits: readonly LabelWait[]) =>
+  `${waits.map((wait) => `\`${wait.name}\`${wait.description ? ` (${wait.description})` : ''}`).join(', ')}, which ${waits[0]!.needed_by.ref} needs to tell whether it applies`
+
+/** How Agent reports labels in phase 2 of round 17: the tools before labels name them inputs. */
+const HOW_TO_REPORT = 'Report them with `inputs` on this call, or with work_input (each label made from an input is reported by that input, yes or no or one of its options).'
 
 /**
- * Inputs set by Drillmaster or Owner, or changed by Agent, after the work item moved on. When the
- * item waits at a step whose `if` they decide, it moves on.
+ * A call refused because a stage's or step's `if` can't be told without labels not reported. The
+ * refusal is logged: `event` is the labels_needed to store, though nothing of the call is.
  */
-export function inputEventsWithMove(state: ProjectState, item: WorkItemState, at: { stage: number; step: number } | null, answers: readonly (InputAnswer & { by: 'agent' | 'drillmaster' | 'owner'; owner_words?: string })[]): NewEvent[] {
-  const workflow = workflowOfWorkItem(state, item)
-  const events = answers.map((answer) => inputSetEvent(workflow, item.work_item_id, at, answer))
-  if (item.status !== 'active' || item.pending_gate || item.pending_skip || item.stage === null) return events
-  const moved = moveOn(state, item, workflow, { next: { stage: item.stage, step: item.step }, done: false }, { inputs: inputValuesOf(item, answers), alreadyThere: true })
-  return [...events, ...moved.events]
-}
-
-export type InputChangeArgs = { name: string; value: string; why: string }
-
-/**
- * Agent sets one of its inputs after its place, or changes one. When the change makes a step that
- * was skipped by its `if` apply, the work item goes back to the first such step, keeping the steps
- * before it that were done: the rule of a fast-forward stopping at its first discrepancy.
- */
-export function changeInput(state: ProjectState, item: WorkItemState, args: InputChangeArgs): Decision {
-  refuseIfDelivered(item)
-  if (item.pending_gate) throw new Refused(`The ${item.pending_gate.gate} gate of ${describePosition(item)} is pending. Change the input once it is decided.`)
-  if (item.pending_skip) throw new Refused(`A skip of step ${item.pending_skip.stage}.${item.pending_skip.step} is waiting for a decision.`)
-  const workflow = workflowOfWorkItem(state, item)
-  const input = workflow.inputs.find((candidate) => candidate.name === args.name)
-  if (!input) throw new Refused(`Workflow ${workflow.version} has no input "${args.name}"${workflow.inputs.length ? `; its inputs are ${workflow.inputs.map((candidate) => candidate.name).join(', ')}` : ''}.`)
-  if (input.by !== 'agent') throw new Refused(`Input "${input.name}" is ${input.by === 'owner' ? "Owner's" : "Drillmaster's"} to set, not yours. Tell Owner why it is wrong.`)
-  if (!optionsOf(input).includes(args.value)) throw new Refused(`"${args.value}" is not an option of input "${input.name}": pick one of ${optionsOf(input).join(', ')}.`)
-  if (item.inputs[input.name]?.value === args.value) throw new Refused(`Input "${input.name}" is ${args.value} already.`)
-  const setAt = input.set_at === AT_START ? undefined : stepPosition(input.set_at)
-  const pastItsStep = setAt !== undefined && [...item.passed_step_guids, ...item.skipped_step_guids].includes(stepGuidAt(workflow, setAt.stage, setAt.step)!)
-  if (input.set_at !== AT_START && !item.inputs[input.name] && !pastItsStep) throw new Refused(`Input "${input.name}" is set with the gate of step ${input.set_at}.`)
-
-  const inputs = { ...inputValuesOf(item), [input.name]: args.value }
-  const set = inputSetEvent(workflow, item.work_item_id, item.stage === null ? null : { stage: item.stage, step: item.step! }, { name: input.name, value: args.value, explanation: args.why, by: 'agent' })
-  const conditionSkipped = new Set(item.condition_skipped_step_guids)
-  const steps = workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ stage: stage.n, step: step.n, guid: step.guid })))
-  const goesBackTo = steps.find((candidate) => conditionSkipped.has(candidate.guid) && applicabilityOf(workflow, candidate.stage, candidate.step, inputs).applies !== false)
-  if (goesBackTo) {
-    const done = new Set([...item.passed_step_guids, ...item.skipped_step_guids])
-    const kept = steps.slice(0, steps.indexOf(goesBackTo)).filter((candidate) => done.has(candidate.guid)).map((candidate) => candidate.guid)
-    const event = { ...set, goes_back: { to: { stage: goesBackTo.stage, step: goesBackTo.step, step_guid: goesBackTo.guid }, kept } } as NewEvent
-    const position = { stage: goesBackTo.stage, step: goesBackTo.step }
-    return {
-      events: [event],
-      answer: { input: input.name, value: args.value, goes_back_to: stepName(position.stage, position.step), next: position, done: false, session_done: outsideSessionStages(workflow, item, position) },
-    }
+export class LabelsNeeded extends Refused {
+  constructor(
+    message: string,
+    readonly event: NewEvent,
+  ) {
+    super(message)
   }
-  if (item.stage === null) return { events: [set], answer: { input: input.name, value: args.value, next: { stage: null, step: null }, done: item.gates_done, session_done: false } }
-  const moved = moveOn(state, item, workflow, { next: { stage: item.stage, step: item.step }, done: false }, { inputs, alreadyThere: true })
-  return { events: [set, ...moved.events], answer: { input: input.name, value: args.value, ...describeMove(moved) } }
+}
+
+/** The labels_needed of a call at `at`, of a work item, or of a start by its key. */
+export function labelsNeededEvent(workflow: WorkflowDocument, of: { work_item_id: string } | { key: string }, at: Position, waits: readonly LabelWait[]): NewEvent {
+  const { ref: _ref, ...neededBy } = waits[0]!.needed_by
+  return { type: 'labels_needed', ...of, ...atStep(workflow, at.stage, at.step), labels: waits.map((wait) => ({ guid: wait.guid, name: wait.name })), needed_by: neededBy }
+}
+
+/** The refusal of a gate or skip whose move past its step can't be told. */
+function refuseUntellableMove(workflow: WorkflowDocument, item: WorkItemState, moved: MovedOn) {
+  if (!moved.waitingFor.length) return
+  throw new LabelsNeeded(
+    `The work item can't move past ${describePosition(item)}: it needs label ${labelsWaitedFor(moved.waitingFor)}, and they are not reported. ${HOW_TO_REPORT} Nothing is stored.`,
+    labelsNeededEvent(workflow, { work_item_id: item.work_item_id }, item, moved.waitingFor),
+  )
+}
+
+/**
+ * The step the work item is at, judged first with the labels the call reports, wherever its labels
+ * came from. True: the call goes on. Unknown: refused. False: the step is skipped as one whose
+ * condition is false, and the item moves on from it; that walk gets the move test.
+ */
+function judgeCurrentStep(state: ProjectState, workflow: WorkflowDocument, item: WorkItemState, what: 'gate' | 'skip'): { applies: true } | { applies: false; why: string; moved: MovedOn } {
+  const stage = item.stage!
+  const step = item.step!
+  const applicability = applicabilityOf(workflow, stage, step, labelValuesOf(workflow, item.labels))
+  if (applicability.applies === true) return { applies: true }
+  if (applicability.applies === 'unknown') {
+    throw new LabelsNeeded(
+      [
+        `Whether step ${stage}.${step} applies depends on label ${labelsWaitedFor(applicability.waits)}, and they are not reported. Nothing is stored.`,
+        `${HOW_TO_REPORT} When they make the step not apply, the work item moves on (work_input is enough); when they make it apply, do the step's work and hand in its gate with them.${what === 'skip' ? ' A skip is not needed for a step that does not apply.' : ''}`,
+      ].join(' '),
+      labelsNeededEvent(workflow, { work_item_id: item.work_item_id }, item, applicability.waits),
+    )
+  }
+  const moved = moveOn(state, item, workflow, { next: { stage, step }, done: false }, { alreadyThere: true })
+  refuseUntellableMove(workflow, item, moved)
+  return { applies: false, why: applicability.why, moved }
+}
+
+/** The answer of a call whose step no longer applies: the step is skipped by its condition, and what the call brought is not kept. */
+function noLongerApplies(workflow: WorkflowDocument, item: WorkItemState, judged: { why: string; moved: MovedOn }, events: readonly NewEvent[], notKept: string): Decision {
+  return {
+    events: [...events, ...judged.moved.events],
+    answer: {
+      no_longer_applies: `${judged.why[0]!.toUpperCase()}${judged.why.slice(1)}`,
+      stage: item.stage,
+      step: item.step,
+      ...describeMove(judged.moved),
+      note: `Step ${item.stage}.${item.step} no longer applies to the work item, so it is skipped by its condition: ${notKept} ${judged.moved.done ? 'Every work gate has passed. Deliver the work item.' : `Next: ${describePosition(judged.moved.next)}.`}`,
+    },
+  }
+}
+
+/**
+ * Labels Agent reports on their own (phase 2 of round 17's work_input): they count for the steps
+ * ahead, the step the item is at included. The item moves only when its step turns false.
+ */
+export function refuseLabelReport(item: WorkItemState) {
+  refuseIfDelivered(item)
+  if (item.pending_gate) throw new Refused(`The ${item.pending_gate.gate} gate of ${describePosition(item)} is pending. Report the labels once it is decided${item.pending_gate.review_failed ? ', or with `inputs` on the gate when you hand it in again' : ''}.`)
+  if (item.pending_skip) throw new Refused(`A skip of step ${item.pending_skip.stage}.${item.pending_skip.step} is waiting for a decision.`)
+}
+
+export function reportLabels(state: ProjectState, item: WorkItemState, patch: readonly ReportedLabel[]): Decision {
+  refuseLabelReport(item)
+  const workflow = workflowOfWorkItem(state, item)
+  const reported = labelsReportedEvent(workflow, item.work_item_id, item, patch)
+  const labels = patch.map((label) => ({ label: label.name, value: label.value }))
+  if (item.stage === null || item.step === null) return { events: [reported], answer: { labels, next: { stage: null, step: null }, done: item.gates_done, session_done: false } }
+  const moved = moveOn(state, withLabels(item, patch), workflow, { next: { stage: item.stage, step: item.step }, done: false }, { alreadyThere: true })
+  return { events: [reported, ...moved.events], answer: { labels, ...describeMove(moved) } }
+}
+
+/**
+ * What labels a work item waits for: the step it is at can't be told without them, else the move
+ * past it, as its gate or skip would make it, can't. Each with what needs it.
+ */
+export function waitingForLabelsOf(state: ProjectState, item: WorkItemState): LabelWait[] {
+  if (item.status !== 'active' || item.stage === null || item.step === null) return []
+  const workflow = workflowOfWorkItem(state, item)
+  const applicability = applicabilityOf(workflow, item.stage, item.step, labelValuesOf(workflow, item.labels))
+  if (applicability.applies === 'unknown') return applicability.waits
+  if (item.pending_skip || (item.pending_gate && !item.pending_gate.review_failed)) return []
+  const from = applicability.applies === false ? { next: { stage: item.stage, step: item.step }, done: false } : nextPosition(workflow, item.stage, item.step)
+  const doneNow = applicability.applies === false ? [] : [stepGuidAt(workflow, item.stage, item.step)!]
+  return moveOn(state, item, workflow, from, { doneNow, alreadyThere: applicability.applies === false }).waitingFor
 }
 
 function refuseIfDelivered(item: WorkItemState) {
@@ -323,28 +435,35 @@ export function recordReport(workflow: WorkflowDocument, item: WorkItemState, ar
   return { events: [event], answer: { recorded: kind, stage: event.stage, step: event.step } }
 }
 
-/** `captureTraces` are the traces at the step whose tool captures kept output: the gate's evidence. */
-export function handInGate(state: ProjectState, item: WorkItemState, args: GateArgs, captureTraces: readonly string[] = []): Decision {
-  refuseIfDelivered(item)
-  const workflow = workflowOfWorkItem(state, item)
-  if (item.stage === null) {
+/**
+ * `captureTraces` are the traces at the step whose tool captures kept output: the gate's evidence.
+ * `patch` are the labels the gate reports, the entries that add or flip one: they count from now,
+ * whatever the verdict, and every test of the hand-in reads them.
+ */
+export function handInGate(state: ProjectState, unlabelled: WorkItemState, args: GateArgs, captureTraces: readonly string[] = [], patch: readonly ReportedLabel[] = []): Decision {
+  refuseIfDelivered(unlabelled)
+  const workflow = workflowOfWorkItem(state, unlabelled)
+  if (unlabelled.stage === null) {
     throw new Refused(
       workflow.stages.length === 0
         ? 'The workflow has no work stages, so there are no work gates. Deliver when the work is done.'
         : 'Every work gate has passed. Deliver the work item.',
     )
   }
-  if (item.pending_skip) {
-    throw new Refused(`Your skip of step ${item.pending_skip.stage}.${item.pending_skip.step} waits for ${item.pending_skip.decided_by === 'owner' ? "Owner's" : "Drillmaster's"} decision (work_status).`)
+  if (unlabelled.pending_skip) {
+    throw new Refused(`Your skip of step ${unlabelled.pending_skip.stage}.${unlabelled.pending_skip.step} waits for ${unlabelled.pending_skip.decided_by === 'owner' ? "Owner's" : "Drillmaster's"} decision (work_status).`)
   }
-  if (item.pending_gate && !(item.pending_gate.gate === 'drillmaster' && item.pending_gate.review_failed)) {
-    throw new Refused(`The ${item.pending_gate.gate} gate of ${describePosition(item)} is pending. Wait for its verdict (work_status).`)
+  if (unlabelled.pending_gate && !(unlabelled.pending_gate.gate === 'drillmaster' && unlabelled.pending_gate.review_failed)) {
+    throw new Refused(`The ${unlabelled.pending_gate.gate} gate of ${describePosition(unlabelled)} is pending. Wait for its verdict (work_status).`)
   }
-  if (args.stage !== item.stage || args.step !== item.step) {
-    throw new Refused(`The work item is at ${describePosition(item)}, not ${args.stage}.${args.step}. Work steps are carried out in order.`)
+  if (args.stage !== unlabelled.stage || args.step !== unlabelled.step) {
+    throw new Refused(`The work item is at ${describePosition(unlabelled)}, not ${args.stage}.${args.step}. Work steps are carried out in order.`)
   }
-  refuseOutsideSessionStages(workflow, item, args)
-  refuseUnlessStepApplies(workflow, item, args.stage, args.step)
+  refuseOutsideSessionStages(workflow, unlabelled, args)
+  const item = withLabels(unlabelled, patch)
+  const reported = patch.length ? [labelsReportedEvent(workflow, item.work_item_id, item, patch)] : []
+  const current = judgeCurrentStep(state, workflow, item, 'gate')
+  if (!current.applies) return noLongerApplies(workflow, item, current, reported, 'the hand-in was not kept; the labels are.')
   const step = stepAt(workflow, args.stage, args.step)!
   if (step.gate === 'owner' && args.self_check.length > 0) {
     throw new Refused(`Step ${args.stage}.${args.step} has an Owner gate: Owner judges it, against ${step.rules.length ? step.rules.join(', ') : 'what Owner wants'}. Hand it in with no self_check, and with text saying what Owner should look at.`)
@@ -361,8 +480,6 @@ export function handInGate(state: ProjectState, item: WorkItemState, args: GateA
     )
   }
 
-  const inputEvents = agentInputEvents(workflow, item.work_item_id, stepName(args.stage, args.step), args.inputs ?? [], `with the gate of step ${stepName(args.stage, args.step)}`)
-
   const submitted: NewEvent = {
     type: 'gate_submitted',
     work_item_id: item.work_item_id,
@@ -372,9 +489,14 @@ export function handInGate(state: ProjectState, item: WorkItemState, args: GateA
     text: args.text,
     ...(captureTraces.length ? { capture_traces: [...captureTraces] } : {}),
   }
+  const failedCheck = step.gate === 'self' ? args.self_check.find((check) => !check.accepted) : undefined
+  const passed = failedCheck ? { next: { stage: args.stage, step: args.step }, done: false } : nextPosition(workflow, args.stage, args.step)
+  // The move past the step, as the verdict will make it: a self gate whose self check failed doesn't move the item, so it is not tested.
+  const moved = failedCheck ? undefined : moveOn(state, item, workflow, passed, { doneNow: [step.guid] })
+  if (moved) refuseUntellableMove(workflow, item, moved)
   if (step.gate !== 'self') {
     return {
-      events: [submitted, ...inputEvents],
+      events: [...reported, submitted],
       answer: {
         verdict: 'pending',
         gate: step.gate,
@@ -384,9 +506,6 @@ export function handInGate(state: ProjectState, item: WorkItemState, args: GateA
       },
     }
   }
-  const failedCheck = args.self_check.find((check) => !check.accepted)
-  const passed = failedCheck ? { next: { stage: args.stage, step: args.step }, done: false } : nextPosition(workflow, args.stage, args.step)
-  const moved = failedCheck ? undefined : moveOn(state, item, workflow, passed, { doneNow: [step.guid], inputs: inputValuesOf(item, args.inputs) })
   const verdict: NewEvent = {
     type: 'gate_verdict',
     work_item_id: item.work_item_id,
@@ -398,7 +517,7 @@ export function handInGate(state: ProjectState, item: WorkItemState, args: GateA
     ...passed,
   }
   return {
-    events: [submitted, ...inputEvents, verdict, ...(moved?.events ?? [])],
+    events: [...reported, submitted, verdict, ...(moved?.events ?? [])],
     answer: {
       verdict: failedCheck ? 'rejected' : 'accepted',
       by: 'agent',
@@ -416,28 +535,37 @@ export function handInGate(state: ProjectState, item: WorkItemState, args: GateA
 
 export type SkipArgs = { stage: number; step: number; why: string }
 
-/** Agent asks to skip its current step, which the workflow marks as skippable. */
-export function requestSkip(state: ProjectState, item: WorkItemState, args: SkipArgs): Decision {
-  refuseIfDelivered(item)
-  if (item.pending_gate) throw new Refused(`The ${item.pending_gate.gate} gate of ${describePosition(item)} is pending.`)
-  if (item.pending_skip) throw new Refused(`A skip of step ${item.pending_skip.stage}.${item.pending_skip.step} is already waiting for a decision.`)
-  if (args.stage !== item.stage || args.step !== item.step) {
-    throw new Refused(`The work item is at ${describePosition(item)}. Only the step you are at can be skipped, not ${args.stage}.${args.step}.`)
+/**
+ * Agent asks to skip its current step, which the workflow marks as skippable. `patch` are the
+ * labels the skip reports; a step they make not apply is skipped by its condition, skippable or not.
+ */
+export function requestSkip(state: ProjectState, unlabelled: WorkItemState, args: SkipArgs, patch: readonly ReportedLabel[] = []): Decision {
+  refuseIfDelivered(unlabelled)
+  if (unlabelled.pending_gate) {
+    throw new Refused(`The ${unlabelled.pending_gate.gate} gate of ${describePosition(unlabelled)} is pending.${unlabelled.pending_gate.review_failed ? ' Send labels that make the step not apply with work_gate (`inputs`), or with work_input.' : ''}`)
   }
-  const workflow = workflowOfWorkItem(state, item)
-  refuseOutsideSessionStages(workflow, item, args)
-  refuseUnlessStepApplies(workflow, item, args.stage, args.step)
+  if (unlabelled.pending_skip) throw new Refused(`A skip of step ${unlabelled.pending_skip.stage}.${unlabelled.pending_skip.step} is already waiting for a decision.`)
+  if (args.stage !== unlabelled.stage || args.step !== unlabelled.step) {
+    throw new Refused(`The work item is at ${describePosition(unlabelled)}. Only the step you are at can be skipped, not ${args.stage}.${args.step}.`)
+  }
+  const workflow = workflowOfWorkItem(state, unlabelled)
+  refuseOutsideSessionStages(workflow, unlabelled, args)
+  const item = withLabels(unlabelled, patch)
+  const reported = patch.length ? [labelsReportedEvent(workflow, item.work_item_id, item, patch)] : []
+  const current = judgeCurrentStep(state, workflow, item, 'skip')
+  if (!current.applies) return noLongerApplies(workflow, item, current, reported, 'your why was not kept (an argument goes in a decision report); the labels are.')
   const step = stepAt(workflow, args.stage, args.step)!
   if (!step.skippable) throw new Refused(`Step ${args.stage}.${args.step} "${step.name}" is not skippable in workflow ${workflow.version}. Do its work and hand in its gate.`)
+  refuseUntellableMove(workflow, item, moveOn(state, item, workflow, nextPosition(workflow, args.stage, args.step), { doneNow: [step.guid] }))
   const requested: NewEvent = { type: 'step_skip_requested', work_item_id: item.work_item_id, ...atStep(workflow, args.stage, args.step), decided_by: step.skippable, why: args.why }
   if (step.skippable !== 'self') {
     return {
-      events: [requested],
+      events: [...reported, requested],
       answer: { skip: 'pending', decided_by: step.skippable, stage: args.stage, step: args.step, note: step.skippable === 'owner' ? "Owner decides this skip in Owner's own words. Drillmaster reads Owner's answer when work_status is called." : 'Drillmaster is judging this skip.' },
     }
   }
   const decided = decideSkip(state, item, { accepted: true, by: 'agent', why: args.why })
-  return { events: [requested, ...decided.events], answer: decided.answer }
+  return { events: [...reported, requested, ...decided.events], answer: decided.answer }
 }
 
 /** The decision on a skip: an accepted one moves the work item past the step. */

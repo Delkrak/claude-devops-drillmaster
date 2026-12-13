@@ -34,19 +34,7 @@ const WORKFLOW: WorkflowDocument = {
       ],
     },
   ],
-  inputs: [
-    {
-      name: 'value',
-      guid: 'g-value',
-      set_at: '1.1',
-      by: 'owner',
-      instruction: 'How much is this worth to you?',
-      options: [
-        { value: 'low', description: 'nice to have' },
-        { value: 'high', description: 'Owner needs it' },
-      ],
-    },
-  ],
+  labels: [],
 } as WorkflowDocument
 
 /**
@@ -115,19 +103,18 @@ describe("Owner's acceptance in Owner's own words", () => {
   let token: string
   const gate = (step: string, text = 'done') => tool('work_gate', { token, step, text, ...(step === '1.1' || step === '2.1' ? { self_check: [] } : {}) })
 
-  it('sets an input from what Owner said at the step', async () => {
+  it('asks Owner for no input: what Owner says at a step decides nothing on its own', async () => {
     await hook('SessionStart', { source: 'startup' })
     const started = await tool('work_report', { action: 'start', issue: '#9' })
     token = started.value.agent_token
     await hook('PostToolUse', { tool_name: 'mcp__x__work_start', tool_input: { issue: '#9' }, tool_response: { work_item_id: started.value.work_item_id } })
     await ownerSays('worth a lot: a customer is waiting')
-    accepting.push({ key: /^owner_input /, phrase: 'a customer is waiting', value: 'high' })
 
     const passed = await gate('1.1')
-    expect(passed.value).toMatchObject({ verdict: 'accepted', decided_in_chat: [expect.stringMatching(/Owner set input "value" in chat \("a customer is waiting"\): high\./)] })
+    expect(passed.value).toMatchObject({ verdict: 'accepted' })
+    expect(passed.value).not.toHaveProperty('decided_in_chat')
     expect(passed.value.waiting_for_owner).toBeUndefined()
-    expect(passed.text).toContain('**Owner already decided in chat**')
-    expect((await events()).find((event) => event.type === 'input_set')).toMatchObject({ name: 'value', value: 'high', by: 'owner', owner_words: expect.any(String) })
+    expect((await events()).filter((event) => event.type === 'input_set' || event.type === 'labels_reported')).toEqual([])
   })
 
   it("passes the Owner gate when Owner chose the option at the gate's step, with no question to Owner", async () => {

@@ -17,7 +17,7 @@ describe('the work item page', () => {
   const bug = workItemPageView(fixture, idOf('#2'))!
 
   it("draws a delivered bug's route: what it passed, what it skipped and why, on the workflow it ran on", () => {
-    expect(bug).toMatchObject({ issue: '#2', kind: 'bug', status: 'delivered', workflow_version: '1.0.0' })
+    expect(bug).toMatchObject({ issue: '#2', kind: 'bug, user_visible', status: 'delivered', workflow_version: '1.0.0' })
     expect(bug.stages.flatMap((stage) => stage.steps.map((step) => `${stage.n}.${step.n} ${step.status}`))).toEqual([
       '1.1 passed',
       '2.1 passed',
@@ -30,7 +30,7 @@ describe('the work item page', () => {
       '4.3 passed',
       '4.4 passed',
     ])
-    expect(stepOf(bug, '2.2').happened.skip).toEqual({ by: 'condition', why: 'only when kind is feature; kind is bug' })
+    expect(stepOf(bug, '2.2').happened.skip).toEqual({ by: 'condition', why: "only when feature; feature is reported false" })
     expect(stepOf(bug, '4.4').happened.verdicts).toMatchObject([{ by: 'drillmaster', accepted: true }])
     expect(bug.delivered).toMatchObject({ at: '2026-11-20T18:56:40.403Z', post_mortems: [{ author: 'agent' }, { author: 'drillmaster' }] })
   })
@@ -71,9 +71,9 @@ describe('the work item page', () => {
 
   it('shows a work item in flight at a moment: where it is now, and the bug-only steps it went past', () => {
     const feature = workItemPageView(fixture, idOf('#5'), MOMENT)!
-    expect(feature).toMatchObject({ status: 'active', kind: 'feature', workflow_version: '2.1.0', delivered: null })
+    expect(feature).toMatchObject({ status: 'active', kind: 'feature, user_visible', workflow_version: '2.1.0', delivered: null })
     expect(stepOf(feature, '4.4')).toMatchObject({ status: 'here', happened: { waiting_for: null } })
-    expect(stepOf(feature, '4.3')).toMatchObject({ status: 'skipped', happened: { skip: { by: 'condition', why: 'only when kind is bug; kind is feature' } } })
+    expect(stepOf(feature, '4.3')).toMatchObject({ status: 'skipped', happened: { skip: { by: 'condition', why: "only when bug; bug is reported false" } } })
     expect(stepOf(feature, '2.2').happened.verdicts).toMatchObject([{ by: 'owner', accepted: true }])
   })
 

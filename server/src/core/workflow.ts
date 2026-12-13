@@ -3,7 +3,7 @@ import { CONDITION_KEYWORDS, InvalidCondition, LABEL_NAME, labelsOf, parseCondit
 import { inputsReadBy, isOldCondition, labelConditionOf, labelsOfInputs, type OldInput } from './labels.js'
 import { InvalidPipeline, parsePipeline } from './logPipeline.js'
 import { currentMeasureName, isCountedMeasure, isOldMeasureName, OWNER_FRICTION } from './measures.js'
-import { guidFromSeed, stepPosition } from './refs.js'
+import { guidFromSeed } from './refs.js'
 import { toSemver } from './versions.js'
 
 export { bumpVersion, compareVersions, isMajorChange, toSemver } from './versions.js'
@@ -19,9 +19,6 @@ export const WorkflowVersion = z.string().regex(SEMVER, 'a workflow version is m
 export type { VersionLevel } from './versions.js'
 
 const Guid = z.string().min(1)
-const StepName = z.string().regex(/^\d+\.\d+$/, 'a work step is written <stage>.<step>, e.g. "1.2"')
-/** The set_at of a label decided at start. */
-export const AT_START = 'start'
 
 export const WorkStep = z.object({
   guid: Guid,
@@ -59,8 +56,9 @@ export const WorkPolicy = z.object({
 })
 
 /**
- * A label a work item has or doesn't, such as `bug` or `ui` (issue #39). Agent decides it where it
- * is due, at start or with a step's hand-in, and Drillmaster checks the decision.
+ * A label a work item has or doesn't, such as `bug` or `ui` (issue #39). Agent reports it, true or
+ * false, with the call that moves the item, and Drillmaster checks it; a stage or step whose `if`
+ * names it waits until it is reported.
  */
 export const WorkItemLabel = z.object({
   guid: Guid,
@@ -69,7 +67,6 @@ export const WorkItemLabel = z.object({
     .regex(LABEL_NAME, 'a label is named with letters, digits, _ and -, starting with a letter or _')
     .refine((name) => !(CONDITION_KEYWORDS as readonly string[]).includes(name), 'and, or and not are not label names'),
   description: z.string().min(1),
-  set_at: z.union([z.literal(AT_START), StepName]),
   /** For a label made from an input of an earlier Drillmaster: that input, and its option. */
   from_input: z.object({ guid: Guid, name: z.string().min(1), option: z.string().optional() }).optional(),
 })
@@ -154,15 +151,11 @@ export const WorkflowDocument = z
     for (const label of workflow.labels) {
       if (labelNames.has(label.name)) issue(`label "${label.name}" is defined twice`)
       labelNames.add(label.name)
-      if (label.set_at !== AT_START) {
-        const at = stepPosition(label.set_at)
-        if (!at || !workflow.stages[at.stage - 1]?.steps[at.step - 1]) issue(`label "${label.name}" is decided at work step ${label.set_at}, which does not exist`)
-      }
     }
     for (const stage of workflow.stages) {
-      if (stage.if) for (const problem of conditionProblems(workflow, stage.if, { stage: stage.n, step: 0 })) issue(`the if of work stage ${stage.n}: ${problem}`)
+      if (stage.if) for (const problem of conditionProblems(workflow, stage.if)) issue(`the if of work stage ${stage.n}: ${problem}`)
       for (const step of stage.steps) {
-        if (step.if) for (const problem of conditionProblems(workflow, step.if, { stage: stage.n, step: step.n })) issue(`the if of work step ${stage.n}.${step.n}: ${problem}`)
+        if (step.if) for (const problem of conditionProblems(workflow, step.if)) issue(`the if of work step ${stage.n}.${step.n}: ${problem}`)
       }
     }
     const captureNames = new Set<string>()
@@ -194,11 +187,8 @@ export const WorkflowDocument = z
     if (repeated) issue(`GUID ${repeated} is used twice`)
   })
 
-/**
- * What is wrong with a condition at `at` (step 0 for a stage's): it may name only labels the
- * workflow lists, decided before it.
- */
-function conditionProblems(workflow: Pick<WorkflowDocument, 'labels'>, text: string, at: { stage: number; step: number }): string[] {
+/** What is wrong with a condition: it may name only labels the workflow lists. */
+function conditionProblems(workflow: Pick<WorkflowDocument, 'labels'>, text: string): string[] {
   let condition
   try {
     condition = parseCondition(text)
@@ -206,16 +196,8 @@ function conditionProblems(workflow: Pick<WorkflowDocument, 'labels'>, text: str
     if (error instanceof InvalidCondition) return [error.message]
     throw error
   }
-  return labelsOf(condition).flatMap((name) => {
-    const label = workflow.labels.find((candidate) => candidate.name === name)
-    if (!label) return [`it names label "${name}", which the workflow doesn't list`]
-    if (label.set_at !== AT_START && !isSetBefore(stepPosition(label.set_at), at)) return [`it names label "${name}", which is decided at work step ${label.set_at}, not before`]
-    return []
-  })
+  return labelsOf(condition).flatMap((name) => (workflow.labels.some((label) => label.name === name) ? [] : [`it names label "${name}", which the workflow doesn't list`]))
 }
-
-const isSetBefore = (setAt: { stage: number; step: number } | undefined, at: { stage: number; step: number }) =>
-  setAt !== undefined && (setAt.stage < at.stage || (setAt.stage === at.stage && setAt.step < at.step))
 
 const guidsOf = (workflow: Pick<WorkflowDocument, 'stages' | 'policies' | 'labels' | 'tool_captures'>) => [
   ...workflow.stages.flatMap((stage) => [stage.guid, ...stage.steps.map((step) => step.guid)]),
@@ -351,17 +333,18 @@ export function migrateWorkflow(raw: unknown, previous?: WorkflowDocument): Work
  */
 function labelsOf_(document: Record<string, any>, oldInputs: unknown, previous: WorkflowDocument | undefined, guidFor: (existing: unknown, earlier: string | undefined, seed: string) => string) {
   if (Array.isArray(document.labels)) {
-    const all = document.labels.map((label: Record<string, any>): WorkItemLabel => ({ ...(label as WorkItemLabel), guid: guidFor(label.guid, previous?.labels.find((candidate) => candidate.name === label.name)?.guid, `label:${label.name}`) }))
+    const all = document.labels.map(({ set_at: _setAt, by: _by, ...label }: Record<string, any>): WorkItemLabel => ({ ...(label as WorkItemLabel), guid: guidFor(label.guid, previous?.labels.find((candidate) => candidate.name === label.name)?.guid, `label:${label.name}`) }))
     return { all, converted: all.flatMap((label) => (label.from_input ? [{ ...label, from_input: label.from_input }] : [])) }
   }
-  const inputs: OldInput[] = ((oldInputs ?? []) as Record<string, any>[]).map(({ at, at_step: atStep, categories, ...input }) => ({
+  // Where an input was set (set_at, or a metric's at) and by whom are dropped: every label is Agent's, reported with any call.
+  const inputs: OldInput[] = ((oldInputs ?? []) as Record<string, any>[]).map(({ at: _at, at_step: _atStep, set_at: _setAt, by: _by, categories, ...input }) => ({
     ...(input as OldInput),
     guid: guidFor(input.guid, previous?.labels.find((label) => label.from_input?.name === input.name)?.from_input?.guid, `metric:${input.name}`),
     options: input.options ?? categories,
-    set_at: input.set_at ?? atStep ?? (at ? `${at.stage}.${at.step}` : ''),
     instruction: input.instruction ?? '',
   }))
-  const converted = labelsOfInputs(inputs, previous?.labels)
+  // An option's label has a GUID seeded from its input's; it counts as used, as every other GUID.
+  const converted = labelsOfInputs(inputs, previous?.labels).map((label) => (label.guid === label.from_input.guid ? label : { ...label, guid: guidFor(label.guid, undefined, label.guid) }))
   return { all: converted, converted }
 }
 

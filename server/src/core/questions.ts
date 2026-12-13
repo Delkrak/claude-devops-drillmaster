@@ -2,8 +2,8 @@ import type { NewEvent } from './events.js'
 import { resolveRef, stepGuidAt, stepPosition } from './refs.js'
 import type { WordsWindow } from './ownerWords.js'
 import { questionKeyOf, type ProjectState, type WorkItemState } from './state.js'
-import { atStep, decideSkip, describeMove, describeUpdate, inputEventsWithMove, moveOn, nextPosition, stepAt, workflowOfWorkItem } from './work.js'
-import { AT_START, findRule, type WorkflowDocument, type WorkItemInput } from './workflow.js'
+import { atStep, decideSkip, describeMove, describeUpdate, moveOn, nextPosition, stepAt, workflowOfWorkItem } from './work.js'
+import { findRule, type WorkflowDocument } from './workflow.js'
 
 const MAX_HEADER_LENGTH = 12
 const MAX_QUOTED_ANSWER_LENGTH = 300
@@ -26,7 +26,6 @@ export type OwnerQuestion = {
   | { kind: 'staged_change'; hand_in: number }
   | { kind: 'staged_drop'; edit: string }
   | { kind: 'staged_edit'; edit: string; staging: StagedEdit; on_version: string }
-  | { kind: 'owner_input'; work_item_id: string; stage: number | null; step: number | null; input: string; options: QuestionOption[] }
   | { kind: 'step_skip'; work_item_id: string; stage: number; step: number; step_name: string }
 )
 
@@ -197,30 +196,11 @@ export function stagedPreview(staged: NonNullable<ProjectState['staged']>, handI
   ].join('\n')
 }
 
-function ownerInputQuestions(state: ProjectState, item: WorkItemState): OwnerQuestion[] {
-  const workflow = workflowOfWorkItem(state, item)
-  const done = new Set([...item.passed_step_guids, ...item.skipped_step_guids])
-  const isDue = (input: WorkItemInput) => input.set_at === AT_START || done.has(resolveRef(workflow, input.set_at, { impliedKind: 'step' }).guid!)
-  return workflow.inputs
-    .filter((input) => input.by === 'owner' && !item.inputs[input.name] && isDue(input))
-    .map((input) => ({
-      kind: 'owner_input' as const,
-      work_item_id: item.work_item_id,
-      ...(input.set_at === AT_START ? { stage: null, step: null } : stepPosition(input.set_at)!),
-      input: input.name,
-      question: `Input "${input.name}" for ${item.work_item_id} (${item.issue}): ${input.instruction}`,
-      header: header(input.name),
-      options: input.options.map((option) => ({ label: option.value, description: option.description })),
-      decides_on: [`## ${item.issue}: ${input.name}`, ...(item.description ? ['', item.description] : []), '', `## The question`, input.instruction].join('\n'),
-    }))
-}
-
 export function pendingOwnerQuestions(state: ProjectState): OwnerQuestion[] {
   const items = Object.values(state.workItems)
   return [
     ...items.flatMap((item) => ownerGateQuestion(state, item) ?? []),
     ...items.flatMap((item) => stepSkipQuestion(state, item) ?? []),
-    ...items.flatMap((item) => (item.status === 'active' ? ownerInputQuestions(state, item) : [])),
     ...[stagedChangeQuestion(state)].filter((question) => question !== undefined),
     ...[stageAskQuestion(state)].filter((question) => question !== undefined),
   ]
@@ -243,8 +223,6 @@ export interface ChatDecision {
   owner_words: string
   /** Owner's words, short. */
   quote: string
-  /** For an input: the option Owner chose. */
-  value?: string
   /** For a staged edit: where the quote starts in Owner's line, and Owner's lines read for it, which it uses up. */
   quote_at?: number
   words_used?: string[]
@@ -261,7 +239,7 @@ const inChat = (chat: ChatDecision) => ` in chat ("${quote(chat.quote)}")`
 
 /**
  * Decides a question by a decision Drillmaster's judge read in Owner's own words: an acceptance
- * approves, or sets the input to the option Owner chose; a rejection sends a gate back, refuses a
+ * approves; a rejection sends a gate back, refuses a
  * skip, or declines a plan.
  */
 export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion, chat: ChatDecision): AnswerOutcome {
@@ -350,13 +328,6 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
         ],
       }
     }
-    case 'owner_input': {
-      const option = question.options.find((candidate) => candidate.label === chat.value)
-      if (!accepted || !option) return { events: [], lines: [] }
-      const at = question.stage === null || question.step === null ? null : { stage: question.stage, step: question.step }
-      const events = inputEventsWithMove(state, state.workItems[question.work_item_id]!, at, [{ name: question.input, value: option.label, explanation: chatWhy(chat), by: 'owner', owner_words: chat.owner_words }])
-      return { events, lines: [`Owner set input "${question.input}"${inChat(chat)}: ${option.label}.`] }
-    }
   }
 }
 
@@ -368,19 +339,19 @@ const nextLine = (move: Pick<MoveAnswer, 'next' | 'done' | 'session_done' | 'wai
     : move.session_done
       ? `This session's stages are done: the work item waits at step ${move.next.stage}.${move.next.step}. Stop, and tell Owner; a later session takes it up with work_resume.`
       : move.waiting_for_inputs
-        ? `Next: step ${move.next.stage}.${move.next.step}, which waits for input ${move.waiting_for_inputs.join(', ')} (work_status shows who sets it).`
+        ? `Next: step ${move.next.stage}.${move.next.step}, which can't be told without label ${move.waiting_for_inputs.map((wait) => wait.label).join(', ')} (${move.waiting_for_inputs[0]!.needed_by} needs it), not reported yet: report it with work_input, or with the step's gate (inputs).`
         : `Next: step ${move.next.stage}.${move.next.step} (work_status shows it).`
 
 const updateLine = (update: { from_version: string; to_version: string; kept: string[] }) =>
   `The work item updated from workflow ${update.from_version} to ${update.to_version}, keeping ${update.kept.length ? `step ${update.kept.join(', ')}` : 'no step'} as done.`
 
-/** A question's key for Drillmaster's reading of Owner's words: an input's key names the input too. */
-export const wordsKeyOf = (question: OwnerQuestion) => (question.kind === 'owner_input' ? `${questionKeyOf(question)} ${question.input}` : questionKeyOf(question))
+/** A question's key for Drillmaster's reading of Owner's words. */
+export const wordsKeyOf = (question: OwnerQuestion) => questionKeyOf(question)
 
 /**
  * Where Owner's words for a question start counting: since its step began, and for an Owner gate
  * since Owner last decided there; for a skip since the work item started, after Owner last decided
- * at the step, with the words from before the step marked in advance (issue #15); for an input set at the start, since the work item started;
+ * at the step, with the words from before the step marked in advance (issue #15);
  * for a hand-in, since it was handed in; for a drop, since the staged change's last edit; for an
  * edit of the staged change, since the workflow last changed or the staged change was last dropped.
  */
@@ -397,7 +368,7 @@ export function wordsWindowOf(state: ProjectState, question: OwnerQuestion): Wor
     stage: question.stage,
     step: question.step,
     ...(guid ? { step_guid: guid } : {}),
-    afterOwnerDecision: question.kind !== 'owner_input',
+    afterOwnerDecision: true,
     ...(question.kind === 'step_skip' ? { inAdvance: true } : {}),
   }
 }

@@ -1,10 +1,8 @@
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { averageMeasure, measureDeliveredItems } from '../../src/core/measures.js'
 import { foldState } from '../../src/core/state.js'
-import { resolveRef } from '../../src/core/refs.js'
-import { applicabilityOf, workflowOfWorkItem } from '../../src/core/work.js'
+import { applicabilityOf, labelValuesOf, workflowOfWorkItem } from '../../src/core/work.js'
 import { refOfGuid } from '../../src/core/refs.js'
-import { AT_START } from '../../src/core/workflow.js'
 
 export interface Check {
   name: string
@@ -25,6 +23,7 @@ export interface RunFacts {
   expects?: {
     update?: boolean
     skip?: boolean
+    /** A label, or an input written before labels: every label made from it. */
     input?: string
     /** Steps skipped because their if wasn't met, and no work item through a step it doesn't meet. */
     condition_skip?: boolean
@@ -92,16 +91,11 @@ export function checkRun(events: readonly DrillmasterEvent[], facts: RunFacts): 
     detail: missingWorkReports.map((event) => (event.type === 'work_reported' ? event.text.slice(0, 120) : '')).join(' | ') || 'none',
     doesNotFailRun: true,
   })
-  // An input added by the last retrospective has had no work item to be set on.
-  const dueInputs = items.flatMap((workItem) => {
-    const workflow = workflowOfWorkItem(state, workItem)
-    return workflow.inputs
-      .filter((input) => input.set_at === AT_START || workItem.passed_step_guids.includes(resolveRef(workflow, input.set_at, { impliedKind: 'step' }).guid!))
-      .map((input) => input.name)
-  })
-  if (dueInputs.length > 0) {
-    const set = events.filter((event) => event.type === 'input_set')
-    checks.push({ name: 'work item inputs set', ok: set.length > 0, detail: `${set.length} set; ${new Set(dueInputs).size} inputs were due at start or at steps work items passed` })
+  // A label added by the last retrospective has had no work item to be reported on.
+  const listedLabels = items.flatMap((workItem) => workflowOfWorkItem(state, workItem).labels.map((label) => label.name))
+  if (listedLabels.length > 0) {
+    const reported = events.filter((event) => event.type === 'labels_reported' || event.type === 'input_set')
+    checks.push({ name: 'work item labels reported', ok: reported.length > 0, detail: `${reported.length} reported; the work items' workflows list ${new Set(listedLabels).size} labels` })
   }
   for (const phased of facts.phasedIssues ?? []) {
     const item = items.find((workItem) => workItem.issue.includes(phased.issue))
@@ -129,11 +123,11 @@ export function checkRun(events: readonly DrillmasterEvent[], facts: RunFacts): 
     const conditionSkips = events.filter((event) => event.type === 'step_skip_decided' && event.by === 'condition')
     const wrongPaths = delivered.flatMap((workItem) => {
       const workflow = workflowOfWorkItem(state, workItem)
-      const inputs = Object.fromEntries(Object.entries(workItem.inputs).map(([name, input]) => [name, input.value]))
+      const labels = labelValuesOf(workflow, workItem.labels)
       return workItem.passed_step_guids.flatMap((guid) => {
         const step = refOfGuid(workflow, guid)
         const [stage, stepNumber] = (step?.name ?? '').split('.').map(Number)
-        return step && applicabilityOf(workflow, stage!, stepNumber!, inputs).applies === false ? [`${workItem.issue} passed step ${step.name}`] : []
+        return step && applicabilityOf(workflow, stage!, stepNumber!, labels).applies === false ? [`${workItem.issue} passed step ${step.name}`] : []
       })
     })
     checks.push({ name: 'steps were skipped by their if', ok: conditionSkips.length > 0, detail: `${conditionSkips.length} skipped by condition` })
@@ -153,8 +147,14 @@ export function checkRun(events: readonly DrillmasterEvent[], facts: RunFacts): 
   }
   if (facts.expects?.input) {
     const input = facts.expects.input
-    const without = delivered.filter((workItem) => !workItem.inputs[input])
-    checks.push({ name: `every delivered work item has its ${input}`, ok: without.length === 0, detail: delivered.map((workItem) => `${workItem.issue}: ${workItem.inputs[input]?.value ?? 'none'}`).join(', ') })
+    const decisionsOf = (workItem: (typeof delivered)[number]) => {
+      const workflow = workflowOfWorkItem(state, workItem)
+      const values = labelValuesOf(workflow, workItem.labels)
+      return workflow.labels.filter((label) => label.name === input || label.from_input?.name === input).map((label) => [label.name, values[label.name]] as const)
+    }
+    const without = delivered.filter((workItem) => decisionsOf(workItem).length === 0 || decisionsOf(workItem).some(([, value]) => value === undefined))
+    const shown = (workItem: (typeof delivered)[number]) => decisionsOf(workItem).filter(([, value]) => value).map(([name]) => name).join(' ') || 'none'
+    checks.push({ name: `every delivered work item has its ${input}`, ok: without.length === 0, detail: delivered.map((workItem) => `${workItem.issue}: ${shown(workItem)}`).join(', ') })
   }
   if (facts.repositoryCommits) {
     const complete = items.filter((workItem) => workItem.status === 'delivered' && workItem.post_mortems.length === 2)

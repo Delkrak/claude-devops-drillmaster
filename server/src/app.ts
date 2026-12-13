@@ -5,7 +5,7 @@ import { ACCEPTED_ARTIFACTS, InvalidArtifact, MAX_ARTIFACT_BYTES, readArtifactFr
 import { defaultFolderOf, projectKey } from './adapters/projects.js'
 import { RepositoryConflict, RepositoryPublisher } from './adapters/repositoryPublisher.js'
 import { isPublishMoment } from './core/repositoryLayout.js'
-import { REPORT_KINDS, type DrillmasterEvent, type GateSubmitted, type InputAnswer, type MeasureJudgement, type NewEvent, type StepSkipRequested } from './core/events.js'
+import { REPORT_KINDS, type DrillmasterEvent, type GateSubmitted, type MeasureJudgement, type ReportedLabel, type NewEvent, type StepSkipRequested } from './core/events.js'
 import { judgeExperiments } from './core/experiments.js'
 import { FEEDBACK_REFS_HELP, FeedbackInput, migrateEvent, ReflectionInput, resolveFeedback } from './core/feedback.js'
 import { handleHook, HOOK_EVENTS, type HookPayload } from './core/hooks.js'
@@ -39,7 +39,7 @@ import { InvalidReference, parseRef, refOfGuid, resolveRef, stepPosition } from 
 import * as render from './core/render.js'
 import {
   buildGatePrompt,
-  buildInputPrompt,
+  buildLabelsPrompt,
   buildOwnerWordsPrompt,
   buildSkipPrompt,
   OWNER_WORDS_REVIEW_KIND,
@@ -50,14 +50,21 @@ import {
   SKIP_REVIEW_KIND,
   GATE_REVIEW_KIND,
   InvalidAnswer,
-  INPUT_REVIEW_KIND,
+  LABELS_REVIEW_KIND,
   readGateAnswer,
-  readInputAnswers,
+  readLabelsAnswer,
+  labelRecordsOf,
+  startRecordsOf,
+  type LabelsAnswer,
+  type LabelsToCheck,
 } from './core/review.js'
+import { startKeyOf } from './core/issueKey.js'
+import { UnavailableReviewer } from './adapters/reviewers.js'
 import {
   findVersion,
   findWorkItemByTokenHash,
   foldState,
+  type WorkItemState,
   viewWorkflow,
   WorkflowQueryError,
   workReportsOf,
@@ -71,7 +78,7 @@ import { buildComplaintGroupingPrompt, COMPLAINT_GROUPING_REVIEW_KIND, complaint
 import { workItemPageView, workItemsListView } from './core/workItemPage.js'
 import { workflowPageView } from './core/workflowPage.js'
 import * as work from './core/work.js'
-import { AT_START, MEASURE_COLORS, parseWorkflowZero, toSemver, type WorkflowDocument } from './core/workflow.js'
+import { MEASURE_COLORS, parseWorkflowZero, toSemver, type WorkflowDocument } from './core/workflow.js'
 import { heldBecause, isUpgradeCommand, pinNotice, UPGRADE_SKILL } from './pins.js'
 import type { Ports, ProjectRef } from './ports.js'
 import { VERSION } from './version.js'
@@ -211,7 +218,7 @@ const sessionStagesProperty = {
 }
 const inputAnswersProperty = (where: string) => ({
   type: 'array',
-  description: `The work item inputs that are yours to set ${where}, one option each (workflow_get lists the inputs). Work can't go on without them.`,
+  description: `Labels of the work item you report ${where} (workflow_get lists them): a label by its name, yes or no; a label made from an input by that input, with one of its options. A stage or step whose if needs a label not reported waits for it. Drillmaster checks the labels a call adds or changes; explanation goes to that check.`,
   items: { type: 'object', properties: { name: { type: 'string' }, value: { type: 'string' }, explanation: { type: 'string', description: `Why this option. ${MARKDOWN}` } }, required: ['name', 'value'] },
 })
 const feedbackItemSchema = {
@@ -246,7 +253,7 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'work_start',
     description:
-      'Starts a work item at the first work step that applies to it. Returns its id, your agent_token for every later work tool, and that work step in full: what to do, the gate, its rules, and what to report. stages: the work stages this session works on, as Owner asked (e.g. ["1"]); the session stops when the last of them is done. Leave it out to work every stage. inputs: the work item inputs set at start that are yours to set. ' + MARKDOWN_FIELDS,
+      'Starts a work item at the first work step that applies to it. Returns its id, your agent_token for every later work tool, and that work step in full: what to do, the gate, its rules, and what to report. stages: the work stages this session works on, as Owner asked (e.g. ["1"]); the session stops when the last of them is done. Leave it out to work every stage. inputs: the labels you report at start; a start whose first step cannot be told without one is refused. ' + MARKDOWN_FIELDS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -288,13 +295,13 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'work_input',
     description:
-      "Sets or changes a work item input that is yours to set, once its place has passed: for example when the work shows that a 'feature' is a bug. why: what showed it. When the change makes a step that was skipped by its if apply, the work item goes back to the first such step, keeping the steps before it that were done. Returns where the work item is. " + MARKDOWN_FIELDS,
+      "Reports one label of the work item on its own (a label by its name, yes or no; a label made from an input by that input and one of its options): for example when the work shows that a 'feature' is a bug. why: what showed it, for Drillmaster's check. It counts for the steps ahead, the one you are at included; passed steps stay passed. When it makes the step you are at not apply, the work item moves on. Returns where the work item is. " + MARKDOWN_FIELDS,
     inputSchema: {
       type: 'object',
       properties: {
         ...tokenProperty,
-        name: { type: 'string', description: 'The input, e.g. "kind".' },
-        value: { type: 'string', description: 'One of its options.' },
+        name: { type: 'string', description: 'The label, e.g. "ui", or the input it was made from, e.g. "kind".' },
+        value: { type: 'string', description: 'yes or no; for an input, one of its options.' },
         why: { type: 'string', description: `What showed it. ${MARKDOWN}` },
       },
       required: ['token', 'name', 'value', 'why'],
@@ -328,7 +335,7 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'work_gate',
     description:
-      "Hands in the work gate of the current work step (step, e.g. \"1.2\"), once its work is done. self_check holds exactly one {rule, accepted, evidence} per rule the gate checks, and is left out at an Owner gate, which Owner judges; text is what the step requires reporting, and at an Owner gate what Owner should look at; inputs sets the work item inputs that are yours to set at this step. Returns the verdict and the next work step in full. " + MARKDOWN_FIELDS,
+      "Hands in the work gate of the current work step (step, e.g. \"1.2\"), once its work is done. self_check holds exactly one {rule, accepted, evidence} per rule the gate checks, and is left out at an Owner gate, which Owner judges; text is what the step requires reporting, and at an Owner gate what Owner should look at; inputs reports labels of the work item with the hand-in; when they make this step not apply, it is skipped by its condition and the hand-in is not kept. Returns the verdict and the next work step in full. " + MARKDOWN_FIELDS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -568,19 +575,8 @@ export class Drillmaster {
     if (storedEvent.type === 'project_initialized' || storedEvent.type === 'workflow_changed') known.workflow = toSemver(storedEvent.workflow.version)
     if (storedEvent.type === 'work_item_started') known.items.set(storedEvent.work_item_id, toSemver(storedEvent.workflow_version))
     if (storedEvent.type === 'work_item_updated') known.items.set(storedEvent.work_item_id, storedEvent.to_version)
-    this.takeDrillmasterInputsAfter(project, storedEvent)
     this.tellStored(project.key)
     return storedEvent
-  }
-
-  /**
-   * Drillmaster's inputs are due once a work item starts, and once it is past a step, by a gate it
-   * didn't judge itself or by a skip: whichever path, tool or hook, got it there.
-   */
-  private takeDrillmasterInputsAfter(project: ProjectRef, storedEvent: DrillmasterEvent) {
-    if (storedEvent.type === 'work_item_started') this.takeDrillmasterInputsInBackground(project, storedEvent.work_item_id, null, storedEvent.workflow_version)
-    const pastStep = (storedEvent.type === 'gate_verdict' && storedEvent.accepted && storedEvent.by !== 'drillmaster') || (storedEvent.type === 'step_skip_decided' && storedEvent.accepted)
-    if (pastStep) this.takeDrillmasterInputsInBackground(project, storedEvent.work_item_id, { stage: storedEvent.stage, step: storedEvent.step }, storedEvent.workflow_version)
   }
 
   /** The project's Drillmaster repository, when the project has one and this server writes to repositories. */
@@ -941,57 +937,85 @@ export class Drillmaster {
   }
 
   private async startWorkItem(projectDir: string, args: z.infer<typeof WorkStartArgs>): Promise<ToolResult> {
-    const started = await this.withProjectLock(projectDir, async (projectId, project) => {
-      const workflow = foldState(await this.ports.store.read(projectId)).workflow
+    const key = startKeyOf({ issue: args.issue })
+    const started = await this.runLabelled(projectDir, (state, events) => {
+      const workflow = state.workflow
       if (!workflow) throw new UserError(NO_WORKFLOW_YET)
-      const firstStage = workflow.stages[0]
-      const position = firstStage && firstStage.steps.length > 0 ? { stage: firstStage.n, step: 1 } : { stage: null, step: null }
-      work.agentInputEvents(workflow, '', AT_START, args.inputs ?? [], 'in work_start (inputs)')
+      const patch = work.patchOfInputs([workflow], args.inputs ?? [])
       const stageGuids = args.stages && stageGuidsOf(workflow, args.stages)
-      const startsAt = work.startPosition(workflow, Object.fromEntries((args.inputs ?? []).map((input) => [input.name, input.value])))
+      // The label test gives the start position: the first step that applies, past those whose if is false.
+      const walked = work.startWalk(workflow, work.labelValuesOf(workflow, work.withLabels({ labels: {} }, patch).labels))
+      if (walked.waitingFor.length) {
+        throw new work.LabelsNeeded(
+          `The work item can't start: it needs label ${work.labelsWaitedFor(walked.waitingFor)}, and they are not reported. Report them with \`inputs\` (a label made from an input by that input: yes or no, or one of its options). Nothing is stored.`,
+          work.labelsNeededEvent(workflow, { key }, walked.startsAt, walked.waitingFor),
+        )
+      }
+      const startsAt = walked.startsAt
       const startStage = workflow.stages.find((stage) => stage.n === startsAt.stage)
       if (stageGuids && startStage && !stageGuids.includes(startStage.guid)) {
         throw new UserError(`This work item starts at step ${startsAt.stage}.${startsAt.step}, in stage ${startStage.n} "${startStage.name}", which isn't among the stages you named. To go on with an open work item, use work_resume.`)
       }
-      const agentToken = this.ports.ids.secret()
-      const workItemId = this.ports.ids.next('wi')
-      await this.appendEvent(project, {
-        type: 'work_item_started',
-        work_item_id: workItemId,
-        issue: args.issue,
-        description: args.description,
-        workflow_version: workflow.version,
-        token_hash: hashToken(agentToken),
-        ...position,
-        ...(stageGuids ? { stage_guids: stageGuids } : {}),
-      })
-      for (const inputEvent of work.agentInputEvents(workflow, workItemId, AT_START, args.inputs ?? [], 'in work_start (inputs)')) await this.appendEvent(project, inputEvent)
-      const state = foldState(await this.ports.store.read(projectId))
-      const moved = work.moveOn(state, state.workItems[workItemId]!, workflow, { next: position, done: position.stage === null }, { alreadyThere: true })
-      for (const movedEvent of moved.events) await this.appendEvent(project, movedEvent)
-      const move = work.describeMove(moved)
-      const answer = { work_item_id: workItemId, agent_token: agentToken, workflow_version: workflow.version, ...moved.next, ...move }
-      const sessionStages = stageGuids ? namesOfStages(workflow, stageGuids) : undefined
       return {
-        markdown: render.renderStarted({ workItemId, agentToken, issue: args.issue, workflow, move, sessionStages, ...(stageGuids ? { stageGuids } : {}) }),
-        answer,
-        workItemId,
+        patch,
+        snapshot: JSON.stringify([workflow.version, startsAt]),
+        record: { key },
+        at: work.atStep(workflow, startsAt.stage, startsAt.step),
+        check: { workflows: [workflow], key, name: args.issue, description: args.description, at: startsAt, ...explanationOf(args.inputs), itemEvents: [], records: startRecordsOf(events, key) },
+        store: async (project: ProjectRef, projectId: string) => {
+          const agentToken = this.ports.ids.secret()
+          const workItemId = this.ports.ids.next('wi')
+          const position = walked.first.next
+          await this.appendEvent(project, {
+            type: 'work_item_started',
+            work_item_id: workItemId,
+            issue: args.issue,
+            description: args.description,
+            workflow_version: workflow.version,
+            token_hash: hashToken(agentToken),
+            ...position,
+            ...(stageGuids ? { stage_guids: stageGuids } : {}),
+          })
+          if (patch.length) await this.appendEvent(project, work.labelsReportedEvent(workflow, workItemId, startsAt, patch))
+          const after = foldState(await this.ports.store.read(projectId))
+          const moved = work.moveOn(after, after.workItems[workItemId]!, workflow, walked.first, { alreadyThere: true })
+          for (const movedEvent of moved.events) await this.appendEvent(project, movedEvent)
+          const move = work.describeMove(moved)
+          const answer = { work_item_id: workItemId, agent_token: agentToken, workflow_version: workflow.version, ...moved.next, ...move }
+          const sessionStages = stageGuids ? namesOfStages(workflow, stageGuids) : undefined
+          return {
+            markdown: render.renderStarted({ workItemId, agentToken, issue: args.issue, workflow, move, sessionStages, ...(stageGuids ? { stageGuids } : {}) }),
+            answer,
+            workItemId,
+          }
+        },
       }
     })
     return this.withOwnerQuestions(projectDir, started.workItemId, started.markdown, started.answer)
   }
 
+  /** Phase 2 of round 17: Agent reports one label (an input of the tools before labels) on its own, checked like any. */
   private async changeInput(projectDir: string, args: z.infer<typeof WorkInputArgs>): Promise<ToolResult> {
-    const changed = await this.withProjectLock(projectDir, async (projectId, project) => {
-      const state = foldState(await this.ports.store.read(projectId))
+    const changed = await this.runLabelled(projectDir, (state, events) => {
       const item = findWorkItemByTokenHash(state, hashToken(args.token))
       if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
-      const decision = work.changeInput(state, item, args)
-      for (const newEvent of decision.events) await this.appendEvent(project, newEvent)
-      const after = foldState(await this.ports.store.read(projectId))
-      return { answer: decision.answer, workflow: work.workflowOfWorkItem(after, after.workItems[item.work_item_id]!), workItemId: item.work_item_id }
+      work.refuseLabelReport(item)
+      const workflow = work.workflowOfWorkItem(state, item)
+      const patch = work.changedLabels(item.labels, work.patchOfInputs([workflow, state.workflow!], [{ name: args.name, value: args.value }]))
+      if (patch.length === 0) throw new UserError(`Input "${args.name}" is ${args.value} already.`)
+      const decision = work.reportLabels(state, item, patch)
+      return {
+        ...this.plannedOfItem(state, events, item, patch, { explanation: args.why }),
+        store: async (project: ProjectRef, projectId: string) => {
+          for (const newEvent of decision.events) await this.appendEvent(project, newEvent)
+          // Labels reported on their own are a publish moment: with a call, they are published with its events.
+          this.publishInBackground(project)
+          const after = foldState(await this.ports.store.read(projectId))
+          return { answer: decision.answer, workflow: work.workflowOfWorkItem(after, after.workItems[item.work_item_id]!), workItemId: item.work_item_id }
+        },
+      }
     })
-    const markdown = render.renderInputChanged(changed.workflow, changed.answer as unknown as render.InputChange)
+    const markdown = render.renderLabelsChanged(changed.workflow, changed.answer as unknown as render.LabelsChange)
     return this.withOwnerQuestions(projectDir, changed.workItemId, markdown, changed.answer)
   }
 
@@ -1019,7 +1043,7 @@ export class Drillmaster {
       const currentWorkflow = work.workflowOfWorkItem(after, current)
       const position = { stage: current.stage, step: current.step }
       const move = {
-        ...(moved ? work.describeMove(moved) : { next: position, done: current.gates_done, ...waitingForInputsOf(currentWorkflow, current) }),
+        ...(moved ? work.describeMove(moved) : { next: position, done: current.gates_done }),
         session_done: work.outsideSessionStages(currentWorkflow, current, position),
       }
       const addedStageNames = addedStages.length ? namesOfStages(currentWorkflow, addedStages) || namesOfStages(workflow, addedStages) : undefined
@@ -1042,17 +1066,23 @@ export class Drillmaster {
   }
 
   private async skipStep(projectDir: string, args: z.infer<typeof WorkSkipArgs>): Promise<ToolResult> {
-    const requested = await this.withProjectLock(projectDir, async (projectId, project) => {
-      const state = foldState(await this.ports.store.read(projectId))
+    // In phase 2 of round 17 a skip reports no labels, so nothing is checked; a refusal for labels not reported is still logged.
+    const requested = await this.runLabelled(projectDir, (state, events) => {
       const item = findWorkItemByTokenHash(state, hashToken(args.token))
       if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
       const decision = work.requestSkip(state, item, { ...stepOfRef(work.workflowOfWorkItem(state, item), args.step), why: args.why })
-      for (const newEvent of decision.events) await this.appendEvent(project, newEvent)
-      return { answer: decision.answer as unknown as render.SkipOutcome, workItemId: item.work_item_id }
+      return {
+        ...this.plannedOfItem(state, events, item, [], {}),
+        store: async (project: ProjectRef) => {
+          for (const newEvent of decision.events) await this.appendEvent(project, newEvent)
+          return { answer: decision.answer as unknown as render.SkipOutcome, workItemId: item.work_item_id }
+        },
+      }
     })
     const answer = requested.answer.skip === 'pending' && requested.answer.decided_by === 'drillmaster' ? await this.judgeSkip(projectDir, requested.workItemId) : requested.answer
     const state = await this.state(projectDir)
-    const markdown = render.renderSkipOutcome(work.workflowOfWorkItem(state, state.workItems[requested.workItemId]!), answer)
+    const workflow = work.workflowOfWorkItem(state, state.workItems[requested.workItemId]!)
+    const markdown = 'no_longer_applies' in answer ? render.renderNoLongerApplies(workflow, answer as unknown as render.NoLongerApplies) : render.renderSkipOutcome(workflow, answer)
     return this.withOwnerQuestions(projectDir, requested.workItemId, markdown, answer as unknown as Record<string, unknown>)
   }
 
@@ -1084,44 +1114,7 @@ export class Drillmaster {
     const artifactsToRead = toolName === 'work_deliver' ? parseToolArgs(WorkDeliverArgs, toolArgs).artifacts ?? [] : []
     const readArtifacts = await Promise.all(artifactsToRead.map((artifactPath) => readArtifactFromWorkFolder(projectDir, artifactPath)))
 
-    const outcome = await this.withProjectLock(projectDir, async (projectId, project) => {
-      const events = await this.ports.store.read(projectId)
-      const state = foldState(events)
-      if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
-      const { token } = toolArgs as { token?: unknown }
-      const item = typeof token === 'string' ? findWorkItemByTokenHash(state, hashToken(token)) : undefined
-      let decision: work.Decision
-      switch (toolName) {
-        case 'work_report': {
-          const { token: _token, step: stepRef, ...reportArgs } = parseToolArgs(WorkReportArgs, toolArgs)
-          if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
-          const workflow = work.workflowOfWorkItem(state, item)
-          decision = work.recordReport(workflow, item, { ...reportArgs, ...(stepRef === undefined ? {} : stepOfRef(workflow, stepRef)) })
-          break
-        }
-        case 'work_gate': {
-          const { token: _token, step: stepRef, ...gateArgs } = parseToolArgs(WorkGateArgs, toolArgs)
-          if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
-          const at = stepOfRef(work.workflowOfWorkItem(state, item), stepRef)
-          const captureTraces = workTracesOf(events, item.work_item_id, at).filter((trace) => trace.captures?.length).map((trace) => trace.id)
-          decision = work.handInGate(state, item, { ...gateArgs, ...at }, captureTraces)
-          break
-        }
-        case 'work_deliver': {
-          const { pr, summary } = parseToolArgs(WorkDeliverArgs, toolArgs)
-          if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
-          work.refuseUndeliverable(item)
-          const artifacts = await Promise.all(readArtifacts.map((artifact) => this.ports.artifacts.save(projectId, item.work_item_id, artifact)))
-          decision = work.deliverWorkItem(item, { pr, summary, artifacts })
-          break
-        }
-        default: {
-          const { token: _token, ...postMortem } = parseToolArgs(WorkPostMortemArgs, toolArgs)
-          if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
-          const workflow = work.workflowOfWorkItem(state, item)
-          decision = work.recordPostMortem(item, { ...postMortem, keep: resolveFeedback(workflow, postMortem.keep, TOOL_NAMES, 'refuse'), change: resolveFeedback(workflow, postMortem.change, TOOL_NAMES, 'refuse') })
-        }
-      }
+    const storeDecision = async (project: ProjectRef, projectId: string, item: WorkItemState, decision: work.Decision) => {
       let gateSubmissionToJudge: string | undefined
       for (const newEvent of decision.events) {
         const storedEvent = await this.appendEvent(project, newEvent)
@@ -1131,8 +1124,58 @@ export class Drillmaster {
         }
       }
       const after = foldState(await this.ports.store.read(projectId))
-      return { answer: decision.answer, gateSubmissionToJudge, workflow: work.workflowOfWorkItem(after, after.workItems[item!.work_item_id]!), workItemId: item!.work_item_id }
-    })
+      return { answer: decision.answer, gateSubmissionToJudge, workflow: work.workflowOfWorkItem(after, after.workItems[item.work_item_id]!), workItemId: item.work_item_id }
+    }
+
+    const outcome =
+      toolName === 'work_gate'
+        ? await this.runLabelled(projectDir, (state, events) => {
+            if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
+            const { token, step: stepRef, inputs, ...gateArgs } = parseToolArgs(WorkGateArgs, toolArgs)
+            const item = findWorkItemByTokenHash(state, hashToken(token))
+            if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+            const workflow = work.workflowOfWorkItem(state, item)
+            const at = stepOfRef(workflow, stepRef)
+            const patch = work.changedLabels(item.labels, work.patchOfInputs([workflow, state.workflow], inputs ?? []))
+            const captureTraces = workTracesOf(events, item.work_item_id, at).filter((trace) => trace.captures?.length).map((trace) => trace.id)
+            const decision = work.handInGate(state, item, { ...gateArgs, ...at }, captureTraces, patch)
+            return {
+              ...this.plannedOfItem(state, events, item, patch, { handIn: gateArgs.text, ...explanationOf(inputs) }),
+              store: (project: ProjectRef, projectId: string) => storeDecision(project, projectId, item, decision),
+            }
+          })
+        : await this.withProjectLock(projectDir, async (projectId, project) => {
+            const events = await this.ports.store.read(projectId)
+            const state = foldState(events)
+            if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
+            const { token } = toolArgs as { token?: unknown }
+            const item = typeof token === 'string' ? findWorkItemByTokenHash(state, hashToken(token)) : undefined
+            let decision: work.Decision
+            switch (toolName) {
+              case 'work_report': {
+                const { token: _token, step: stepRef, ...reportArgs } = parseToolArgs(WorkReportArgs, toolArgs)
+                if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+                const workflow = work.workflowOfWorkItem(state, item)
+                decision = work.recordReport(workflow, item, { ...reportArgs, ...(stepRef === undefined ? {} : stepOfRef(workflow, stepRef)) })
+                break
+              }
+              case 'work_deliver': {
+                const { pr, summary } = parseToolArgs(WorkDeliverArgs, toolArgs)
+                if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+                work.refuseUndeliverable(item)
+                const artifacts = await Promise.all(readArtifacts.map((artifact) => this.ports.artifacts.save(projectId, item.work_item_id, artifact)))
+                decision = work.deliverWorkItem(item, { pr, summary, artifacts })
+                break
+              }
+              default: {
+                const { token: _token, ...postMortem } = parseToolArgs(WorkPostMortemArgs, toolArgs)
+                if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+                const workflow = work.workflowOfWorkItem(state, item)
+                decision = work.recordPostMortem(item, { ...postMortem, keep: resolveFeedback(workflow, postMortem.keep, TOOL_NAMES, 'refuse'), change: resolveFeedback(workflow, postMortem.change, TOOL_NAMES, 'refuse') })
+              }
+            }
+            return storeDecision(project, projectId, item!, decision)
+          })
 
     // A Drillmaster gate is judged outside the project lock, so hooks keep flowing meanwhile.
     const answer = outcome.gateSubmissionToJudge ? await this.judgeDrillmasterGate(projectDir, outcome.gateSubmissionToJudge) : outcome.answer
@@ -1142,14 +1185,14 @@ export class Drillmaster {
       const due = retrospectiveDue(foldState(events), events)
       if (due) rendered += `\n\nA workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaster:retrospective); Owner decides when.`
     }
-    return this.withOwnerQuestions(projectDir, outcome.workItemId, rendered, answer as Record<string, unknown>)
+    return this.withOwnerQuestions(projectDir, outcome.workItemId, rendered, answer as Record<string, unknown>, toolName === 'work_gate')
   }
 
   /**
    * The result, with what waits for Owner on the work item: first Drillmaster reads what Owner already
    * said and decides what Owner accepted or rejected; what still waits is shown as information.
    */
-  private async withOwnerQuestions(projectDir: string, workItemId: string, markdown: string, answer: Record<string, unknown>): Promise<ToolResult> {
+  private async withOwnerQuestions(projectDir: string, workItemId: string, markdown: string, answer: Record<string, unknown>, showsLabels = true): Promise<ToolResult> {
     const ofWorkItem = (question: OwnerQuestion) => 'work_item_id' in question && question.work_item_id === workItemId
     const decidedInChat: string[] = []
     // A decision can make another question due, such as an input set at the step it passed: read again for it.
@@ -1169,8 +1212,13 @@ export class Drillmaster {
     const shownAnswer = settledInChat
       ? { ...answer, ...(answer.verdict ? { verdict: outcome } : { skip: outcome }), by: 'owner', via: 'chat', note: undefined, next: { stage: item.stage, step: item.step }, done: item.status !== 'active' || item.stage === null }
       : answer
-    const text = [...(settledInChat ? [] : [markdown]), ...(decidedInChat.length ? [render.renderDecidedInChat(decidedInChat)] : []), ...(waiting ? [render.renderWaitingForOwner(waiting)] : [])].join('\n\n')
-    return workResult(text, { ...shownAnswer, ...(decidedInChat.length ? { decided_in_chat: decidedInChat } : {}), ...(waiting ? { waiting_for_owner: waiting } : {}) })
+    // The labels the work item waits for, as it is now: the step's own, else those the move past it needs (phase 2 of round 17 keeps the field's name).
+    const waitingForLabels = showsLabels ? work.waitingForLabelsOf(state, item).map(work.describeWait) : []
+    const { waiting_for_inputs: _shownBefore, ...withoutLabels } = shownAnswer
+    const labelsAnswer = showsLabels ? { ...withoutLabels, ...(waitingForLabels.length ? { waiting_for_inputs: waitingForLabels } : {}) } : shownAnswer
+    const labelsText = waitingForLabels.length && (settledInChat || !answer.waiting_for_inputs) ? [render.renderWaitingForLabels(waitingForLabels)] : []
+    const text = [...(settledInChat ? [] : [markdown]), ...(decidedInChat.length ? [render.renderDecidedInChat(decidedInChat)] : []), ...labelsText, ...(waiting ? [render.renderWaitingForOwner(waiting)] : [])].join('\n\n')
+    return workResult(text, { ...labelsAnswer, ...(decidedInChat.length ? { decided_in_chat: decidedInChat } : {}), ...(waiting ? { waiting_for_owner: waiting } : {}) })
   }
 
   /**
@@ -1265,7 +1313,7 @@ export class Drillmaster {
       case 'work_report':
         return render.renderReported(String(answer.recorded), { stage: answer.stage as number | null, step: answer.step as number | null })
       case 'work_gate':
-        return render.renderGateOutcome(workflow, answer as unknown as render.GateOutcome)
+        return 'no_longer_applies' in answer ? render.renderNoLongerApplies(workflow, answer as unknown as render.NoLongerApplies) : render.renderGateOutcome(workflow, answer as unknown as render.GateOutcome)
       case 'work_deliver':
         return render.renderDelivered(workItemId, String(answer.pr), answer.artifacts as string[])
       default:
@@ -1273,30 +1321,6 @@ export class Drillmaster {
     }
   }
 
-  /** Drillmaster's inputs of a work item that started (`at` null), or is past a step, in the workflow version it was on then. */
-  private takeDrillmasterInputsInBackground(project: ProjectRef, workItemId: string, at: { stage: number; step: number } | null, workflowVersion: string | undefined) {
-    this.runInBackground(
-      (async () => {
-        const events = await this.ports.store.read(project.key)
-        const state = foldState(events)
-        const item = state.workItems[workItemId]!
-        const workflow = (workflowVersion && findVersion(state, workflowVersion)) || work.workflowOfWorkItem(state, item)
-        const due = work.inputsSetAt(workflow, at ? `${at.stage}.${at.step}` : AT_START, 'drillmaster')
-        if (due.length === 0) return
-        const { answer } = await this.ports.reviewer.review({ kind: INPUT_REVIEW_KIND, prompt: buildInputPrompt(workflow, item, at, events) })
-        await this.recordDrillmasterInputs(project, workItemId, at, readInputAnswers(due, answer))
-      })(),
-    )
-  }
-
-  private recordDrillmasterInputs(project: ProjectRef, workItemId: string, at: { stage: number; step: number } | null, answers: readonly InputAnswer[]) {
-    if (answers.length === 0) return Promise.resolve()
-    return this.withLockOn(project, async (projectId) => {
-      const state = foldState(await this.ports.store.read(projectId))
-      const events = work.inputEventsWithMove(state, state.workItems[workItemId]!, at, answers.map((answer) => ({ ...answer, by: 'drillmaster' as const })))
-      for (const newEvent of events) await this.appendEvent(project, newEvent)
-    })
-  }
 
   private async groupComplaints(projectDir: string) {
     const events = await this.events(projectDir)
@@ -1679,6 +1703,102 @@ export class Drillmaster {
     })
   }
 
+  /**
+   * Runs a call that reports labels (issue #39), as a Drillmaster gate is judged. `plan` runs the
+   * call's refusals and the label test on the state as it is, and says what to store. When the call
+   * adds or flips a label, Drillmaster checks those labels outside the project lock, so hooks keep
+   * flowing; then, in the lock again, the call is planned again and refused when the work item moved
+   * meanwhile. Every check is recorded. A disagreement, or a check that failed, refuses the call. A
+   * refusal for labels not reported is logged, though nothing of the call is stored.
+   */
+  private async runLabelled<T>(projectDir: string, plan: (state: ProjectState, events: readonly DrillmasterEvent[]) => PlannedCall<T>): Promise<T> {
+    const planIn = async (projectId: string, project: ProjectRef) => {
+      const events = await this.ports.store.read(projectId)
+      try {
+        return plan(foldState(events), events)
+      } catch (refusal) {
+        if (refusal instanceof work.LabelsNeeded) await this.appendEvent(project, refusal.event)
+        throw refusal
+      }
+    }
+    const first = await this.withProjectLock(projectDir, async (projectId, project) => {
+      const planned = await planIn(projectId, project)
+      return planned.patch.length ? { kind: 'check' as const, planned } : { kind: 'stored' as const, stored: await planned.store(project, projectId) }
+    })
+    if (first.kind === 'stored') return first.stored
+    const planned = first.planned
+    const checked = await this.checkLabels({ ...planned.check, labels: planned.patch })
+    return this.withProjectLock(projectDir, async (projectId, project) => {
+      await this.appendEvent(project, {
+        type: 'labels_checked',
+        ...planned.record,
+        ...planned.at,
+        labels: [...planned.patch],
+        ...('error' in checked ? { accepted: false, why: checked.error, error: checked.error } : { accepted: checked.accepted, why: checked.why }),
+      })
+      const atStart = 'key' in planned.record
+      if ('error' in checked) {
+        const reviewerOff = this.ports.reviewer instanceof UnavailableReviewer
+        const what = atStart ? 'tell Owner' : 'report the impediment (work_report) and tell Owner'
+        throw new UserError(
+          reviewerOff
+            ? `Drillmaster could not check your labels (${checked.error}), so nothing is stored: no reviewer is on. ${what[0]!.toUpperCase()}${what.slice(1)}.`
+            : `Drillmaster could not check your labels (${checked.error}), so nothing is stored. Call again; if it keeps failing, ${what}.`,
+          503,
+        )
+      }
+      if (!checked.accepted) {
+        throw new UserError(
+          [
+            `Drillmaster disagrees with your labels, so nothing is stored. ${checked.why}`,
+            '',
+            atStart
+              ? 'Correct them and start again, or argue them in the description and send them again.'
+              : "Correct them and call again, or argue them and send them again: in a decision report (work_report) before the call, or in work_input's why.",
+          ].join('\n'),
+          409,
+        )
+      }
+      const again = await planIn(projectId, project)
+      if (again.snapshot !== planned.snapshot || JSON.stringify(again.patch) !== JSON.stringify(planned.patch)) throw new UserError(CHANGED_WHILE_CHECKED, 409)
+      return again.store(project, projectId)
+    })
+  }
+
+  /** Drillmaster's check of the labels a call reports: its answer, or why it could not check. */
+  private async checkLabels(check: LabelsToCheck): Promise<LabelsAnswer | { error: string }> {
+    try {
+      const { answer } = await this.ports.reviewer.review({ kind: LABELS_REVIEW_KIND, prompt: buildLabelsPrompt(check) })
+      return readLabelsAnswer(answer)
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  /** What a call on a work item reports and Drillmaster checks, but what it stores. */
+  private plannedOfItem(state: ProjectState, events: readonly DrillmasterEvent[], item: WorkItemState, patch: readonly ReportedLabel[], extra: Pick<LabelsToCheck, 'explanation' | 'handIn'>) {
+    const workflow = work.workflowOfWorkItem(state, item)
+    const at = { stage: item.stage, step: item.step }
+    return {
+      patch,
+      // What must not move while Drillmaster checks: the token, the position, a pending gate or skip, and the labels.
+      snapshot: JSON.stringify([item.token_hash, item.status, item.workflow_version, item.stage, item.step, item.gates_done, item.pending_gate, item.pending_skip, item.labels]),
+      record: { work_item_id: item.work_item_id },
+      at: work.atStep(workflow, at.stage, at.step),
+      check: {
+        workflows: [workflow, ...(state.workflow ? [state.workflow] : [])],
+        workItemId: item.work_item_id,
+        ...(item.key ? { key: item.key } : {}),
+        name: item.issue,
+        description: item.description,
+        at,
+        ...extra,
+        itemEvents: eventsOfWorkItem(events, item.work_item_id),
+        records: labelRecordsOf(events, item.work_item_id),
+      },
+    }
+  }
+
   private async judgeDrillmasterGate(projectDir: string, submissionId: string) {
     const events = await this.events(projectDir)
     const submission = events.find((event): event is GateSubmitted => event.type === 'gate_submitted' && event.id === submissionId)!
@@ -1709,9 +1829,6 @@ export class Drillmaster {
           note: `Drillmaster could not judge this gate (${judgement.error}). Hand the gate in again, or report the impediment.`,
         }
       }
-      for (const inputAnswer of judgement.inputs) {
-        await this.appendEvent(project, work.inputSetEvent(workflow, item.work_item_id, submission, { ...inputAnswer, by: 'drillmaster' }))
-      }
       const { verdict } = judgement
       await this.appendEvent(project, { type: 'gate_verdict', ...gatePosition, by: 'drillmaster', ...verdict })
       const afterVerdict = foldState(await this.ports.store.read(projectId))
@@ -1734,6 +1851,7 @@ export class Drillmaster {
     const state = foldState(events)
     const item = findWorkItemByTokenHash(state, hashToken(args.token))
     if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+    const waitingForLabels = work.waitingForLabelsOf(state, item).map(work.describeWait)
     const status: Record<string, unknown> = {
       work_item_id: item.work_item_id,
       issue: item.issue,
@@ -1750,8 +1868,8 @@ export class Drillmaster {
       rejections: item.rejections,
       post_mortems: item.post_mortems,
       description: item.description,
-      inputs: item.inputs,
-      ...waitingForInputsOf(work.workflowOfWorkItem(state, item), item),
+      labels: Object.fromEntries(Object.values(item.labels).map((label) => [label.name, label.value])),
+      ...(waitingForLabels.length ? { waiting_for_inputs: waitingForLabels } : {}),
       passed_steps: stepNamesOf(work.workflowOfWorkItem(state, item), item.passed_step_guids),
       skipped_steps: stepNamesOf(work.workflowOfWorkItem(state, item), item.skipped_step_guids),
       pending_skip: item.pending_skip,
@@ -1782,10 +1900,27 @@ const namesOfStages = (workflow: WorkflowDocument, guids: readonly string[]) =>
 
 const stepNamesOf = (workflow: WorkflowDocument, guids: readonly string[]) => guids.map((guid) => refOfGuid(workflow, guid)?.name ?? guid)
 
-function waitingForInputsOf(workflow: WorkflowDocument, item: { stage: number | null; step: number | null; status: string; inputs: Record<string, { value: string }> }) {
-  if (item.status !== 'active' || item.stage === null || item.step === null) return {}
-  const applicability = work.applicabilityOf(workflow, item.stage, item.step, Object.fromEntries(Object.entries(item.inputs).map(([name, input]) => [name, input.value])))
-  return applicability.applies === 'unknown' ? { waiting_for_inputs: applicability.missing } : {}
+const CHANGED_WHILE_CHECKED = 'The work item changed while Drillmaster checked the labels, so nothing is stored. Call again.'
+
+/**
+ * A call that reports labels, planned on the project's state: the labels it adds or flips, what
+ * Drillmaster checks and what the check's record names, and how to store the call.
+ */
+interface PlannedCall<T> {
+  patch: readonly ReportedLabel[]
+  /** What must not move while Drillmaster checks. */
+  snapshot: string
+  /** The work item, or a start's key before it exists, and the position the record names. */
+  record: { work_item_id: string } | { key: string }
+  at: { stage: number | null; step: number | null; step_guid?: string }
+  check: Omit<LabelsToCheck, 'labels'>
+  store: (project: ProjectRef, projectId: string) => Promise<T>
+}
+
+/** Phase 2 of round 17: the explanations of a call's inputs, which go into the label check's prompt only. */
+const explanationOf = (inputs: readonly { name: string; explanation?: string }[] | undefined) => {
+  const explained = (inputs ?? []).filter((input) => input.explanation?.trim())
+  return explained.length ? { explanation: explained.map((input) => `- ${input.name}: ${input.explanation}`).join('\n') } : {}
 }
 
 function stepOfRef(workflow: WorkflowDocument, stepRef: string) {

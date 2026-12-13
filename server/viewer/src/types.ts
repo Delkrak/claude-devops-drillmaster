@@ -18,7 +18,7 @@ export interface WorkflowPageStep {
   process: StepProcess
 }
 
-/** What a step asks: the work, how it is checked, and what it sets. */
+/** What a step asks: the work, how it is checked, and the labels whether it applies reads. */
 export interface StepProcess {
   instruction: string
   gate: 'self' | 'drillmaster' | 'owner'
@@ -26,7 +26,7 @@ export interface StepProcess {
   skippable: 'self' | 'drillmaster' | 'owner' | null
   update: 'patch' | 'minor' | 'major' | 'none' | null
   when: string | null
-  inputs: { name: string; by: string; instruction: string; options: { value: string; description: string }[] }[]
+  labels: { name: string; description: string }[]
   rules: { ref: string; policy: string; id: string; rule: string; verified_by: string }[]
 }
 
@@ -249,7 +249,7 @@ export interface ProjectMeasureTrend {
   last_5: number | null
   all: number | null
   per_item: { work_item_id: string; issue: string; value: number | null }[]
-  by_input: { input: string; options: { option: string; items: number; mean: number | null }[] }[]
+  by_label: { label: string; options: { option: string; items: number; mean: number | null }[] }[]
 }
 
 export interface RetroFindingItem {

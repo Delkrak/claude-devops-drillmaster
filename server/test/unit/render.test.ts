@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { renderDelivered, renderGateOutcome, renderStarted, renderStep } from '../../src/core/render.js'
-import { workflowZero } from '../../src/core/workflow.js'
+import { migrateWorkflow, workflowZero } from '../../src/core/workflow.js'
 import { OBJECTIVE, WORKFLOW_2, WORKFLOW_3 } from '../helpers.js'
 
 const SIZE = {
@@ -16,8 +16,8 @@ const SIZE = {
 }
 
 describe('rendering the next work step', () => {
-  it('gives the step in full: purpose, instruction, gate, rules, report, inputs, experiments and the gate call', () => {
-    const step = renderStep({ ...WORKFLOW_2, inputs: [SIZE] }, 1, 1)
+  it('gives the step in full: purpose, instruction, gate, rules, report, experiments and the gate call, and no labels: none is due at a step', () => {
+    const step = renderStep(migrateWorkflow({ ...WORKFLOW_2, labels: undefined, inputs: [SIZE] }), 1, 1)
     expect(step).toMatchInlineSnapshot(`
       "## Work step 1.1: run the tests
 
@@ -33,9 +33,6 @@ describe('rendering the next work step', () => {
 
       **Report with the gate:** test result.
 
-      **Work item inputs set at this step** (work can't go on without them):
-      - \`size\`, by agent: How big is the change? Options: \`small\` (one file), \`large\` (several files).
-
       **Running experiments:**
       - #1 add pr 1.1: A PR rule stops the corrections
 
@@ -45,14 +42,7 @@ describe('rendering the next work step', () => {
         "token": "<your agent_token>",
         "step": "1.1",
         "self_check": [],
-        "text": "<test result>",
-        "inputs": [
-          {
-            "name": "size",
-            "value": "small|large",
-            "explanation": "<why>"
-          }
-        ]
+        "text": "<test result>"
       }
       \`\`\`"
     `)

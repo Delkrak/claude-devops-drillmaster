@@ -72,16 +72,29 @@ describe('workflow operations', () => {
     expect(() => applyWorkflowOps(w0, [{ op: 'add_stage', name: 'b', purpose: 'p', steps: [{ ...testStep }] }])).toThrow(/unknown rule/)
   })
 
-  it('keeps the GUIDs of what it changes, and keeps an input at its step when the step moves', () => {
-    const size = { name: 'size', options: [{ value: 's', description: 'small' }, { value: 'l', description: 'large' }], set_at: '1.2', by: 'agent' as const, instruction: 'pick' }
-    const withSize = applyWorkflowOps(WORKFLOW_3, [{ op: 'add_input', input: size }], sequentialGuids())
-    const next = applyWorkflowOps(withSize, [
-      { op: 'add_step', stage: '1', after: '0', step: { name: 'read the issue', instruction: 'Read it.', gate: 'self', rules: [], report: [] } },
+  it('keeps the GUIDs of what it changes; a label renamed is renamed in every if, and refuses removal while an if names it', () => {
+    const withLarge = applyWorkflowOps(WORKFLOW_3, [{ op: 'add_label', label: { name: 'large', description: 'It touches several files.' } }], sequentialGuids())
+    expect(withLarge.labels).toEqual([{ guid: 'guid-1', name: 'large', description: 'It touches several files.' }])
+    const next = applyWorkflowOps(withLarge, [
+      { op: 'add_step', stage: '1', after: '0', step: { name: 'read the issue', instruction: 'Read it.', gate: 'self', rules: [], report: [], if: 'large' } },
       { op: 'change_step', step: 'step 1.3', name: 'describe the pull request' },
+      { op: 'change_label', label: 'large', name: 'big' },
     ])
     expect(next.stages[0]!.steps[2]).toMatchObject({ name: 'describe the pull request', guid: WORKFLOW_3.stages[0]!.steps[1]!.guid })
-    expect(next.inputs[0]).toMatchObject({ guid: 'guid-1', set_at: '1.3' })
-    expect(() => applyWorkflowOps(next, [{ op: 'remove_step', step: '1.3' }])).toThrow(/Input "size" is set at work step 1.3, which this change removes/)
+    expect([next.labels[0], next.stages[0]!.steps[0]!.if]).toEqual([{ guid: 'guid-1', name: 'big', description: 'It touches several files.' }, 'big'])
+    expect(() => applyWorkflowOps(next, [{ op: 'remove_label', label: 'big' }])).toThrow(/Label "big" is named in the if of step 1\.1\. Change those first\./)
+    expect(applyWorkflowOps(next, [{ op: 'change_step', step: '1.1', if: '' }, { op: 'remove_label', label: 'big' }]).labels).toEqual([])
+  })
+
+  it('takes the input ops written before labels, as the labels they become, dropping where they were set', () => {
+    const size = { name: 'size', options: [{ value: 's', description: 'small' }, { value: 'l', description: 'large' }], set_at: '1.2', by: 'agent' as const, instruction: 'pick' }
+    const withSize = applyWorkflowOps(WORKFLOW_3, [{ op: 'add_input', input: size }], sequentialGuids())
+    expect(withSize.labels.map((label) => [label.name, 'set_at' in label, label.from_input?.option])).toEqual([
+      ['s', false, 's'],
+      ['l', false, 'l'],
+    ])
+    const ifSmall = applyWorkflowOps(withSize, [{ op: 'change_step', step: '2.1', if: "size == 's'" }])
+    expect(ifSmall.stages[1]!.steps[0]!.if).toBe('s')
   })
 
   it('reads operations written before references', () => {
@@ -106,6 +119,7 @@ describe('applying a plan', () => {
     workflow_version: '0.0.0',
     delivered_at: `2026-11-0${n}T10:00:00Z`,
     inputs: {},
+    labels: {},
     passed_step_guids: [],
     rejections_by_rule: {},
     values: { gate_rejections_per_item: n, review_rounds_per_item: 0, minutes_per_item: 1, tool_calls_per_item: 5 },
@@ -219,6 +233,7 @@ describe('measures', () => {
         workflow_version: '0.0.0',
         delivered_at: at(10),
         inputs: {},
+        labels: {},
         passed_step_guids: [],
         rejections_by_rule: {},
         values: { owner_friction_per_item: 2, gate_rejections_per_item: 0, review_rounds_per_item: 0, minutes_per_item: 10, tool_calls_per_item: 1 },

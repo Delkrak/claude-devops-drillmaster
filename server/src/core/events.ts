@@ -288,32 +288,59 @@ export interface WorkItemResumed extends EventEnvelope {
   stage_guids?: string[]
 }
 
-/** A label decided for a work item: it applies, or it doesn't. */
-export interface LabelDecision {
-  label: string
-  label_guid: string
-  applies: boolean
+/** A label Agent reported for a work item: its GUID, its name as the defining version gave it then, and true or false. */
+export interface ReportedLabel {
+  guid: string
+  name: string
+  value: boolean
 }
 
 /**
- * Agent decided labels of a work item (issue #39): those due at start or at a step, or a change.
- * Every due label is decided, including the ones that don't apply, so absent never means forgotten.
+ * Agent reported labels of a work item (issue #39): a patch of the item's labels, a dictionary of
+ * what Agent reported, by label GUID. Written with the start, gate or skip that carries it (and in
+ * phase 2 of round 17 by work_input), at the item's position when the call was made.
  */
-export interface LabelsDecided extends EventEnvelope {
-  type: 'labels_decided'
+export interface LabelsReported extends EventEnvelope {
+  type: 'labels_reported'
   work_item_id: string
   stage: number | null
   step: number | null
   step_guid?: string
-  decided: LabelDecision[]
-  why?: string
-  /** Drillmaster's check of Agent's decisions, when it ran. */
-  check?: { agrees: boolean; labels: { label: string; agrees: boolean; why: string }[] }
-  /**
-   * When the change makes a step that was skipped by its condition apply: the step the work item
-   * goes back to, and the GUIDs of the done steps before it, which it keeps.
-   */
-  goes_back?: { to: Position & { step_guid?: string }; kept: string[] }
+  labels: ReportedLabel[]
+}
+
+/**
+ * Drillmaster checked the labels a call reports (issue #39), as it judges a gate. A disagreement
+ * refuses the call; `error` when the reviewer failed. A start's check runs before the work item
+ * exists: it names the start's key, and no work item.
+ */
+export interface LabelsChecked extends EventEnvelope {
+  type: 'labels_checked'
+  work_item_id?: string
+  key?: string
+  stage: number | null
+  step: number | null
+  step_guid?: string
+  labels: ReportedLabel[]
+  accepted: boolean
+  /** Why Drillmaster disagrees: which labels, and why. The error when the check failed. */
+  why: string
+  error?: string
+}
+
+/**
+ * A start, gate or skip refused because a stage's or step's `if` can't be told without labels that
+ * are not reported (issue #39). Logged only: it changes nothing in the fold and counts in no measure.
+ */
+export interface LabelsNeeded extends EventEnvelope {
+  type: 'labels_needed'
+  work_item_id?: string
+  key?: string
+  stage: number | null
+  step: number | null
+  step_guid?: string
+  labels: { guid: string; name: string }[]
+  needed_by: { kind: 'stage' | 'step'; guid: string; name: string }
 }
 
 /** Agent changed a work item's key, title or description (work_item_update). */
@@ -605,7 +632,9 @@ export type DrillmasterEvent =
   | InputSet
   | WorkItemDelivered
   | WorkItemEdited
-  | LabelsDecided
+  | LabelsReported
+  | LabelsChecked
+  | LabelsNeeded
   | PostMortemWritten
   | LateMeasuresJudged
   | OwnerInputsJudged

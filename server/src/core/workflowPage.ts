@@ -1,4 +1,4 @@
-import { conditionInWords, parseCondition } from './conditions.js'
+import { conditionInWords, labelsOf, parseCondition } from './conditions.js'
 import type { DrillmasterEvent, PlanExperiment } from './events.js'
 import { marksOf, type Mark, type ShownMeasure } from './marks.js'
 import { stepGuidAt } from './refs.js'
@@ -8,8 +8,8 @@ import { levelOfOps, WorkflowOp } from './retro.js'
 import { applyStagedChanges, stagedAskEffect } from './stage.js'
 import { findVersion, foldState, type ProjectState } from './state.js'
 import { stepUnchanged } from './updates.js'
-import { firstApplyingPosition, inputValuesOf, workflowOfWorkItem } from './work.js'
-import { AT_START, findRule, type ToolCapture, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
+import { firstApplyingPosition, labelValuesOf, workflowOfWorkItem } from './work.js'
+import { findRule, type ToolCapture, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
 
 export interface WorkItemRef {
   work_item_id: string
@@ -31,8 +31,8 @@ export interface StepProcess {
   skippable: WorkStep['skippable'] | null
   update: WorkStep['update'] | null
   when: string | null
-  /** The work item inputs set at this step, with their options and who sets them. */
-  inputs: { name: string; by: string; instruction: string; options: { value: string; description: string }[] }[]
+  /** The labels its stage's and its own `if` name, which tell whether it applies. */
+  labels: { name: string; description: string }[]
   /** Its rules in full. */
   rules: { ref: string; policy: string; id: string; rule: string; verified_by: string }[]
 }
@@ -135,7 +135,6 @@ export interface WorkflowPage {
 }
 
 function processOf(workflow: WorkflowDocument, stage: WorkStage, step: WorkStep): StepProcess {
-  const at = `${stage.n}.${step.n}`
   return {
     instruction: step.instruction,
     gate: step.gate,
@@ -143,7 +142,7 @@ function processOf(workflow: WorkflowDocument, stage: WorkStage, step: WorkStep)
     skippable: step.skippable ?? null,
     update: step.update ?? null,
     when: conditionTextInWords(step.if),
-    inputs: workflow.inputs.filter((input) => input.set_at !== AT_START && input.set_at === at).map((input) => ({ name: input.name, by: input.by, instruction: input.instruction, options: input.options })),
+    labels: [...new Set([stage.if, step.if].flatMap((condition) => (condition ? labelsOf(parseCondition(condition)) : [])))].map((name) => ({ name, description: workflow.labels.find((label) => label.name === name)?.description ?? '' })),
     rules: step.rules.map((ref) => {
       const rule = findRule(workflow, ref)
       return rule ? { ref, policy: rule.policy, id: rule.id, rule: rule.rule, verified_by: rule.verified_by } : { ref, policy: ref.split(' ')[0] ?? ref, id: ref.split(' ')[1] ?? '', rule: '(no such rule)', verified_by: '' }
@@ -189,7 +188,7 @@ function afterView(base: WorkflowDocument, after: WorkflowDocument): NonNullable
             gate: step.gate,
             if: step.if ?? null,
             when: conditionTextInWords(step.if),
-            alternative: alternativeOf(step.if),
+            alternative: alternativeOf(after, step.if),
             process: processOf(after, stage, step),
             mark: !earlier ? 'new' : changed ? 'changed' : earlier.ref !== ref ? 'moved' : null,
             was_at: earlier && earlier.ref !== ref ? earlier.ref : null,
@@ -242,10 +241,17 @@ function stagedViews(state: ProjectState): Pick<WorkflowPage, 'staged' | 'after'
   }
 }
 
-export function alternativeOf(condition: string | undefined): WorkflowPageStep['alternative'] {
+/**
+ * A step that is one of several alternatives: its condition is one label, or not one. Alternatives
+ * of the same input before labels (`build` and `not build`, `bug` and `feature`) share `input`.
+ */
+export function alternativeOf(workflow: WorkflowDocument, condition: string | undefined): WorkflowPageStep['alternative'] {
   if (!condition) return null
-  const parsedCondition = parseCondition(condition)
-  return parsedCondition.kind === 'compare' && parsedCondition.op === '==' && parsedCondition.values.length === 1 ? { input: parsedCondition.input, value: parsedCondition.values[0]! } : null
+  const parsed = parseCondition(condition)
+  const name = parsed.kind === 'label' ? parsed.name : parsed.kind === 'not' && parsed.operand.kind === 'label' ? parsed.operand.name : undefined
+  if (name === undefined) return null
+  const label = workflow.labels.find((candidate) => candidate.name === name)
+  return { input: label?.from_input?.name ?? name, value: conditionInWords(parsed) }
 }
 
 const conditionTextInWords = (condition: string | undefined) => (condition ? conditionInWords(parseCondition(condition)) : null)
@@ -272,7 +278,7 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
       gate: step.gate,
       if: step.if ?? null,
       when: conditionTextInWords(step.if),
-      alternative: alternativeOf(step.if),
+      alternative: alternativeOf(workflow, step.if),
       here_now: [],
       reviews: { passed: 0, sent_back: 0 },
       process: processOf(workflow, stage, step),
@@ -294,7 +300,7 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
     const itemRef = { work_item_id: item.work_item_id, issue: item.issue }
     const itemWorkflow = workflowOfWorkItem(state, item)
     // The skip of a step whose condition the item doesn't meet is recorded just after the verdict that leads to it.
-    const currentPosition = item.stage === null ? item : firstApplyingPosition(itemWorkflow, item, inputValuesOf(item))
+    const currentPosition = item.stage === null ? item : firstApplyingPosition(itemWorkflow, item, labelValuesOf(itemWorkflow, item.labels))
     if (currentPosition.stage === null || currentPosition.step === null) {
       waitingToDeliver.push(itemRef)
       continue

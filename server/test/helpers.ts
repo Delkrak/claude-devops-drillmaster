@@ -6,7 +6,7 @@ import { ScriptedReviewer } from '../src/adapters/reviewers.js'
 import { MemoryArtifactStore } from '../src/adapters/artifacts.js'
 import { MemoryStore } from '../src/adapters/stores.js'
 import { pendingOwnerQuestions, wordsKeyOf, type OwnerQuestion } from '../src/core/questions.js'
-import { OWNER_WORDS_REVIEW_KIND } from '../src/core/review.js'
+import { LABELS_REVIEW_KIND, OWNER_WORDS_REVIEW_KIND } from '../src/core/review.js'
 import type { ProjectState } from '../src/core/state.js'
 import { migrateWorkflow, type WorkflowDocument } from '../src/core/workflow.js'
 import { FolderResolver, folderKey } from '../src/adapters/projects.js'
@@ -46,11 +46,17 @@ export function withOwnerWordsJudge<Reviewer extends Pick<ScriptedReviewer, "rev
     try {
       return await review(request)
     } catch (failure) {
+      if (request.kind === LABELS_REVIEW_KIND) return { answer: agreeWithEveryLabel(request.prompt) }
       if (request.kind !== OWNER_WORDS_REVIEW_KIND) throw failure
       return { answer: judgeOwnerWordsInTests(request.prompt) }
     }
   }
   return reviewer
+}
+
+/** Drillmaster's label check in a test where none is scripted: it agrees with every label it checks. */
+function agreeWithEveryLabel(_prompt: string) {
+  return { accepted: true, why: '' }
 }
 
 function judgeOwnerWordsInTests(prompt: string) {
@@ -168,7 +174,7 @@ export async function stageAndApply(
 /** Seeds a project's events directly, as if earlier workflow retrospectives had happened. */
 export async function seedWorkflow(ports: Ports, dir: string, workflow: WorkflowDocument) {
   const project = folderKey(dir)
-  const v0 = { version: '0.0.0', objective: workflow.objective, stages: [], policies: [], inputs: [], tool_captures: [], measures: workflow.measures, experiments: [] }
+  const v0 = { version: '0.0.0', objective: workflow.objective, stages: [], policies: [], labels: [], tool_captures: [], measures: workflow.measures, experiments: [] }
   await ports.store.append(project, { id: 'seed_0', at: '2026-11-01T00:00:00Z', type: 'project_initialized', dir, workflow: v0 })
   const major = Number(workflow.version.split('.')[0])
   for (let v = 1; v <= major; v++) {
@@ -241,7 +247,6 @@ function ownerWordsFor(question: OwnerQuestion, answer: string | { answer: strin
   const because = notes ? `, because ${notes}` : ''
   if (chosen === 'Approve') return `decide ${key}: accepted${because}`
   if (chosen === 'Reject' || chosen === 'Decline') return `decide ${key}: rejected${because}`
-  if (question.kind === 'owner_input' && question.options.some((option) => option.label === chosen)) return `decide ${key}: accepted value=${chosen}${because}`
   return chosen
 }
 

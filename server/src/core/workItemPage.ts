@@ -1,8 +1,8 @@
-import { conditionInWords, describeInputsOf, parseCondition } from './conditions.js'
+import { conditionInWords, describeLabelsOf, parseCondition } from './conditions.js'
 import type { DrillmasterEvent, GateSubmitted, GateVerdict, StepSkipDecided, WorkItemDelivered, WorkReported, WorkTrace } from './events.js'
 import { countsByMeasure, marksOf, type Mark, type ShownMeasure } from './marks.js'
-import { foldState } from './state.js'
-import { firstApplyingPosition, inputValuesOf, workflowOfWorkItem } from './work.js'
+import { foldState, type WorkItemState } from './state.js'
+import { firstApplyingPosition, labelValuesOf, workflowOfWorkItem } from './work.js'
 import type { WorkStep } from './workflow.js'
 import { alternativeOf } from './workflowPage.js'
 
@@ -81,8 +81,8 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
   const workflow = workflowOfWorkItem(state, item)
   const projectDir = eventsUntilAt.find((event) => event.type === 'project_initialized')?.dir ?? ''
   const itemEvents = eventsUntilAt.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId)
-  const currentPosition = item.status === 'delivered' || item.stage === null ? null : firstApplyingPosition(workflow, item, inputValuesOf(item))
-  const inputValues = inputValuesOf(item)
+  const labelValues = labelValuesOf(workflow, item.labels)
+  const currentPosition = item.status === 'delivered' || item.stage === null ? null : firstApplyingPosition(workflow, item, labelValues)
 
   const { measures, marks } = marksOf(eventsUntilAt, state.workflow!, workItemId)
   const itemMark = ({ work_item_id: _workItemId, step_guid: _stepGuid, ...mark }: Mark): ItemMark => mark
@@ -123,7 +123,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
       // A step before where the item stands that it did not pass, it went past on its condition; the skip is recorded a moment later.
       const isBeforeCurrent = currentPosition !== null && currentPosition.stage !== null && currentPosition.step !== null && (stage.n < currentPosition.stage || (stage.n === currentPosition.stage && step.n < currentPosition.step))
       const passedOver = !skipped && !passed && isBeforeCurrent
-      const conditionSkipWhy = step.if ? `only when ${conditionInWords(parseCondition(step.if))}; ${describeInputsOf(parseCondition(step.if), inputValues)}` : ''
+      const conditionSkipWhy = step.if ? `only when ${conditionInWords(parseCondition(step.if))}; ${describeLabelsOf(parseCondition(step.if), labelValues)}` : ''
       const keptTraceIds = new Map(submissions.flatMap((submission) => submission.capture_traces ?? []).map((id) => [id, true]))
       return {
         n: step.n,
@@ -132,7 +132,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
         gate: step.gate,
         if: step.if ?? null,
         when: step.if ? conditionInWords(parseCondition(step.if)) : null,
-        alternative: alternativeOf(step.if),
+        alternative: alternativeOf(workflow, step.if),
         status: skipped || passedOver ? 'skipped' : isHere ? 'here' : passed ? 'passed' : 'ahead',
         happened: {
           skip: skipped && skipDecision ? { by: skipDecision.by, why: skipDecision.by === 'condition' ? conditionSkipWhy : skipDecision.why } : skipped || passedOver ? { by: 'condition', why: conditionSkipWhy } : null,
@@ -159,7 +159,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
     at: at ?? eventsUntilAt.at(-1)?.at ?? '',
     work_item_id: workItemId,
     issue: item.issue,
-    kind: item.inputs.kind?.value ?? null,
+    kind: labelsOfItem(item),
     description: item.description,
     status: item.status,
     workflow_version: item.workflow_version,
@@ -197,12 +197,12 @@ export function workItemsListView(events: readonly DrillmasterEvent[], at?: stri
     .sort((a, b) => b.started_at.localeCompare(a.started_at))
     .map((item) => {
       const workflow = workflowOfWorkItem(state, item)
-      const currentPosition = item.status === 'delivered' || item.stage === null ? null : firstApplyingPosition(workflow, item, inputValuesOf(item))
+      const currentPosition = item.status === 'delivered' || item.stage === null ? null : firstApplyingPosition(workflow, item, labelValuesOf(workflow, item.labels))
       const currentStep = currentPosition?.stage != null && currentPosition.step != null ? workflow.stages.find((stage) => stage.n === currentPosition.stage)?.steps.find((candidate) => candidate.n === currentPosition.step) : undefined
       return {
         work_item_id: item.work_item_id,
         issue: item.issue,
-        kind: item.inputs.kind?.value ?? null,
+        kind: labelsOfItem(item),
         summary: oneLineSummaryOf(item.description),
         status: item.status,
         started_at: item.started_at,
@@ -213,3 +213,9 @@ export function workItemsListView(events: readonly DrillmasterEvent[], at?: stri
   return { measures, items }
 }
 export type WorkItemsList = ReturnType<typeof workItemsListView>
+
+/** The labels reported true for a work item, as its page shows them: "bug, ui". */
+function labelsOfItem(item: WorkItemState) {
+  const applying = Object.values(item.labels).filter((label) => label.value).map((label) => label.name)
+  return applying.length ? applying.join(', ') : null
+}

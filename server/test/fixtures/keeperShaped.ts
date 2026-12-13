@@ -7,7 +7,8 @@ import type { DrillmasterEvent } from '../../src/core/events.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
 import { OBJECTIVE } from '../helpers.js'
 
-export const KEEPER_WORKFLOW: WorkflowDocument = migrateWorkflow({
+/** The workflow as 0.14 stored it, with inputs. */
+const OLD_KEEPER_WORKFLOW = {
   version: '20.1.0',
   objective: { text: OBJECTIVE.text, measures: ['owner_friction_per_item'] },
   stages: [
@@ -54,7 +55,10 @@ export const KEEPER_WORKFLOW: WorkflowDocument = migrateWorkflow({
   ],
   tool_captures: [],
   experiments: [],
-})
+}
+
+/** The workflow as round 17 reads it: labels made from the inputs. */
+export const KEEPER_WORKFLOW: WorkflowDocument = migrateWorkflow(OLD_KEEPER_WORKFLOW)
 
 const VERSION = KEEPER_WORKFLOW.version
 const step = (stage: number, n: number) => KEEPER_WORKFLOW.stages[stage - 1]!.steps[n - 1]!.guid
@@ -85,10 +89,11 @@ export const KEEPER_ISSUES = {
   wi_dark2: 'new: dark mode',
   wi_nopm: 'KEE-40',
   wi_done: 'KEE-41',
+  wi_back: 'KEE-60',
 } as const
 
 export const KEEPER_EVENTS: DrillmasterEvent[] = [
-  event({ type: 'project_initialized', dir: '/keeper', workflow: KEEPER_WORKFLOW }),
+  event({ type: 'project_initialized', dir: '/keeper', workflow: OLD_KEEPER_WORKFLOW }),
   // KEE-12: open at 2.1, a bug with a screen.
   trace(null, 'work_start', { issue: 'KEE-12', description: 'Login fails' }),
   started('wi_kee12', KEEPER_ISSUES.wi_kee12),
@@ -132,4 +137,31 @@ export const KEEPER_EVENTS: DrillmasterEvent[] = [
   event({ type: 'work_item_delivered', work_item_id: 'wi_done', pr: 'none', summary: 'closed' }),
   event({ type: 'post_mortem_written', work_item_id: 'wi_done', author: 'agent', keep: [], change: [], experiment_reflections: [] }),
   trace('wi_done', 'work_post_mortem', { token: 't' }),
+  // KEE-60: a feature without a screen, past 2.2 and 2.3 by their conditions; Agent's change of ui went back to 2.2, as 0.14 did.
+  started('wi_back', KEEPER_ISSUES.wi_back),
+  input('wi_back', 'ui', 'no', { stage: null, step: null }),
+  input('wi_back', 'kind', 'feature', { stage: null, step: null }, 'owner'),
+  input('wi_back', 'build', 'yes', { stage: 1, step: 1 }),
+  ...passed('wi_back', 1, 1, { stage: 2, step: 1 }),
+  ...passed('wi_back', 2, 1, { stage: 2, step: 2 }),
+  event({ type: 'step_skip_decided', work_item_id: 'wi_back', stage: 2, step: 2, step_guid: step(2, 2), accepted: true, by: 'condition', why: "ui == 'yes'", next: { stage: 2, step: 3 }, done: false }),
+  event({ type: 'step_skip_decided', work_item_id: 'wi_back', stage: 2, step: 3, step_guid: step(2, 3), accepted: true, by: 'condition', why: "kind in ['bug', 'chore']", next: { stage: 3, step: 1 }, done: false }),
+  event({ type: 'step_skip_decided', work_item_id: 'wi_back', stage: 3, step: 1, step_guid: step(3, 1), accepted: true, by: 'condition', why: "build == 'no'", next: { stage: null, step: null }, done: true }),
+  event({ type: 'input_set', work_item_id: 'wi_back', stage: null, step: null, name: 'ui', value: 'yes', explanation: 'it adds a button', by: 'agent', goes_back: { to: { stage: 2, step: 2, step_guid: step(2, 2) }, kept: [step(1, 1), step(2, 1)] } }),
+  // A staged change, not yet applied, written with the input ops and conditions of 0.14.
+  event({
+    type: 'change_staged',
+    base: null,
+    edit: 'add',
+    change: 'risky builds get a review',
+    purpose: 'risky changes are reviewed before they merge',
+    ops: [
+      { op: 'add_input', input: { name: 'risk', options: [{ value: 'yes', description: 'it is risky' }, { value: 'no', description: 'it is not' }], set_at: '1.1', by: 'drillmaster', instruction: 'Is it risky?' } },
+      { op: 'add_step', stage: '2', after: '2.3', step: { name: 'review the risk', instruction: 'Ask for a review.', gate: 'drillmaster', rules: [], report: [], if: "risk == 'yes' && kind != 'chore'" } },
+    ],
+    open_items: 'redo',
+    on_version: VERSION,
+    owner_words: 'ev_owner',
+    quote: 'add a risk review',
+  }),
 ]

@@ -46,7 +46,10 @@ export interface ItemMeasures {
   delivered_at: string
   /** By measure; a judged measure Drillmaster has not judged for the item is missing. */
   values: Record<string, number>
+  /** Inputs set before labels (issue #39), by name. */
   inputs: Record<string, string>
+  /** Labels Agent reported, by label GUID. */
+  labels: Record<string, boolean>
   /** GUIDs of the steps whose gate passed. */
   passed_step_guids: string[]
   /** Gate rejections by the rule they cite. */
@@ -98,13 +101,14 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
       counts: Record<CountedMeasure, number>
       oldFriction: number
       inputs: Record<string, string>
+      labels: Record<string, boolean>
       passedSteps: string[]
       rejectionsByRule: Record<string, number>
     }
   >()
   for (const event of events) {
     if (event.type === 'work_item_started') {
-      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, counts: zeroCounts(), oldFriction: 0, inputs: {}, passedSteps: [], rejectionsByRule: {} })
+      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, counts: zeroCounts(), oldFriction: 0, inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {} })
       continue
     }
     if (event.type === 'work_item_updated') {
@@ -124,6 +128,11 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
     if (event.type === 'input_set') {
       const measured = items.get(event.work_item_id)
       if (measured) measured.inputs[event.name] = event.value
+      continue
+    }
+    if (event.type === 'labels_reported') {
+      const measured = items.get(event.work_item_id)
+      if (measured) for (const label of event.labels) measured.labels[label.guid] = label.value
       continue
     }
     if (!('work_item_id' in event) || !event.work_item_id) continue
@@ -169,6 +178,7 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
         ...item.counts,
       },
       inputs: item.inputs,
+      labels: item.labels,
       passed_step_guids: item.passedSteps,
       rejections_by_rule: item.rejectionsByRule,
     }))
@@ -206,10 +216,19 @@ export function standardDeviation(values: readonly number[]) {
 
 export const measureBaselineSd = (items: readonly ItemMeasures[], measure: string) => standardDeviation(lastItemsWithMeasure(items, measure).map((item) => item.values[measure]!))
 
-export function splitMeasureByInput(items: readonly ItemMeasures[], measure: string, inputName: string) {
+/** The value of a label for a delivered item: reported, or from the input it was made from; undefined if not reported. */
+export function labelOfItem(item: Pick<ItemMeasures, 'inputs' | 'labels'>, label: { guid: string; from_input?: { name: string; option?: string } }): boolean | undefined {
+  if (label.guid in item.labels) return item.labels[label.guid]
+  const value = label.from_input ? item.inputs[label.from_input.name] : undefined
+  if (value === undefined) return undefined
+  return label.from_input!.option !== undefined ? value === label.from_input!.option : value === 'yes'
+}
+
+export function splitMeasureByLabel(items: readonly ItemMeasures[], measure: string, label: { guid: string; from_input?: { name: string; option?: string } }) {
   const itemsByOption = new Map<string, ItemMeasures[]>()
   for (const item of itemsWithMeasure(items, measure)) {
-    const option = item.inputs[inputName] ?? 'not set'
+    const value = labelOfItem(item, label)
+    const option = value === undefined ? 'not reported' : String(value)
     itemsByOption.set(option, [...(itemsByOption.get(option) ?? []), item])
   }
   return [...itemsByOption.entries()].map(([option, optionItems]) => ({ option, items: optionItems.length, mean: averageMeasure(optionItems, measure) }))

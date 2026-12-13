@@ -57,7 +57,7 @@ describe('workflow_get views', () => {
       version: '2.0.0',
       objective: WORKFLOW_2.objective,
       stages: [{ n: 1, name: 'build', purpose: 'the change works and is described', steps: 2 }],
-      inputs: [],
+      labels: [],
       tool_captures: [],
       experiments: WORKFLOW_2.experiments,
     })
@@ -91,7 +91,7 @@ describe('workflow_get views', () => {
 
 describe("Agent's question that waits for Owner", () => {
   const at = '2026-11-09T10:00:00Z'
-  const init = { id: 'i', at, type: 'project_initialized', dir: '/p', workflow: { version: '1.0.0', objective: { text: 'o', measures: [] }, stages: [], policies: [], inputs: [], tool_captures: [], measures: [], experiments: [] } } as any
+  const init = { id: 'i', at, type: 'project_initialized', dir: '/p', workflow: { version: '1.0.0', objective: { text: 'o', measures: [] }, stages: [], policies: [], labels: [], tool_captures: [], measures: [], experiments: [] } } as any
   const asked = { id: 'q', at, type: 'stage_asked', staging: { action: 'add', change: 'lint', purpose: 'p', ops: [], open_items: 'redo' }, key: 'add-1', ask: 'Do you want to change the Drillmaster workflow: lint?', on_version: '1.0.0' } as any
   const staged = { id: 's', at, type: 'change_staged', base: null, edit: 'add', change: 'other', purpose: 'p', ops: [], open_items: 'redo', on_version: '1.0.0' } as any
   const handedIn = { id: 'h', at, type: 'stage_handed_in', base: 's', hand_in: 1, review: 'fine', experiment: { measure: 'm', purpose: 'p' } } as any

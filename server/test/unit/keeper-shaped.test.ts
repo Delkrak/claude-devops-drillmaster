@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { measureDeliveredItems } from '../../src/core/measures.js'
+import { applyStagedChanges } from '../../src/core/stage.js'
 import { foldState } from '../../src/core/state.js'
 import { KEEPER_EVENTS } from '../fixtures/keeperShaped.js'
 
@@ -18,6 +19,7 @@ describe("a Keeper-shaped history from before keys (issue #39)", () => {
       ['wi_dark2', null, 'new: dark mode', 'new: dark mode'],
       ['wi_nopm', 'KEE-40', '', 'KEE-40'],
       ['wi_done', 'KEE-41', '', 'KEE-41'],
+      ['wi_back', 'KEE-60', '', 'KEE-60'],
     ])
   })
 
@@ -28,6 +30,26 @@ describe("a Keeper-shaped history from before keys (issue #39)", () => {
     expect([item('wi_nopm').status, item('wi_nopm').post_mortems]).toEqual(['delivered', []])
     expect([item('wi_done').status, item('wi_done').post_mortems]).toEqual(['delivered', ['agent']])
     expect(measureDeliveredItems(KEEPER_EVENTS).map((measured) => measured.issue)).toEqual(['KEE-40', 'KEE-41'])
-    expect(item('wi_kee12').inputs).toMatchObject({ ui: { value: 'yes' }, kind: { value: 'bug' }, build: { value: 'yes' } })
+    // Its old inputs fold as the labels they became: kind bug reports bug, feature and chore.
+    expect(Object.fromEntries(Object.values(item('wi_kee12').labels).map((label) => [label.name, label.value]))).toEqual({ ui: true, bug: true, feature: false, chore: false, build: true })
+  })
+
+  it("folds an old input_set's goes_back as before: back to the step, keeping the steps before it", () => {
+    const back = item('wi_back')
+    const guid = (stage: number, n: number) => state.workflow!.stages[stage - 1]!.steps[n - 1]!.guid
+    expect([back.stage, back.step, back.gates_done]).toEqual([2, 2, false])
+    expect(back.passed_step_guids).toEqual([guid(1, 1), guid(2, 1)])
+    expect([back.skipped_step_guids, back.condition_skipped_step_guids]).toEqual([[], []])
+    expect(Object.fromEntries(Object.values(back.labels).map((label) => [label.name, label.value]))).toEqual({ ui: true, bug: false, feature: true, chore: false, build: true })
+  })
+})
+
+describe("Keeper's staged change from before labels (issue #39)", () => {
+  it('applies its input ops and old conditions as labels', () => {
+    const state = foldState(KEEPER_EVENTS)
+    expect(state.staged?.changes).toHaveLength(1)
+    const staged = applyStagedChanges(state.workflow!, state.staged!.changes).workflow
+    expect(staged.labels.find((label) => label.name === 'risk')).toEqual({ guid: expect.any(String), name: 'risk', description: 'Is it risky?', from_input: { guid: expect.any(String), name: 'risk' } })
+    expect(staged.stages[1]!.steps[3]).toMatchObject({ name: 'review the risk', if: 'risk and not chore' })
   })
 })

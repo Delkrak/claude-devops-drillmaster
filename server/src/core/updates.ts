@@ -1,3 +1,4 @@
+import { conditionText, mapLabels, parseCondition } from './conditions.js'
 import type { NewEvent, Position } from './events.js'
 import { refOfGuid, stepName } from './refs.js'
 import { findVersion, type ProjectState, type WorkItemState } from './state.js'
@@ -32,6 +33,13 @@ export const canonicalJson = (value: unknown): string =>
 
 const withoutNumber = ({ n: _n, ...rest }: { n: number } & Record<string, unknown>) => canonicalJson(rest)
 
+/**
+ * A step with the labels its `if` names given by GUID, as `workflow` lists them: a label renamed, or
+ * named differently in two versions as an input's option, leaves the step unchanged.
+ */
+const withLabelsByGuid = (workflow: WorkflowDocument, step: WorkStep) =>
+  step.if ? { ...step, if: conditionText(mapLabels(parseCondition(step.if), (name) => workflow.labels.find((label) => label.name === name)?.guid ?? name)) } : step
+
 /** The work policies a step's rules belong to, as they are in `workflow`. */
 const policiesOf = (workflow: WorkflowDocument, step: WorkStep) =>
   [...new Set(step.rules.map((ruleRef) => findRule(workflow, ruleRef)?.policy))].map((name) => canonicalJson(workflow.policies.find((policy) => policy.name === name) ?? null))
@@ -42,7 +50,7 @@ export function stepUnchanged(from: WorkflowDocument, to: WorkflowDocument, guid
   const after = findStep(to, guid)
   if (!before || !after) return false
   return (
-    withoutNumber(before.step) === withoutNumber(after.step) &&
+    withoutNumber(withLabelsByGuid(from, before.step)) === withoutNumber(withLabelsByGuid(to, after.step)) &&
     before.stage.guid === after.stage.guid &&
     before.stage.name === after.stage.name &&
     before.stage.purpose === after.stage.purpose &&

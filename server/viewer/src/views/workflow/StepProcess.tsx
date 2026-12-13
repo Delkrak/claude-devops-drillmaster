@@ -609,15 +609,14 @@ export function stepMarksOf(step: ShownStep): string[] {
   return marks
 }
 
-const setsOf = (process: StepProcess) =>
-  process.inputs.map((input) => `Sets ${input.name} (${input.options.map((option) => option.value).join(' or ')}), by ${BY_WORDS[input.by] ?? input.by}: ${input.instruction}`).join(' ')
+const readsOf = (process: StepProcess) => process.labels.map((label) => `Applies by label ${label.name}: ${label.description}`).join(' ')
 
 function factsOf(process: StepProcess): { kind: FactKind; label: string; tip: string }[] {
   const facts: { kind: FactKind; label: string; tip: string }[] = []
   if (process.report.length) facts.push({ kind: 'report', label: 'reports', tip: `Reports ${process.report.join(', ')}` })
-  if (process.inputs.length) {
-    const names = process.inputs.map((input) => input.name).join(', ')
-    facts.push({ kind: 'input', label: `sets ${names}`, tip: setsOf(process) })
+  if (process.labels.length) {
+    const names = process.labels.map((label) => label.name).join(', ')
+    facts.push({ kind: 'input', label: `reads ${names}`, tip: readsOf(process) })
   }
   if (process.skippable) facts.push({ kind: 'skip', label: 'skippable', tip: process.skippable === 'owner' ? 'Skippable: you decide' : `Skippable: ${BY_WORDS[process.skippable]} decides` })
   if (process.update) facts.push({ kind: 'update', label: 'updates', tip: `Updates: ${UPDATE_WORDS[process.update]}` })

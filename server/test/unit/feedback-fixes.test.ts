@@ -20,6 +20,7 @@ const item = (n: number, friction: number, passed: string[], rejections: Record<
   workflow_version: '2.0.0',
   delivered_at: `2026-11-1${n}T10:00:00Z`,
   inputs: {},
+  labels: {},
   passed_step_guids: passed,
   rejections_by_rule: rejections,
   values: { owner_friction_per_item: friction, gate_rejections_per_item: Object.values(rejections).reduce((sum, count) => sum + count, 0), review_rounds_per_item: 0, minutes_per_item: 1, tool_calls_per_item: 1 },

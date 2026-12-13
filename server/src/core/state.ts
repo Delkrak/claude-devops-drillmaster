@@ -2,7 +2,7 @@ import type { Artifact, AskedEdit, ChangeStaged, DrillmasterEvent, PlanChange, P
 import type { UsedQuote } from './ownerWords.js'
 import { stepGuidAt } from './refs.js'
 import { nameOf, namedOf } from './issueKey.js'
-import { decisionsOfInput } from './labels.js'
+import { labelsOfInputSet } from './labels.js'
 import { findRule, migrateWorkflow, toSemver, type WorkflowDocument } from './workflow.js'
 
 /** A question of Drillmaster's to Owner by its key, the same each time it is asked, for Owner's words on it. */
@@ -38,8 +38,11 @@ export interface WorkItemState {
   pr: string | null
   summary: string | null
   artifacts: Artifact[]
-  /** The labels decided for the work item, by label GUID, so a renamed label keeps its decision. */
-  labels: Record<string, { name: string; applies: boolean; why?: string }>
+  /**
+   * What Agent reported of the work item's labels, by label GUID, so a renamed label keeps its
+   * value; `name` as the defining version gave it then. A missing label was not reported yet.
+   */
+  labels: Record<string, { name: string; value: boolean }>
   sessions: string[]
   started_at: string
   traces: number
@@ -454,6 +457,8 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
           if (event.accepted) {
             if (guid) item.skipped_step_guids.push(guid)
             if (guid && event.by === 'condition') item.condition_skipped_step_guids.push(guid)
+            // A step that no longer applies closes the gate still pending there, as after review_failed.
+            if (event.by === 'condition' && item.pending_gate?.stage === event.stage && item.pending_gate.step === event.step) item.pending_gate = null
             item.stage = event.next.stage
             item.step = event.next.step
             item.gates_done = event.done
@@ -461,16 +466,16 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         }
         break
       }
-      case 'input_set':
-      case 'labels_decided': {
+      case 'labels_reported': {
+        const item = state.workItems[event.work_item_id]
+        if (item) for (const label of event.labels) item.labels[label.guid] = { name: label.name, value: label.value }
+        break
+      }
+      case 'input_set': {
         const item = state.workItems[event.work_item_id]
         if (!item) break
-        const why = event.type === 'input_set' ? event.explanation : event.why
-        const decided =
-          event.type === 'labels_decided'
-            ? event.decided.map((decision) => ({ guid: decision.label_guid, name: decision.label, applies: decision.applies }))
-            : decisionsOfInput(findVersion(state, item.workflow_version)?.labels ?? [], event.name, event.value)
-        for (const decision of decided) item.labels[decision.guid] = { name: decision.name, applies: decision.applies, ...(why ? { why } : {}) }
+        // An input set before labels reports every label made from it, in the item's version then.
+        for (const label of labelsOfInputSet(findVersion(state, item.workflow_version)?.labels ?? [], event.name, event.value)) item.labels[label.guid] = { name: label.name, value: label.value }
         if (event.goes_back) {
           const kept = new Set(event.goes_back.kept)
           Object.assign(item, {

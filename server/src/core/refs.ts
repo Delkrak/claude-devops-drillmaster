@@ -3,11 +3,11 @@ import type { WorkflowDocument } from './workflow.js'
 
 /**
  * One reference framework for every component of a workflow: `<kind> <name>`, such as
- * `step 1.2`, `stage 1`, `rule pr 1.1`, `policy pr`, `input kind`, `capture tests` or `tool work_gate`. Where a
+ * `step 1.2`, `stage 1`, `rule pr 1.1`, `policy pr`, `label bug`, `capture tests` or `tool work_gate`. Where a
  * field fixes the kind (a step's `rules`, work_gate's `step`), the kind may be left out.
  * Behind each reference is a GUID that stays with the component across workflow versions.
  */
-export const REF_KINDS = ['step', 'stage', 'rule', 'policy', 'input', 'capture', 'tool'] as const
+export const REF_KINDS = ['step', 'stage', 'rule', 'policy', 'label', 'capture', 'tool'] as const
 export type RefKind = (typeof REF_KINDS)[number]
 
 export class InvalidReference extends Error {}
@@ -28,8 +28,8 @@ export interface ResolvedRef extends ParsedRef {
 
 const isRefKind = (word: string): word is RefKind => (REF_KINDS as readonly string[]).includes(word)
 
-/** Work item inputs were called metrics. */
-const OLD_KIND_NAMES: Record<string, RefKind> = { metric: 'input' }
+/** Work item labels were inputs (issue #39), and inputs were called metrics before that. */
+const OLD_KIND_NAMES: Record<string, RefKind> = { metric: 'label', input: 'label' }
 
 const STEP_NAME = /^(\d+)\.(\d+)$/
 const STAGE_NAME = /^\d+$/
@@ -86,10 +86,13 @@ export function resolveRef(workflow: WorkflowDocument, text: string, options: Re
       if (!policy) throw missing(`policy "${name}"`)
       return { kind, name, ref: `policy ${name}`, guid: policy.guid, title: name }
     }
-    case 'input': {
-      const input = workflow.inputs.find((candidate) => candidate.name === name)
-      if (!input) throw missing(`input "${name}"`)
-      return { kind, name, ref: `input ${name}`, guid: input.guid, title: input.instruction }
+    case 'label': {
+      const label = workflow.labels.find((candidate) => candidate.name === name)
+      if (label) return { kind, name, ref: `label ${name}`, guid: label.guid, title: label.description }
+      // An input with options, named as it was before labels, is the labels its options became.
+      const options = workflow.labels.filter((candidate) => candidate.from_input?.name === name && candidate.from_input.option !== undefined)
+      if (!options.length) throw missing(`label "${name}"`)
+      return { kind, name, ref: `input ${name}`, guid: options[0]!.from_input!.guid, title: `one of the labels ${options.map((option) => option.name).join(', ')}` }
     }
     case 'capture': {
       const capture = workflow.tool_captures.find((candidate) => candidate.name === name)
@@ -117,8 +120,10 @@ export function refOfGuid(workflow: WorkflowDocument, guid: string): ResolvedRef
       if (rule.guid === guid) return { kind: 'rule', name: `${policy.name} ${rule.id}`, ref: `rule ${policy.name} ${rule.id}`, guid, title: rule.rule }
     }
   }
-  const input = workflow.inputs.find((candidate) => candidate.guid === guid)
-  if (input) return { kind: 'input', name: input.name, ref: `input ${input.name}`, guid, title: input.instruction }
+  const label = workflow.labels.find((candidate) => candidate.guid === guid)
+  if (label) return { kind: 'label', name: label.name, ref: `label ${label.name}`, guid, title: label.description }
+  const options = workflow.labels.filter((candidate) => candidate.from_input?.guid === guid)
+  if (options.length) return { kind: 'label', name: options[0]!.from_input!.name, ref: `input ${options[0]!.from_input!.name}`, guid, title: `one of the labels ${options.map((option) => option.name).join(', ')}` }
   const capture = workflow.tool_captures.find((candidate) => candidate.guid === guid)
   return capture ? { kind: 'capture', name: capture.name, ref: `capture ${capture.name}`, guid, title: capture.keep } : undefined
 }

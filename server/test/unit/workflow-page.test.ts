@@ -68,8 +68,8 @@ describe('the Workflow page', () => {
 
   it('says each condition in plain words', () => {
     const page = workflowPageView(project(seedWorkflow()))!
-    expect(stepOf(page, 2, 1).when).toBe('kind is bug')
-    expect(stepOf(page, 3, 3).when).toBe('kind is feature or user visible is yes')
+    expect(stepOf(page, 2, 1).when).toBe('bug')
+    expect(stepOf(page, 3, 3).when).toBe('feature or user visible')
     expect(stepOf(page, 1, 1).when).toBeNull()
   })
 
@@ -177,7 +177,7 @@ describe("every step's process and rules, and the workflow after the staged chan
         purpose: 'it works',
         steps: [
           { n: 1, name: 'run the tests', instruction: 'Run npm test.', gate: 'self', rules: ['test 1.1'], report: ['test result'], update: 'minor' },
-          { n: 2, name: 'describe the PR', instruction: 'Write the PR description.', gate: 'owner', rules: [], report: ['PR link'], skippable: 'owner' },
+          { n: 2, name: 'describe the PR', instruction: 'Write the PR description.', gate: 'owner', rules: [], report: ['PR link'], skippable: 'owner', if: "kind == 'feature'" },
           { n: 3, name: 'old step', instruction: 'Do the old thing.', gate: 'self', rules: [], report: [] },
         ],
       },
@@ -201,9 +201,11 @@ describe("every step's process and rules, and the workflow after the staged chan
       skippable: null,
       update: 'minor',
       when: null,
-      inputs: [{ name: 'kind', by: 'agent', instruction: 'What kind of work is it?', options: [{ value: 'bug', description: 'a fault' }, { value: 'feature', description: 'new' }] }],
+      labels: [],
       rules: [{ ref: 'test 1.1', policy: 'test', id: '1.1', rule: 'the tests run green', verified_by: 'the test output' }],
     })
+    // A step's labels are those its if (or its stage's) reads.
+    expect(page.stages[0]!.steps[1]!.process).toMatchObject({ when: 'feature', labels: [{ name: 'feature', description: 'new. What kind of work is it? One of: bug, feature.' }] })
     expect(page.tool_captures).toEqual([{ name: 'failures', command: 'npm test', keep: '|= "FAIL"' }])
     expect(page).toMatchObject({ staged: null, after: null })
   })

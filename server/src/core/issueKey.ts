@@ -94,3 +94,10 @@ export function splitOldIssue(issue: string): Named {
   if (tracker) return { key: tracker[1]!, title: tracker[2]!.trim() }
   return { key: null, title: text }
 }
+
+/**
+ * The key a start's records name, before the work item exists (issue #39): its key, or for a start
+ * whose issue holds none (phase 2 of round 17, before `key` is asked for), the issue as given. The
+ * records of a start join the item whose `work_item_started` gives the same.
+ */
+export const startKeyOf = (start: { issue: string; key?: string; title?: string }) => namedOf(start).key ?? start.issue.trim()

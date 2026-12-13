@@ -2,14 +2,10 @@ import type { Position } from './events.js'
 import type { WorkItemState } from './state.js'
 import { FEEDBACK_REFS_HELP } from './feedback.js'
 import { stepName } from './refs.js'
-import { findRule, type WorkflowDocument, type WorkItemInput } from './workflow.js'
+import type { DescribedWait } from './work.js'
+import { findRule, type WorkflowDocument } from './workflow.js'
 
 const quoteBlock = (text: string) => text.split('\n').map((line) => `> ${line}`).join('\n')
-
-function inputLine(input: WorkItemInput) {
-  const options = input.options.map((option) => `\`${option.value}\` (${option.description})`).join(', ')
-  return `- \`${input.name}\`, by ${input.by}: ${input.instruction} Options: ${options}.`
-}
 
 export function renderStep(workflow: WorkflowDocument, stageNumber: number, stepNumber: number) {
   const stage = workflow.stages.find((candidate) => candidate.n === stageNumber)
@@ -19,14 +15,11 @@ export function renderStep(workflow: WorkflowDocument, stageNumber: number, step
     const rule = findRule(workflow, ruleRef)!
     return `- \`${ruleRef}\`: ${rule.rule}. Verified by: ${rule.verified_by}.`
   })
-  const inputs = workflow.inputs.filter((input) => input.set_at === stepName(stageNumber, stepNumber))
-  const agentInputs = inputs.filter((input) => input.by === 'agent')
   const gateArgs = {
     token: '<your agent_token>',
     step: stepName(stageNumber, stepNumber),
     ...(step.gate === 'owner' ? {} : { self_check: step.rules.map((ruleRef) => ({ rule: ruleRef, accepted: true, evidence: '<what shows it, e.g. a command and its output>' })) }),
     text: step.gate === 'owner' ? `<what Owner should look at${step.report.length ? `: ${step.report.join('; ')}` : ''}>` : step.report.length ? `<${step.report.join('; ')}>` : '<what you did>',
-    ...(agentInputs.length ? { inputs: agentInputs.map((input) => ({ name: input.name, value: input.options.map((option) => option.value).join('|'), explanation: '<why>' })) } : {}),
   }
   const gateWho = {
     self: 'you judge it yourself',
@@ -39,7 +32,7 @@ export function renderStep(workflow: WorkflowDocument, stageNumber: number, step
     '',
     `Stage ${stage.n} "${stage.name}"${stage.purpose ? `: ${stage.purpose}` : ''}`,
     '',
-    ...(stage.if || step.if ? [`Applies only when ${[stage.if, step.if].filter(Boolean).join(' && ')}.`, ''] : []),
+    ...(stage.if || step.if ? [`Applies only when ${[stage.if, step.if].filter(Boolean).map((condition) => (/ or /.test(condition!) ? `(${condition})` : condition)).join(' and ')}.`, ''] : []),
     '**Do this:**',
     quoteBlock(step.instruction || 'No instruction yet. Do what the step name says, and report what was missing.'),
     '',
@@ -52,7 +45,6 @@ export function renderStep(workflow: WorkflowDocument, stageNumber: number, step
     ...(step.skippable
       ? ['', `**Skippable** (${skipWho[step.skippable]}): if this work item doesn't need the step, call \`work_skip\` with \`{"token": "<your agent_token>", "step": "${stepName(stageNumber, stepNumber)}", "why": "<why this work item doesn't need it>"}\`.`]
       : []),
-    ...(inputs.length ? ['', '**Work item inputs set at this step** (work can\'t go on without them):', ...inputs.map(inputLine)] : []),
     ...(workflow.experiments.length
       ? ['', '**Running experiments:**', ...workflow.experiments.map((experiment) => `- #${experiment.id} ${experiment.change}: ${experiment.hypothesis || experiment.purpose}`)]
       : []),
@@ -70,7 +62,7 @@ export interface Move {
   done: boolean
   session_done?: boolean
   skipped_by_condition?: { step: string; why: string }[]
-  waiting_for_inputs?: string[]
+  waiting_for_inputs?: DescribedWait[]
 }
 
 /** The steps skipped on the way, and what comes next for this session: the next step, or a stop where the session's stages end. */
@@ -91,7 +83,8 @@ function renderNextInSession(workflow: WorkflowDocument, { next, done, session_d
   }
   if (waitingFor?.length && next.stage !== null) {
     return [
-      `**Step ${next.stage}.${next.step} waits for input ${waitingFor.join(', ')}**, which decides whether it applies. Work can't go on until it is set: work_status shows who sets it, and what waits for Owner.`,
+      `**Step ${next.stage}.${next.step} waits for labels that are not reported**: work can't go on until they are.`,
+      renderWaitList(waitingFor),
       '',
       renderNext(workflow, next, done),
     ].join('\n')
@@ -145,18 +138,36 @@ export function renderStarted(args: { workItemId: string; agentToken: string; is
   return lines.join('\n')
 }
 
-export interface InputChange extends Move {
-  input: string
-  value: string
-  goes_back_to?: string
+const renderWaitList = (waits: readonly DescribedWait[]) => waits.map((wait) => `- \`${wait.label}\`${wait.description ? `: ${wait.description}` : ''} (${wait.needed_by} needs it)`).join('\n')
+
+/**
+ * The labels a work item waits for, as a result shows them after its step: which ones, what each
+ * means, what needs it, and how to report them (phase 2 of round 17: `inputs`, or work_input).
+ */
+export function renderWaitingForLabels(waits: readonly DescribedWait[]) {
+  return [
+    '**Labels to report, not reported yet:** work can\'t go on past this step without them.',
+    renderWaitList(waits),
+    'Report them with `inputs` on the gate (a label made from an input by that input: yes or no, or one of its options), or with `work_input`. When they make the step you are at not apply, the work item moves on.',
+  ].join('\n')
 }
 
-export function renderInputChanged(workflow: WorkflowDocument, change: InputChange) {
-  return [
-    `**Input ${change.input} is ${change.value} now.**${change.goes_back_to ? ` Step ${change.goes_back_to} applies to the work item now, so it goes back there; the steps before it that were done stay done.` : ''}`,
-    '',
-    renderMove(workflow, change),
-  ].join('\n')
+/** A gate or skip whose step the labels it reports make not apply: the step is skipped by its condition. */
+export interface NoLongerApplies extends Move {
+  no_longer_applies: string
+  note: string
+}
+
+export function renderNoLongerApplies(workflow: WorkflowDocument, outcome: NoLongerApplies) {
+  return [`**Step no longer applies.** ${outcome.no_longer_applies}`, '', outcome.note, '', renderMove(workflow, outcome)].join('\n')
+}
+
+export interface LabelsChange extends Move {
+  labels: { label: string; value: boolean }[]
+}
+
+export function renderLabelsChanged(workflow: WorkflowDocument, change: LabelsChange) {
+  return [`**Labels reported:** ${change.labels.map((label) => `${label.label} ${label.value}`).join(', ')}. They count for the steps ahead; the steps passed stay passed.`, '', renderMove(workflow, change)].join('\n')
 }
 
 export function renderResumed(args: {

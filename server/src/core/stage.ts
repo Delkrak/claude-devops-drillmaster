@@ -35,7 +35,7 @@ function partsOf(workflow: WorkflowDocument) {
     }
   }
   for (const policy of workflow.policies) for (const rule of policy.rules) parts.set(rule.guid, canonicalJson({ policy: policy.name, ...rule }))
-  for (const input of workflow.inputs) parts.set(input.guid, canonicalJson(input))
+  for (const label of workflow.labels) parts.set(label.guid, canonicalJson(label))
   for (const capture of workflow.tool_captures) parts.set(capture.guid, canonicalJson(capture))
   return parts
 }
@@ -133,7 +133,7 @@ export function stagedAskEffect(state: ProjectState): string[] | { error: string
     const before = changes.length ? applyStagedChanges(base, changes).workflow : base
     const after = applyStagedChanges(base, asked).workflow
     const edits = workflowEdits(before, after).map((edited) => `${edited.what} ${edited.ref}${edited.name ? ` "${edited.name}"` : ''}${edited.was ? ` (was ${edited.was})` : ''}`)
-    return edits.length ? edits : ['changes no stage, step or rule (only the objective, inputs or captures, or the words about it)']
+    return edits.length ? edits : ['changes no stage, step or rule (only the objective, labels or captures, or the words about it)']
   } catch (error) {
     return { error: (error as Error).message }
   }
@@ -153,7 +153,7 @@ function placedParts(workflow: WorkflowDocument) {
     })
   })
   for (const policy of workflow.policies) for (const rule of policy.rules) parts.set(rule.guid, { policy: policy.name, ...rule })
-  for (const input of workflow.inputs) parts.set(input.guid, { ...input })
+  for (const label of workflow.labels) parts.set(label.guid, { ...label })
   for (const capture of workflow.tool_captures) parts.set(capture.guid, { ...capture })
   parts.set('objective', { objective: workflow.objective })
   for (const measure of workflow.measures ?? []) parts.set(`measure ${typeof measure === 'string' ? measure : (measure as { name: string }).name}`, typeof measure === 'string' ? { measure } : { ...(measure as object) })
