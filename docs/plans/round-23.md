@@ -18,7 +18,7 @@ version the project pins. `openViewer` (`server/src/viewer.ts:27`) finds or star
 server, then, unless `DRILLMASTER_BROWSER=none`, runs `openInBrowser(url)`, which spawns the
 system opener (`cmd /c start`, `open`, `xdg-open`). The tool takes no arguments
 (`VIEWER_OPEN_TOOL.inputSchema`, `viewer.ts:14`); the shim ignores any it gets. The agent then
-gives the address as a markdown link. `drillmaster open` (`cli.ts:89`) uses the same
+gives the address as a markdown link. The CLI's `drillmaster open` (`cli.ts:85-90`) uses the same
 `openViewer`.
 
 In the Claude desktop app's Code tab the agent has a built-in browser pane, the
@@ -39,7 +39,7 @@ environment, but only the agent knows which tools it has; see "Who decides" belo
 - 🟧 Either way the agent gives the address as a markdown link, and says when it started the
   project's server.
 
-## Decisions (Owner answered Q1 and Q2; the rest are recommendations)
+## Decisions (Owner answered Q1 to Q5)
 
 ### Which clients count as "inside Claude" (Q1, Q2, answered)
 
@@ -64,7 +64,11 @@ environment, but only the agent knows which tools it has; see "Who decides" belo
   name, and the old one then says it is an unknown command.
 - 🟧 The README names the new command; `old-names.test.ts`'s list of shipped skills says
   `open-viewer`; `commands.test.ts` then checks every `/drillmaster:<skill>` against it.
-- 🟧 The CLI keeps `drillmaster open` (Q5): it is a terminal command, not the slash command.
+- 🟧 The CLI's `drillmaster open` becomes `drillmaster open-viewer` too (Q5), with its
+  `--project <dir>`: `cli.ts` (the case and USAGE), the README's CLI section and "The viewer",
+  PRODUCT.md:46, the comment at `viewer.ts:7`. `drillmaster open` then fails with
+  `drillmaster open is now drillmaster open-viewer.` and the usage, not just "Unknown command",
+  so a habit or an old script finds the new name. A unit test runs both.
 - 🟧 Round 21 (#46) adds `skills/find` and edits the same list in `old-names.test.ts`: whichever
   lands second merges the other in and keeps both names.
 
@@ -92,7 +96,7 @@ environment, but only the agent knows which tools it has; see "Who decides" belo
 - 🟧 The tool description's first sentence says "in Owner's default browser, unless
   system_browser is false", and it says what the argument is for: "Pass system_browser: false
   when you open the address in a browser inside Claude yourself."
-- 🟧 `drillmaster open` (the CLI) is unchanged: it always uses the system browser unless
+- 🟧 `drillmaster open-viewer` (the CLI, renamed, Q5) still always uses the system browser unless
   `DRILLMASTER_BROWSER=none`.
 
 ### What the skill does
@@ -112,7 +116,7 @@ environment, but only the agent knows which tools it has; see "Who decides" belo
     (closed, hidden or covered), call `show_pane({pane: "preview"})`, on both paths: Owner asked
     to see the viewer. `tabs_select` alone doesn't bring the pane on screen;
   - 🟧 if the pane can't open it (a tool error, a refused site): call `viewer_open({})`, which
-    opens the system browser, and say the pane couldn't (Q3).
+    opens the system browser, and say the pane couldn't (Q3, Owner: "System browser").
 - 🟧 **Without the pane:** `viewer_open({})`, as today.
 - 🟧 **Either way:** give the address as a markdown link, say where it was opened (Claude's
   browser pane, or the system browser), say when the server was started, and point a folder that
@@ -150,6 +154,9 @@ Tests first in each step; each step leaves the suite green.
    - 🟧 A unit test on the skill's text: it names `mcp__Claude_Browser__`, `system_browser: false`,
      `show_pane` and the link, and it excludes `mcp__remote-devices__` and Claude in Chrome by
      name.
+   - 🟧 The CLI: `drillmaster open-viewer`, and `drillmaster open` refused naming it; a unit test
+     (`server/test/unit/cli-open-viewer.test.ts`) runs both with `DRILLMASTER_BROWSER=none`.
+   - 🟧 `PRODUCT.md:46`, the comment at `viewer.ts:7`.
    - 🟧 `README.md`: the Skills table (`/drillmaster:open-viewer`), the CLI section's hint (README:502), the tools table (`viewer_open`), "The
      viewer".
 4. 🟧 Version (given by the Dispatcher, see "Stacking"), typecheck, full suite, `npm run bundle`
@@ -201,12 +208,12 @@ Asked one at a time, each with a recommendation.
   to open in that." So: the desktop app's built-in browser pane; elsewhere, today's behaviour.
 - 🟧 Q2 (answered by Q1): Claude in Chrome doesn't count; it is Owner's own Chrome, not the
   harness's browser.
-- 🟧 Q3: The pane is there but can't open the viewer. Recommended: fall back to the system
-  browser and say so. Alternative: only the link.
-- 🟧 Q4: A second `/drillmaster:open-viewer` with the viewer already in the pane. Recommended:
-  reuse that tab (front it and reload it). Alternative: a new tab every time.
-- 🟧 Q5: The CLI command `drillmaster open`. Recommended: keep it; Owner's rename is of the slash
-  command. Alternative: `drillmaster open-viewer` too.
+- 🟧 Q3 (answered): "System browser": when the pane can't open the viewer, the system browser
+  does, and the agent says the pane couldn't.
+- 🟧 Q4 (answered): "Reuse that tab": a second `/drillmaster:open-viewer` fronts and reloads the
+  viewer's tab.
+- 🟧 Q5 (answered): asked whether the CLI's `drillmaster open` changes too: "Rename it too". So
+  `drillmaster open-viewer`; the old name points at the new one.
 
 ## Done when
 
