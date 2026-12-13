@@ -157,8 +157,8 @@ Tests first in each step; each step leaves the suite green.
      `show_pane` and the link, and it excludes `mcp__remote-devices__` and Claude in Chrome by
      name.
    - 🟧 The CLI: `drillmaster open-viewer`, and `drillmaster open` refused naming it; a unit test
-     (`server/test/unit/cli-open-viewer.test.ts`, the sources through tsx, a folder that is no
-     project, so no server starts): `open-viewer` fails with "not a Drillmaster project", which
+     (`server/test/unit/cli-open-viewer.test.ts`, the sources through tsx, its own temporary
+     `DRILLMASTER_HOME`, a folder that is no project, so no server starts): `open-viewer` fails with "not a Drillmaster project", which
      shows the command exists; `open` exits non-zero with the refusal naming `open-viewer`.
    - 🟧 `PRODUCT.md:46`, the comment at `viewer.ts:7`, and the "How to see it" command in
      `docs/plans/process-page-spec.md:271` (`cli.js open-viewer`), a how-to still in use.
