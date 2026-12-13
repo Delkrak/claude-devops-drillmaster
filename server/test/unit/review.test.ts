@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent, GateSubmitted } from '../../src/core/events.js'
 import { pendingOwnerQuestions, type OwnerQuestion } from '../../src/core/questions.js'
-import { buildGatePrompt, buildOwnerWordsPrompt, extractFirstJsonObject, InvalidAnswer, readGateAnswer, readOwnerWordsAnswer, readUndecidedReasons, whyInAdvanceDoesNotCount } from '../../src/core/review.js'
+import { buildGatePrompt, buildOwnerWordsPrompt, extractFirstJsonObject, InvalidAnswer, readGateAnswer, readLabelsAnswer, readOwnerWordsAnswer, readUndecidedReasons, whyInAdvanceDoesNotCount } from '../../src/core/review.js'
 import { foldState } from '../../src/core/state.js'
 import { WORKFLOW_DM } from '../helpers.js'
 
@@ -68,6 +68,22 @@ describe("reading Drillmaster's answer", () => {
     expect(() => readGateAnswer(WORKFLOW_DM, submission, 'I think it is fine')).toThrow(InvalidAnswer)
     expect(() => readGateAnswer(WORKFLOW_DM, submission, { accepted: true })).toThrow(InvalidAnswer)
     expect(() => readGateAnswer(WORKFLOW_DM, submission, { accepted: false, rule: 'made up', why: 'x' })).toThrow(/must cite/)
+  })
+})
+
+describe("reading Drillmaster's check of the labels", () => {
+  it('takes an agreement without why, as it has nothing to say', () => {
+    expect(readLabelsAnswer({ accepted: true })).toEqual({ accepted: true, why: '' })
+    expect(readLabelsAnswer('{"accepted": true}')).toEqual({ accepted: true, why: '' })
+    expect(readLabelsAnswer({ accepted: true, why: 'they hold' })).toEqual({ accepted: true, why: 'they hold' })
+  })
+
+  it('needs a why for a disagreement', () => {
+    expect(readLabelsAnswer({ accepted: false, why: 'bug is wrong: it is a new export' })).toEqual({ accepted: false, why: 'bug is wrong: it is a new export' })
+    expect(() => readLabelsAnswer({ accepted: false })).toThrow(InvalidAnswer)
+    expect(() => readLabelsAnswer({ accepted: false, why: ' ' })).toThrow(InvalidAnswer)
+    expect(() => readLabelsAnswer({ accepted: true, why: 3 })).toThrow(InvalidAnswer)
+    expect(() => readLabelsAnswer('they look fine')).toThrow(InvalidAnswer)
   })
 })
 

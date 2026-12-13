@@ -663,6 +663,44 @@ export interface WorkflowQuery {
 
 export const findVersion = (state: ProjectState, version: string) => state.versions.find((candidate) => candidate.version === version)
 
+/** Where a label's name was read: the work item's own version, the latest, or the name stored when it was reported. */
+type LabelNameSource = 'item' | 'latest' | 'stored'
+
+function resolveLabelName(state: Pick<ProjectState, 'versions' | 'workflow'>, item: Pick<WorkItemState, 'workflow_version' | 'labels'> | undefined, guid: string, stored?: string): { name: string; source: LabelNameSource } {
+  const own = item ? state.versions.find((version) => version.version === item.workflow_version)?.labels.find((label) => label.guid === guid) : undefined
+  if (own) return { name: own.name, source: 'item' }
+  const latest = state.workflow?.labels.find((label) => label.guid === guid)
+  if (latest) return { name: latest.name, source: 'latest' }
+  return { name: item?.labels[guid]?.name ?? stored ?? guid, source: 'stored' }
+}
+
+/**
+ * A label's name as readers show it, followed by its GUID: in the work item's own version, else in
+ * the latest, else the name stored when it was reported (`stored` for a label the item no longer holds).
+ */
+export const labelNameOf = (state: Pick<ProjectState, 'versions' | 'workflow'>, item: Pick<WorkItemState, 'workflow_version' | 'labels'> | undefined, guid: string, stored?: string) =>
+  resolveLabelName(state, item, guid, stored).name
+
+/**
+ * A work item's labels by the names readers show, each GUID once. Two GUIDs that come to one name (a
+ * label renamed in a newer version and its name given to another) stay apart: the item's own
+ * version keeps the name, and the other says where its name was read.
+ */
+export function namedLabelsOf(state: Pick<ProjectState, 'versions' | 'workflow'>, item: Pick<WorkItemState, 'workflow_version' | 'labels'>): { guid: string; name: string; value: boolean }[] {
+  const resolved = Object.entries(item.labels).map(([guid, label]) => ({ guid, value: label.value, ...resolveLabelName(state, item, guid) }))
+  const shownNames = new Map<string, string>()
+  for (const source of ['item', 'latest', 'stored'] as const) {
+    for (const label of resolved.filter((candidate) => candidate.source === source)) {
+      const where = source === 'latest' ? `in workflow ${state.workflow!.version}` : 'as reported'
+      const taken = new Set(shownNames.values())
+      let name = taken.has(label.name) ? `${label.name} (${where})` : label.name
+      for (let n = 2; taken.has(name); n++) name = `${label.name} (${where}, ${n})`
+      shownNames.set(label.guid, name)
+    }
+  }
+  return resolved.map((label) => ({ guid: label.guid, name: shownNames.get(label.guid)!, value: label.value }))
+}
+
 export class WorkflowQueryError extends Error {}
 
 export function viewWorkflow(state: ProjectState, query: WorkflowQuery): WorkflowView {

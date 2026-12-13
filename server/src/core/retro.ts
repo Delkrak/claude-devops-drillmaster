@@ -9,7 +9,7 @@ import { averageMeasure, BASELINE_WINDOW, currentMeasureName, isCountedMeasure, 
 import { frictionJudgementsOf, ownerInputsOf, type OwnerInput } from './ownerInputs.js'
 import { extractFirstJsonObject, InvalidAnswer, labelRecordsOf, recordsOfNoItem } from './review.js'
 import { InvalidReference, newGuid, parseRef, refOfGuid, resolveRef, stepGuidAt, stepPosition, type RefKind } from './refs.js'
-import type { ProjectState, StagedState, WorkItemState } from './state.js'
+import { namedLabelsOf, type ProjectState, type StagedState, type WorkItemState } from './state.js'
 import type { PostMortemArgs } from './work.js'
 import { bumpVersion, GateKind, isMeasureOf, JudgedMeasure, PolicyRule, ToolCapture, SkipDecider, UpdateLevel, WorkflowDocument, workflowForReading, WorkItemLabel, type VersionLevel } from './workflow.js'
 import { conditionText, labelsOf, parseCondition, renameLabel } from './conditions.js'
@@ -251,8 +251,8 @@ function labelsOfInput(workflow: WorkflowDocument, inputRef: string) {
 const labelConditionIn = (workflow: WorkflowDocument, text: string) => (isOldCondition(text) ? labelConditionOf(text, workflow.labels) : text)
 
 /** A work item's labels as a prompt lists them: "bug true, ui false", or "none reported". */
-export function labelsOfItemInWords(item: WorkItemState) {
-  const reported = Object.values(item.labels)
+export function labelsOfItemInWords(state: ProjectState, item: WorkItemState) {
+  const reported = namedLabelsOf(state, item)
   return reported.length ? reported.map((label) => `${label.name} ${label.value}`).join(', ') : 'none reported'
 }
 
@@ -382,17 +382,21 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
       case 'add_input': {
         if (workflow.labels.some((label) => (label.from_input?.name ?? label.name) === op.input.name)) throw new InvalidChange(`Input "${op.input.name}" already exists; change it instead.`)
         const { set_at: _setAt, by: _by, ...input } = op.input
-        workflow.labels.push(...labelsOfInputs([{ guid: makeGuid(), ...input }], workflow.labels))
+        workflow.labels.push(...labelsOfInputs([{ guid: makeGuid(), ...input }], workflow.labels, workflow.labels))
         break
       }
       case 'change_input': {
         const labels = labelsOfInput(workflow, op.input)
         const origin = labels[0]!.from_input ?? { guid: labels[0]!.guid, name: labels[0]!.name }
         const yesNo = labels.length === 1 && labels[0]!.from_input?.option === undefined
-        const instruction = op.instruction ?? (yesNo ? labels[0]!.description : '')
-        const options = op.options ?? (yesNo ? [{ value: 'yes', description: 'yes' }, { value: 'no', description: 'no' }] : labels.map((label) => ({ value: label.from_input!.option!, description: label.description })))
+        // An option's label keeps its option's description and the input's instruction apart, so a description is rebuilt from them.
+        const instruction = op.instruction ?? (yesNo ? labels[0]!.description : (origin.instruction ?? ''))
+        const options =
+          op.options ??
+          (yesNo ? [{ value: 'yes', description: 'yes' }, { value: 'no', description: 'no' }] : labels.map((label) => ({ value: label.from_input!.option!, description: label.from_input!.option_description ?? label.description })))
         // Where the input is set (set_at) and by whom (by) are dropped: an op changing only those changes nothing.
-        const changed = labelsOfInputs([{ guid: origin.guid, name: origin.name, options, instruction }], workflow.labels).map((label) => {
+        const others = workflow.labels.filter((label) => !labels.includes(label))
+        const changed = labelsOfInputs([{ guid: origin.guid, name: origin.name, options, instruction }], workflow.labels, others).map((label) => {
           const before = labels.find((candidate) => candidate.guid === label.guid)
           return op.instruction === undefined && op.options === undefined && before ? before : label
         })
@@ -702,7 +706,7 @@ export function buildStageReviewPrompt(state: ProjectState, events: readonly Dri
     workflowForReading(after),
     '',
     'Open work items:',
-    ...(openItems.length ? openItems.map((item) => `- ${item.work_item_id} (${item.issue}) on workflow ${item.workflow_version}, at ${item.stage === null ? 'the end' : `step ${item.stage}.${item.step}`}, labels: ${labelsOfItemInWords(item)}`) : ['- none']),
+    ...(openItems.length ? openItems.map((item) => `- ${item.work_item_id} (${item.issue}) on workflow ${item.workflow_version}, at ${item.stage === null ? 'the end' : `step ${item.stage}.${item.step}`}, labels: ${labelsOfItemInWords(state, item)}`) : ['- none']),
     '',
     `Measures (Owner's objective: "${workflow.objective.text}"):`,
     ...measureLines,

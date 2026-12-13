@@ -64,6 +64,7 @@ import {
   findVersion,
   findWorkItemByTokenHash,
   foldState,
+  namedLabelsOf,
   type WorkItemState,
   viewWorkflow,
   WorkflowQueryError,
@@ -1234,7 +1235,7 @@ export class Drillmaster {
   private async withOwnerQuestions(projectDir: string, workItemId: string, markdown: string, answer: Record<string, unknown>, showsLabels = true): Promise<ToolResult> {
     const ofWorkItem = (question: OwnerQuestion) => 'work_item_id' in question && question.work_item_id === workItemId
     const decidedInChat: string[] = []
-    // A decision can make another question due, such as an input set at the step it passed: read again for it.
+    // Read again while a reading decides something: what it decided can bear on another question of the work item.
     for (let reading = 0; reading < MAX_OWNER_WORDS_READINGS; reading++) {
       const decided = await this.decideFromOwnerWords(projectDir, ofWorkItem)
       decidedInChat.push(...decided)
@@ -1905,7 +1906,8 @@ export class Drillmaster {
       rejections: item.rejections,
       post_mortems: item.post_mortems,
       description: item.description,
-      labels: Object.fromEntries(Object.values(item.labels).map((label) => [label.name, label.value])),
+      // By the name the item's version gives each label, else the latest's: a rename shows, and two labels of one name stay apart.
+      labels: Object.fromEntries(namedLabelsOf(state, item).map((label) => [label.name, label.value])),
       ...(waitingForLabels.length ? { waiting_for_inputs: waitingForLabels } : {}),
       passed_steps: stepNamesOf(work.workflowOfWorkItem(state, item), item.passed_step_guids),
       skipped_steps: stepNamesOf(work.workflowOfWorkItem(state, item), item.skipped_step_guids),

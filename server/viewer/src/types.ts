@@ -170,6 +170,11 @@ export interface WorkItemPageStep {
   marks: ItemMark[]
 }
 
+/** A label check or a call refused for labels not reported, its start's included (issue #39). */
+export type ItemLabelRecord =
+  | { type: 'labels_checked'; at: string; at_start: boolean; step: string | null; labels: { name: string; value: boolean }[]; accepted: boolean; why: string; error: string | null }
+  | { type: 'labels_needed'; at: string; at_start: boolean; step: string | null; labels: { name: string }[]; needed_by: { kind: 'stage' | 'step'; name: string } }
+
 export interface WorkItemPage {
   at: string
   work_item_id: string
@@ -182,6 +187,7 @@ export interface WorkItemPage {
   delivered: { at: string; summary: string | null; added_steps: { at: string; text: string; why: string }[]; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
   measures: ShownMeasure[]
   marks_no_step: ItemMark[]
+  label_records: ItemLabelRecord[]
 }
 
 export interface WorkItemsList {

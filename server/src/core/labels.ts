@@ -16,10 +16,16 @@ export interface OldInput {
   instruction: string
 }
 
+/**
+ * The input a label was made from, and for an option's label that option with its description
+ * and the input's instruction, so an input op written before labels can rebuild the description.
+ */
 export interface LabelOrigin {
   guid: string
   name: string
   option?: string
+  option_description?: string
+  instruction?: string
 }
 
 /** A label, made from an input or not. */
@@ -48,13 +54,21 @@ const validName = (text: string) => {
   return LABEL_NAME.test(name) ? name : `_${name}`
 }
 
+/** A text as a sentence: its own closing mark, else a period. */
+const asSentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`)
+
+/** What an option's label says: its option, the input's instruction, and the options there are. */
+export const optionLabelDescription = (optionDescription: string, instruction: string, options: readonly string[]) =>
+  [asSentence(optionDescription), instruction.trim(), `One of: ${options.join(', ')}.`].filter(Boolean).join(' ')
+
 /**
  * The labels a workflow's inputs become. An option keeps its name as a label when it is a valid name
- * that collides with no other label or keyword, else `<input>-<option>`. A label `earlier` names
- * for the same input and option keeps its name, so names stay put across versions.
+ * that collides with no other label, keyword or name in `listed` (the labels the workflow already
+ * lists besides these inputs'), else `<input>-<option>`. A label `earlier` names for the same input
+ * and option keeps its name, so names stay put across versions.
  */
-export function labelsOfInputs(inputs: readonly OldInput[], earlier: readonly { name: string; from_input?: LabelOrigin }[] = []): ConvertedLabel[] {
-  const taken = new Set<string>([...CONDITION_KEYWORDS, ...inputs.filter(isYesNoInput).map((input) => input.name)])
+export function labelsOfInputs(inputs: readonly OldInput[], earlier: readonly { name: string; from_input?: LabelOrigin }[] = [], listed: readonly { name: string }[] = []): ConvertedLabel[] {
+  const taken = new Set<string>([...CONDITION_KEYWORDS, ...listed.map((label) => label.name), ...inputs.filter(isYesNoInput).map((input) => input.name)])
   const optionCounts = new Map<string, number>()
   for (const input of inputs.filter((candidate) => !isYesNoInput(candidate))) for (const option of input.options) optionCounts.set(option.value, (optionCounts.get(option.value) ?? 0) + 1)
   const earlierName = (origin: LabelOrigin) => earlier.find((label) => label.from_input?.guid === origin.guid && label.from_input.option === origin.option)?.name
@@ -62,13 +76,13 @@ export function labelsOfInputs(inputs: readonly OldInput[], earlier: readonly { 
     if (isYesNoInput(input)) {
       return [{ guid: input.guid, name: input.name, description: input.instruction, from_input: { guid: input.guid, name: input.name } }]
     }
-    const oneOf = `One of: ${input.options.map((option) => option.value).join(', ')}.`
+    const values = input.options.map((option) => option.value)
     return input.options.map((option) => {
-      const origin = { guid: input.guid, name: input.name, option: option.value }
+      const origin = { guid: input.guid, name: input.name, option: option.value, option_description: option.description, instruction: input.instruction }
       const plain = LABEL_NAME.test(option.value) && !taken.has(option.value) && optionCounts.get(option.value) === 1 ? option.value : validName(`${input.name}-${option.value}`)
       const name = earlierName(origin) ?? plain
       taken.add(name)
-      return { guid: optionLabelGuid(input.guid, option.value), name, description: `${option.description}. ${input.instruction} ${oneOf}`, from_input: origin }
+      return { guid: optionLabelGuid(input.guid, option.value), name, description: optionLabelDescription(option.description, input.instruction, values), from_input: origin }
     })
   })
 }

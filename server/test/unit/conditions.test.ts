@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { conditionInWords, describeLabelsOf, evaluateCondition, InvalidCondition, parseCondition } from '../../src/core/conditions.js'
-import { labelConditionOf, optionLabelGuid } from '../../src/core/labels.js'
+import { labelConditionOf, labelsOfInputs, optionLabelGuid } from '../../src/core/labels.js'
 import { migrateWorkflow, WorkflowDocument } from '../../src/core/workflow.js'
 import { WORKFLOW_3 } from '../helpers.js'
 
@@ -84,6 +84,11 @@ describe('inputs written before labels', () => {
       ['ui', 'guid-ui'],
     ])
     expect(migrated).not.toHaveProperty('inputs')
+  })
+
+  it("describe an option's label by the option, the input's instruction and its options, a sentence each", () => {
+    const sentences = labelsOfInputs([{ ...kind, options: [{ value: 'bug', description: 'Something is wrong.' }, { value: 'feature', description: 'new' }] }])
+    expect(sentences.map((label) => label.description)).toEqual(['Something is wrong. Bug or feature? One of: bug, feature.', 'new. Bug or feature? One of: bug, feature.'])
   })
 
   it('turn their conditions into conditions on labels', () => {

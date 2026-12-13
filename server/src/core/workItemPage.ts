@@ -1,7 +1,8 @@
 import { conditionInWords, describeLabelsOf, parseCondition } from './conditions.js'
 import type { DrillmasterEvent, GateSubmitted, GateVerdict, StepSkipDecided, WorkItemDelivered, WorkReported, WorkTrace } from './events.js'
 import { countsByMeasure, marksOf, type Mark, type ShownMeasure } from './marks.js'
-import { foldState, type WorkItemState } from './state.js'
+import { labelRecordsOf } from './review.js'
+import { foldState, labelNameOf, namedLabelsOf, type ProjectState, type WorkItemState } from './state.js'
 import { firstApplyingPosition, labelValuesOf, workflowOfWorkItem } from './work.js'
 import type { WorkStep } from './workflow.js'
 import { alternativeOf } from './workflowPage.js'
@@ -34,6 +35,14 @@ export interface WorkItemPageStep {
   marks: ItemMark[]
 }
 
+/**
+ * A label check or refusal of the work item, its start's included (which name its key, not the
+ * item): Drillmaster's check of the labels a call reported, or a call refused for labels not reported.
+ */
+export type ItemLabelRecord =
+  | { type: 'labels_checked'; at: string; at_start: boolean; step: string | null; labels: { name: string; value: boolean }[]; accepted: boolean; why: string; error: string | null }
+  | { type: 'labels_needed'; at: string; at_start: boolean; step: string | null; labels: { name: string }[]; needed_by: { kind: 'stage' | 'step'; name: string } }
+
 export interface WorkItemPage {
   at: string
   work_item_id: string
@@ -47,6 +56,8 @@ export interface WorkItemPage {
   measures: ShownMeasure[]
   /** What the shown measures counted that no step of the workflow covers. */
   marks_no_step: ItemMark[]
+  /** Drillmaster's label checks and the calls refused for labels not reported, oldest first. */
+  label_records: ItemLabelRecord[]
 }
 
 const MAX_CALL_TEXT_LENGTH = 110
@@ -159,7 +170,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
     at: at ?? eventsUntilAt.at(-1)?.at ?? '',
     work_item_id: workItemId,
     issue: item.issue,
-    kind: labelsOfItem(item),
+    kind: labelsOfItem(state, item),
     description: item.description,
     status: item.status,
     workflow_version: item.workflow_version,
@@ -174,6 +185,13 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
       : null,
     measures,
     marks_no_step: marks.filter((mark) => !mark.step_guid || !stepGuidsOnRoute.has(mark.step_guid)).map(itemMark),
+    label_records: labelRecordsOf(eventsUntilAt, workItemId).map((record): ItemLabelRecord => {
+      const common = { at: record.at, at_start: !record.work_item_id, step: record.stage === null ? null : `${record.stage}.${record.step}` }
+      const nameOf = (label: { guid: string; name: string }) => labelNameOf(state, item, label.guid, label.name)
+      return record.type === 'labels_checked'
+        ? { type: record.type, ...common, labels: record.labels.map((label) => ({ name: nameOf(label), value: label.value })), accepted: record.accepted, why: record.why, error: record.error ?? null }
+        : { type: record.type, ...common, labels: record.labels.map((label) => ({ name: nameOf(label) })), needed_by: { kind: record.needed_by.kind, name: record.needed_by.name } }
+    }),
   }
 }
 
@@ -202,7 +220,7 @@ export function workItemsListView(events: readonly DrillmasterEvent[], at?: stri
       return {
         work_item_id: item.work_item_id,
         issue: item.issue,
-        kind: labelsOfItem(item),
+        kind: labelsOfItem(state, item),
         summary: oneLineSummaryOf(item.description),
         status: item.status,
         started_at: item.started_at,
@@ -215,7 +233,7 @@ export function workItemsListView(events: readonly DrillmasterEvent[], at?: stri
 export type WorkItemsList = ReturnType<typeof workItemsListView>
 
 /** The labels reported true for a work item, as its page shows them: "bug, ui". */
-function labelsOfItem(item: WorkItemState) {
-  const applying = Object.values(item.labels).filter((label) => label.value).map((label) => label.name)
+function labelsOfItem(state: ProjectState, item: WorkItemState) {
+  const applying = namedLabelsOf(state, item).filter((label) => label.value).map((label) => label.name)
   return applying.length ? applying.join(', ') : null
 }

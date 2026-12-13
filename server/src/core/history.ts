@@ -1,6 +1,6 @@
 import type { DrillmasterEvent } from './events.js'
 import { refOfGuid, type RefKind } from './refs.js'
-import { foldState } from './state.js'
+import { foldState, labelNameOf } from './state.js'
 import { canonicalJson } from './updates.js'
 import type { WorkflowDocument } from './workflow.js'
 
@@ -42,6 +42,9 @@ export interface HistoryEntry {
  */
 export function componentHistory(events: readonly DrillmasterEvent[], guid: string) {
   const state = foldState(events)
+  // A label by the name its work item's version gives it, else the latest's, else the name it was reported by.
+  const labelsInWords = (labels: readonly { guid: string; name: string; value: boolean }[], workItemId: string) =>
+    labels.map((label) => `${labelNameOf(state, state.workItems[workItemId], label.guid, label.name)} ${label.value}`).join(', ')
   const versionEvents = events.filter((event) => event.type === 'project_initialized' || event.type === 'workflow_changed')
   const versions: { version: string; at: string; reason: string; name: string | null; definition: unknown; change: 'added' | 'changed' | 'same' | 'removed' }[] = []
   let kind: RefKind | undefined
@@ -87,7 +90,7 @@ export function componentHistory(events: readonly DrillmasterEvent[], guid: stri
               : event.type === 'input_set'
                 ? `input ${event.name}: ${event.value}`
                 : event.type === 'labels_reported'
-                  ? `labels reported: ${labelsInWords(event.labels)}`
+                  ? `labels reported: ${labelsInWords(event.labels, event.work_item_id)}`
                   : undefined
       return text && event.type !== 'work_trace' ? [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id ?? null, text }] : []
     }
@@ -96,7 +99,7 @@ export function componentHistory(events: readonly DrillmasterEvent[], guid: stri
     }
     const reported = event.type === 'labels_reported' ? event.labels.filter((label) => label.guid === guid || labelGuids.has(label.guid)) : []
     if (kind === 'label' && reported.length && event.type === 'labels_reported') {
-      return [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id, text: `reported: ${labelsInWords(reported)}` }]
+      return [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id, text: `reported: ${labelsInWords(reported, event.work_item_id)}` }]
     }
     if (kind === 'rule' && event.type === 'gate_verdict' && event.rule && [...names].some((name) => event.rule!.split(', ').includes(name))) {
       return [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id, text: `${event.accepted ? 'accepted' : 'rejected'} by ${event.by}, citing it: ${event.why}` }]
@@ -106,5 +109,3 @@ export function componentHistory(events: readonly DrillmasterEvent[], guid: stri
   const current = state.workflow ? refOfGuid(state.workflow, guid) : undefined
   return { guid, kind, current: current ?? null, versions, feedback, activity }
 }
-
-const labelsInWords = (labels: readonly { name: string; value: boolean }[]) => labels.map((label) => `${label.name} ${label.value}`).join(', ')

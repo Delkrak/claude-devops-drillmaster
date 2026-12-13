@@ -395,10 +395,12 @@ export interface LabelsAnswer {
   why: string
 }
 
+/** An agreement needs no why; a disagreement with an empty why is unreadable. */
 export function readLabelsAnswer(answer: unknown): LabelsAnswer {
   const parsed = (typeof answer === 'string' ? extractFirstJsonObject(answer) : answer) as { accepted?: unknown; why?: unknown } | undefined
-  if (!parsed || typeof parsed.accepted !== 'boolean' || typeof parsed.why !== 'string' || (!parsed.accepted && !parsed.why.trim())) {
+  const why = parsed?.why === undefined && parsed?.accepted === true ? '' : parsed?.why
+  if (!parsed || typeof parsed.accepted !== 'boolean' || typeof why !== 'string' || (!parsed.accepted && !why.trim())) {
     throw new InvalidAnswer(`Drillmaster's check of the labels is unreadable: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR)}`)
   }
-  return { accepted: parsed.accepted, why: parsed.why }
+  return { accepted: parsed.accepted, why }
 }

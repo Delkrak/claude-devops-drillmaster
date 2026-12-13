@@ -135,8 +135,10 @@ export function patchOfInputs(workflows: readonly WorkflowDocument[], inputs: re
   for (const input of inputs) {
     const named = labelsOfInputName(workflows, input.name)
     if (!named) {
-      const known = [...new Set(workflows.flatMap((workflow) => workflow.labels.map(inputNameOf)))]
-      throw new Refused(`The workflow lists no label or input "${input.name}"${known.length ? `; its inputs are ${known.join(', ')}` : ''}.`)
+      const labels = [...new Set(workflows.flatMap((workflow) => workflow.labels.map((label) => label.name)))]
+      const inputs = [...new Set(workflows.flatMap((workflow) => workflow.labels.filter((label) => label.from_input).map(inputNameOf)))]
+      const known = [...(labels.length ? [`its labels are ${labels.join(', ')}`] : []), ...(inputs.length ? [`its inputs are ${inputs.join(', ')}`] : [])]
+      throw new Refused(`The workflow lists no label or input "${input.name}"${known.length ? `; ${known.join('; ')}` : ''}.`)
     }
     const options = named.byOption ? named.labels.map((label) => label.from_input!.option!) : ['yes', 'no']
     if (!options.includes(input.value)) throw new Refused(`"${input.value}" is not an option of input "${input.name}": pick one of ${options.join(', ')}.`)
@@ -471,7 +473,7 @@ export function handInGate(state: ProjectState, unlabelled: WorkItemState, args:
   const item = withLabels(unlabelled, patch)
   const reported = patch.length ? [labelsReportedEvent(workflow, item.work_item_id, item, patch)] : []
   const current = judgeCurrentStep(state, workflow, item, 'gate')
-  if (!current.applies) return noLongerApplies(workflow, item, current, reported, 'the hand-in was not kept; the labels are.')
+  if (!current.applies) return noLongerApplies(workflow, item, current, reported, `the hand-in was not kept${reported.length ? '; the labels are' : ''}.`)
   const step = stepAt(workflow, args.stage, args.step)!
   if (step.gate === 'owner' && args.self_check.length > 0) {
     throw new Refused(`Step ${args.stage}.${args.step} has an Owner gate: Owner judges it, against ${step.rules.length ? step.rules.join(', ') : 'what Owner wants'}. Hand it in with no self_check, and with text saying what Owner should look at.`)
@@ -550,7 +552,7 @@ export type SkipArgs = { stage: number; step: number; why: string }
 export function requestSkip(state: ProjectState, unlabelled: WorkItemState, args: SkipArgs, patch: readonly ReportedLabel[] = []): Decision {
   refuseIfDelivered(unlabelled)
   if (unlabelled.pending_gate) {
-    throw new Refused(`The ${unlabelled.pending_gate.gate} gate of ${describePosition(unlabelled)} is pending.${unlabelled.pending_gate.review_failed ? ' Send labels that make the step not apply with work_gate (`inputs`), or with work_input.' : ''}`)
+    throw new Refused(`The ${unlabelled.pending_gate.gate} gate of ${describePosition(unlabelled)} is pending.${unlabelled.pending_gate.review_failed ? ' Send labels that make the step not apply with work_gate (`inputs`) when you hand it in again.' : ''}`)
   }
   if (unlabelled.pending_skip) throw new Refused(`A skip of step ${unlabelled.pending_skip.stage}.${unlabelled.pending_skip.step} is already waiting for a decision.`)
   if (args.stage !== unlabelled.stage || args.step !== unlabelled.step) {
@@ -561,7 +563,7 @@ export function requestSkip(state: ProjectState, unlabelled: WorkItemState, args
   const item = withLabels(unlabelled, patch)
   const reported = patch.length ? [labelsReportedEvent(workflow, item.work_item_id, item, patch)] : []
   const current = judgeCurrentStep(state, workflow, item, 'skip')
-  if (!current.applies) return noLongerApplies(workflow, item, current, reported, 'your why was not kept (an argument goes in a decision report); the labels are.')
+  if (!current.applies) return noLongerApplies(workflow, item, current, reported, `your why was not kept (an argument goes in a decision report)${reported.length ? '; the labels are' : ''}.`)
   const step = stepAt(workflow, args.stage, args.step)!
   if (!step.skippable) throw new Refused(`Step ${args.stage}.${args.step} "${step.name}" is not skippable in workflow ${workflow.version}. Do its work and hand in its gate.`)
   refuseUntellableMove(workflow, item, moveOn(state, item, workflow, nextPosition(workflow, args.stage, args.step), { doneNow: [step.guid] }))

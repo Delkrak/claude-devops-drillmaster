@@ -68,8 +68,11 @@ export const WorkItemLabel = z.object({
     .regex(LABEL_NAME, 'a label is named with letters, digits, _ and -, starting with a letter or _')
     .refine((name) => !(CONDITION_KEYWORDS as readonly string[]).includes(name), 'and, or and not are not label names'),
   description: z.string().min(1),
-  /** For a label made from an input of an earlier Drillmaster: that input, and its option. */
-  from_input: z.object({ guid: Guid, name: z.string().min(1), option: z.string().optional() }).optional(),
+  /**
+   * For a label made from an input of an earlier Drillmaster: that input, and for an option's label
+   * its option, the option's description and the input's instruction, which its description is made of.
+   */
+  from_input: z.object({ guid: Guid, name: z.string().min(1), option: z.string().optional(), option_description: z.string().optional(), instruction: z.string().optional() }).optional(),
 })
 
 /** What the trace of a Bash or PowerShell call keeps of a matching command's output, instead of its last lines. */
@@ -351,7 +354,10 @@ export function migrateWorkflow(raw: unknown, previous?: WorkflowDocument): Work
  */
 function labelsOf_(document: Record<string, any>, oldInputs: unknown, previous: WorkflowDocument | undefined, guidFor: (existing: unknown, earlier: string | undefined, seed: string) => string) {
   if (Array.isArray(document.labels)) {
-    const all = document.labels.map(({ set_at: _setAt, by: _by, ...label }: Record<string, any>): WorkItemLabel => ({ ...(label as WorkItemLabel), guid: guidFor(label.guid, previous?.labels.find((candidate) => candidate.name === label.name)?.guid, `label:${label.name}`) }))
+    const all = document.labels.map(({ set_at: _setAt, by: _by, ...label }: Record<string, any>): WorkItemLabel => {
+      const guid = guidFor(label.guid, previous?.labels.find((candidate) => candidate.name === label.name)?.guid, `label:${label.name}`)
+      return { ...(label as WorkItemLabel), guid, ...(label.from_input ? { from_input: optionOriginOf(label as WorkItemLabel, previous?.labels.find((candidate) => candidate.guid === guid)) } : {}) }
+    })
     return { all, converted: all.flatMap((label) => (label.from_input ? [{ ...label, from_input: label.from_input }] : [])) }
   }
   // Where an input was set (set_at, or a metric's at) and by whom are dropped: every label is Agent's, reported with any call.
@@ -364,6 +370,24 @@ function labelsOf_(document: Record<string, any>, oldInputs: unknown, previous: 
   // An option's label has a GUID seeded from its input's; it counts as used, as every other GUID.
   const converted = labelsOfInputs(inputs, previous?.labels).map((label) => (label.guid === label.from_input.guid ? label : { ...label, guid: guidFor(label.guid, undefined, label.guid) }))
   return { all: converted, converted }
+}
+
+/**
+ * Where an option's label came from, in full. A document stored before labels kept the option's
+ * description and the input's instruction has them filled in: from the label of its GUID in the
+ * version before, else from its description, "<option description>. <instruction> One of: ...".
+ */
+function optionOriginOf(label: WorkItemLabel, earlier: WorkItemLabel | undefined): NonNullable<WorkItemLabel['from_input']> {
+  const origin = label.from_input!
+  if (origin.option === undefined || (origin.option_description !== undefined && origin.instruction !== undefined)) return origin
+  const kept = earlier?.from_input
+  if (kept?.guid === origin.guid && kept.option === origin.option && kept.option_description !== undefined && kept.instruction !== undefined) {
+    return { ...origin, option_description: origin.option_description ?? kept.option_description, instruction: origin.instruction ?? kept.instruction }
+  }
+  const told = label.description.replace(/\s*One of: [^]*$/, '')
+  const end = told.search(/[.!?](\s|$)/)
+  const [optionDescription, instruction] = end < 0 ? [told, ''] : [told.slice(0, told[end] === '.' ? end : end + 1), told.slice(end + 1).trim()]
+  return { ...origin, option_description: origin.option_description ?? optionDescription.trim(), instruction: origin.instruction ?? instruction }
 }
 
 export { inputsReadBy }

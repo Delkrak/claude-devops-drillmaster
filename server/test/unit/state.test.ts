@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
-import { foldState, viewWorkflow } from '../../src/core/state.js'
+import { foldState, labelNameOf, namedLabelsOf, viewWorkflow } from '../../src/core/state.js'
 import { workflowZero } from '../../src/core/workflow.js'
 import { OBJECTIVE, WORKFLOW_2 } from '../helpers.js'
 
@@ -165,5 +165,44 @@ describe('a work item key and title (issue #39)', () => {
     ])
     expect(state.workItems.wi_key!.workflow_version).toBe('2.0.0')
     expect(state.workItems.wi_key!.key).toBe('KEE-53')
+  })
+})
+
+describe("a work item's labels by name (issue #39)", () => {
+  const v1 = { ...W0, version: '1.0.0', labels: [{ guid: 'guid-bug', name: 'bug', description: 'Something is wrong.' }] }
+  // bug renamed defect, and its name given to a new label.
+  const v2 = {
+    ...W0,
+    version: '2.0.0',
+    labels: [
+      { guid: 'guid-bug', name: 'defect', description: 'Something is wrong.' },
+      { guid: 'guid-bug-2', name: 'bug', description: 'It is in the bug tracker.' },
+    ],
+  }
+  const state = { versions: [v1, v2], workflow: v2 }
+  const item = (version: string) => ({
+    workflow_version: version,
+    labels: { 'guid-bug': { name: 'bug', value: true }, 'guid-bug-2': { name: 'bug', value: false }, 'guid-gone': { name: 'ui', value: true } },
+  })
+
+  it("reads a label's name in the item's version, else the latest, else as it was reported", () => {
+    expect(labelNameOf(state, item('2.0.0'), 'guid-bug')).toBe('defect')
+    expect(labelNameOf(state, item('1.0.0'), 'guid-bug')).toBe('bug')
+    expect(labelNameOf(state, item('1.0.0'), 'guid-bug-2')).toBe('bug')
+    expect(labelNameOf(state, item('1.0.0'), 'guid-gone')).toBe('ui')
+    expect(labelNameOf(state, undefined, 'guid-gone', 'ui')).toBe('ui')
+  })
+
+  it('keeps two labels apart that come to one name, the item version keeping it', () => {
+    expect(namedLabelsOf(state, item('2.0.0'))).toEqual([
+      { guid: 'guid-bug', name: 'defect', value: true },
+      { guid: 'guid-bug-2', name: 'bug', value: false },
+      { guid: 'guid-gone', name: 'ui', value: true },
+    ])
+    expect(namedLabelsOf(state, item('1.0.0'))).toEqual([
+      { guid: 'guid-bug', name: 'bug', value: true },
+      { guid: 'guid-bug-2', name: 'bug (in workflow 2.0.0)', value: false },
+      { guid: 'guid-gone', name: 'ui', value: true },
+    ])
   })
 })

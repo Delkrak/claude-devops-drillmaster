@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { foldState } from '../../src/core/state.js'
-import { changedLabels, deliverWorkItem, handInGate, LabelsNeeded, nextPosition, patchOfInputs, recordPostMortem, recordReport, Refused, reportLabels, waitingForLabelsOf } from '../../src/core/work.js'
+import { changedLabels, deliverWorkItem, handInGate, LabelsNeeded, nextPosition, patchOfInputs, recordPostMortem, recordReport, Refused, reportLabels, requestSkip, waitingForLabelsOf } from '../../src/core/work.js'
 import { migrateWorkflow, workflowZero } from '../../src/core/workflow.js'
 import { OBJECTIVE, WORKFLOW_3 } from '../helpers.js'
 
@@ -142,7 +142,8 @@ describe('labels, read by the conditions (issue #39)', () => {
     ])
     expect(patchOfInputs([withSize], [{ name: 'small', value: 'no' }]).map((entry) => [entry.name, entry.value])).toEqual([['small', false]])
     expect(() => patchOfInputs([LABELLED], [{ name: 'ui', value: 'maybe' }])).toThrow(/pick one of yes, no/)
-    expect(() => patchOfInputs([LABELLED], [{ name: 'mood', value: 'yes' }])).toThrow(/lists no label or input "mood"; its inputs are ui, feature/)
+    expect(() => patchOfInputs([LABELLED], [{ name: 'mood', value: 'yes' }])).toThrow(/lists no label or input "mood"; its labels are ui, feature\./)
+    expect(() => patchOfInputs([withSize], [{ name: 'mood', value: 'yes' }])).toThrow(/lists no label or input "mood"; its labels are small, large; its inputs are size\./)
   })
 
   it('drops the entries a patch leaves unchanged', () => {
@@ -180,7 +181,7 @@ describe('labels, read by the conditions (issue #39)', () => {
       ['step_skip_decided', 'condition'],
     ])
     expect(decision.answer).toMatchObject({ no_longer_applies: expect.stringMatching(/^Step 1\.2 "take screenshots" applies only when ui, and ui is reported false\./), next: { stage: 1, step: 3 } })
-    expect(String(decision.answer.note)).toContain('the hand-in was not kept')
+    expect(String(decision.answer.note)).toContain('the hand-in was not kept; the labels are.')
     const after = onLabelled([...passed(1, 1, { stage: 1, step: 2 }), ...reported(1, 1, label('feature', true)), ...asEvents(decision.events)]).workItems.wi_1!
     expect(after).toMatchObject({ stage: 1, step: 3, reports: 0, condition_skipped_step_guids: [LABELLED.stages[0]!.steps[1]!.guid] })
   })
@@ -200,6 +201,19 @@ describe('labels, read by the conditions (issue #39)', () => {
     expect(after).toMatchObject({ pending_gate: null, stage: null, gates_done: true })
   })
 
+  it('refuses a skip while a gate is pending after review_failed, naming only the gate to send the labels with', () => {
+    const state = onLabelled([
+      ...passed(1, 1, { stage: 1, step: 3 }),
+      ...reported(1, 1, label('ui', false), label('feature', false)),
+      ...asEvents([
+        { type: 'gate_submitted', work_item_id: 'wi_1', stage: 1, step: 3, gate: 'drillmaster', self_check: [], text: 'reviewed' },
+        { type: 'review_failed', work_item_id: 'wi_1', stage: 1, step: 3, error: 'timeout' },
+      ]),
+    ])
+    const refused = () => requestSkip(state, state.workItems.wi_1!, { stage: 1, step: 3, why: 'w' })
+    expect(refused).toThrow('The drillmaster gate of work step 1.3 is pending. Send labels that make the step not apply with work_gate (`inputs`) when you hand it in again.')
+  })
+
   it("refuses a false step whose walk stops at a step it can't tell, storing nothing", () => {
     // At 1.3, "not ui": ui turns it false, and the walk past it reaches stage 2, which needs feature.
     const state = onLabelled(passed(1, 1, { stage: 1, step: 3 }))
@@ -216,6 +230,11 @@ describe('labels, read by the conditions (issue #39)', () => {
     const decision = handInGate(state, state.workItems.wi_1!, handIn(1, 2))
     expect(decision.events.map((event) => event.type)).toEqual(['step_skip_decided'])
     expect(decision.answer).toMatchObject({ next: { stage: 1, step: 3 } })
+    // It carries no labels, so it keeps none.
+    expect(String(decision.answer.note)).toContain('the hand-in was not kept. Next')
+    const skipped = requestSkip(state, state.workItems.wi_1!, { stage: 1, step: 2, why: 'no screenshots' })
+    expect(skipped.events.map((event) => event.type)).toEqual(['step_skip_decided'])
+    expect(String(skipped.answer.note)).toContain('your why was not kept (an argument goes in a decision report). Next')
   })
 
   it('refuses a gate whose move reaches a stage that needs a label not reported, for every gate kind', () => {
