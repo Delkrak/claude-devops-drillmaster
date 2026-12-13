@@ -273,3 +273,13 @@ export async function pinByHand(repository: string, folder: string, version: str
   git(clone, 'commit', '--quiet', '--allow-empty', '-am', `pin ${version}`)
   git(clone, 'push', '--quiet', 'origin', 'main')
 }
+
+/**
+ * A hook's environment without the developer's Claude Code config: CLAUDE_CONFIG_DIR is a folder of
+ * the test's and CLAUDE_CODE_PLUGIN_CACHE_DIR is gone, since session start reads both to warn about
+ * the plugin of before round 19 (issue #43).
+ */
+export function withoutClaudeConfig(env: NodeJS.ProcessEnv, configDir: string): NodeJS.ProcessEnv {
+  const { CLAUDE_CODE_PLUGIN_CACHE_DIR: _cache, ...rest } = env
+  return { ...rest, CLAUDE_CONFIG_DIR: configDir }
+}

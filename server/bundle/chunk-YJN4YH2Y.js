@@ -9,7 +9,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-BEIZ7JQ2.js";
+} from "./chunk-ZWHVVH4Q.js";
 
 // src/projectServer.ts
 import { spawn as spawn2 } from "node:child_process";
@@ -21416,7 +21416,7 @@ var WorkflowQueryError = class extends Error {
 };
 function viewWorkflow(state, query) {
   if (!state.workflow) {
-    throw new WorkflowQueryError("This project has no workflow yet. Owner sets the objective first (/devops-drillmaster:setup, which calls workflow_setup).");
+    throw new WorkflowQueryError("This project has no workflow yet. Owner sets the objective first (/drillmaster:setup, which calls workflow_setup).");
   }
   const workflow = query.version === void 0 ? state.workflow : findVersion(state, query.version);
   if (!workflow) {
@@ -22318,7 +22318,7 @@ function portsFromEnv(env = process.env) {
 }
 
 // src/pins.ts
-var UPGRADE_SKILL = "/devops-drillmaster:upgrade";
+var UPGRADE_SKILL = "/drillmaster:upgrade";
 var majorOf = (version2) => version2.split(".")[0];
 function pinStanding(pinnedVersion2) {
   const order = compareVersions(pinnedVersion2, VERSION);
@@ -22339,7 +22339,7 @@ function heldBecause(pinnedVersion2) {
   if (standing === "newer") return `the project is pinned to Drillmaster ${pinnedVersion2}, newer than this ${VERSION}: update the plugin as the Drillmaster README says ("Upgrading")`;
   return `the project is pinned to Drillmaster ${pinnedVersion2}, and this server is ${VERSION}: Owner moves the pin by typing ${UPGRADE_SKILL}`;
 }
-var isUpgradeCommand = (words) => /^\/devops-drillmaster:upgrade(\s|$)/.test(words.trim());
+var isUpgradeCommand = (words) => /^\/drillmaster:upgrade(\s|$)/.test(words.trim());
 
 // src/projectServer.ts
 var CannotServeProject = class extends Error {

@@ -26,7 +26,7 @@ Usage:
                                         Pin the project to this Drillmaster, ${VERSION}, never back: the
                                         running server stops, the pin is pushed to the Drillmaster
                                         repository's main, and the next session or tool call starts
-                                        ${VERSION}. In a session, Owner types /devops-drillmaster:upgrade.
+                                        ${VERSION}. In a session, Owner types /drillmaster:upgrade.
 
 Environment:
   DRILLMASTER_HOME      Where the server keeps its port file, events and repository clones (default ~/.drillmaster).
@@ -110,7 +110,7 @@ async function runCommand(argv: string[]) {
 
 function requireProject(projectDir: string) {
   const project = projectToServe(projectDir)
-  if (!project) throw new Error(`${projectDir} is not a Drillmaster project: it has no .drillmaster file. Set it up with /devops-drillmaster:setup, or drillmaster init.`)
+  if (!project) throw new Error(`${projectDir} is not a Drillmaster project: it has no .drillmaster file. Set it up with /drillmaster:setup, or drillmaster init.`)
   return project
 }
 

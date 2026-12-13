@@ -30,6 +30,7 @@ export async function readProjectServerInfo(projectKeyOfServer: string, env: Nod
 }
 
 export { VERSION } from './version.js'
+export { oldPluginRuns } from './oldPlugin.js'
 
 /** The project's server and the Drillmaster version it runs, when the one its daemon.json names still runs and serves that project. */
 export async function runningProjectServerOf(projectKeyOfServer: string, env: NodeJS.ProcessEnv = process.env) {

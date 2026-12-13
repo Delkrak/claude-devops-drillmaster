@@ -1,4 +1,4 @@
-# claude-devops-drillmaster
+# claude-drillmaster
 
 Drillmaster is a drill sergeant trained in agile, who runs your agentic development workflow like a
 bootcamp: every work item runs through your workflow step by step and gate by gate, and the work
@@ -7,11 +7,13 @@ traces and work reports feed the workflow retrospectives that keep it improving.
 ## Install
 
 ```
-/plugin marketplace add Delkrak/claude-devops-drillmaster
-/plugin install devops-drillmaster@claude-devops-drillmaster
+/plugin marketplace add Delkrak/claude-drillmaster
+/plugin install drillmaster@claude-drillmaster
 ```
 
 ## Upgrading
+
+Installed before 0.16.0? Move first, as the next section says.
 
 An upgrade moves two versions, in this order.
 
@@ -22,22 +24,22 @@ update another folder's install than the one it runs in, and then say the plugin
 session of the project (this works in the Claude desktop app, which has no `/plugin`):
 
 ```
-claude plugin marketplace update claude-devops-drillmaster
-claude plugin uninstall devops-drillmaster@claude-devops-drillmaster --scope project
-claude plugin install devops-drillmaster@claude-devops-drillmaster --scope project
+claude plugin marketplace update claude-drillmaster
+claude plugin uninstall drillmaster@claude-drillmaster --scope project
+claude plugin install drillmaster@claude-drillmaster --scope project
 ```
 
-`claude plugin list --json` shows every install of `devops-drillmaster@claude-devops-drillmaster`
+`claude plugin list --json` shows every install of `drillmaster@claude-drillmaster`
 with its `projectPath`: run the same uninstall and install in each of those worktree folders, and on
 every machine that works on the project. If `git status` then shows `.claude/settings.json`
-changed, read the diff before committing it: `devops-drillmaster@claude-devops-drillmaster` must
+changed, read the diff before committing it: `drillmaster@claude-drillmaster` must
 stay enabled. Then close the sessions still on the older plugin, and start a new one.
 
 **2. The pin**, `drillmaster.json` in the Drillmaster repository: the Drillmaster version that runs
 the project. A plugin serves every older pin of its own major version (0.11.0 serves a project
 pinned to 0.4.0, and replaces a 0.4.0 server still running), but while the pin is behind it writes
 nothing to the Drillmaster repository: older plugins can't read what it writes. Session start says
-so. Once every install is updated, **Owner** types `/devops-drillmaster:upgrade`: the pin moves to
+so. Once every install is updated, **Owner** types `/drillmaster:upgrade`: the pin moves to
 the plugin's version, what was kept on the machine is pushed, and work goes on without a restart.
 Only Owner's typed command moves it; a pin never moves back.
 
@@ -45,13 +47,81 @@ A pin newer than the plugin, or of another major version, isn't served: the tool
 and what to do (update the plugin). From a terminal, `node "<plugin folder>/server/bundle/cli.js"
 upgrade --project <work folder>` also moves the pin, after stopping the project's server.
 
+## Moving from devops-drillmaster
+
+Before 0.16.0 the plugin was `devops-drillmaster`, from the marketplace `claude-devops-drillmaster`
+(the repository `Delkrak/claude-devops-drillmaster`). A marketplace can't be renamed, so every
+install moves by hand, once per project and machine. Until it does, the old install can't update:
+its marketplace no longer holds `devops-drillmaster` (`claude plugin list --json` says "Plugin
+devops-drillmaster not found in marketplace claude-devops-drillmaster"). Never run both: each
+plugin's hooks fire, so every trace is recorded twice, and their two servers replace each other at
+every session start. While the old plugin is still enabled and installed in a folder, the new one
+says so at session start.
+
+Run the steps in a terminal, in the folder each names, with no session of the project open in any
+folder (in the Claude desktop app, a session in an unrelated folder may run them for you).
+
+**First, on the machine that commits, in the project's main checkout:**
+
+1. Close every session of the project, in every folder.
+2. `claude plugin list --json`: note each `devops-drillmaster@...` entry with its `scope` and
+   `projectPath`, in every project on the machine, not only this one. Step 4 uninstalls every
+   install from `claude-devops-drillmaster` on the machine, and this list is the only record of
+   where they were. Another project in it? Do its first step (below) now.
+3. `claude plugin uninstall devops-drillmaster@claude-devops-drillmaster --scope project`. This also
+   takes its key out of `enabledPlugins` in `.claude/settings.json`.
+4. `claude plugin marketplace remove claude-devops-drillmaster`. This takes the marketplace out of
+   `extraKnownMarketplaces` in `.claude/settings.json` and off the machine, and uninstalls every
+   other install from it, in every folder.
+5. `claude plugin marketplace add Delkrak/claude-drillmaster --scope project`
+6. `claude plugin install drillmaster@claude-drillmaster --scope project`
+7. Read the `.claude/settings.json` diff: `extraKnownMarketplaces` names `claude-drillmaster`,
+   `enabledPlugins` holds `"drillmaster@claude-drillmaster": true`, and nothing names
+   `devops-drillmaster` any more. Commit it on the main branch.
+
+**Another project on the same machine** with an install in step 2: its first step, before step 4,
+is step 3 in its root. Run no `marketplace remove` there: wherever it runs, it takes the marketplace
+off the whole machine, and the main checkout's commands then say "not found" and leave its
+settings as they were. After step 4, its `.claude/settings.json` still declares
+`claude-devops-drillmaster` in `extraKnownMarketplaces`, and no command can take that out any more:
+delete that entry by hand. (If step 4 came first, step 3 there says "not found in installed
+plugins" too: delete its `devops-drillmaster@claude-devops-drillmaster` line from `enabledPlugins`
+by hand as well.) Then steps 5 to 7 there.
+
+**Then each worktree of the project, before its next session:** if `git status` shows
+`.claude/settings.json` changed, discard that change; then merge the main branch. A worktree with
+an install of its own in step 2 lost it in step 4 (an uninstall there now says "not found in
+installed plugins", as it should); after the merge, run step 6 in it. An install from another
+marketplace, such as `devops-drillmaster@claude-coach`, which step 4 doesn't touch: in its
+`projectPath`, `claude plugin uninstall <its id> --scope <its scope>`, which works also when that
+marketplace no longer lists the plugin.
+
+**Then every other machine:** close its sessions; pull the main branch; note its installs as in
+step 2; `claude plugin marketplace remove claude-devops-drillmaster` (its installs from there go
+with it); `claude plugin marketplace add Delkrak/claude-drillmaster` (the committed settings
+already declare it; this adds it to the machine); uninstall each `devops-drillmaster@<other
+marketplace>` it noted; step 6 in each folder that had an install from `claude-devops-drillmaster`.
+`git status` should show no change; discard any.
+
+**Then the project:** change `devops-drillmaster` in the project's own files (its CLAUDE.md, docs,
+scripts) and commit. Start a session; **Owner** types `/drillmaster:upgrade` (Upgrading, step 2).
+Only once the pin has moved (while it is behind, workflow changes wait) change the workflow's texts
+that name `/devops-drillmaster:` commands, through a staged workflow change.
+
+Nothing else moves. Drillmaster's data lives in `~/.drillmaster`, which no `claude plugin` command
+touches, so events kept while the pin was behind are still there. The old project server runs until
+the first session of the new plugin replaces it. Work traces from before the move name the tools
+`mcp__plugin_devops-drillmaster_drillmaster__<tool>`; Drillmaster reads them as it reads
+`mcp__plugin_drillmaster_drillmaster__<tool>`. As with every upgrade, every machine moves before the
+pin does.
+
 ## How it is used
 
 The intended workflow, step by step. Who acts is in **bold**; the tool or hook is in `code`.
 
 **Once, to begin**
 
-1. **Owner** runs `/devops-drillmaster:setup`, states the objective and its measures, and names
+1. **Owner** runs `/drillmaster:setup`, states the objective and its measures, and names
    the Drillmaster repository: a private git repository that keeps everything of Drillmaster.
 2. **Agent** calls `workflow_setup`, and the server creates workflow `0.0.0`. It
    holds only the objective: no work stages, work policies or workflow experiments yet. The server
@@ -132,7 +202,7 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
 
 **When Owner calls for it**
 
-10. **Owner** runs `/devops-drillmaster:retrospective`.
+10. **Owner** runs `/drillmaster:retrospective`.
 11. **Agent** calls `workflow_retrospective`. **Drillmaster** first judges the last
     retrospective's actions, then reads the post mortems, the work reports, Owner's inputs, the
     measures, and where each defined measure happened. It returns its findings only, with the
@@ -228,19 +298,19 @@ sequenceDiagram
 
 | Skill | What it does |
 |---|---|
-| `/devops-drillmaster:concept` | Explains the Drillmaster concept: the philosophy, the chain of command and the workflow. |
-| `/devops-drillmaster:setup` | Owner sets the objective, its measures and the Drillmaster repository, and Drillmaster creates workflow `0.0.0`, which holds only that objective. |
-| `/devops-drillmaster:open` | Opens this project's viewer in your browser and gives its address as a link, starting the project's server when it isn't running. Works from the Claude desktop app's Code tab, in the work folder or a worktree of it. |
-| `/devops-drillmaster:work` | How Agent runs a work item with the drillmaster tools: start it by its ticket's key, do each step, report, report its labels, hand in each gate, ask Owner, and deliver it with the post mortem. |
-| `/devops-drillmaster:upgrade` | Owner types it to move the project's pin to the version of the plugin the session runs, after updating the plugin everywhere (see Upgrading). |
-| `/devops-drillmaster:retrospective` | Drillmaster's findings, talked through with Owner; each change Owner agrees is staged, handed in, approved by its hand-in number in Owner's own words, and applied as one workflow version with one workflow experiment. |
+| `/drillmaster:concept` | Explains the Drillmaster concept: the philosophy, the chain of command and the workflow. |
+| `/drillmaster:setup` | Owner sets the objective, its measures and the Drillmaster repository, and Drillmaster creates workflow `0.0.0`, which holds only that objective. |
+| `/drillmaster:open` | Opens this project's viewer in your browser and gives its address as a link, starting the project's server when it isn't running. Works from the Claude desktop app's Code tab, in the work folder or a worktree of it. |
+| `/drillmaster:work` | How Agent runs a work item with the drillmaster tools: start it by its ticket's key, do each step, report, report its labels, hand in each gate, ask Owner, and deliver it with the post mortem. |
+| `/drillmaster:upgrade` | Owner types it to move the project's pin to the version of the plugin the session runs, after updating the plugin everywhere (see Upgrading). |
+| `/drillmaster:retrospective` | Drillmaster's findings, talked through with Owner; each change Owner agrees is staged, handed in, approved by its hand-in number in Owner's own words, and applied as one workflow version with one workflow experiment. |
 
 The concept lives in [`skills/concept/SKILL.md`](skills/concept/SKILL.md). Everything else in
 Drillmaster is built on it.
 
 ## The Drillmaster server
 
-`server/` is the npm package `claude-devops-drillmaster`. It is the only thing that stores anything:
+`server/` is the npm package `drillmaster`. It is the only thing that stores anything:
 
 - the plugin's MCP server (`drillmaster mcp`) forwards Agent's tool calls to it;
 - the hooks send their traces to its REST endpoints.
@@ -262,7 +332,7 @@ on different versions run side by side and know nothing of each other.
 - While the pin is behind the server's version, the server serves and records, but writes nothing
   to the Drillmaster repository, and workflow changes wait. It reads the pin when it first needs it
   and again after each sync, so a pin another machine moves past it holds its writes too.
-- `/devops-drillmaster:upgrade` (the `drillmaster_upgrade` tool) moves the pin to the server's
+- `/drillmaster:upgrade` (the `drillmaster_upgrade` tool) moves the pin to the server's
   version when Owner's latest message is that command; the server pushes what it kept and serves
   on. `drillmaster upgrade` does the same from a terminal, stopping the server first.
 - In a folder without `.drillmaster`, setup is all Drillmaster does. It runs on the plugin's own
@@ -288,7 +358,7 @@ on different versions run side by side and know nothing of each other.
 | `work_item_deliver` | Delivers the work item with Agent's workflow post mortem, once every gate has passed. Its summary is the last accepted gate hand-in. |
 | `work_item_status` | Shows where a work item is, its labels and the labels it waits for, with its work reports, work traces, and what waits for Owner; reads Owner's words and records Owner's decisions. |
 | `viewer_open` | Opens the project's read-only viewer in Owner's browser and gives its address, starting the project's server when it isn't running. |
-| `drillmaster_upgrade` | Moves the project's pin to the plugin's version when Owner's latest message is `/devops-drillmaster:upgrade`; says what moved or what stands in the way. Answered by the plugin itself. |
+| `drillmaster_upgrade` | Moves the project's pin to the plugin's version when Owner's latest message is `/drillmaster:upgrade`; says what moved or what stands in the way. Answered by the plugin itself. |
 
 Every work tool answers in markdown, for Agent, and with the same data as `structuredContent`. A
 call to a tool or a field the tools had before 0.15 is refused with the call to make now.
@@ -425,8 +495,8 @@ claude --plugin-dir <path to this repo>
 The CLI:
 
 ```
-drillmaster open      # this project's viewer in your browser (in Claude: /devops-drillmaster:open)
-drillmaster upgrade   # pin the project to this Drillmaster (in Claude: Owner types /devops-drillmaster:upgrade)
+drillmaster open      # this project's viewer in your browser (in Claude: /drillmaster:open)
+drillmaster upgrade   # pin the project to this Drillmaster (in Claude: Owner types /drillmaster:upgrade)
 drillmaster init --objective "<Owner's objective>" --measure gate_rejections_per_item --repository <git url> [--folder <name>]
 drillmaster inspect [--json]
 ```
@@ -434,7 +504,7 @@ drillmaster inspect [--json]
 ## The viewer
 
 Each project's server also serves a read-only web viewer of that project at its own address,
-on a port that changes from run to run. To open it, type `/devops-drillmaster:open` in a Claude
+on a port that changes from run to run. To open it, type `/drillmaster:open` in a Claude
 session in the work folder or a worktree of it, or run `drillmaster open` there. Both start the
 project's server when it isn't running, open your browser and give the address;
 `DRILLMASTER_BROWSER=none` gives only the address. Each page answers one question for Owner:

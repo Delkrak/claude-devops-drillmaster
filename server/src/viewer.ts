@@ -15,7 +15,7 @@ export const VIEWER_OPEN_TOOL: ToolDefinition = {
 }
 
 export const NOT_A_PROJECT_TO_VIEW =
-  'This folder is not a Drillmaster project: it has no .drillmaster file, so there is no viewer to open. Owner sets it up with /devops-drillmaster:setup.'
+  'This folder is not a Drillmaster project: it has no .drillmaster file, so there is no viewer to open. Owner sets it up with /drillmaster:setup.'
 
 export interface OpenedViewer {
   /** The viewer's address, when the folder is a project. */

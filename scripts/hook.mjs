@@ -32,11 +32,22 @@ const forwardHook = async () => {
   if (!hookEvent) return
   const payload = readHookPayload()
   const projectDir = process.env.CLAUDE_PROJECT_DIR ?? payload.cwd ?? process.cwd()
-  const { projectToServe, readProjectServerInfo, VERSION } = await buildModule('projectLocator.js')
+  const { projectToServe, readProjectServerInfo, VERSION, oldPluginRuns } = await buildModule('projectLocator.js')
   // A folder without .drillmaster isn't traced.
   const project = projectToServe(projectDir)
   if (!project) return
   const body = { project: projectDir, payload }
+  // Session start warns while the plugin of before the rename runs here too. Checked here, in the
+  // session's own environment, not in the shared project server's. It never throws; a throw here
+  // would still lose the whole session-start output, so it is caught as well.
+  let oldPluginWarning
+  if (hookEvent === 'SessionStart') {
+    try {
+      oldPluginWarning = oldPluginRuns(projectDir, process.env)
+    } catch {
+      oldPluginWarning = undefined
+    }
+  }
 
   let serverAnswer
   // A session start whose server can't start says why (a pin behind this version, the server says itself).
@@ -59,18 +70,22 @@ const forwardHook = async () => {
       pinNotice = `Drillmaster can't serve this project: ${error instanceof Error ? error.message : String(error)}`
     }
   }
-  const output = withNotice(serverAnswer?.output, pinNotice)
+  const output = withNotices(serverAnswer?.output, [pinNotice, oldPluginWarning])
   if (output) process.stdout.write(JSON.stringify(output))
 }
 
-/** The notice is shown to Owner, and added to what Agent is told at session start. */
-const withNotice = (output, notice) => {
-  if (!notice) return output
+/**
+ * The notices are shown to Owner after the server's own (a pin behind, say), each its own
+ * paragraph, and added to what Agent is told at session start.
+ */
+const withNotices = (output, notices) => {
+  const shown = notices.filter(Boolean)
+  if (!shown.length) return output
   const context = output?.hookSpecificOutput?.additionalContext
   return {
     ...output,
-    systemMessage: notice,
-    hookSpecificOutput: { ...output?.hookSpecificOutput, hookEventName: 'SessionStart', additionalContext: context ? `${context}\n${notice}` : notice },
+    systemMessage: [output?.systemMessage, ...shown].filter(Boolean).join('\n\n'),
+    hookSpecificOutput: { ...output?.hookSpecificOutput, hookEventName: 'SessionStart', additionalContext: [context, ...shown].filter(Boolean).join('\n') },
   }
 }
 

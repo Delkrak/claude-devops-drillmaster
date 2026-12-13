@@ -7,7 +7,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { projectKey } from '../../src/adapters/projects.js'
 import { VERSION } from '../../src/version.js'
-import { OBJECTIVE, tempDir } from '../helpers.js'
+import { OBJECTIVE, tempDir, withoutClaudeConfig } from '../helpers.js'
 
 // The plugin as a marketplace install gets it: only the files git ships, no npm install, no build.
 // Everything it runs (the MCP command, the hooks, the project server, the viewer) must come from them.
@@ -22,7 +22,7 @@ let drillmasterRepository: string
 let client: Client
 const pluginRoot = () => path.join(installed.dir, 'drillmaster')
 const serverInfoFile = () => path.join(home.dir, 'projects', projectKey({ url: drillmasterRepository, folder: 'installed' }), 'daemon.json')
-const environment = () => ({ ...(process.env as Record<string, string>), DRILLMASTER_HOME: home.dir, CLAUDE_PROJECT_DIR: project.dir, CLAUDE_PLUGIN_ROOT: pluginRoot(), DRILLMASTER_REVIEWER: 'none' })
+const environment = () => ({ ...(withoutClaudeConfig(process.env, path.join(home.dir, 'claude-config')) as Record<string, string>), DRILLMASTER_HOME: home.dir, CLAUDE_PROJECT_DIR: project.dir, CLAUDE_PLUGIN_ROOT: pluginRoot(), DRILLMASTER_REVIEWER: 'none' })
 
 /** Copies the files git would ship (tracked, or new and not ignored) to where a marketplace install puts the plugin. */
 async function installAsTheMarketplaceDoes() {
