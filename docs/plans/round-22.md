@@ -76,8 +76,8 @@ On `EEXIST` the server reads `daemon.json` and its identity through one open han
 
 - 🟥 **It names a server that answers** (`/health` gives this project and that pid, as
   `runningProjectServer` checks today): this server lost and stops, as today.
-- 🟥 **It is empty or doesn't parse:** a server of an earlier build may be between its `open(wx)`
-  and its write (see "Earlier builds"). The server reads again every 50 ms until it parses, or
+- 🟥 **It is empty or doesn't parse:** another server may be between its `open(wx)`
+  and its write (the no-link fallback). The server reads again every 50 ms until it parses, or
   until 2 s have passed since this server first saw that file (the same identity), measured by
   this server's own clock: not by the file's mtime, which a network or synced home may skew and
   FAT keeps only to 2 s. Still empty or unparseable then, it is dead.
@@ -104,8 +104,8 @@ own pid), and both win. Instead:
   `mtimeNs`, and the same content), it removes it and tries the link again, which decides between
   all servers as a first claim does. Content alone isn't enough: every empty file is the same.
   The `ino` alone isn't either: Linux may give a deleted file's number to the next file.
-- 🟥 If it moved something else (a server that linked its own file in meanwhile, or an earlier
-  build's new empty file), it puts it back with `link(stale, daemon.json)`, removes its `.stale`
+- 🟥 If it moved something else (a server that linked its own file in meanwhile, or a
+  fallback claim's new empty file), it puts it back with `link(stale, daemon.json)`, removes its `.stale`
   name, and starts again from the read, where it will find that server and wait or stop. If the
   put-back fails with `EEXIST` (a third server linked in the moment the name was free), the moved
   server is no longer named and stops at its next check (below).
@@ -119,7 +119,7 @@ own pid), and both win. Instead:
   it would watch the moved-away file) and re-reads `daemon.json` on each event (Owner, Q1: "why
   poll, why not listen?"). Events may be coalesced, and on network or synced folders they may not
   come at all, so it also reads the file every 30 s. If it names another pid, this server stops. A
-  missing file, an empty or unparseable one (an earlier build mid-claim, or the no-link fallback),
+  missing file, an empty or unparseable one (a no-link fallback claim mid-write),
   a read that fails (`EBUSY` or `EPERM` from an antivirus, `ENOENT`), or its own pid changes
   nothing. The re-read doesn't look at the event's file name (it may be null, and moves come under
   other names: `.tmp`, `.stale`, `.probe`), and re-reads run one at a time: events during a read
@@ -131,8 +131,7 @@ own pid), and both win. Instead:
   handle on the folder, which on Windows can block deleting it), the port is closed, its work ends
   (`app.idle()`), and then it exits. Stopped by the check, it leaves the file alone (it isn't
   its own); stopped by a signal, it removes the file only while it is its own (below).
-- 🟥 This is what makes the rare cases end with one server: a put-back that lost (above), an
-  earlier build writing over a claim (below), or a takeover of a server that was alive but didn't
+- 🟥 This is what makes the rare cases end with one server: a put-back that lost (above) or a takeover of a server that was alive but didn't
   answer for 5 s. Nobody finds an unannounced server, so stopping it loses only what a caller
   that already had its URL sends next (one failed call, above).
 - 🟥 It also ends the case round 20 left: a start that returned another server while the file
@@ -152,34 +151,11 @@ own pid), and both win. Instead:
 
 ### Earlier builds after an upgrade
 
-A server of an earlier build (0.17.0 and before) still claims the old way. The new claim copes:
-
-- 🟥 **An earlier server mid-claim:** its empty file is waited on for up to 2 s instead of taken
-  over; the new server then finds that server answering and stops.
-- 🟥 **An earlier server creating its empty file while a new server takes over an old empty
-  one:** the move takes the earlier server's file, whose identity differs from the dead one
-  judged, so it is put back, not removed.
-- 🟥 **An earlier server writing over a new claim:** an earlier build overwrites only a file whose
-  server doesn't answer within 1.5 s. If that happens to a busy new server, the new server is no
-  longer named and stops at its next check. The earlier one serves until the next start of the new
-  build replaces it.
-- 🟥 **A late earlier server after `upgradeProject`:** an earlier-build start launched a server;
-  `upgradeProject` (projectServer.ts:142-154) stops the running one (line 151) and only then
-  pushes the pin (line 152). A late server that announces itself between the two reads the old
-  pin, which is its own version, so its writes are not held, and it keeps that pin cached until
-  its next sync, 5 minutes on (app.ts:711-720): it may write to the clone while `pushPin` does.
-  One announcing after the pin moved reads the newer pin and writes nothing (`heldBecause`,
-  pins.ts:29-34). Either way, the next start of the new build finds its version isn't this build's
-  and replaces it (projectServer.ts:72-77). This round makes `upgradeProject` look once more
-  after `pushPin` and stop the announced server only when its version (`runningProjectServerOf`)
-  isn't this build's, by its pid (`onlyPid`): that ends the first case at once (see Q2), while a
-  server of this build that a session started meanwhile reads the new pin and is kept. A server
-  still later than that is of the second, held case.
-- 🟥 Only the CLI's `upgradeProject` has this window. The usual upgrade, `/drillmaster:upgrade` in
-  a session (upgrade.ts:26-55, POST /projects/pin), moves the pin inside the running new-build
-  server without stopping it, so a late earlier-build server there finds it announced and loses.
-- 🟥 Once every server is of a build with this round's claim, a late server loses to whatever is
-  named, or stops at its next check.
+- 🟧 Owner, while this was being built: "don't worry about old servers". Nothing in this round is
+  for servers of earlier builds (0.17.0 and before). The second stop in `upgradeProject` that Q2
+  chose is dropped, since it was there only for them, and so is the interleaving test with an
+  earlier build's claimer. The empty-file wait stays: a new server on a filesystem without hard
+  links creates the file and then writes it, too.
 
 ### Windows and Linux
 
@@ -235,8 +211,8 @@ Tests first. The harness test is written against the claim as it is today, moved
   wait (50 ms, 500 ms) is one step that moves the clock. Retry bounds are small in tests (3
   rounds). The scheduler runs every schedule with at most 3 switches between claimers (bounded
   preemption): exhaustive interleaving is far too large (two claimers of about 30 steps each). 3
-  switches reach today's empty-window race (1 switch), two takeovers of one dead file (2) and an
-  earlier build's new empty file moved during a takeover (3); races that need more are run as
+  switches reach today's empty-window race (1 switch), two takeovers of one dead file (2) and a
+  fallback claim's new empty file moved during a takeover (3); races that need more are run as
   directed schedules (below). Starts: no file, an empty file, a file naming a dead server, one
   naming a live server that answers late. In each schedule: exactly one claimer is named in
   `daemon.json`; every other one lost or stops at its next check (a step the scheduler runs, as
@@ -244,18 +220,18 @@ Tests first. The harness test is written against the claim as it is today, moved
   left. Content and identity that disagree are a mismatch, put back, never a failure of the
   oracle. It is deterministic, and the claim as it is today fails it on every run: the schedule
   where B reads between A's `open(wx)` and A's write is among the first ones run.
+- 🟧 **Two modelling choices in the harness, found while building:** a claimer between creating a
+  file and writing it is urgent, and no one's wait runs meanwhile (that gap takes microseconds,
+  far less than the 2 s wait). Without this, the scheduler can hold a fallback claim there for the
+  whole wait, which can't happen. Calls on a claimer's own files (`.tmp`, `.probe`, its `.stale`
+  read) take no scheduling step, since nothing else touches them. That brings the run from over
+  two minutes to seconds.
 - 🟥 **Three claimers over a dead file**, swept with at most 3 switches, plus the lost put-back,
   which needs 4, as a directed schedule: A judges the file dead; B takes it over and links; A
   moves B's file and sees another identity; C links; A's put-back gets `EEXIST`. Then B stops at
   its next check, C is named, and nothing is left.
-- 🟥 **An earlier build's claimer** (today's `open(wx)` then write, and its `writeFile` over a
-  dead file, as a scripted claimer) with new ones: a new one never removes the earlier one's
-  young empty file, also when it moves it during a takeover of an older empty one (the identity
-  case); when the earlier one writes over a new claim, the new one stops at its next check.
 - 🟥 **Removing only one's own file:** a stop whose file was taken over meanwhile leaves the new
-  claim and never moves it; `stopProjectServer` after another start claimed leaves it;
-  `upgradeProject` stops an earlier-build server that announced itself between its first stop and
-  `pushPin`, and keeps one of this build.
+  claim and never moves it; `stopProjectServer` after another start claimed leaves it.
 - 🟥 **A busy live server:** one that answers `/health` only after 3 s is not taken over.
 - 🟥 **A reused pid** (real processes): a `daemon.json` naming a live unrelated process (the test's
   own node child) is taken over, and the start returns within its 15 s.
@@ -286,8 +262,7 @@ Tests first in each phase; each phase leaves the suite green.
 3. 🟥 The new claim: tmp file, link, identity, the empty-file wait, the busy-server wait, takeover
    by move, retries, the probe and fallback, leftovers; the sync after the claim. The interleaving
    tests pass.
-4. 🟥 `removeInfoFileOf` in a server's stop and in `stopProjectServer`; the second stop in
-   `upgradeProject` (earlier builds only); the single stop routine, the folder watch and the 30 s
+4. 🟥 `removeInfoFileOf` in a server's stop and in `stopProjectServer`; the single stop routine, the folder watch and the 30 s
    read; the sandbox script's `stop()`.
 5. 🟥 Real-process tests on both OSes.
 6. 🟥 Version (from the Dispatcher, by the PR's place in the stack), typecheck, full suite,
@@ -305,7 +280,8 @@ Asked one at a time, each with a recommendation.
   a claim, or a busy server taken over leave a server running unannounced on the project's clone.
   Owner: "why poll, why not listen?"; then, offered listening on the folder with a 30 s backup
   read, chose that.
-- 🟥 Q2 (Owner: "Stop earlier build again"): A late server of an earlier build after a CLI upgrade:
+- 🟧 Q2 (Owner: "Stop earlier build again"; then, while building: "don't worry about old servers",
+  so it is dropped): A late server of an earlier build after a CLI upgrade:
   have `upgradeProject` look once more after it moved the pin and stop an announced server of an
   earlier build, or leave it to the next start of the new build? Recommended: stop it; it costs
   nothing when there is none, it keeps a server of this build, and it ends the only case where

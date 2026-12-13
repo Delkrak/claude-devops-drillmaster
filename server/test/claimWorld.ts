@@ -131,22 +131,32 @@ export class FakeFs {
   }
 }
 
-/** Lets one claimer at a time take its next step; free running when no schedule is set. */
+/**
+ * Lets one claimer at a time take its next step; free running when no schedule is set. A claimer
+ * between creating a file and writing it is urgent: no one's wait runs meanwhile, as that gap takes
+ * microseconds, far less than the 2 s an empty daemon.json is waited on.
+ */
 export class Scheduler {
-  private readonly waiting = new Map<number, () => void>()
+  private readonly waiting = new Map<number, { resume: () => void; kind: string }>()
+  readonly urgent = new Set<number>()
   free = false
 
-  step(claimer: number): Promise<void> {
+  step(claimer: number, kind: string): Promise<void> {
     if (this.free) return Promise.resolve()
-    return new Promise((resolve) => this.waiting.set(claimer, resolve))
+    return new Promise((resume) => this.waiting.set(claimer, { resume, kind }))
   }
 
   runnable() {
-    return [...this.waiting.keys()].sort((a, b) => a - b)
+    const waiting = [...this.waiting.entries()]
+    const urgentWaits = waiting.some(([claimer]) => this.urgent.has(claimer))
+    return waiting
+      .filter(([, { kind }]) => !(urgentWaits && kind === 'sleep'))
+      .map(([claimer]) => claimer)
+      .sort((a, b) => a - b)
   }
 
   go(claimer: number) {
-    const resume = this.waiting.get(claimer)!
+    const { resume } = this.waiting.get(claimer)!
     this.waiting.delete(claimer)
     resume()
   }
@@ -172,24 +182,54 @@ export function makeWorld(fsOptions: FakeFsOptions = {}): World {
   const scheduler = new Scheduler()
   const alive = new Set<number>()
   const silentFor = new Map<number, number>()
-  const portsOf = (claimer: number, _pid: number): ClaimPorts => {
-    const step = async <T>(call: () => T) => {
-      await scheduler.step(claimer)
+  const portsOf = (claimer: number, pid: number): ClaimPorts => {
+    // A call on this claimer's own files only (daemon.json.<pid>.tmp, .probe, .stale) can't race with
+    // another claimer's: it runs without a step of its own, so schedules differ only where it matters.
+    const ownOnly = (...files: string[]) => files.every((file) => path.basename(file).startsWith(`daemon.json.${pid}.`))
+    const step = async <T>(call: () => T, kind = 'fs', files: string[] = []) => {
+      if (files.length === 0 || !ownOnly(...files)) await scheduler.step(claimer, kind)
       return call()
     }
     return {
-      openExclusive: (file) => step(() => fs.openExclusive(file) as ClaimHandle),
+      openExclusive: (file) =>
+        step(
+          () => {
+            const inode = fs.openExclusive(file)
+            scheduler.urgent.add(claimer)
+            return inode as ClaimHandle
+          },
+          'fs',
+          [file],
+        ),
       writeHandle: (handle, content) => step(() => fs.writeHandle(handle as Inode, content)),
-      closeHandle: (handle) => step(() => fs.closeHandle(handle as Inode)),
+      closeHandle: (handle) =>
+        step(() => {
+          scheduler.urgent.delete(claimer)
+          fs.closeHandle(handle as Inode)
+        }),
       // Opening with O_TRUNC and writing are two calls: between them the file is empty.
       writeFile: async (file, content) => {
-        const inode = await step(() => fs.truncateOrCreate(file))
-        await step(() => fs.writeHandle(inode, content))
+        const inode = await step(
+          () => {
+            if (!ownOnly(file)) scheduler.urgent.add(claimer)
+            return fs.truncateOrCreate(file)
+          },
+          'fs',
+          [file],
+        )
+        await step(
+          () => {
+            scheduler.urgent.delete(claimer)
+            fs.writeHandle(inode, content)
+          },
+          'fs',
+          [file],
+        )
       },
-      link: (existing, newPath) => step(() => fs.link(existing, newPath)),
-      rename: (from, to) => step(() => fs.rename(from, to)),
-      unlink: (file) => step(() => fs.unlink(file)),
-      read: (file) => step(() => fs.read(file)),
+      link: (existing, newPath) => step(() => fs.link(existing, newPath), 'fs', [existing, newPath]),
+      rename: (from, to) => step(() => fs.rename(from, to), 'fs', [from, to]),
+      unlink: (file) => step(() => fs.unlink(file), 'fs', [file]),
+      read: (file) => step(() => fs.read(file), 'fs', [file]),
       list: (dir) => step(() => fs.list(dir)),
       answers: (info: DaemonInfo) =>
         step(() => {
@@ -205,7 +245,7 @@ export function makeWorld(fsOptions: FakeFsOptions = {}): World {
       sleep: (ms) =>
         step(() => {
           fs.clockMs += ms
-        }),
+        }, 'sleep'),
     }
   }
   return { fs, scheduler, alive, silentFor, portsOf }
@@ -241,10 +281,15 @@ const switchCost = (option: number, options: number[], previous: number | undefi
 
 /**
  * Every schedule with at most `maxSwitches` switches away from a claimer that could go on (bounded
- * preemption). `setup` makes a fresh world and its programs; `check` judges the end of each run.
- * Returns how many schedules ran.
+ * preemption). `setup` makes a fresh world and its programs; `check` judges the end of each run,
+ * and stops the search by returning true. Returns how many schedules ran.
  */
-export async function everySchedule(maxSwitches: number, setup: () => { world: World; programs: Array<() => Promise<void>> }, check: (world: World, schedule: number[]) => void | Promise<void>, limit = 200_000) {
+export async function everySchedule(
+  maxSwitches: number,
+  setup: () => { world: World; programs: Array<() => Promise<void>> },
+  check: (world: World, schedule: number[]) => void | boolean | Promise<void | boolean>,
+  limit = 500_000,
+) {
   const toRun: number[][] = [[]]
   let runs = 0
   while (toRun.length > 0) {
@@ -252,7 +297,8 @@ export async function everySchedule(maxSwitches: number, setup: () => { world: W
     const { world, programs } = setup()
     const decisions = await runSchedule(world, programs, prefix)
     const schedule = decisions.map((decision) => decision.chosen)
-    await check(world, schedule)
+    // A check that returns true has seen enough: the search stops.
+    if ((await check(world, schedule)) === true) return runs + 1
     if (++runs > limit) throw new Error(`more than ${limit} schedules`)
     let switches = 0
     for (let i = 0; i < decisions.length; i++) {

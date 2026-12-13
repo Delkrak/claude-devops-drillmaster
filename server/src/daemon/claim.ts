@@ -1,3 +1,4 @@
+import path from 'node:path'
 import type { DaemonInfo } from '../projectLocator.js'
 
 /**
@@ -81,23 +82,220 @@ const parseInfo = (content: string): DaemonInfo | undefined => {
   }
 }
 
-/** Only one server announces itself per project: a file left by a server that stopped is taken over. */
-export async function claimInfoFile(infoFile: string, ownInfo: DaemonInfo, ports: ClaimPorts, _options: ClaimOptions = CLAIM_OPTIONS): Promise<ClaimOutcome> {
-  try {
-    const handle = await ports.openExclusive(infoFile)
-    await ports.writeHandle(handle, JSON.stringify(ownInfo))
-    await ports.closeHandle(handle)
-    return 'won'
-  } catch {
-    const read = await ports.read(infoFile)
-    const otherInfo = read && parseInfo(read.content)
-    if (otherInfo && otherInfo.pid !== ownInfo.pid && (await ports.answers(otherInfo))) return 'lost'
-    await ports.writeFile(infoFile, JSON.stringify(ownInfo))
-    return 'won'
+const codeOf = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code
+/** What Windows answers for a moment while another program (an antivirus, the indexer) holds a file. */
+const TRANSIENT = new Set(['EBUSY', 'EACCES', 'EPERM'])
+
+const sameFile = (a: FileRead, b: FileRead) =>
+  a.content === b.content && a.identity.ino === b.identity.ino && a.identity.size === b.identity.size && a.identity.mtimeNs === b.identity.mtimeNs
+
+/** A file of this process's own beside daemon.json: daemon.json.<pid>.tmp, .stale, .probe or .probe-link. */
+const ownFile = (infoFile: string, pid: number, kind: 'tmp' | 'stale' | 'probe' | 'probe-link') => `${infoFile}.${pid}.${kind}`
+
+class Claim {
+  private readonly note: (event: string) => void
+
+  constructor(
+    private readonly infoFile: string,
+    private readonly pid: number,
+    private readonly ports: ClaimPorts,
+    private readonly options: ClaimOptions,
+  ) {
+    this.note = options.note ?? (() => {})
+  }
+
+  async retrying<T>(call: () => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await call()
+      } catch (error) {
+        if (!TRANSIENT.has(codeOf(error) ?? '') || attempt >= this.options.transientTries) throw error
+        await this.ports.sleep(this.options.transientDelayMs)
+      }
+    }
+  }
+
+  async remove(file: string) {
+    try {
+      await this.retrying(() => this.ports.unlink(file))
+    } catch (error) {
+      if (codeOf(error) !== 'ENOENT') throw error
+    }
+  }
+
+  /** Creates the file with this content, failing with EEXIST when it exists: by a link, or where links don't work, by create-then-write. */
+  async place(from: string | undefined, content: string) {
+    if (from !== undefined) return this.retrying(() => this.ports.link(from, this.infoFile))
+    const handle = await this.retrying(() => this.ports.openExclusive(this.infoFile))
+    try {
+      await this.ports.writeHandle(handle, content)
+    } finally {
+      await this.ports.closeHandle(handle)
+    }
+  }
+
+  /**
+   * Whether hard links work in this folder (not on FAT, exFAT, some network or synced folders). Their
+   * errors there can't be told from a moment's refusal on Windows, so a probe decides, not the claim.
+   */
+  async linksWork() {
+    const probe = ownFile(this.infoFile, this.pid, 'probe')
+    const probeLink = ownFile(this.infoFile, this.pid, 'probe-link')
+    await this.ports.writeFile(probe, '')
+    try {
+      await this.retrying(() => this.ports.link(probe, probeLink))
+      return true
+    } catch (error) {
+      // A leftover of a process that had this pid: links work.
+      return codeOf(error) === 'EEXIST'
+    } finally {
+      await this.remove(probeLink)
+      await this.remove(probe)
+    }
+  }
+
+  /** Removes what processes that are gone left beside daemon.json, once it is a minute old. */
+  async removeLeftovers() {
+    const dir = path.dirname(this.infoFile)
+    const pattern = new RegExp(`^${path.basename(this.infoFile).replace(/[.]/g, '\\.')}\\.(\\d+)\\.(tmp|stale|probe|probe-link)$`)
+    for (const name of await this.ports.list(dir)) {
+      const pid = Number(pattern.exec(name)?.[1])
+      if (!pid || pid === this.pid) continue
+      const file = path.join(dir, name)
+      const read = await this.ports.read(file)
+      if (!read || this.ports.now() - Number(read.identity.mtimeNs / 1_000_000n) < this.options.leftoverAgeMs) continue
+      if (await this.ports.isProcess(pid)) continue
+      await this.remove(file).catch(() => {})
+    }
+  }
+
+  /** What the daemon.json there now is: gone, a server that answers, or dead (with what was read, to take it over). */
+  async judge(): Promise<{ kind: 'gone' } | { kind: 'alive' } | { kind: 'dead'; file: FileRead }> {
+    let judged: FileRead | undefined
+    let since = 0
+    for (;;) {
+      const file = await this.retrying(() => this.ports.read(this.infoFile))
+      if (!file) return { kind: 'gone' }
+      // Waits count from when this server first saw this file, by its own clock: a network home may
+      // skew mtime, and FAT keeps it only to 2 s.
+      if (!judged || !sameFile(judged, file)) {
+        judged = file
+        since = this.ports.now()
+      }
+      const waited = this.ports.now() - since
+      const info = parseInfo(file.content)
+      if (!info) {
+        // An earlier build creates daemon.json empty, then writes it.
+        if (waited >= this.options.emptyWaitMs) return { kind: 'dead', file }
+        await this.ports.sleep(this.options.emptyPollMs)
+        continue
+      }
+      // A file naming this pid that this claim didn't place: a process long gone had this pid.
+      if (info.pid === this.pid) return { kind: 'dead', file }
+      if (await this.ports.answers(info)) return { kind: 'alive' }
+      if (!(await this.ports.isProcess(info.pid))) return { kind: 'dead', file }
+      // The process runs: the server may be too busy to answer, or the pid another program's by now.
+      if (waited >= this.options.busyWaitMs) return { kind: 'dead', file }
+      await this.ports.sleep(this.options.busyPollMs)
+    }
+  }
+
+  /**
+   * Moves daemon.json to this process's .stale name and removes it, when it is still `expected`. Only
+   * one rename gets each file; one that got another file (a claim made meanwhile) puts it back.
+   */
+  async removeIfStill(expected: FileRead) {
+    const stale = ownFile(this.infoFile, this.pid, 'stale')
+    try {
+      await this.retrying(() => this.ports.rename(this.infoFile, stale))
+    } catch (error) {
+      if (codeOf(error) === 'ENOENT') return false
+      throw error
+    }
+    const moved = await this.retrying(() => this.ports.read(stale))
+    const removed = moved !== undefined && sameFile(moved, expected)
+    if (moved && !removed) {
+      this.note('moved another')
+      await this.putBack(stale, moved)
+    }
+    await this.remove(stale)
+    return removed
+  }
+
+  /** Puts back a file moved by mistake, by a link (the same file), or where links don't work, as a copy. */
+  private async putBack(stale: string, moved: FileRead) {
+    try {
+      try {
+        await this.place(stale, moved.content)
+      } catch (error) {
+        if (codeOf(error) === 'EEXIST') throw error
+        await this.place(undefined, moved.content)
+      }
+    } catch (error) {
+      if (codeOf(error) !== 'EEXIST') throw error
+      // Another server claimed the free name first: the moved one is no longer named and stops at its next check.
+      this.note('put-back lost')
+    }
+  }
+
+  async claim(ownInfo: DaemonInfo): Promise<ClaimOutcome> {
+    const links = await this.linksWork()
+    if (!links) this.note('no links')
+    await this.removeLeftovers()
+    const content = JSON.stringify(ownInfo)
+    const tmp = ownFile(this.infoFile, this.pid, 'tmp')
+    if (links) {
+      // A leftover of a process that had this pid may still be linked as daemon.json: never write into it.
+      await this.remove(tmp)
+      await this.ports.writeFile(tmp, content)
+    }
+    try {
+      for (let round = 0; round < this.options.maxRounds; round++) {
+        try {
+          await this.place(links ? tmp : undefined, content)
+          return 'won'
+        } catch (error) {
+          if (codeOf(error) !== 'EEXIST') throw error
+        }
+        const judged = await this.judge()
+        if (judged.kind === 'alive') return 'lost'
+        if (judged.kind === 'dead' && (await this.removeIfStill(judged.file))) this.note('took over')
+      }
+      return { failed: `${this.infoFile} was still taken after ${this.options.maxRounds} tries` }
+    } finally {
+      if (links) await this.remove(tmp)
+    }
   }
 }
 
+/**
+ * Only one server announces itself per project. It writes its info in full to a file of its own and
+ * links that into place, which fails when daemon.json exists; a daemon.json whose server is gone is
+ * moved away, removed only while it is the one judged dead, and the link is tried again.
+ */
+export function claimInfoFile(infoFile: string, ownInfo: DaemonInfo, ports: ClaimPorts, options: ClaimOptions = CLAIM_OPTIONS): Promise<ClaimOutcome> {
+  return new Claim(infoFile, ownInfo.pid, ports, options).claim(ownInfo)
+}
+
+/**
+ * Removes daemon.json while it names `pid`: read first, so a file that isn't that server's is never
+ * moved; then moved away and removed only while it is the same file. `removerPid` names the move.
+ */
+export async function removeInfoFileOf(infoFile: string, pid: number, ports: ClaimPorts, removerPid: number, options: ClaimOptions = CLAIM_OPTIONS) {
+  const claim = new Claim(infoFile, removerPid, ports, options)
+  const file = await claim.retrying(() => ports.read(infoFile))
+  if (!file || parseInfo(file.content)?.pid !== pid) return false
+  return claim.removeIfStill(file)
+}
+
 /** Whether this server is still the one daemon.json names: 'lost' only when it names another pid. */
-export async function checkClaim(_infoFile: string, _ownPid: number, _ports: ClaimPorts): Promise<'kept' | 'lost'> {
-  return 'kept'
+export async function checkClaim(infoFile: string, ownPid: number, ports: ClaimPorts): Promise<'kept' | 'lost'> {
+  try {
+    const read = await ports.read(infoFile)
+    const info = read && parseInfo(read.content)
+    return info && info.pid !== ownPid ? 'lost' : 'kept'
+  } catch {
+    // A read Windows refuses for a moment, or a file gone: nothing to go by.
+    return 'kept'
+  }
 }

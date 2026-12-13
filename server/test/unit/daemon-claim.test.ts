@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { checkClaim, claimInfoFile, type ClaimOptions, type ClaimOutcome, type ClaimPorts } from '../../src/daemon/claim.js'
+import { checkClaim, claimInfoFile, type ClaimOptions, type ClaimOutcome } from '../../src/daemon/claim.js'
 import type { DaemonInfo } from '../../src/projectLocator.js'
 import { everySchedule, makeWorld, type FakeFsOptions, type World } from '../claimWorld.js'
 
@@ -23,37 +23,16 @@ const BUSY_PID = 777
 const infoOf = (pid: number): DaemonInfo => ({ port: pid, pid, url: `http://127.0.0.1:${pid}`, version: '9.9.9' })
 const pidOf = (id: number) => 100 + id
 
-/** How a server of an earlier build (0.17.0 and before) claims: create, then write; write over a dead one. */
-async function earlierBuildClaim(ownInfo: DaemonInfo, ports: ClaimPorts): Promise<ClaimOutcome> {
-  try {
-    const handle = await ports.openExclusive(INFO)
-    await ports.writeHandle(handle, JSON.stringify(ownInfo))
-    await ports.closeHandle(handle)
-    return 'won'
-  } catch {
-    const read = await ports.read(INFO)
-    let otherInfo: DaemonInfo | undefined
-    try {
-      otherInfo = read ? (JSON.parse(read.content) as DaemonInfo) : undefined
-    } catch {
-      otherInfo = undefined
-    }
-    if (otherInfo && otherInfo.pid !== ownInfo.pid && (await ports.answers(otherInfo))) return 'lost'
-    await ports.writeFile(INFO, JSON.stringify(ownInfo))
-    return 'won'
-  }
-}
-
 type Start = 'no file' | 'empty file' | 'dead server' | 'busy unrelated pid'
 
 interface Run {
   world: World
-  kinds: Array<'new' | 'earlier'>
+  kinds: Array<'new'>
   outcomes: Array<ClaimOutcome | undefined>
   events: string[]
 }
 
-function setupRun(start: Start, kinds: Array<'new' | 'earlier'>, fsOptions: FakeFsOptions = {}) {
+function setupRun(start: Start, kinds: Array<'new'>, fsOptions: FakeFsOptions = {}) {
   return () => {
     const world = makeWorld(structuredClone(fsOptions))
     if (start === 'empty file') world.fs.put(INFO, '', 10_000)
@@ -65,15 +44,15 @@ function setupRun(start: Start, kinds: Array<'new' | 'earlier'>, fsOptions: Fake
     }
     const run: Run = { world, kinds, outcomes: kinds.map(() => undefined), events: [] }
     const options = { ...OPTIONS, note: (event: string) => run.events.push(event) }
-    const programs = kinds.map((kind, id) => async () => {
+    const programs = kinds.map((_kind, id) => async () => {
       const pid = pidOf(id)
       world.alive.add(pid)
       const ports = world.portsOf(id, pid)
-      const outcome = kind === 'new' ? await claimInfoFile(INFO, infoOf(pid), ports, options) : await earlierBuildClaim(infoOf(pid), ports)
+      const outcome = await claimInfoFile(INFO, infoOf(pid), ports, options)
       run.outcomes[id] = outcome
       if (outcome !== 'won') return void world.alive.delete(pid)
       // A server's check may run at any moment after its claim: a watch event or the 30 s read.
-      if (kind === 'new' && (await checkClaim(INFO, pid, ports)) === 'lost') world.alive.delete(pid)
+      if ((await checkClaim(INFO, pid, ports)) === 'lost') world.alive.delete(pid)
     })
     return { world, programs, run }
   }
@@ -84,12 +63,12 @@ async function oneServerNamed(run: Run, schedule: number[]) {
   const { world } = run
   world.scheduler.free = true
   // Each server's next check, once everything has settled.
-  for (const [id, kind] of run.kinds.entries()) {
+  for (const id of run.kinds.keys()) {
     const pid = pidOf(id)
-    if (kind === 'new' && world.alive.has(pid) && (await checkClaim(INFO, pid, world.portsOf(id, pid))) === 'lost') world.alive.delete(pid)
+    if (world.alive.has(pid) && (await checkClaim(INFO, pid, world.portsOf(id, pid))) === 'lost') world.alive.delete(pid)
   }
-  const running = run.kinds.map((_, id) => pidOf(id)).filter((pid) => world.alive.has(pid))
   const named = world.fs.content(INFO)
+  const running = run.kinds.map((_, id) => pidOf(id)).filter((pid) => world.alive.has(pid))
   const where = `schedule ${schedule.join('')}: outcomes ${JSON.stringify(run.outcomes)}, daemon.json ${JSON.stringify(named)}, files ${world.fs.list(DIR).join(' ')}`
   expect(run.outcomes.filter((outcome) => typeof outcome === 'object'), where).toEqual([])
   expect(running, `one server runs, ${where}`).toHaveLength(1)
@@ -97,7 +76,7 @@ async function oneServerNamed(run: Run, schedule: number[]) {
   expect(world.fs.list(DIR), `nothing left behind, ${where}`).toEqual(['daemon.json'])
 }
 
-const explore = async (maxSwitches: number, start: Start, kinds: Array<'new' | 'earlier'>, fsOptions: FakeFsOptions = {}) => {
+const explore = async (maxSwitches: number, start: Start, kinds: Array<'new'>, fsOptions: FakeFsOptions = {}) => {
   const setup = setupRun(start, kinds, fsOptions)
   let current: Run | undefined
   return everySchedule(
@@ -118,4 +97,148 @@ describe("two servers claiming a project's daemon.json, in every order with up t
       expect(runs).toBeGreaterThan(1)
     }, 120_000)
   }
+})
+
+describe('three servers over a dead daemon.json', () => {
+  it('end with one server named, in every order with up to 3 switches', async () => {
+    await explore(3, 'dead server', ['new', 'new', 'new'])
+  }, 300_000)
+
+  it('end with one server named when a put-back loses, which takes 4 switches', async () => {
+    // A judges the file dead; B takes it over and links its own; A moves B's file, sees another
+    // file and puts it back, but C linked its own first. B is then no longer named.
+    const setup = setupRun('dead server', ['new', 'new', 'new'])
+    let current: ReturnType<typeof setup>['run'] | undefined
+    let putBackLost = 0
+    await everySchedule(
+      4,
+      () => {
+        const made = setup()
+        current = made.run
+        return made
+      },
+      async (_world, schedule) => {
+        await oneServerNamed(current!, schedule)
+        if (current!.events.includes('put-back lost')) putBackLost++
+        return putBackLost >= 3
+      },
+    )
+    expect(putBackLost).toBe(3)
+  }, 300_000)
+})
+
+describe('Windows and filesystems without hard links', () => {
+  it('retries a rename, link or unlink that Windows refuses for a moment', async () => {
+    await explore(2, 'dead server', ['new', 'new'], { transientEperm: { rename: 1, link: 2, unlink: 1 } })
+  }, 120_000)
+
+  for (const start of ['no file', 'empty file', 'dead server'] as const) {
+    it(`falls back to create-then-write where links fail, still ending with one server named, from ${start}`, async () => {
+      await explore(3, start, ['new', 'new'], { noLinks: true })
+    }, 120_000)
+  }
+})
+
+describe('one claim on its own', () => {
+  const claimAlone = async (world: World, pid = pidOf(0)) => {
+    world.scheduler.free = true
+    world.alive.add(pid)
+    const events: string[] = []
+    const outcome = await claimInfoFile(INFO, infoOf(pid), world.portsOf(0, pid), { ...OPTIONS, note: (event) => events.push(event) })
+    return { outcome, events }
+  }
+
+  it("doesn't take over a server that answers late: busy, not dead", async () => {
+    const world = makeWorld()
+    world.fs.put(INFO, JSON.stringify(infoOf(BUSY_PID)), 10_000)
+    world.alive.add(BUSY_PID)
+    world.silentFor.set(BUSY_PID, 1)
+    expect((await claimAlone(world)).outcome).toBe('lost')
+    expect(JSON.parse(world.fs.content(INFO)!)).toMatchObject({ pid: BUSY_PID })
+  })
+
+  it('waits on an empty file that is being written (a fallback claim), then loses to the server that wrote it', async () => {
+    const world = makeWorld()
+    world.fs.put(INFO, '')
+    world.alive.add(DEAD_PID + 1)
+    // The other claim's write lands while this server waits.
+    const ports = world.portsOf(0, pidOf(0))
+    const sleep = ports.sleep
+    ports.sleep = async (ms) => {
+      await sleep(ms)
+      world.fs.names.get(INFO)!.content = JSON.stringify(infoOf(DEAD_PID + 1))
+    }
+    world.scheduler.free = true
+    world.alive.add(pidOf(0))
+    expect(await claimInfoFile(INFO, infoOf(pidOf(0)), ports, OPTIONS)).toBe('lost')
+  })
+
+  it('takes over a file naming its own pid that it never wrote: a server long gone had that pid', async () => {
+    const world = makeWorld()
+    world.fs.put(INFO, JSON.stringify({ ...infoOf(pidOf(0)), port: 1 }), 10_000)
+    expect((await claimAlone(world)).outcome).toBe('won')
+    expect(JSON.parse(world.fs.content(INFO)!)).toEqual(infoOf(pidOf(0)))
+  })
+
+  it("never writes into a leftover .tmp of its own pid, which may still be linked as daemon.json", async () => {
+    const world = makeWorld()
+    world.fs.put(INFO, JSON.stringify(infoOf(BUSY_PID)), 10_000)
+    world.fs.names.set(`${INFO}.${pidOf(0)}.tmp`, world.fs.names.get(INFO)!)
+    world.alive.add(BUSY_PID)
+    expect((await claimAlone(world)).outcome).toBe('lost')
+    expect(JSON.parse(world.fs.content(INFO)!)).toMatchObject({ pid: BUSY_PID })
+  })
+
+  it('removes leftovers of processes that are gone, once they are a minute old', async () => {
+    const world = makeWorld()
+    world.fs.put(`${INFO}.555.tmp`, '{}', 120_000)
+    world.fs.put(`${INFO}.556.stale`, '', 120_000)
+    world.fs.put(`${INFO}.557.probe-link`, '', 120_000)
+    world.fs.put(`${INFO}.558.tmp`, '{}', 5_000)
+    world.fs.put(`${INFO}.559.probe`, '', 120_000)
+    world.alive.add(559)
+    world.fs.put(path.join(DIR, 'other.json'), '{}', 120_000)
+    expect((await claimAlone(world)).outcome).toBe('won')
+    expect(world.fs.list(DIR).sort()).toEqual(['daemon.json', 'daemon.json.558.tmp', 'daemon.json.559.probe', 'other.json'])
+  })
+
+  it('gives up after its rounds rather than serving unannounced', async () => {
+    const world = makeWorld()
+    world.fs.put(INFO, JSON.stringify(infoOf(DEAD_PID)), 10_000)
+    const ports = world.portsOf(0, pidOf(0))
+    // Each time it moves the dead file away, another dead one appears in its place.
+    const rename = ports.rename
+    ports.rename = async (from, to) => {
+      await rename(from, to)
+      if (from === INFO) world.fs.put(INFO, JSON.stringify(infoOf(DEAD_PID - 1)), 10_000)
+    }
+    world.scheduler.free = true
+    world.alive.add(pidOf(0))
+    expect(await claimInfoFile(INFO, infoOf(pidOf(0)), ports, OPTIONS)).toEqual({ failed: expect.stringMatching(/still taken after 6 tries/) })
+  })
+})
+
+describe("a server's check that it is still the one named", () => {
+  const check = async (content: string | undefined) => {
+    const world = makeWorld()
+    if (content !== undefined) world.fs.put(INFO, content)
+    world.scheduler.free = true
+    return checkClaim(INFO, pidOf(0), world.portsOf(0, pidOf(0)))
+  }
+
+  it('is lost only when daemon.json names another pid', async () => {
+    expect(await check(JSON.stringify(infoOf(pidOf(1))))).toBe('lost')
+    expect(await check(JSON.stringify(infoOf(pidOf(0))))).toBe('kept')
+    expect(await check(undefined)).toBe('kept')
+    expect(await check('')).toBe('kept')
+    expect(await check('{"po')).toBe('kept')
+  })
+
+  it('is kept when the read fails, as an antivirus may make it on Windows', async () => {
+    const world = makeWorld()
+    world.scheduler.free = true
+    const ports = world.portsOf(0, pidOf(0))
+    ports.read = () => Promise.reject(Object.assign(new Error('EBUSY'), { code: 'EBUSY' }))
+    expect(await checkClaim(INFO, pidOf(0), ports)).toBe('kept')
+  })
 })
