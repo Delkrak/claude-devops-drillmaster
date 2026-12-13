@@ -124,7 +124,9 @@ session_id for all commands while we are at it", meaning the Drillmaster tools.
   server finds the session of that PreToolUse trace. Agent's arguments are not changed; the
   schemas and tool descriptions stay as they are. So the server receives what Owner described as
   `work_item_start(hook(payload, environment))`: the call, with the session the hook saw.
-- 🟧 **The lookup:** `callTool` first takes one turn of the project lock, reads the events and
+- 🟧 **The lookup:** when the call carries a `tool_use_id` and its folder is a project
+  (`ports.projects.resolve`; `workflow_setup` in a folder that is no project yet goes ahead with no
+  session, tested), `callTool` first takes one turn of the project lock, reads the events and
   searches them from the end for the PreToolUse `work_trace` with that `tool_use_id` (it is
   usually among the last few), and takes its `session_id`; then it runs the handler inside the
   per-call context holding that session (below). Nothing new is folded or kept. The cost is one
@@ -446,8 +448,8 @@ Tests first in each phase; each phase leaves the suite green.
    `plan()`), the held item's resume let through, an item waiting on Owner, the safety net, the
    take-over line, the session brief. Hook tests with recorded payloads (test/hooks), including a
    subagent's trace landing between a take-up's call and its PostToolUse, and a session resuming
-   its own item still counted as a take-up; another MCP server's `work_item_start` traced but not
-   looked up; a call whose id has no trace goes ahead without a session.
+   its own item still counted as a take-up; a call whose id has no trace goes ahead without a
+   session; `workflow_setup` with a tool use id in a new folder still sets up.
 4. 🟥 Tool: `work_item_stop` in app.ts with schema, description and refusals; token calls on a
    stopped item; start's and resume's answers, the take-over line. API tests: stop then resume in
    another session; stop with an Owner gate pending, Owner's "yes" after the stop in that session
