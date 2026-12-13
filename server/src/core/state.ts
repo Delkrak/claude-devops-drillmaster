@@ -712,7 +712,7 @@ export class WorkflowQueryError extends Error {}
 
 export function viewWorkflow(state: ProjectState, query: WorkflowQuery): WorkflowView {
   if (!state.workflow) {
-    throw new WorkflowQueryError('This project has no workflow yet. Owner sets the objective first (/devops-drillmaster:setup, which calls workflow_setup).')
+    throw new WorkflowQueryError('This project has no workflow yet. Owner sets the objective first (/drillmaster:setup, which calls workflow_setup).')
   }
   const workflow = query.version === undefined ? state.workflow : findVersion(state, query.version)
   if (!workflow) {

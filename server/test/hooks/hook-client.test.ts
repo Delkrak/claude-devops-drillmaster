@@ -7,7 +7,7 @@ import { projectKey } from '../../src/adapters/projects.js'
 import { Drillmaster } from '../../src/app.js'
 import { listen, type RunningServer } from '../../src/daemon/http.js'
 import { VERSION } from '../../src/version.js'
-import { OBJECTIVE, TEST_REPOSITORY, tempDir, testPorts } from '../helpers.js'
+import { OBJECTIVE, TEST_REPOSITORY, tempDir, testPorts, withoutClaudeConfig } from '../helpers.js'
 
 const HOOK = path.resolve(import.meta.dirname, '../../../scripts/hook.mjs')
 const FIXTURES = path.join(import.meta.dirname, 'fixtures')
@@ -20,7 +20,7 @@ function runHook(event: string, payload: unknown, env: Record<string, string> = 
   return new Promise<{ code: number | null; stdout: string; ms: number }>((resolve) => {
     const started = Date.now()
     const child = spawn(process.execPath, [HOOK, event], {
-      env: { ...process.env, DRILLMASTER_HOME: home.dir, CLAUDE_PROJECT_DIR: project.dir, ...env },
+      env: { ...withoutClaudeConfig(process.env, path.join(home.dir, 'claude-config')), DRILLMASTER_HOME: home.dir, CLAUDE_PROJECT_DIR: project.dir, ...env },
     })
     let stdout = ''
     child.stdout.on('data', (d) => (stdout += d))
@@ -82,7 +82,7 @@ describe('hook.mjs', () => {
 
   it('stays silent on garbage input', async () => {
     const child = await new Promise<number | null>((resolve) => {
-      const p = spawn(process.execPath, [HOOK, 'PreToolUse'], { env: { ...process.env, DRILLMASTER_HOME: home.dir } })
+      const p = spawn(process.execPath, [HOOK, 'PreToolUse'], { env: { ...withoutClaudeConfig(process.env, path.join(home.dir, 'claude-config')), DRILLMASTER_HOME: home.dir } })
       p.on('close', resolve)
       p.stdin.end('not json')
     })

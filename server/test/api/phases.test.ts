@@ -21,7 +21,7 @@ async function project(dir: string) {
   const tool = (name: string, args: Record<string, unknown>) => app.callTool(dir, name, args)
   const takeUp = async (name: 'work_item_start' | 'work_item_resume', args: Record<string, unknown>, session: string) => {
     const result = await tool(name, args)
-    await app.hook(dir, 'PostToolUse', { session_id: session, tool_name: `mcp__plugin_devops-drillmaster_drillmaster__${name}`, tool_response: result.content })
+    await app.hook(dir, 'PostToolUse', { session_id: session, tool_name: `mcp__plugin_drillmaster_drillmaster__${name}`, tool_response: result.content })
     return result
   }
   return { app, ports, tool, takeUp }

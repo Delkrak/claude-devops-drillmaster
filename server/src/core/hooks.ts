@@ -286,12 +286,12 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
   const workflow = state.workflow!
   const lines = [
     `Drillmaster runs this project (workflow version ${workflow.version}). Owner's objective: "${workflow.objective.text}".`,
-    'Every action you take is recorded in the work traces. Load the /devops-drillmaster:concept skill if any Drillmaster term is unclear.',
+    'Every action you take is recorded in the work traces. Load the /drillmaster:concept skill if any Drillmaster term is unclear.',
     item?.status === 'delivered'
       ? `Your last work item, ${item.work_item_id} (${item.issue}), is delivered. What Owner asks for on it still counts on it; start new work with work_item_start, or take up one from an earlier session with work_item_resume.`
       : item
         ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? 'no work stage yet' : `work step ${item.stage}.${item.step}`}.`
-        : "Start every work item with the work_item_start tool, with its ticket's key (create the ticket first, or ask Owner for its key), or take up one from an earlier session with work_item_resume, and report to Drillmaster as you go. The /devops-drillmaster:work skill shows how.",
+        : "Start every work item with the work_item_start tool, with its ticket's key (create the ticket first, or ask Owner for its key), or take up one from an earlier session with work_item_resume, and report to Drillmaster as you go. The /drillmaster:work skill shows how.",
   ]
   if (item?.pending_gate) {
     lines.push(`The ${item.pending_gate.gate} gate of work step ${item.pending_gate.stage}.${item.pending_gate.step} is pending.`)
@@ -312,7 +312,7 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
     lines.push(`The Drillmaster repository could not be updated (${context.repositoryProblem}). Drillmaster keeps every event and tries again at the next stage end; tell Owner.`)
   }
   if (context.retrospectiveDue) {
-    lines.push(`A workflow retrospective is due: ${context.retrospectiveDue}. Suggest it to Owner (/devops-drillmaster:retrospective); Owner decides when.`)
+    lines.push(`A workflow retrospective is due: ${context.retrospectiveDue}. Suggest it to Owner (/drillmaster:retrospective); Owner decides when.`)
   }
   if (workflow.stages.length === 0) {
     lines.push('The workflow has no work stages yet: do your best, and Owner will step in where needed. The workflow grows from that.')

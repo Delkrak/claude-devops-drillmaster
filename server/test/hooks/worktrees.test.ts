@@ -7,7 +7,7 @@ import { Drillmaster } from '../../src/app.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { listen, type RunningServer } from '../../src/daemon/http.js'
 import { projectToServe } from '../../src/projectLocator.js'
-import { OBJECTIVE, TEST_REPOSITORY, tempDir, testPorts } from '../helpers.js'
+import { OBJECTIVE, TEST_REPOSITORY, tempDir, testPorts, withoutClaudeConfig } from '../helpers.js'
 
 // Two git worktrees of one repository, each with its own Claude session and work item, run through
 // the real hook script against one server: the project is the repository's committed .drillmaster,
@@ -15,7 +15,7 @@ import { OBJECTIVE, TEST_REPOSITORY, tempDir, testPorts } from '../helpers.js'
 
 const HOOK = path.resolve(import.meta.dirname, '../../../scripts/hook.mjs')
 const PLACE = { url: TEST_REPOSITORY, folder: 'worktrees' }
-const WORK_START_TOOL = 'mcp__plugin_devops-drillmaster_drillmaster__work_item_start'
+const WORK_START_TOOL = 'mcp__plugin_drillmaster_drillmaster__work_item_start'
 
 let server: RunningServer
 let home: Awaited<ReturnType<typeof tempDir>>
@@ -28,7 +28,7 @@ const git = (cwd: string, ...args: string[]) =>
 
 function runHook(projectDir: string, event: string, payload: unknown) {
   return new Promise<number | null>((resolve) => {
-    const child = spawn(process.execPath, [HOOK, event], { env: { ...process.env, DRILLMASTER_HOME: home.dir, CLAUDE_PROJECT_DIR: projectDir } })
+    const child = spawn(process.execPath, [HOOK, event], { env: { ...withoutClaudeConfig(process.env, path.join(home.dir, 'claude-config')), DRILLMASTER_HOME: home.dir, CLAUDE_PROJECT_DIR: projectDir } })
     child.on('close', resolve)
     child.stdin.end(JSON.stringify(payload))
   })

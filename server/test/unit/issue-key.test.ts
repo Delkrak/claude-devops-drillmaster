@@ -9,7 +9,7 @@ describe('a work item key (issue #39)', () => {
     expect(parseKey(' kee-12 ')).toBe('KEE-12')
     expect(parseKey('PROJ_X-7')).toBe('PROJ_X-7')
     expect(parseKey('#12')).toBe('#12')
-    expect(parseKey('Delkrak/claude-devops-drillmaster#39')).toBe('Delkrak/claude-devops-drillmaster#39')
+    expect(parseKey('Delkrak/claude-drillmaster#39')).toBe('Delkrak/claude-drillmaster#39')
   })
 
   it('refuses a title, a URL, #0 and a key with a zero, saying what to do without a ticket', () => {

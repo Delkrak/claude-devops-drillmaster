@@ -124,7 +124,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-SJKNHRAC.js";
+} from "./chunk-TC7YN3LS.js";
 import {
   VERSION,
   __commonJS,
@@ -137,7 +137,7 @@ import {
   requestJson,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-BEIZ7JQ2.js";
+} from "./chunk-ZK2GY4CQ.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -8506,8 +8506,8 @@ function briefSession(state, item, context) {
   const workflow = state.workflow;
   const lines = [
     `Drillmaster runs this project (workflow version ${workflow.version}). Owner's objective: "${workflow.objective.text}".`,
-    "Every action you take is recorded in the work traces. Load the /devops-drillmaster:concept skill if any Drillmaster term is unclear.",
-    item?.status === "delivered" ? `Your last work item, ${item.work_item_id} (${item.issue}), is delivered. What Owner asks for on it still counts on it; start new work with work_item_start, or take up one from an earlier session with work_item_resume.` : item ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? "no work stage yet" : `work step ${item.stage}.${item.step}`}.` : "Start every work item with the work_item_start tool, with its ticket's key (create the ticket first, or ask Owner for its key), or take up one from an earlier session with work_item_resume, and report to Drillmaster as you go. The /devops-drillmaster:work skill shows how."
+    "Every action you take is recorded in the work traces. Load the /drillmaster:concept skill if any Drillmaster term is unclear.",
+    item?.status === "delivered" ? `Your last work item, ${item.work_item_id} (${item.issue}), is delivered. What Owner asks for on it still counts on it; start new work with work_item_start, or take up one from an earlier session with work_item_resume.` : item ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? "no work stage yet" : `work step ${item.stage}.${item.step}`}.` : "Start every work item with the work_item_start tool, with its ticket's key (create the ticket first, or ask Owner for its key), or take up one from an earlier session with work_item_resume, and report to Drillmaster as you go. The /drillmaster:work skill shows how."
   ];
   if (item?.pending_gate) {
     lines.push(`The ${item.pending_gate.gate} gate of work step ${item.pending_gate.stage}.${item.pending_gate.step} is pending.`);
@@ -8525,7 +8525,7 @@ function briefSession(state, item, context) {
     lines.push(`The Drillmaster repository could not be updated (${context.repositoryProblem}). Drillmaster keeps every event and tries again at the next stage end; tell Owner.`);
   }
   if (context.retrospectiveDue) {
-    lines.push(`A workflow retrospective is due: ${context.retrospectiveDue}. Suggest it to Owner (/devops-drillmaster:retrospective); Owner decides when.`);
+    lines.push(`A workflow retrospective is due: ${context.retrospectiveDue}. Suggest it to Owner (/drillmaster:retrospective); Owner decides when.`);
   }
   if (workflow.stages.length === 0) {
     lines.push("The workflow has no work stages yet: do your best, and Owner will step in where needed. The workflow grows from that.");
@@ -10881,8 +10881,8 @@ function labelDictionaryOf(state, item, workflow) {
 var POST_MORTEM_TIMEOUT_MS = 18e4;
 var RETROSPECTIVE_TIMEOUT_MS = 3e5;
 var MAX_ARTIFACTS = 10;
-var NO_WORKFLOW_YET = "This project has no workflow yet. Owner sets the objective first (/devops-drillmaster:setup, which calls workflow_setup).";
-var NOT_A_PROJECT = "This folder is not a Drillmaster project: it has no .drillmaster file. Owner sets it up with /devops-drillmaster:setup, which is the only thing Drillmaster does here until then.";
+var NO_WORKFLOW_YET = "This project has no workflow yet. Owner sets the objective first (/drillmaster:setup, which calls workflow_setup).";
+var NOT_A_PROJECT = "This folder is not a Drillmaster project: it has no .drillmaster file. Owner sets it up with /drillmaster:setup, which is the only thing Drillmaster does here until then.";
 var UNKNOWN_TOKEN = "Unknown token. Use the agent_token that work_item_start or work_item_resume returned last.";
 var UserError = class extends Error {
   constructor(message, status = 400) {
@@ -11924,7 +11924,7 @@ var Drillmaster = class {
     const due = retrospectiveDue(foldState(events), events);
     if (due) markdown += `
 
-A workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaster:retrospective); Owner decides when.`;
+A workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retrospective); Owner decides when.`;
     return this.withOwnerQuestions(projectDir, delivered.workItemId, markdown, delivered.answer, false);
   }
   /**
@@ -16327,7 +16327,7 @@ var VIEWER_OPEN_TOOL = {
   description: "Opens this project's read-only Drillmaster viewer in Owner's default browser, and gives its address. Starts the project's server first when it isn't running. Show Owner the address as a link.",
   inputSchema: { type: "object", properties: {} }
 };
-var NOT_A_PROJECT_TO_VIEW = "This folder is not a Drillmaster project: it has no .drillmaster file, so there is no viewer to open. Owner sets it up with /devops-drillmaster:setup.";
+var NOT_A_PROJECT_TO_VIEW = "This folder is not a Drillmaster project: it has no .drillmaster file, so there is no viewer to open. Owner sets it up with /drillmaster:setup.";
 async function openViewer(projectDir, env = process.env) {
   const project = projectToServe(projectDir);
   if (!project) return { text: NOT_A_PROJECT_TO_VIEW };
@@ -16438,7 +16438,7 @@ Usage:
                                         Pin the project to this Drillmaster, ${VERSION}, never back: the
                                         running server stops, the pin is pushed to the Drillmaster
                                         repository's main, and the next session or tool call starts
-                                        ${VERSION}. In a session, Owner types /devops-drillmaster:upgrade.
+                                        ${VERSION}. In a session, Owner types /drillmaster:upgrade.
 
 Environment:
   DRILLMASTER_HOME      Where the server keeps its port file, events and repository clones (default ~/.drillmaster).
@@ -16528,7 +16528,7 @@ ${USAGE}`);
 }
 function requireProject(projectDir) {
   const project = projectToServe(projectDir);
-  if (!project) throw new Error(`${projectDir} is not a Drillmaster project: it has no .drillmaster file. Set it up with /devops-drillmaster:setup, or drillmaster init.`);
+  if (!project) throw new Error(`${projectDir} is not a Drillmaster project: it has no .drillmaster file. Set it up with /drillmaster:setup, or drillmaster init.`);
   return project;
 }
 runCommand(process.argv.slice(2)).catch((error) => {

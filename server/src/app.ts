@@ -90,8 +90,8 @@ const POST_MORTEM_TIMEOUT_MS = 180_000
 const RETROSPECTIVE_TIMEOUT_MS = 300_000
 const MAX_LAST_REPORTS = 200
 const MAX_ARTIFACTS = 10
-const NO_WORKFLOW_YET = 'This project has no workflow yet. Owner sets the objective first (/devops-drillmaster:setup, which calls workflow_setup).'
-export const NOT_A_PROJECT = 'This folder is not a Drillmaster project: it has no .drillmaster file. Owner sets it up with /devops-drillmaster:setup, which is the only thing Drillmaster does here until then.'
+const NO_WORKFLOW_YET = 'This project has no workflow yet. Owner sets the objective first (/drillmaster:setup, which calls workflow_setup).'
+export const NOT_A_PROJECT = 'This folder is not a Drillmaster project: it has no .drillmaster file. Owner sets it up with /drillmaster:setup, which is the only thing Drillmaster does here until then.'
 const UNKNOWN_TOKEN = 'Unknown token. Use the agent_token that work_item_start or work_item_resume returned last.'
 
 export class UserError extends Error {
@@ -1284,7 +1284,7 @@ export class Drillmaster {
     let markdown = render.renderDelivered(delivered.answer as Parameters<typeof render.renderDelivered>[0])
     const events = await this.events(projectDir)
     const due = retrospectiveDue(foldState(events), events)
-    if (due) markdown += `\n\nA workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaster:retrospective); Owner decides when.`
+    if (due) markdown += `\n\nA workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retrospective); Owner decides when.`
     return this.withOwnerQuestions(projectDir, delivered.workItemId, markdown, delivered.answer, false)
   }
 

@@ -10,6 +10,6 @@ description: Opens this project's read-only Drillmaster viewer in Owner's browse
    - the viewer's address, as a markdown link (`[http://127.0.0.1:<port>/](http://127.0.0.1:<port>/)`),
      so Owner can click it when no browser came up;
    - that the project's server was started, when it says so;
-   - or, when the folder is not a Drillmaster project, that `/devops-drillmaster:setup` makes it one.
+   - or, when the folder is not a Drillmaster project, that `/drillmaster:setup` makes it one.
      Don't set it up unasked.
 3. Nothing else: don't read the viewer or describe it.

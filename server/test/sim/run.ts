@@ -51,7 +51,7 @@ interface Scenario {
 const SIM = import.meta.dirname
 const REPO = path.resolve(SIM, '../../..')
 const AGENT_TOOLS = [
-  'mcp__plugin_devops-drillmaster_drillmaster',
+  'mcp__plugin_drillmaster_drillmaster',
   'Read',
   'Write',
   'Edit',
