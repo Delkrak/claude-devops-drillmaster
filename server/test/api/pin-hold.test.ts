@@ -6,6 +6,9 @@ import { DotDrillmasterResolver, projectKey } from '../../src/adapters/projects.
 import { Drillmaster } from '../../src/app.js'
 import { VERSION } from '../../src/version.js'
 import { OBJECTIVE, pinByHand, reviewOf, stageAndApply, tempDir, testPorts } from '../helpers.js'
+import { useRepositoryTimeout } from '../repositoryTimeout.js'
+
+useRepositoryTimeout()
 
 // A server whose pin is behind its build (Keeper: pinned 0.4.0, served by a newer plugin) serves
 // and records, but writes nothing to the Drillmaster repository: older builds can't read what it

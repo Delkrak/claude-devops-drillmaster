@@ -197,7 +197,8 @@ export function renderResumed(args: {
     '',
     'This token replaces the earlier one, which no longer works. Keep it to yourself, and pass it to every work tool.',
     `Workflow version ${args.workflow.version}. This session works on ${args.sessionStages}, and stops when the last of them is done.`,
-    ...(item.key === null ? ['', 'The work item has no key: it was started before keys. Set its key before you deliver: work_item_update({token, patch: {key}}), with its ticket\'s key (create the ticket, or ask Owner for its key).'] : []),
+    // An old item already delivered needs no key: its delivery writes only the post mortem.
+    ...(item.key === null && item.status === 'active' ? ['', 'The work item has no key: it was started before keys. Set its key before you deliver: work_item_update({token, patch: {key}}), with its ticket\'s key (create the ticket, or ask Owner for its key).'] : []),
     '',
     renderSessionOutline(args.workflow, args.inSession, { stage: item.stage, step: item.step }),
     ...(args.update ? ['', renderUpdate(args.update)] : []),

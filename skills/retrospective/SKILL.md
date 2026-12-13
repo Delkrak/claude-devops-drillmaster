@@ -20,7 +20,7 @@ paths, commands and names, and **bold** for what matters. Names, references and 
 
 ## Steps
 
-1. **Run it:** `workflow_retrospective({action: "run"})`. It can take a few minutes, and it gives
+1. **Run it:** `workflow_retrospective({})`. It can take a few minutes, and it gives
    Drillmaster's findings only. A retrospective can run at any time; one that runs while something
    is staged joins the dialogue, and the staged change stays.
 2. **Show Owner the findings as they are:**
@@ -33,7 +33,7 @@ paths, commands and names, and **bold** for what matters. Names, references and 
    Owner sees differently. Ask what you need to know, and say what you think and why.
 4. **Stage each change to the Drillmaster workflow as Owner asks for it:**
    `workflow_stage({action: "add", change, purpose, ops, open_items})`.
-   - **Owner's yes comes first.** Drillmaster stages a change (and amends or removes one) only
+   - **Owner's yes comes first.** Drillmaster stages a change (and patches or removes one) only
      when it finds Owner asking for that change to the Drillmaster workflow, or saying yes to it,
      in Owner's own words. When Owner has not said it, ask: "Do you want to change the Drillmaster
      workflow: <change>?" Never stage a change you thought of yourself before Owner said yes to it.
@@ -46,14 +46,21 @@ paths, commands and names, and **bold** for what matters. Names, references and 
    - `purpose`: the impediment it removes, or the better way it delivers.
    - `ops`: its workflow operations. The tool's description lists them. Each change's operations
      see the workflow as the changes before it leave it.
+     - A stage or step that only some work items need gets an `if` on their labels: label names
+       joined by `and`, `or`, `not` ("bug", "ui and not build"). `add_label` adds a label with what
+       it means; Agent reports it, and Drillmaster checks it.
+     - When the project's ticket keys aren't `KEE-2132`, `#12` or `owner/repo#12`,
+       `set_key_pattern` sets the project's own key format.
    - `open_items`: what it means for open work items. With `"redo"`, they go back through the
      steps it touched, at a step that allows the update. With `"go_through"`, they take it at their
      next step and keep the steps they passed. Ask Owner when it isn't clear.
 
    Owner sees the workflow after the staged changes on the viewer's process page, live: new,
    changed, moved and removed steps are marked, with each step's process and rules.
-5. **Keep shaping it:** `amend {n, ...}` changes one change, `remove {n}` takes one out, and
-   `show` shows all of them with each one's level.
+5. **Keep shaping it:** `workflow_stage({action: "patch", n, patch})` changes staged change n of
+   the Drillmaster workflow: `patch` gives only what changes (`change`, `purpose`, `ops`,
+   `open_items`), and the rest stays as it is. `remove {n}` takes one out, and `show` shows all of
+   them with each one's level. Each needs Owner's words, as `add` does.
    - An edit that makes a later change point at another stage, step or rule is refused, naming the
      change to fix.
    - `rebase` only moves references when the Drillmaster workflow changed under the staged change.

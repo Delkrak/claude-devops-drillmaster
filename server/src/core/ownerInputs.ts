@@ -148,9 +148,24 @@ export interface OwnerKeyCandidate {
   take_up: 'start' | 'resume'
 }
 
-/** The calls that took up a work item: each successful work_item_start or work_item_resume, by its PostToolUse trace. */
-export const takeUpsOf = (events: readonly DrillmasterEvent[], workItemId: string) =>
-  events.filter((event): event is WorkTrace => event.type === 'work_trace' && event.hook === 'PostToolUse' && event.work_item_id === workItemId && !event.error && TAKE_UP_TOOL.test(event.tool ?? ''))
+/**
+ * The calls that took up a work item: each work_item_start or work_item_resume that bound its session
+ * to it, by its PostToolUse trace. The hook binds the session (`session_bound`) right before it
+ * records that trace; a refused call binds nothing, and its trace carries the work item the session
+ * was already on, even when the hook could not see that it was refused.
+ */
+export function takeUpsOf(events: readonly DrillmasterEvent[], workItemId: string): WorkTrace[] {
+  const lastOfSession = new Map<string, DrillmasterEvent>()
+  const takeUps: WorkTrace[] = []
+  for (const event of events) {
+    if (event.type !== 'work_trace' && event.type !== 'session_bound') continue
+    const before = lastOfSession.get(event.session_id)
+    lastOfSession.set(event.session_id, event)
+    if (event.type !== 'work_trace' || event.hook !== 'PostToolUse' || event.work_item_id !== workItemId || event.error || !TAKE_UP_TOOL.test(event.tool ?? '')) continue
+    if (before?.type === 'session_bound' && before.work_item_id === workItemId) takeUps.push(event)
+  }
+  return takeUps
+}
 
 /**
  * Where Owner may have supplied the key of a take-up: Owner's start- or resume-role input right

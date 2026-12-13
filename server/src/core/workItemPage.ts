@@ -3,9 +3,9 @@ import type { Artifact, DrillmasterEvent, GateSubmitted, GateVerdict, StepSkipDe
 import { countsByMeasure, marksOf, type Mark, type ShownMeasure } from './marks.js'
 import { labelRecordsOf } from './review.js'
 import { foldState, labelNameOf, namedLabelsOf, type ProjectState, type WorkItemState } from './state.js'
-import { GATE_TOOL, tracedToolPattern } from './toolNames.js'
+import { currentToolName, GATE_TOOL, tracedToolPattern } from './toolNames.js'
 import { firstApplyingPosition, labelValuesOf, workflowOfWorkItem } from './work.js'
-import type { WorkStep } from './workflow.js'
+import type { WorkflowDocument, WorkStep } from './workflow.js'
 import { alternativeOf } from './workflowPage.js'
 
 /** One occurrence of a shown measure on the work item. */
@@ -63,14 +63,19 @@ export interface WorkItemPage {
   measures: ShownMeasure[]
   /** What the shown measures counted that no step of the workflow covers. */
   marks_no_step: ItemMark[]
+  /**
+   * The work item's labels as reported (issue #39): each label its workflow version lists, then any
+   * other it reported, by name; `value` null for one not reported yet.
+   */
+  labels: { name: string; description: string; value: boolean | null }[]
   /** Drillmaster's label checks and the calls refused for labels not reported, oldest first. */
   label_records: ItemLabelRecord[]
 }
 
 const MAX_CALL_TEXT_LENGTH = 110
 const shortened = (text: string, max = MAX_CALL_TEXT_LENGTH) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
-/** A traced tool's name as the page shows it: without its MCP prefix, as it was called (history stays as it was). */
-const unprefixedToolName = (tool: string) => tool.replace(/^mcp__.*?__/, '')
+/** A traced tool's name as the page shows it: without its MCP prefix, and by its name now (an old name maps to its new one). */
+const shownToolName = (tool: string) => currentToolName(tool.replace(/^mcp__.*?__/, ''))
 /** The gate tool, by its name now or before 0.15. */
 const GATE_TOOL_NAME = tracedToolPattern([GATE_TOOL])
 const FINISHED_CALL_HOOKS = new Set(['PostToolUse', 'PostToolUseFailure'])
@@ -132,7 +137,10 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
     name: stage.name,
     steps: stage.steps.map((step): WorkItemPageStep => {
       const stepRef = `${stage.n}.${step.n}`
-      const isAtStep = (event: { step_guid?: string }) => event.step_guid === step.guid
+      // The built-in step 0.1 has no GUID: its events carry its stage and step, and no step_guid.
+      const isBuiltIn = step.guid === ''
+      const isAtStep = (event: { step_guid?: string; stage?: number | null; step?: number | null }) =>
+        isBuiltIn ? !event.step_guid && event.stage === stage.n && event.step === step.n : event.step_guid === step.guid
       const verdicts = itemEvents.filter((event): event is GateVerdict => event.type === 'gate_verdict' && isAtStep(event))
       const skipDecision = itemEvents.find((event): event is StepSkipDecided => event.type === 'step_skip_decided' && isAtStep(event) && event.accepted)
       const submissions = itemEvents.filter((event): event is GateSubmitted => event.type === 'gate_submitted' && isAtStep(event))
@@ -141,8 +149,10 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
         (event): event is WorkTrace => event.type === 'work_trace' && FINISHED_CALL_HOOKS.has(event.hook) && (submittedStepRefByTraceId.has(event.id) ? submittedStepRefByTraceId.get(event.id) === stepRef : isAtStep(event)),
       )
       // Where the work item stands now decides, not its history: moving back undoes passes and skips.
-      const passed = passedStepGuids.has(step.guid)
-      const skipped = skippedStepGuids.has(step.guid)
+      // The built-in step is in neither list, having no GUID: its own verdicts and skips tell, and
+      // an item that was already past it when it started (before 0.15) passed it.
+      const skipped = isBuiltIn ? skipDecision !== undefined : skippedStepGuids.has(step.guid)
+      const passed = isBuiltIn ? verdicts.some((verdict) => verdict.accepted) || (item.gates_done && !skipped) : passedStepGuids.has(step.guid)
       const isHere = currentPosition !== null && currentPosition.stage === stage.n && currentPosition.step === step.n
       // A step before where the item stands that it did not pass, it went past on its condition; the skip is recorded a moment later.
       const isBeforeCurrent = currentPosition !== null && currentPosition.stage !== null && currentPosition.step !== null && (stage.n < currentPosition.stage || (stage.n === currentPosition.stage && step.n < currentPosition.step))
@@ -170,9 +180,9 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
           self_check: (lastSubmission?.self_check ?? []).map((check) => ({ rule: check.rule, accepted: check.accepted, evidence: check.evidence })),
           kept_output: itemEvents
             .filter((event): event is WorkTrace => event.type === 'work_trace' && keptTraceIds.has(event.id))
-            .flatMap((trace) => (trace.captures ?? []).map((capture) => ({ tool: unprefixedToolName(trace.tool ?? ''), name: capture.name, lines: [...new Set(capture.lines)] }))),
+            .flatMap((trace) => (trace.captures ?? []).map((capture) => ({ tool: shownToolName(trace.tool ?? ''), name: capture.name, lines: [...new Set(capture.lines)] }))),
         },
-        calls: calls.map((call) => ({ at: call.at, tool: unprefixedToolName(call.tool ?? ''), did: whatCallDid(call.input, projectDir), failed: call.error === true || call.hook === 'PostToolUseFailure' })),
+        calls: calls.map((call) => ({ at: call.at, tool: shownToolName(call.tool ?? ''), did: whatCallDid(call.input, projectDir), failed: call.error === true || call.hook === 'PostToolUseFailure' })),
         marks: marks.filter((mark) => mark.step_guid === step.guid).map(itemMark),
       }
     }),
@@ -202,6 +212,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
       : null,
     measures,
     marks_no_step: marks.filter((mark) => !mark.step_guid || !stepGuidsOnRoute.has(mark.step_guid)).map(itemMark),
+    labels: labelDictionaryOf(state, item, workflow),
     label_records: labelRecordsOf(eventsUntilAt, workItemId).map((record): ItemLabelRecord => {
       const common = { at: record.at, at_start: !record.work_item_id, step: record.stage === null ? null : `${record.stage}.${record.step}` }
       const nameOf = (label: { guid: string; name: string }) => labelNameOf(state, item, label.guid, label.name)
@@ -255,4 +266,17 @@ export type WorkItemsList = ReturnType<typeof workItemsListView>
 function labelsOfItem(state: ProjectState, item: WorkItemState) {
   const applying = namedLabelsOf(state, item).filter((label) => label.value).map((label) => label.name)
   return applying.length ? applying.join(', ') : null
+}
+
+/** Every label of the work item's version with what it reported, then the labels it reported that its version doesn't list. */
+function labelDictionaryOf(state: ProjectState, item: WorkItemState, workflow: WorkflowDocument): WorkItemPage['labels'] {
+  const reported = namedLabelsOf(state, item)
+  const listed = workflow.labels.map((label) => {
+    const report = reported.find((candidate) => candidate.guid === label.guid)
+    return { name: report?.name ?? label.name, description: label.description, value: report?.value ?? null }
+  })
+  const others = reported
+    .filter((report) => !workflow.labels.some((label) => label.guid === report.guid))
+    .map((report) => ({ name: report.name, description: state.workflow?.labels.find((label) => label.guid === report.guid)?.description ?? '', value: report.value }))
+  return [...listed, ...others]
 }

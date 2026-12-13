@@ -103,8 +103,9 @@ describe("where Owner may have supplied a work item's key (issue #39)", () => {
     clock = 0
     const asked = trace({ hook: 'Stop', agent_message: 'Which ticket is this? I need its key.' })
     const said = trace({ hook: 'UserPromptSubmit', prompt: 'KEE-12' })
+    const bound = event({ type: 'session_bound', session_id: 's1', work_item_id: 'wi_1' })
     const start = takeUp('mcp__plugin_devops-drillmaster_drillmaster__work_item_start', 'wi_1')
-    const events = [asked, said, start]
+    const events = [asked, said, bound, start]
     expect(ownerKeyCandidates(events, start as WorkTrace)).toEqual([{ event: said, kind: 'chat', asked_in: asked, take_up: 'start' }])
     expect(ownerKeyCandidatesOf(events, 'wi_1').map((candidate) => candidate.event.id)).toEqual([said.id])
   })

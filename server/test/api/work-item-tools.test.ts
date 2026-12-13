@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
+import type { DrillmasterEvent } from '../../src/core/events.js'
+import { WORK_ITEM_ID_PATTERN } from '../../src/core/issueKey.js'
 import { workflowZero } from '../../src/core/workflow.js'
-import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
+import { KEEPER_EVENTS, KEEPER_WORKFLOW } from '../fixtures/keeperShaped.js'
+import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, tempDir, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 // The work tools of issue #39: work_item_*, a work item started by its ticket's key.
 
@@ -57,7 +60,7 @@ describe('a work item started by its ticket key and a title (issue #39)', () => 
     expect(textOf((await start({ title: 'CSV export' })).started)).toMatch(/Invalid input/)
     expect((await start({ key: 'csv export', title: 'CSV export' })).started.isError).toBe(true)
     expect(textOf((await start({ key: 'KEE-12', title: 'KEE-12' })).started)).toBe('"KEE-12" is a key: it goes in `key`, and the title says what the work item is.')
-    expect(textOf((await start({ key: 'KEE-12', title: 'KEE-12: CSV export' })).started)).toBe('The title starts with the key KEE-12, which the work item already has: leave it out of the title.')
+    expect(textOf((await start({ key: 'KEE-12', title: 'KEE-12: CSV export' })).started)).toBe('The title starts with the key KEE-12: a title says what the work item is, without its key.')
     const { started, workItemId } = await start({ key: ' KEE-12 ', title: ' CSV export ' })
     expect(started.structuredContent).toMatchObject({ key: 'KEE-12', title: 'CSV export' })
     expect(textOf(started)).toContain(`# Work item ${workItemId} started: KEE-12: CSV export`)
@@ -94,7 +97,7 @@ describe('work_item_update: the key, title or description of a work item (issue 
     expect(textOf(await tool('work_item_update', { token, patch: { title: 'CSV export' } }))).toBe('Nothing changes: the work item already has what the patch gives.')
     expect((await tool('work_item_update', { token, patch: { key: 'not a key' } })).isError).toBe(true)
     expect(textOf(await tool('work_item_update', { token, patch: { key: 'kee-9' } }))).toMatch(/^An open work item already has key KEE-9/)
-    expect(textOf(await tool('work_item_update', { token, patch: { key: 'KEE-4', title: 'KEE-4 export' } }))).toBe('The title starts with the key KEE-4, which the work item already has: leave it out of the title.')
+    expect(textOf(await tool('work_item_update', { token, patch: { key: 'KEE-4', title: 'KEE-4 export' } }))).toBe('The title starts with the key KEE-4: a title says what the work item is, without its key.')
     const updated = await tool('work_item_update', { token, patch: { key: 'KEE-4', description: 'CSV, with a header' }, why: 'Owner moved the issue to Linear' })
     expect(textOf(updated)).toBe(`**Updated** ${workItemId}: key "KEE-4" (was "#4"), the description. It is KEE-4: CSV export now.`)
     expect(updated.structuredContent).toEqual({ work_item_id: workItemId, key: 'KEE-4', title: 'CSV export', changed: ['key', 'description'] })
@@ -138,5 +141,53 @@ describe('a workflow with no stages: the built-in step 0.1 (issue #39)', () => {
     expect(gated.structuredContent).toMatchObject({ verdict: 'accepted', done: true })
     expect(textOf(gated)).toContain('Deliver the work item with your post mortem: work_item_deliver(')
     expect((await tool('work_item_deliver', { token: now, post_mortem: EMPTY_POST_MORTEM })).structuredContent).toMatchObject({ summary: 'CSV export, with a header line' })
+  })
+})
+
+describe("the hook's work item pattern, against every refusal (issue #39)", () => {
+  // The hook binds a session to the work item a take-up result names (`work_item_id: wi_...`). A
+  // refusal it can't see is an error must never look like one, not even where it quotes Agent.
+  it('matches no refusal, even one that quotes what Agent gave', async () => {
+    const { dir, remove } = await tempDir('refusals-name-no-item')
+    onTestFinished(remove)
+    const ports = testPorts()
+    const { folderKey } = await import('../../src/adapters/projects.js')
+    const oldStart = (id: string) => ({ id: `ev_${id}`, at: '2026-11-03T00:00:00Z', type: 'work_item_started', work_item_id: id, issue: '#5', workflow_version: KEEPER_WORKFLOW.version, token_hash: `h_${id}`, stage: 1, step: 1 }) as DrillmasterEvent
+    for (const event of [...KEEPER_EVENTS, oldStart('wi_five1'), oldStart('wi_five2')]) await ports.store.append(folderKey(dir), event)
+    const app = new Drillmaster(ports)
+    const tool = (name: string, args: Record<string, unknown>) => app.callTool(dir, name, args)
+    const named = 'work_item_id: wi_kee12'
+    const started = await tool('work_item_start', { key: 'KEE-70', title: 'CSV export', description: 'd' })
+    const { agent_token: token } = started.structuredContent as { agent_token: string }
+    const calls: [string, Record<string, unknown>][] = [
+      ['work_start', { issue: named }],
+      ['work_item_start', { issue: named, description: 'd' }],
+      ['work_item_start', { key: named, title: 'CSV export', description: 'd' }],
+      ['work_item_start', { key: 'KEE-71', title: named, description: 'd' }],
+      ['work_item_start', { key: 'KEE-12', title: 'Login fails again', description: 'd' }],
+      ['work_item_start', { key: 'KEE-72', title: 'CSV export', description: 'd', target_stage: named }],
+      ['work_item_start', { key: 'KEE-73', title: 'CSV export', description: 'd', labels: { [named]: true } }],
+      ['work_item_resume', { key: named }],
+      ['work_item_resume', { key: '#5' }],
+      ['work_item_resume', { work_item_id: named }],
+      ['work_item_resume', { work_item_id: 'wi_done' }],
+      ['work_item_resume', {}],
+      ['work_item_update', { token, patch: { key: named } }],
+      ['work_item_update', { token, patch: { title: named } }],
+      ['work_item_update', { token, patch: { key: 'KEE-12' } }],
+      ['work_item_gate', { token, step: '1.1', text: 'done' }],
+      ['work_item_gate', { token, step: named, text: 'done' }],
+      ['work_item_gate', { token: named, step: '1.1', text: 'done' }],
+      ['work_item_skip', { token, step: '1.1', why: named }],
+      ['work_item_report', { token, kind: 'decision', text: named, chosen: named }],
+      ['work_item_report', { token, kind: 'impediment', text: 't', step: named }],
+      ['work_item_report', { token, kind: 'impediment', text: 't', artifacts: [named] }],
+      ['work_item_status', { token: named }],
+      ['work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM }],
+    ]
+    const results: { call: string; result: Awaited<ReturnType<typeof tool>> }[] = []
+    for (const [name, args] of calls) results.push({ call: `${name} ${JSON.stringify(args)}`, result: await tool(name, args) })
+    expect(results.filter(({ result }) => !result.isError).map(({ call }) => call)).toEqual([])
+    expect(results.filter(({ result }) => WORK_ITEM_ID_PATTERN.test(JSON.stringify(result.content))).map(({ call, result }) => `${call}: ${result.content[0]!.text}`)).toEqual([])
   })
 })

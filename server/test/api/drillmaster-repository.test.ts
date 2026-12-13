@@ -10,6 +10,9 @@ import { Drillmaster } from '../../src/app.js'
 import { VERSION } from '../../src/version.js'
 import { workflowZero } from '../../src/core/workflow.js'
 import { FINDINGS, OBJECTIVE, reviewOf, stageAndApply, tempDir, testPorts } from '../helpers.js'
+import { useRepositoryTimeout } from '../repositoryTimeout.js'
+
+useRepositoryTimeout()
 
 let root: Awaited<ReturnType<typeof tempDir>>
 let drillmasterRepository: string

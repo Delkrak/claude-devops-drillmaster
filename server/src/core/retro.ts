@@ -846,7 +846,7 @@ function ownerKeyLines(candidates: readonly OwnerKeyCandidate[]) {
     "Where Owner may have supplied the work item's key: a work item starts and resumes only by its ticket's key, and when Agent has none it creates the ticket or asks Owner for the key. A key Owner supplies in chat counts toward a measure that counts Owner's friction when Agent had asked Owner for the key, at start and at resume alike; whether Agent asked, you decide from Agent's own words below. Owner naming the key unasked, as part of the request, is no friction.",
     ...candidates.map((candidate) => {
       const said = candidate.kind === 'chat' ? `Owner said in chat: ${quoted(candidate.event.prompt ?? '')}` : `Owner answered in AskUserQuestion: ${quoted((candidate.event.answers ?? []).map((answer) => `${answer.question} ${answer.answer}${answer.notes ? ` (${answer.notes})` : ''}`).join('; '))}`
-      // The questions are on the AskUserQuestion's PreToolUse trace, where Agent asked them.
+      // The questions are on the AskUserQuestion's PostToolUse trace (`asked`, recorded once they were shown); its PreToolUse trace holds them only in its input.
       const questions = (candidate.asked_in?.asked ?? candidate.event.asked ?? []).map((question) => question.question).join('; ')
       const asked =
         candidate.kind === 'answer'

@@ -97,6 +97,8 @@ export const KEEPER_EVENTS: DrillmasterEvent[] = [
   // KEE-12: open at 2.1, a bug with a screen.
   trace(null, 'work_start', { issue: 'KEE-12', description: 'Login fails' }),
   started('wi_kee12', KEEPER_ISSUES.wi_kee12),
+  // The hook binds the session right before it traces the take-up, as 0.14 did.
+  event({ type: 'session_bound', session_id: 's_wi_kee12', work_item_id: 'wi_kee12' }),
   trace('wi_kee12', 'work_start', { issue: 'KEE-12' }, '{"work_item_id":"wi_kee12"}'),
   input('wi_kee12', 'ui', 'yes', { stage: null, step: null }),
   input('wi_kee12', 'kind', 'bug', { stage: null, step: null }, 'owner'),

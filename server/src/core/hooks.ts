@@ -102,8 +102,6 @@ export function exitCodeOf(toolResponse: unknown): number | undefined {
   return found as number | undefined
 }
 
-export const isDrillmasterTool = (toolName: string | undefined, name: string) => toolName === name || (toolName?.endsWith(`__${name}`) ?? false)
-
 /** A take-up call, under its name now or before 0.15 (whose recorded payloads still replay). */
 const TAKE_UP_TOOL = tracedToolPattern(TAKE_UP_TOOLS)
 /** The work item a result names: `work_item_id: wi_...`, in its text or its JSON. No refusal text matches it. */

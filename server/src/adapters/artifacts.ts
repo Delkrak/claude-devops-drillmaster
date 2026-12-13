@@ -45,7 +45,7 @@ export async function readArtifactFromWorkFolder(projectDir: string, requestedPa
   const relative = path.relative(workFolder, file)
   if (relative.startsWith('..') || path.isAbsolute(relative)) throw new InvalidArtifact(`Artifact ${requestedPath} is outside the work folder.`)
   const mediaType = MEDIA_TYPES[path.extname(file).toLowerCase()]
-  if (!mediaType) throw new InvalidArtifact(`Artifact ${requestedPath} is none of the files Drillmaster keeps: ${ACCEPTED_ARTIFACTS}. Deliver without it, or as one of those.`)
+  if (!mediaType) throw new InvalidArtifact(`Artifact ${requestedPath} is none of the files Drillmaster keeps: ${ACCEPTED_ARTIFACTS}. Leave it out, or hand it in as one of those.`)
   const { size } = await stat(file)
   if (size > MAX_ARTIFACT_BYTES) throw new InvalidArtifact(`Artifact ${requestedPath} is ${size} bytes; the limit is ${MAX_ARTIFACT_BYTES}.`)
   if (await isGitIgnored(workFolder, relative)) throw new InvalidArtifact(`Artifact ${requestedPath} is ignored by git, so it may hold secrets.`)

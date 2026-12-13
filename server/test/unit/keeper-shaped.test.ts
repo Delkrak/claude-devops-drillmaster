@@ -61,7 +61,8 @@ describe("Keeper's traces under the tool names of before 0.15 (issue #39)", () =
     ({ id: `t_${tool}`, at: '2026-12-01T00:00:00Z', type: 'work_trace', session_id: 's_new', work_item_id: workItemId, stage: null, step: null, hook: 'PostToolUse', tool: `mcp__plugin_drillmaster_drillmaster__${tool}` }) as const
 
   it('reads a take-up under its old name and its new one alike', () => {
-    const events = [...KEEPER_EVENTS, traced('work_item_resume', 'wi_kee12')]
+    const bound = { id: 't_bound', at: '2026-12-01T00:00:00Z', type: 'session_bound', session_id: 's_new', work_item_id: 'wi_kee12' } as const
+    const events = [...KEEPER_EVENTS, bound, traced('work_item_resume', 'wi_kee12')]
     expect(takeUpsOf(events, 'wi_kee12').map((trace) => trace.tool!.split('__').pop())).toEqual(['work_start', 'work_item_resume'])
     expect(takeUpsOf(events, 'wi_nopm')).toEqual([])
   })

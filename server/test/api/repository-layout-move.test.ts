@@ -6,6 +6,9 @@ import { RepositoryConflict, RepositoryLayoutTooNew, RepositoryPublisher } from 
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { workflowJson } from '../../src/core/repositoryLayout.js'
 import { tempDir } from '../helpers.js'
+import { useRepositoryTimeout } from '../repositoryTimeout.js'
+
+useRepositoryTimeout()
 
 let root: Awaited<ReturnType<typeof tempDir>>
 let remote: string

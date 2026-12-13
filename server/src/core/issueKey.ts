@@ -16,6 +16,9 @@ export const KEY_FORMATS = 'a tracker key such as `KEE-2132` (Linear, Jira), a G
 /** The hook's pattern for the work item a result names (hooks.ts): no title or refusal text may match it. */
 export const WORK_ITEM_ID_PATTERN = /work_item_id\\?"?\s*:/
 
+/** A refusal as Agent reads it: where it quotes what Agent gave, it never matches the hook's work item pattern. */
+export const withoutWorkItemId = (text: string) => text.replace(new RegExp(WORK_ITEM_ID_PATTERN.source, 'g'), (found) => found.replace('work_item_id', 'work item id'))
+
 export class InvalidKey extends Error {}
 
 /** A key in one of the built-in formats, trimmed, and a tracker key uppercased; undefined if it is none. */
@@ -61,10 +64,10 @@ export function parseTitle(text: string, key: string | undefined): string {
   if (!title) throw new InvalidKey('A work item needs a title: a short name of what it is, such as "CI runner speed switch".')
   if (/[\r\n]/.test(title)) throw new InvalidKey('A title is one line; what the work item is about goes in `description`.')
   if (title.length > MAX_TITLE_LENGTH) throw new InvalidKey(`A title is at most ${MAX_TITLE_LENGTH} characters; this one has ${title.length}. Say more in \`description\`.`)
-  if (WORK_ITEM_ID_PATTERN.test(title)) throw new InvalidKey('A title may not contain "work_item_id:".')
+  if (WORK_ITEM_ID_PATTERN.test(title)) throw new InvalidKey('A title may not hold work_item_id and a colon: that is how a result names a work item.')
   if (builtInKey(title) !== undefined || (key !== undefined && sameKey(title, key))) throw new InvalidKey(`"${title}" is a key: it goes in \`key\`, and the title says what the work item is.`)
   const firstWord = title.split(/[\s:]/)[0] ?? ''
-  if (key !== undefined && sameKey(firstWord, key)) throw new InvalidKey(`The title starts with the key ${key}, which the work item already has: leave it out of the title.`)
+  if (key !== undefined && sameKey(firstWord, key)) throw new InvalidKey(`The title starts with the key ${key}: a title says what the work item is, without its key.`)
   return title
 }
 

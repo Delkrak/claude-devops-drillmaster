@@ -45,7 +45,7 @@ paths, commands and names, and **bold** for what matters. Names, references and 
    Owner's git credentials must allow that. One repository can hold several projects, each in its
    own folder; the folder defaults to this work folder's name.
 4. **Create the first workflow:**
-   `workflow_retrospective({action: "setup", objective: "<Owner's words>", measures: [<the names>], define_measures: [{name, short, color, definition, show}], drillmaster_repository: "<the repository>", folder: "<optional>"})`.
+   `workflow_setup({objective: "<Owner's words>", measures: [<the names>], define_measures: [{name, short, color, definition, show}], drillmaster_repository: "<the repository>", folder: "<optional>"})`.
    - `define_measures` holds the measures Owner defined in words; leave it out when Owner picked
      only counted ones.
    - Drillmaster pushes the pin and workflow `0.0.0` to the repository's main first, then writes
@@ -55,8 +55,11 @@ paths, commands and names, and **bold** for what matters. Names, references and 
    - If the project already has a workflow, say so and stop. The objective changes only at a
      workflow retrospective (`/devops-drillmaster:retrospective`).
 5. **Tell Owner how it goes from here,** in a few lines:
-   - Give me issues as usual. I start each one with Drillmaster (`work_start`) and report as I
-     go, and every action I take is recorded.
+   - Give me issues as usual, each with its ticket's key (`KEE-2132`, `#12`). I start each one
+     with Drillmaster by that key (`work_item_start`) and report as I go, and every action I take
+     is recorded. Without a key, I create the ticket or ask you for its key: I never make one up.
+   - If your tracker's keys look different from `KEE-2132`, `#12` or `owner/repo#12`, a workflow
+     retrospective can set the project's own key pattern (`set_key_pattern`).
    - Step in whenever I get something wrong. Where you have to step in is what the workflow is
      built from.
    - Call `/devops-drillmaster:retrospective` when you want the workflow to improve.

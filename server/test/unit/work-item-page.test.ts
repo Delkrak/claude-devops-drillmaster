@@ -65,7 +65,7 @@ describe('the work item page', () => {
     expect(stepOf(bug, '3.1').calls.map((call) => `${call.tool}: ${call.did}`)).toEqual([
       'Write: test/summary.test.js',
       "Bash: npm test 2>&1 | grep -vE '^\\s+at ' | tail -40",
-      'work_gate: step 3.1',
+      'work_item_gate: step 3.1',
     ])
   })
 
@@ -98,7 +98,7 @@ describe('the work item page', () => {
     ]
     const calls = stepOf(workItemPageView(events, id)!, '4.4').calls
     expect(calls.slice(-3).map((call) => [call.tool, call.did, call.failed])).toEqual([
-      ['work_gate', '{"step":"4.4","text":"a very long report...', false],
+      ['work_item_gate', '{"step":"4.4","text":"a very long report...', false],
       ['work_item_gate', 'step 4.4', false],
       ['Bash', 'npm test', true],
     ])

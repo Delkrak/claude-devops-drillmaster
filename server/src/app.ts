@@ -58,7 +58,7 @@ import {
   type LabelsAnswer,
   type LabelsToCheck,
 } from './core/review.js'
-import { InvalidKey, nameOf, parseTitle, sameKey } from './core/issueKey.js'
+import { InvalidKey, nameOf, parseTitle, sameKey, withoutWorkItemId } from './core/issueKey.js'
 import { isOldToolName, OLD_TOOL_NAMES } from './core/toolNames.js'
 import { ownerKeyCandidatesOf } from './core/ownerInputs.js'
 import { UnavailableReviewer } from './adapters/reviewers.js'
@@ -417,7 +417,7 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'work_item_resume',
     description:
-      'Takes up an open work item in a later session, where it was left: by its key, or by its work item id (exactly one of them). Returns a new agent_token, which voids the earlier one, and the step to do in full. If the step allows an update and the workflow changed since, the work item moves to the latest version first. target_stage: the last stage this session works on, as Owner asked.',
+      'Takes up an open work item in a later session, where it was left: by its key, or by its work item id (exactly one of them). Returns a new agent_token, which voids the earlier one, and the step to do in full. If the step allows an update and the workflow changed since, the work item moves to the latest version first. target_stage: the last stage this session works on, as Owner asked, named in the version the work item is on once resumed: when it moves to the latest version, as workflow_get lists them.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -999,7 +999,7 @@ export class Drillmaster {
         error instanceof InvalidArtifact ||
         error instanceof InvalidReference ||
         error instanceof InvalidKey
-      if (isCallersMistake) return { content: [{ type: 'text', text: error.message }], isError: true }
+      if (isCallersMistake) return { content: [{ type: 'text', text: withoutWorkItemId(error.message) }], isError: true }
       throw error
     }
   }
@@ -1087,14 +1087,17 @@ export class Drillmaster {
       const state = foldState(await this.ports.store.read(projectId))
       const item = openItemOf(state, args)
       const workflow = work.workflowOfWorkItem(state, item)
-      const asWritten = findVersion(state, item.workflow_version)!
-      const target = args.target_stage === undefined ? undefined : targetStageOf(asWritten, args.target_stage)
-      if (target && item.stage !== null && target.n < item.stage) {
-        throw new UserError(`The work item is already at stage ${item.stage}, past stage ${target.n} "${target.name}": name stage ${item.stage} or a later one as target_stage, or leave it out.`)
-      }
       const canMoveOn = item.status === 'active' && !item.pending_gate && !item.pending_skip && item.stage !== null
       const moved = canMoveOn ? work.moveOn(state, { ...item, target_stage_guid: null, stage_guids: null }, workflow, { next: { stage: item.stage, step: item.step }, done: item.gates_done }) : undefined
-      const session = target ? { target_stage_guid: target.guid, stage_guids: asWritten.stages.filter((stage) => stage.n <= target.n).map((stage) => stage.guid) } : {}
+      // The target is named as workflow_get lists the stages: in the version the work item is on once
+      // this resume has moved it, where it then stands.
+      const targetWorkflow = moved?.update?.to ?? findVersion(state, item.workflow_version)!
+      const standsAt = moved ? moved.next.stage : item.stage
+      const target = args.target_stage === undefined ? undefined : targetStageOf(targetWorkflow, args.target_stage)
+      if (target && standsAt !== null && target.n < standsAt) {
+        throw new UserError(`The work item is already at stage ${standsAt}, past stage ${target.n} "${target.name}": name stage ${standsAt} or a later one as target_stage, or leave it out.`)
+      }
+      const session = target ? { target_stage_guid: target.guid, stage_guids: targetWorkflow.stages.filter((stage) => stage.n <= target.n).map((stage) => stage.guid) } : {}
       const agentToken = this.ports.ids.secret()
       await this.appendEvent(project, { type: 'work_item_resumed', work_item_id: item.work_item_id, token_hash: hashToken(agentToken), ...session })
       for (const movedEvent of moved?.events ?? []) await this.appendEvent(project, movedEvent)
@@ -1993,15 +1996,16 @@ function targetStageOf(workflow: WorkflowDocument, ref: string) {
 
 /**
  * Refuses a key another open work item holds (issue #39), as far as this server knows: naming each
- * such item, and saying to resume it. `except`: the work item whose key it is to be.
+ * such item, and saying to resume it; by its key when it is the only one, else by its work item id,
+ * as a resume by a key several hold is refused. `except`: the work item whose key it is to be.
  */
 function refuseKeyOfOpenItem(state: ProjectState, key: string, except?: string) {
   const holders = work.openItemsWithKey(state, key).filter((item) => item.work_item_id !== except)
   if (!holders.length) return
-  throw new UserError(
-    [`An open work item already has key ${key}: a key is unique among open work items.`, ...holders.map(work.itemLine), `Resume it with work_item_resume({key: "${key}"}) instead${holders.length > 1 ? ', or by its work item id' : ''}.`].join('\n'),
-    409,
-  )
+  const one = holders.length === 1
+  const resume = one ? `Resume it with work_item_resume({key: "${key}"}) instead.` : 'Resume one of them by its work item id: work_item_resume({work_item_id}) instead.'
+  const holding = one ? 'An open work item already has' : `${holders.length} open work items already have`
+  throw new UserError([`${holding} key ${key}: a key is unique among open work items.`, ...holders.map(work.itemLine), resume].join('\n'), 409)
 }
 
 /** Refuses a title kept through a change of key that is now the key, or starts with it (as parseTitle does for a new title). */
