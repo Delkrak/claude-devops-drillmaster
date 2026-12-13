@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { oldPluginRuns } from '../../src/oldPlugin.js'
@@ -132,6 +132,20 @@ describe('the warning that the old plugin still runs here', () => {
     await settings(project, 'settings.json', { [OLD_PLUGIN_ID]: true })
     await installs({ [OLD_PLUGIN_ID]: [{ scope: 'project', projectPath: otherSpelling(project) }] })
     expect(oldPluginRuns(project, env)).toBeDefined()
+  })
+
+  it('compares folders by what they are, not how they are written: a link to the folder, or a short name, is the folder', async () => {
+    // Windows' 8.3 names (C:\Users\RUNNER~1) and links both give one folder two paths that
+    // path.resolve keeps apart; git gives the long one.
+    const link = path.join(root.dir, 'link-to-project')
+    await rm(link, { recursive: true, force: true })
+    await symlink(project, link, 'junction')
+    await settings(project, 'settings.json', { [OLD_PLUGIN_ID]: true })
+    await installs({ [OLD_PLUGIN_ID]: [{ scope: 'project', projectPath: link }] })
+    expect(oldPluginRuns(project, env)).toBeDefined()
+    await settings(worktree, 'settings.json', { [OLD_PLUGIN_ID]: true })
+    expect(oldPluginRuns(worktree, env)).toBeDefined()
+    await rm(link, { recursive: true, force: true })
   })
 
   it("shows in a worktree for a project install at the repository's main checkout, but not for a local one there", async () => {

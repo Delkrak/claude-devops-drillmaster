@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 
 /**
@@ -39,9 +39,22 @@ function enabledPluginsIn(file: string, io: OldPluginIo): Record<string, unknown
   }
 }
 
-/** Whether two folders are one: after path.resolve, and on Windows whatever the case. */
+/**
+ * A folder as it is on disk: links followed and, on Windows, 8.3 short names (C:\Users\RUNNER~1)
+ * written out long, as git writes them. A folder that is gone is compared as written.
+ */
+function realFolder(folder: string) {
+  const resolved = path.resolve(folder)
+  try {
+    return realpathSync.native(resolved)
+  } catch {
+    return resolved
+  }
+}
+
+/** Whether two folders are one: as they are on disk, and on Windows whatever the case. */
 function sameFolder(a: string, b: string) {
-  const normal = (folder: string) => (process.platform === 'win32' ? path.resolve(folder).toLowerCase() : path.resolve(folder))
+  const normal = (folder: string) => (process.platform === 'win32' ? realFolder(folder).toLowerCase() : realFolder(folder))
   return normal(a) === normal(b)
 }
 

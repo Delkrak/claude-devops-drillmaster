@@ -112,7 +112,7 @@ var VERSION = "0.16.0";
 
 // src/oldPlugin.ts
 import { execFileSync } from "node:child_process";
-import { readFileSync as readFileSync2 } from "node:fs";
+import { readFileSync as readFileSync2, realpathSync } from "node:fs";
 import path2 from "node:path";
 var OLD_PLUGIN_NAME = "devops-drillmaster";
 var DEFAULT_IO = {
@@ -128,8 +128,16 @@ function enabledPluginsIn(file, io) {
     return void 0;
   }
 }
+function realFolder(folder) {
+  const resolved = path2.resolve(folder);
+  try {
+    return realpathSync.native(resolved);
+  } catch {
+    return resolved;
+  }
+}
 function sameFolder(a, b) {
-  const normal = (folder) => process.platform === "win32" ? path2.resolve(folder).toLowerCase() : path2.resolve(folder);
+  const normal = (folder) => process.platform === "win32" ? realFolder(folder).toLowerCase() : realFolder(folder);
   return normal(a) === normal(b);
 }
 function oldPluginRuns(projectDir, env = process.env, io = DEFAULT_IO) {
