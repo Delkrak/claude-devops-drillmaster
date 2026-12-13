@@ -721,7 +721,7 @@ export function buildStageReviewPrompt(state: ProjectState, events: readonly Dri
   ].join('\n')
 }
 
-const ROLE_LABELS: Record<OwnerInput['role'], string> = { start: 'started it', resume: 'took it up again', retrospective: 'called a retrospective', decision: 'decided in chat', input: 'input' }
+const ROLE_LABELS: Record<OwnerInput['role'], string> = { start: 'started it', resume: 'took it up again', retrospective: 'called a retrospective', decision: 'decided in chat', stop: 'Agent stopped work on its work item after it', input: 'input' }
 
 /** An input with the verdict of the friction judge Drillmaster 0.3 had, when it judged it. */
 function ownerInputLine(input: OwnerInput, frictionJudgement: { friction: boolean; why: string } | undefined) {

@@ -9,6 +9,13 @@ export interface EventEnvelope {
   drillmaster_version?: string
   /** The Drillmaster server that wrote the event; each writes its own files in the Drillmaster repository. */
   writer?: string
+  /**
+   * The Claude Code session: of a hook's event, the session it came from; of an event a Drillmaster
+   * tool call wrote, the session found for the call by its tool use id (issue #54), when one was.
+   */
+  session_id?: string
+  /** Of a record made from Owner's words: the session Owner said them in (issue #54). */
+  owner_session_id?: string
 }
 
 export interface ProjectInitialized extends EventEnvelope {
@@ -284,6 +291,8 @@ export interface WorkItemResumed extends EventEnvelope {
   type: 'work_item_resumed'
   work_item_id: string
   token_hash: string
+  /** The session that held the work item when this resume, by a call whose session was found, took it over (issue #54). */
+  took_over_from?: string
   target_stage_guid?: string
   stage_guids?: string[]
 }
@@ -556,6 +565,32 @@ export interface WorkItemAbandoned extends EventEnvelope {
   step: number | null
 }
 
+/**
+ * Work on a work item stopped (issue #54): the session that held it no longer does, and the item
+ * stays open at its step. `implicit: 'switched'` when the session took up another item without
+ * stopping it, which the PostToolUse hook found; `session_id` then names that session.
+ */
+export interface WorkItemStopped extends EventEnvelope {
+  type: 'work_item_stopped'
+  work_item_id: string
+  why: string
+  stage: number | null
+  step: number | null
+  implicit?: 'switched'
+}
+
+/** A start or resume refused because its session held another open work item (issue #54). */
+export interface TakeUpRefused extends EventEnvelope {
+  type: 'take_up_refused'
+  session_id: string
+  tool: 'work_item_start' | 'work_item_resume'
+  /** What the refused call named: the work item a resume named, when it was found, and the key. */
+  work_item_id?: string
+  key?: string
+  /** The work item the session held. */
+  held: { work_item_id: string; key: string | null }
+}
+
 export interface Artifact {
   name: string
   path: string
@@ -656,6 +691,8 @@ export type DrillmasterEvent =
   | InputSet
   | WorkItemDelivered
   | WorkItemAbandoned
+  | WorkItemStopped
+  | TakeUpRefused
   | WorkItemEdited
   | LabelsReported
   | LabelsChecked

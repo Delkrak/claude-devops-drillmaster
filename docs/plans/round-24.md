@@ -62,7 +62,7 @@ This round builds on round 21 (#46, PR #53, 0.18.0), which adds `work_item_find`
 
 ## The model: which session holds an item
 
-- 🟥 **An item is held by the session it was last taken up in,** until a stop, a delivery, an
+- 🟩 **An item is held by the session it was last taken up in,** until a stop, a delivery, an
   abandon, that session's take-up of another item, or another session's take-up of it.
   `WorkItemState` gains `held_by: string | null`: set by a take-up, that is a
   `work_item_started` or `work_item_resumed` that carries `session_id`, or a `session_bound` when
@@ -74,7 +74,7 @@ This round builds on round 21 (#46, PR #53, 0.18.0), which adds `work_item_find`
   have been taken over meanwhile). A take-up of the item its session already holds changes nothing.
   A session holds item X when `X.held_by` is that session. It is folded from events; nothing is
   migrated.
-- 🟥 **Where traces go changes only after a stop or a take-over.** `sessions[id].work_item_id` still
+- 🟩 **Where traces go changes only after a stop or a take-over.** `sessions[id].work_item_id` still
   says which item a session's traces go on. A delivery or abandon leaves it on the closed item, as
   today (round 20). A stop sets it to null for the holding session, and a take-over sets it to null
   for the session taken over from, in both cases only while that session's `work_item_id` is still
@@ -83,7 +83,7 @@ This round builds on round 21 (#46, PR #53, 0.18.0), which adds `work_item_find`
   not count as Owner's words on its gate or as friction on it. The fold keeps
   `sessions[id].left: {work_item_id, how: 'stopped' | 'taken_over', at}` for the brief; the
   session's next take-up clears it.
-- 🟥 **`stopped` on the item** (`{at, why, stage, step, implicit} | null`) is cleared by the item's
+- 🟩 **`stopped` on the item** (`{at, why, stage, step, implicit} | null`) is cleared by the item's
   next `work_item_resumed`. A delivery or abandon leaves it as it was, as history; readers show `stopped` only on
   an open item.
 - 🟥 **Taking over is allowed, as today (Q4, answered):** a session may resume an item another session holds.
@@ -258,7 +258,7 @@ work_item_stop({token, why})
   (`isPublishMoment`), so other machines see it.
 - 🟥 **Not an item move** (`ITEM_MOVES`, closing.ts): a stop doesn't change the work, so Owner's
   "abandon it" said before Agent stopped still counts for an abandon (round 20's window).
-- 🟥 **Not an acting call for Owner's inputs:** `work_item_stop` doesn't settle Owner's open prompt
+- 🟩 **Not an acting call for Owner's inputs:** `work_item_stop` doesn't settle Owner's open prompt
   (ownerInputs.ts:101-115), so in "Owner: stop that and do KEE-2" -> stop -> start, the next
   take-up claims the prompt as a `start`, not friction on the stopped item. A refused take-up must
   not keep the prompt either: today a take-up's PreToolUse marks the open input `takesUp`
@@ -270,8 +270,9 @@ work_item_stop({token, why})
   `input`, still open and not taken up. So in
   "Owner: do KEE-2" -> refused start -> stop -> start, the prompt is the start of KEE-2, and in
   "Owner: do KEE-2" -> refused start -> `work_item_report` on X, it is input on X. An accepted stop
-  (a `work_item_stopped`, not implicit, stamped with that session's id; for a stop without a
-  session id, its PostToolUse trace) marks the open input as leading to a stop, so a refused stop
+  (a `work_item_stopped`, not implicit, stamped with that session's id; for a stop whose call had
+  no session found, the session that took the item up last, since a refused stop's trace can't be
+  told from an accepted one's) marks the open input as leading to a stop, so a refused stop
   marks nothing: a take-up that follows still claims it as its start or
   resume; if none does, it ends with role `stop` and no work item, which is not friction (Q7). So
   "Owner: park this" -> stop -> nothing is no friction on X. All four sequences tested.
