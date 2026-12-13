@@ -268,9 +268,9 @@ Tests first in each phase; each phase leaves the suite green.
 4. 🟩 `removeInfoFileOf` in a server's stop and in `stopProjectServer`; the single stop routine, the folder watch and the 30 s
    read; the sandbox script's `stop()`.
 5. 🟩 Real-process tests on both OSes.
-6. 🟥 Version (from the Dispatcher, by the PR's place in the stack), typecheck, full suite,
+6. 🟩 Version (from the Dispatcher, by the PR's place in the stack), typecheck, full suite,
    viewer tests, `npm run bundle` (SOURCES.sha256 matches).
-7. 🟥 Sandbox (`sandbox-test` skill), if it helps Owner, and a test guide: start several sessions
+7. 🟩 Sandbox (`sandbox-test` skill), if it helps Owner, and a test guide: start several sessions
    on one project at once and see one server; kill the server, leave an empty `daemon.json`, and
    see the next session take it over.
 
@@ -294,13 +294,15 @@ Asked one at a time, each with a recommendation.
 
 ## Stacking
 
-- 🟥 Cut from `main` (0.17.0). Rounds 21 (#46), #42 and a PR from Gemini also bump the version.
+- 🟩 Cut from `main` (0.17.0). Rounds 21 (#46), #42 and a PR from Gemini also bump the version.
   Before the PR opens, the Dispatcher says where it goes in the stack and which version it gets;
   it is linked with `gh stack link`.
+  The Dispatcher's answer: #53 and #55 were merged into `main` (0.19.0) meanwhile, so `main` was
+  merged in and the PR goes against `main` as 0.20.0; #54 stacks above it.
 
 ## Done when
 
 - 🟩 However many servers start for a project at once, or over a dead `daemon.json`, exactly one
   is announced and every other one stops by itself, on Windows and Linux.
 - 🟩 The in-memory interleaving test fails on today's claim on every run and passes after.
-- 🟥 The suite, viewer tests, typecheck and bundle pass.
+- 🟩 The suite, viewer tests, typecheck and bundle pass.
