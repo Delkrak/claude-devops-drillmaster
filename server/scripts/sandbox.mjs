@@ -145,9 +145,11 @@ async function stop(dir, { quiet = false } = {}) {
   process.kill(info.pid)
   // Until it is done, not only until it stops answering: after closing its port it still finishes
   // its work and deletes its daemon.json, and a file vanishing under remove's rmSync makes Node 24's
-  // rmSync return early, leaving the sandbox in place. Done: its daemon.json no longer names it (its
-  // last act on a SIGTERM), or it is gone (Windows ends it at once, leaving the file).
-  const done = () => serverInfo(dir)?.pid !== info.pid || !isAlive(info.pid)
+  // rmSync return early, leaving the sandbox in place. Done: its daemon.json no longer names it and
+  // the .stale it moved the file to on its way out is gone too (its last acts on a SIGTERM), or it is
+  // gone (Windows ends it at once, leaving the file).
+  const staleOf = path.join(homeOf(dir), 'projects', info.key, `daemon.json.${info.pid}.stale`)
+  const done = () => (serverInfo(dir)?.pid !== info.pid && !existsSync(staleOf)) || !isAlive(info.pid)
   const deadline = Date.now() + 10_000
   while (Date.now() < deadline && !done()) await new Promise((resolve) => setTimeout(resolve, 100))
   if (!done()) throw new Error(`The sandbox's Drillmaster server (pid ${info.pid}) did not stop within 10s.`)

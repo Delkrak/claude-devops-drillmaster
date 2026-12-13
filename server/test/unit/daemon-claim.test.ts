@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { checkClaim, claimInfoFile, type ClaimOptions, type ClaimOutcome } from '../../src/daemon/claim.js'
+import { checkClaim, claimInfoFile, removeInfoFileOf, watchClaim, type ClaimOptions, type ClaimOutcome } from '../../src/daemon/claim.js'
 import type { DaemonInfo } from '../../src/projectLocator.js'
 import { everySchedule, makeWorld, type FakeFsOptions, type World } from '../claimWorld.js'
 
@@ -240,5 +240,186 @@ describe("a server's check that it is still the one named", () => {
     const ports = world.portsOf(0, pidOf(0))
     ports.read = () => Promise.reject(Object.assign(new Error('EBUSY'), { code: 'EBUSY' }))
     expect(await checkClaim(INFO, pidOf(0), ports)).toBe('kept')
+  })
+})
+
+describe('removing daemon.json only while it is one\'s own', () => {
+  it('removes the file that names the pid', async () => {
+    const world = makeWorld()
+    world.scheduler.free = true
+    world.fs.put(INFO, JSON.stringify(infoOf(pidOf(0))))
+    expect(await removeInfoFileOf(INFO, pidOf(0), world.portsOf(0, pidOf(0)), pidOf(0), OPTIONS)).toBe(true)
+    expect(world.fs.list(DIR)).toEqual([])
+  })
+
+  it("never moves a file that names another pid, so its name is never free", async () => {
+    const world = makeWorld()
+    world.scheduler.free = true
+    world.fs.put(INFO, JSON.stringify(infoOf(pidOf(1))))
+    const ports = world.portsOf(0, pidOf(0))
+    let renames = 0
+    const rename = ports.rename
+    ports.rename = (from, to) => {
+      renames++
+      return rename(from, to)
+    }
+    expect(await removeInfoFileOf(INFO, pidOf(0), ports, pidOf(0), OPTIONS)).toBe(false)
+    expect(renames).toBe(0)
+    expect(world.fs.list(DIR)).toEqual(['daemon.json'])
+  })
+
+  it('puts back a claim made between its read and its move', async () => {
+    const world = makeWorld()
+    world.scheduler.free = true
+    world.fs.put(INFO, JSON.stringify(infoOf(pidOf(0))))
+    const ports = world.portsOf(0, pidOf(0))
+    const rename = ports.rename
+    ports.rename = async (from, to) => {
+      // Another server took the file over meanwhile.
+      world.fs.unlink(INFO)
+      world.fs.put(INFO, JSON.stringify(infoOf(pidOf(1))))
+      return rename(from, to)
+    }
+    expect(await removeInfoFileOf(INFO, pidOf(0), ports, pidOf(0), OPTIONS)).toBe(false)
+    expect(JSON.parse(world.fs.content(INFO)!)).toMatchObject({ pid: pidOf(1) })
+    expect(world.fs.list(DIR)).toEqual(['daemon.json'])
+  })
+
+  it("leaves a new server named, in every order, when a stopping server removes its own file meanwhile", async () => {
+    // Server 0 stops: its port is closed, so it no longer answers, and it removes its daemon.json.
+    // Server 1 starts at the same time and finds that file dead.
+    let run: { world: World; outcome?: ClaimOutcome } | undefined
+    const stopping = pidOf(0)
+    const starting = pidOf(1)
+    const runs = await everySchedule(
+      3,
+      () => {
+        const world = makeWorld()
+        world.fs.put(INFO, JSON.stringify(infoOf(stopping)), 10_000)
+        world.alive.add(stopping)
+        world.silentFor.set(stopping, Number.POSITIVE_INFINITY)
+        run = { world }
+        const programs = [
+          async () => {
+            await removeInfoFileOf(INFO, stopping, world.portsOf(0, stopping), stopping, OPTIONS)
+            world.alive.delete(stopping)
+          },
+          async () => {
+            world.alive.add(starting)
+            run!.outcome = await claimInfoFile(INFO, infoOf(starting), world.portsOf(1, starting), OPTIONS)
+          },
+        ]
+        return { world, programs }
+      },
+      (world, schedule) => {
+        const where = `schedule ${schedule.join('')}: ${JSON.stringify(run!.outcome)}, files ${world.fs.list(DIR).join(' ')}`
+        expect(run!.outcome, where).toBe('won')
+        expect(JSON.parse(world.fs.content(INFO) ?? '{}'), where).toMatchObject({ pid: starting })
+        expect(world.fs.list(DIR), where).toEqual(['daemon.json'])
+      },
+    )
+    expect(runs).toBeGreaterThan(1)
+  }, 120_000)
+})
+
+describe("a server's watch on its claim", () => {
+  const setup = (content: string) => {
+    const world = makeWorld()
+    world.scheduler.free = true
+    world.fs.put(INFO, content)
+    let onEvent: (() => void) | undefined
+    let tick: (() => void) | undefined
+    const closed = { watch: false, timer: false }
+    let lost = 0
+    const stop = watchClaim(
+      INFO,
+      pidOf(0),
+      world.portsOf(0, pidOf(0)),
+      {
+        watch: (dir, event) => {
+          expect(dir).toBe(DIR)
+          onEvent = event
+          return { close: () => (closed.watch = true) }
+        },
+        every: (ms, fire) => {
+          expect(ms).toBe(30_000)
+          tick = fire
+          return { clear: () => (closed.timer = true) }
+        },
+      },
+      () => lost++,
+    )
+    return { world, fire: () => onEvent!(), tick: () => tick!(), closed, lost: () => lost, stop }
+  }
+  const settled = () => new Promise((resolve) => setImmediate(resolve))
+
+  it('stops the server when daemon.json names another pid, on a change in the folder', async () => {
+    const watched = setup(JSON.stringify(infoOf(pidOf(0))))
+    watched.fire()
+    await settled()
+    expect(watched.lost()).toBe(0)
+    watched.world.fs.names.get(INFO)!.content = JSON.stringify(infoOf(pidOf(1)))
+    watched.fire()
+    watched.fire()
+    await settled()
+    expect(watched.lost()).toBe(1)
+    expect(watched.closed).toEqual({ watch: true, timer: true })
+  })
+
+  it('reads every 30 s too, for folders whose changes send no events', async () => {
+    const watched = setup(JSON.stringify(infoOf(pidOf(1))))
+    watched.tick()
+    await settled()
+    expect(watched.lost()).toBe(1)
+  })
+
+  it('reads one at a time: a burst of events makes one more read, not one each', async () => {
+    const watched = setup(JSON.stringify(infoOf(pidOf(0))))
+    const ports = watched.world.portsOf(0, pidOf(0))
+    let reads = 0
+    const read = watched.world.fs.read.bind(watched.world.fs)
+    watched.world.fs.read = (file) => {
+      reads++
+      return read(file)
+    }
+    for (let i = 0; i < 10; i++) watched.fire()
+    await settled()
+    expect(reads).toBeLessThanOrEqual(2)
+    expect(ports).toBeDefined()
+  })
+
+  it('goes on with the 30 s read when the watch fails or can\'t start', async () => {
+    const world = makeWorld()
+    world.scheduler.free = true
+    world.fs.put(INFO, JSON.stringify(infoOf(pidOf(1))))
+    let tick: (() => void) | undefined
+    let lost = 0
+    watchClaim(
+      INFO,
+      pidOf(0),
+      world.portsOf(0, pidOf(0)),
+      {
+        watch: () => {
+          throw Object.assign(new Error('not supported'), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' })
+        },
+        every: (_ms, fire) => {
+          tick = fire
+          return { clear: () => {} }
+        },
+      },
+      () => lost++,
+    )
+    tick!()
+    await settled()
+    expect(lost).toBe(1)
+  })
+
+  it('changes nothing once stopped', async () => {
+    const watched = setup(JSON.stringify(infoOf(pidOf(1))))
+    watched.stop()
+    expect(watched.closed).toEqual({ watch: true, timer: true })
+    watched.fire()
+    await settled()
+    expect(watched.lost()).toBe(0)
   })
 })

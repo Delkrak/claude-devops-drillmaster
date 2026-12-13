@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process'
-import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { RepositoryPublisher } from './adapters/repositoryPublisher.js'
+import { removeInfoFileOf } from './daemon/claim.js'
+import { nodeClaimPorts } from './daemon/claimPorts.js'
 import { compareVersions, SEMVER } from './core/workflow.js'
 import { repositoryOptionsFromEnv } from './env.js'
 import type { DrillmasterRepositoryPlace } from './ports.js'
@@ -129,7 +130,8 @@ export async function stopProjectServer(projectKeyOfServer: string, env: NodeJS.
     const deadline = Date.now() + STOP_TIMEOUT_MS
     while (Date.now() < deadline && (await runningProjectServer(projectKeyOfServer, env))) await new Promise((resolve) => setTimeout(resolve, START_POLL_MS))
   }
-  await rm(projectServerInfoFile(projectKeyOfServer, env), { force: true })
+  // Only while it still names the server stopped here: another start may have claimed it since.
+  await removeInfoFileOf(projectServerInfoFile(projectKeyOfServer, env), info.pid, nodeClaimPorts(projectKeyOfServer), process.pid)
   return running !== undefined
 }
 

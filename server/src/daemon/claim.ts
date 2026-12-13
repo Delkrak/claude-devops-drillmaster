@@ -299,3 +299,66 @@ export async function checkClaim(infoFile: string, ownPid: number, ports: ClaimP
     return 'kept'
   }
 }
+
+export interface WatchPorts {
+  /** Calls `onEvent` on any change in the folder, and `onError` if the watch fails; may throw where it can't watch. */
+  watch(dir: string, onEvent: () => void, onError: (error: unknown) => void): { close(): void }
+  every(ms: number, fire: () => void): { clear(): void }
+}
+
+/** How often a server reads daemon.json besides its watch: on network or synced folders no change may send an event. */
+export const CLAIM_READ_EVERY_MS = 30_000
+
+/**
+ * Watches the server's claim: on any change in the folder of daemon.json, and every 30 s, reads it,
+ * and calls `onLost` once when it names another pid. The folder is watched, not the file: on Linux a
+ * watch on a file follows the file, so after a takeover it would watch the file moved away. Reads run
+ * one at a time; changes during a read make one more read after it. Returns a stop.
+ */
+export function watchClaim(infoFile: string, ownPid: number, ports: ClaimPorts, watchPorts: WatchPorts, onLost: () => void) {
+  let stopped = false
+  let reading = false
+  let again = false
+  let watcher: { close(): void } | undefined
+  const stop = () => {
+    stopped = true
+    watcher?.close()
+    watcher = undefined
+    timer.clear()
+  }
+  const check = async () => {
+    if (stopped) return
+    if (reading) {
+      again = true
+      return
+    }
+    reading = true
+    try {
+      do {
+        again = false
+        if ((await checkClaim(infoFile, ownPid, ports)) === 'lost' && !stopped) {
+          stop()
+          onLost()
+          return
+        }
+      } while (again && !stopped)
+    } finally {
+      reading = false
+    }
+  }
+  const timer = watchPorts.every(CLAIM_READ_EVERY_MS, () => void check())
+  try {
+    watcher = watchPorts.watch(
+      path.dirname(infoFile),
+      () => void check(),
+      () => {
+        // The 30 s read goes on.
+        watcher?.close()
+        watcher = undefined
+      },
+    )
+  } catch {
+    // No watch here: the 30 s read alone.
+  }
+  return stop
+}
