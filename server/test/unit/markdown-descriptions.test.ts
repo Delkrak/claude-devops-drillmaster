@@ -52,6 +52,19 @@ const LITERAL: [string, string][] = [
   ['workflow_setup', 'drillmaster_repository'],
   ['workflow_setup', 'folder'],
   ['work_item_status', 'stage'],
+  ['work_item_status', 'step'],
+  ['work_item_status', 'key'],
+  ['work_item_status', 'work_item_id'],
+  ['work_item_find', 'text'],
+  ['work_item_find', 'keys'],
+  ['work_item_find', 'states'],
+  ['work_item_find', 'at'],
+  ['work_item_find', 'waiting'],
+  ['work_item_find', 'labels'],
+  ['work_item_find', 'limit'],
+  ['workflow_find', 'refs'],
+  ['workflow_find', 'text'],
+  ['workflow_find', 'version'],
 ]
 
 type Schema = { description?: string; properties?: Record<string, Schema>; items?: Schema }

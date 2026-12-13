@@ -36,6 +36,9 @@ experiment and measured.
 - Owner decides gates and proposals in Owner's own words, inside Claude Code; Drillmaster reads
   them and only informs and reminds. The viewer is for
   looking, for now; deciding in the viewer comes later, once the process works.
+- Owner asks Agent in plain words ("resume the login one", "what waits for me"); Agent finds the
+  work items and the parts of the workflow with its own tools, `work_item_find` and
+  `workflow_find`, and reads any work item with `work_item_status` by its key.
 - Solving a problem from the viewer means one of three things:
   - finding the cause: the step, rule or moment where it went wrong, and why;
   - taking it to a retrospective, so the workflow changes;

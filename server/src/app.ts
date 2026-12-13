@@ -7,6 +7,7 @@ import { RepositoryConflict, RepositoryPublisher } from './adapters/repositoryPu
 import { isPublishMoment } from './core/repositoryLayout.js'
 import { REPORT_KINDS, type DrillmasterEvent, type GateSubmitted, type MeasureJudgement, type ReportedLabel, type NewEvent, type StepSkipRequested } from './core/events.js'
 import { judgeExperiments } from './core/experiments.js'
+import { findWorkflowParts, findWorkItems, ITEM_STATES, MAX_LIMIT, WAITING_FOR } from './core/find.js'
 import { FEEDBACK_REFS_HELP, FeedbackInput, migrateEvent, ReflectionInput, resolveFeedback } from './core/feedback.js'
 import { handleHook, HOOK_EVENTS, type HookPayload } from './core/hooks.js'
 import { buildLateMeasuresPrompt, itemsToJudgeLate, LATE_MEASURES_REVIEW_KIND, readLateMeasuresAnswer } from './core/judgedMeasures.js'
@@ -232,7 +233,7 @@ const WORK_CALLS: Record<string, string> = {
   work_item_gate: 'work_item_gate({token, step, text, self_check_report?, labels?, artifacts?})',
   work_item_deliver: 'work_item_deliver({token, post_mortem: {keep, change, experiment_reflections}})',
   work_item_abandon: 'work_item_abandon({key} or {work_item_id}, with why and post_mortem beside it)',
-  work_item_status: 'work_item_status({token, stage?, step?})',
+  work_item_status: 'work_item_status({token} or {key} or {work_item_id}, with stage? or step? beside it)',
 }
 
 const KEY_AND_TITLE = "the work item's key goes in `key` (its ticket's, such as KEE-12 or #12) and what it is in `title`"
@@ -261,7 +262,26 @@ function refusalOfOldTool(toolName: string) {
   return `${toolName} is now ${now}: the work tools are work_item_* (issue #39).${why} Call ${WORK_CALLS[now]}.`
 }
 
-const WorkItemStatusArgs = z.object({ token: tokenField, stage: StageRefArg.optional(), step: StepRefArg.optional() }).strict()
+const WorkItemStatusArgs = z
+  .object({ token: tokenField.optional(), key: z.string().min(1).optional(), work_item_id: z.string().min(1).optional(), stage: StageRefArg.optional(), step: StepRefArg.optional() })
+  .strict()
+const WorkItemFindArgs = z
+  .object({
+    text: z.string().optional(),
+    keys: z.array(z.string().min(1)).optional(),
+    states: z.array(z.enum(ITEM_STATES)).optional(),
+    at: z.array(z.string().min(1)).optional(),
+    waiting: z.array(z.enum(WAITING_FOR)).optional(),
+    labels: z.record(z.string().min(1), z.boolean().nullable()).optional(),
+    limit: z.number().int().min(1).max(MAX_LIMIT).optional(),
+  })
+  .strict()
+const WorkflowFindArgs = z
+  .object({ refs: z.array(z.string().min(1)).optional(), text: z.string().optional(), version: z.union([z.string(), z.number().int().nonnegative()]).optional() })
+  .strict()
+
+/** Said where a refusal lists work items: finding one takes no token. */
+const FIND_POINTER = 'work_item_find finds work items by words, in any state.'
 
 /** Said in each tool that takes text: every Drillmaster text field is markdown. */
 const MARKDOWN_FIELDS = 'Text fields are markdown: paragraphs, lists, `code` for paths, commands and names, **bold** for what matters.'
@@ -322,6 +342,23 @@ export const TOOLS: ToolDefinition[] = [
         stage: { type: 'string', description: 'The work stage, by number, e.g. "1".' },
         full: { type: 'boolean', description: 'Return the whole workflow.' },
         version: { type: 'string', description: 'An earlier workflow version (major.minor.patch); 0.0.0 is the first.' },
+      },
+    },
+  },
+  {
+    name: 'workflow_find',
+    description: [
+      'Returns the parts of the workflow that refs name or words find, each with its full text and its links both ways: the steps that check a rule, the stages and steps whose if reads a label, a step\'s stage, its rules with their text and the experiments touching it, a stage\'s steps, a policy\'s rules. It changes nothing.',
+      'Use it to read the part a ref names (in a retrospective finding, a refusal or Owner\'s feedback), to check a ref before you put it in feedback, and to see what checks a rule or reads a label before a staged change.',
+      '`refs`: parts by reference, e.g. "rule pr 1.1", "step 2.1", "stage 2", "policy pr", "label ui", "capture tests". `text`: words that must each appear, without case, in one part\'s text. `version`: an earlier workflow version, e.g. "1.0.0"; the latest by default.',
+      'Give refs, text or both: the parts the refs name, in their order, then those the words find. workflow_get describes the whole workflow, or one stage.',
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        refs: { type: 'array', items: { type: 'string' }, description: 'References to parts, e.g. ["rule pr 1.1", "step 2.1", "label ui"].' },
+        text: { type: 'string', description: 'Words to find, e.g. "npm test": each must appear in one part.' },
+        version: { type: 'string', description: 'An earlier workflow version (major.minor.patch); the latest by default.' },
       },
     },
   },
@@ -554,16 +591,41 @@ export const TOOLS: ToolDefinition[] = [
   },
   {
     name: 'work_item_status',
-    description:
-      'Where a work item is: its key and title, its work stage, work step and pending work gate, its labels and the labels it waits for. With `step` (e.g. "1.2") or `stage` (e.g. "1"): also the work reports and work traces captured there.',
+    description: [
+      'Where a work item is: its key and title, its work stage, work step and pending work gate, its labels and the labels it waits for, and what waits for Owner. Drillmaster first reads Owner\'s words on the work item, and decided_in_chat says what they decided.',
+      'Name the work item by exactly one of `token`, your agent_token, for your own work item; `key` or `work_item_id`, for any work item of the project (another session\'s, or one work_item_find listed), without taking it over: the session working on it keeps its token. By key: the open work item with it, else the abandoned one, else the delivered one.',
+      'With `step` (e.g. "1.2") or `stage` (e.g. "1"): also the work reports and work traces captured there.',
+    ].join(' '),
     inputSchema: {
       type: 'object',
       properties: {
-        ...tokenProperty,
+        token: { type: 'string', description: 'Your agent_token from work_item_start or work_item_resume; or `key` / `work_item_id` instead.' },
+        key: { type: 'string', description: 'The key of a work item, e.g. "KEE-12".' },
+        work_item_id: { type: 'string', description: 'The id of a work item, e.g. "wi_1a2b3c4d", in any state.' },
         stage: { type: 'string', description: 'A work stage, e.g. "1".' },
         step: { type: 'string', description: 'A work step, e.g. "1.2".' },
       },
-      required: ['token'],
+    },
+  },
+  {
+    name: 'work_item_find',
+    description: [
+      'Lists the work items of the project and finds them, in any session, without a token. It changes nothing.',
+      'Use it to find the work item Owner names by words ("the login one") before work_item_resume, to see whether a ticket already has a work item before work_item_start, to see what is open or waits for Owner, and which work items are at a step.',
+      'Every argument narrows the list; within a list, a work item passes when it matches any entry. `text`: words that must each appear, without case, in the key, id, title or description. `keys`: exact keys, in any state unless `states` is given. `states`: left out, the open work items. `at`: where the work item is, by the latest workflow\'s numbers: "2" or a stage\'s exact name for a stage, "2.1" for a step, "0.1" for the built-in step. `waiting`: what it waits for. `labels`: {"<name>": true, false, or null for not reported}. `limit`: at most this many (default 30).',
+      'Each row says where the work item is, what it waits for and when it last moved, most recent first; `more` counts the rows past the limit, and `not_shown` the closed work items that match but `states` left out. waiting "owner" is as Drillmaster last knew it: Owner may have answered in chat since, which work_item_status reads. For one work item\'s details, call work_item_status with its key or work_item_id.',
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'Words to find, e.g. "login page".' },
+        keys: { type: 'array', items: { type: 'string' }, description: 'Keys, e.g. ["KEE-12", "#118"].' },
+        states: { type: 'array', items: { type: 'string', enum: [...ITEM_STATES] }, description: 'The states to list; left out, the open work items (every state with keys).' },
+        at: { type: 'array', items: { type: 'string' }, description: 'Stages and steps, e.g. ["2", "3.1", "Build"].' },
+        waiting: { type: 'array', items: { type: 'string', enum: [...WAITING_FOR] }, description: 'What the work items wait for: owner, drillmaster, agent (a review failed: hand the gate in again), labels, deliver, post_mortem, or none (the agent on it is doing its step).' },
+        labels: { type: 'object', additionalProperties: { type: ['boolean', 'null'] }, description: 'Labels by name, each true, false, or null for not reported.' },
+        limit: { type: 'integer', minimum: 1, maximum: MAX_LIMIT, description: 'At most this many work items; 30 by default.' },
+      },
     },
   },
 ]
@@ -994,10 +1056,16 @@ export class Drillmaster {
           return await this.abandon(projectDir, parseToolArgs(WorkItemAbandonArgs, toolArgs))
         case 'work_item_status': {
           const statusArgs = parseToolArgs(WorkItemStatusArgs, toolArgs)
-          const statusItem = findWorkItemByTokenHash(await this.state(projectDir), hashToken(statusArgs.token))
-          const decidedInChat = statusItem ? await this.decideFromOwnerWords(projectDir, (question) => 'work_item_id' in question && question.work_item_id === statusItem.work_item_id) : []
-          const status = await this.buildWorkStatus(projectDir, statusArgs)
+          const statusItem = statusItemOf(await this.state(projectDir), statusArgs)
+          const decidedInChat = await this.decideFromOwnerWords(projectDir, (question) => 'work_item_id' in question && question.work_item_id === statusItem.work_item_id)
+          const status = await this.buildWorkStatus(projectDir, statusItem.work_item_id, statusArgs)
           return jsonResult(decidedInChat.length ? { decided_in_chat: decidedInChat, ...status } : status)
+        }
+        case 'work_item_find':
+          return jsonResult(findWorkItems(await this.events(projectDir), parseToolArgs(WorkItemFindArgs, toolArgs)))
+        case 'workflow_find': {
+          const findArgs = parseToolArgs(WorkflowFindArgs, toolArgs)
+          return jsonResult(findWorkflowParts(foldState(await this.events(projectDir)), findArgs))
         }
         case 'workflow_setup': {
           const setupArgs = parseToolArgs(SetupArgs, toolArgs)
@@ -2025,11 +2093,11 @@ export class Drillmaster {
     })
   }
 
-  private async buildWorkStatus(projectDir: string, args: z.infer<typeof WorkItemStatusArgs>) {
+  /** The status of a work item, whichever way the call named it. */
+  private async buildWorkStatus(projectDir: string, workItemId: string, args: z.infer<typeof WorkItemStatusArgs>) {
     const events = await this.events(projectDir)
     const state = foldState(events)
-    const item = findWorkItemByTokenHash(state, hashToken(args.token))
-    if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+    const item = state.workItems[workItemId]!
     const waitingForLabels = work.waitingForLabelsOf(state, item).map(work.describeWait)
     const status: Record<string, unknown> = {
       work_item_id: item.work_item_id,
@@ -2076,6 +2144,37 @@ export class Drillmaster {
   }
 }
 
+/**
+ * The work item a status call names (issue #46): by exactly one of the caller's token, a key or a
+ * work item id. A key is compared without case and never format-checked: the open work items with
+ * it, else the abandoned ones, which keep it, else the delivered ones, the ticket's earlier work.
+ */
+function statusItemOf(state: ProjectState, args: z.infer<typeof WorkItemStatusArgs>): WorkItemState {
+  const given = (['token', 'key', 'work_item_id'] as const).filter((field) => args[field] !== undefined)
+  if (given.length !== 1) {
+    throw new UserError(
+      `Name the work item by exactly one of \`token\`, \`key\` and \`work_item_id\`: work_item_status({token}) for your own work item, or {key: "KEE-12"} or {work_item_id} for any work item of the project, with stage? or step? beside it${given.length ? `, not ${given.join(' and ')}` : ''}.`,
+    )
+  }
+  if (args.token !== undefined) {
+    const item = findWorkItemByTokenHash(state, hashToken(args.token))
+    if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+    return item
+  }
+  if (args.work_item_id !== undefined) {
+    const item = state.workItems[args.work_item_id.trim()]
+    if (!item) throw new UserError(`There is no work item ${args.work_item_id}. ${FIND_POINTER}`)
+    return item
+  }
+  const key = args.key!.trim()
+  const delivered = Object.values(state.workItems).filter((item) => item.status === 'delivered' && !work.isOpen(item) && item.key !== null && sameKey(item.key, key))
+  const ranks = [work.openItemsWithKey(state, key), work.abandonedItemsWithKey(state, key), delivered]
+  const found = ranks.find((items) => items.length > 0)
+  if (!found) throw new UserError(`No work item has key ${key}. ${FIND_POINTER}`)
+  if (found.length > 1) throw new UserError([`Several work items have key ${key}, so it doesn't tell which to show:`, ...found.map((item) => work.itemLine(item)), 'Name one by its work_item_id instead.'].join('\n'), 409)
+  return found[0]!
+}
+
 /** The session's target stage: by number, or by a name that matches exactly one stage. */
 function targetStageOf(workflow: WorkflowDocument, ref: string) {
   const text = ref.trim().replace(/^stage\s+/i, '')
@@ -2100,14 +2199,14 @@ function refuseKeyOfOpenItem(state: ProjectState, key: string, except?: string) 
     // An abandoned work item keeps its key (issue #44).
     if (!holders.length) return
     throw new UserError(
-      [`Key ${key} is held by an abandoned work item, which keeps its key:`, ...holders.map((item) => work.itemLine(item)), "Reopening a closed work item isn't possible yet: ask Owner for the key to use instead."].join('\n'),
+      [`Key ${key} is held by an abandoned work item, which keeps its key:`, ...holders.map((item) => work.itemLine(item)), "Reopening a closed work item isn't possible yet: ask Owner for the key to use instead.", FIND_POINTER].join('\n'),
       409,
     )
   }
   const one = open.length === 1
   const resume = one ? `Resume it with work_item_resume({key: "${key}"}) instead.` : 'Resume one of them by its work item id: work_item_resume({work_item_id}) instead.'
   const holding = one ? 'An open work item already has' : `${open.length} open work items already have`
-  throw new UserError([`${holding} key ${key}: a key is unique among open work items.`, ...open.map((item) => work.itemLine(item)), resume].join('\n'), 409)
+  throw new UserError([`${holding} key ${key}: a key is unique among open work items.`, ...open.map((item) => work.itemLine(item)), resume, FIND_POINTER].join('\n'), 409)
 }
 
 /** Refuses a title kept through a change of key that is now the key, or starts with it (as parseTitle does for a new title). */
@@ -2131,7 +2230,7 @@ function openItemOf(state: ProjectState, args: { key?: string; work_item_id?: st
   const openList = open.length ? ['The open work items:', ...open.map((item) => work.itemLine(item, lastMovedAt(item)))] : ['There are no open work items.']
   if (args.work_item_id !== undefined) {
     const item = state.workItems[args.work_item_id.trim()]
-    if (!item) throw new UserError([`There is no work item ${args.work_item_id}.`, ...openList].join('\n'))
+    if (!item) throw new UserError([`There is no work item ${args.work_item_id}.`, ...openList, FIND_POINTER].join('\n'))
     if (item.status === 'abandoned') throw new UserError(`${work.abandonedLine(item)} Its key stays with it.`)
     if (!work.isOpen(item)) throw new UserError(`Work item ${item.work_item_id} is closed: it was delivered, with your post mortem.${action === 'resume' ? ' Start new work with work_item_start.' : ''}`)
     return item
@@ -2142,9 +2241,9 @@ function openItemOf(state: ProjectState, args: { key?: string; work_item_id?: st
   if (matching.length > 1) throw new UserError([`Several open work items have key ${key.trim()}, so it doesn't tell which to ${action}:`, ...matching.map((item) => work.itemLine(item)), action === 'resume' ? 'Resume one of them by its work item id instead.' : 'Abandon one of them by its work item id instead.'].join('\n'), 409)
   const abandoned = work.abandonedItemsWithKey(state, key)
   if (abandoned.length) {
-    throw new UserError([`No open work item has key ${key.trim()}. It is held by abandoned work, which keeps its key; reopening a closed work item isn't possible yet:`, ...abandoned.map((item) => work.itemLine(item))].join('\n'))
+    throw new UserError([`No open work item has key ${key.trim()}. It is held by abandoned work, which keeps its key; reopening a closed work item isn't possible yet:`, ...abandoned.map((item) => work.itemLine(item)), FIND_POINTER].join('\n'))
   }
-  throw new UserError([`No open work item has key ${key.trim()}.`, ...openList, action === 'resume' ? 'Start a new work item with work_item_start, or resume an open one by its key or its work item id.' : 'Abandon an open one by its key or its work item id.'].join('\n'))
+  throw new UserError([`No open work item has key ${key.trim()}.`, ...openList, action === 'resume' ? 'Start a new work item with work_item_start, or resume an open one by its key or its work item id.' : 'Abandon an open one by its key or its work item id.', FIND_POINTER].join('\n'))
 }
 
 /** A file read from the work folder, to save as an artifact. */
