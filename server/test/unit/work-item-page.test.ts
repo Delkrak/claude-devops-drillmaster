@@ -17,7 +17,7 @@ describe('the work item page', () => {
   const bug = workItemPageView(fixture, idOf('#2'))!
 
   it("draws a delivered bug's route: what it passed, what it skipped and why, on the workflow it ran on", () => {
-    expect(bug).toMatchObject({ issue: '#2', kind: 'bug', status: 'delivered', workflow_version: '1.0.0' })
+    expect(bug).toMatchObject({ issue: '#2', kind: 'bug, user_visible', status: 'delivered', workflow_version: '1.0.0' })
     expect(bug.stages.flatMap((stage) => stage.steps.map((step) => `${stage.n}.${step.n} ${step.status}`))).toEqual([
       '1.1 passed',
       '2.1 passed',
@@ -30,7 +30,7 @@ describe('the work item page', () => {
       '4.3 passed',
       '4.4 passed',
     ])
-    expect(stepOf(bug, '2.2').happened.skip).toEqual({ by: 'condition', why: 'only when kind is feature; kind is bug' })
+    expect(stepOf(bug, '2.2').happened.skip).toEqual({ by: 'condition', why: "only when feature; feature is reported false" })
     expect(stepOf(bug, '4.4').happened.verdicts).toMatchObject([{ by: 'drillmaster', accepted: true }])
     expect(bug.delivered).toMatchObject({ at: '2026-11-20T18:56:40.403Z', post_mortems: [{ author: 'agent' }, { author: 'drillmaster' }] })
   })
@@ -65,15 +65,15 @@ describe('the work item page', () => {
     expect(stepOf(bug, '3.1').calls.map((call) => `${call.tool}: ${call.did}`)).toEqual([
       'Write: test/summary.test.js',
       "Bash: npm test 2>&1 | grep -vE '^\\s+at ' | tail -40",
-      'work_gate: step 3.1',
+      'work_item_gate: step 3.1',
     ])
   })
 
   it('shows a work item in flight at a moment: where it is now, and the bug-only steps it went past', () => {
     const feature = workItemPageView(fixture, idOf('#5'), MOMENT)!
-    expect(feature).toMatchObject({ status: 'active', kind: 'feature', workflow_version: '2.1.0', delivered: null })
+    expect(feature).toMatchObject({ status: 'active', kind: 'feature, user_visible', workflow_version: '2.1.0', delivered: null })
     expect(stepOf(feature, '4.4')).toMatchObject({ status: 'here', happened: { waiting_for: null } })
-    expect(stepOf(feature, '4.3')).toMatchObject({ status: 'skipped', happened: { skip: { by: 'condition', why: 'only when kind is bug; kind is feature' } } })
+    expect(stepOf(feature, '4.3')).toMatchObject({ status: 'skipped', happened: { skip: { by: 'condition', why: "only when bug; bug is reported false" } } })
     expect(stepOf(feature, '2.2').happened.verdicts).toMatchObject([{ by: 'owner', accepted: true }])
   })
 
@@ -87,19 +87,19 @@ describe('the work item page', () => {
     expect(stepOf(page, '4.4').status).toBe('ahead')
   })
 
-  it("places every gate call, even one whose input was cut short or names its step as 'step 4.4', and lists failed calls", () => {
+  it("places every gate call, by its name now or before 0.15, even one whose input was cut short or names its step as 'step 4.4', and lists failed calls", () => {
     const id = idOf('#2')
     const trace = (extra: object) => ({ at: '2026-11-20T18:56:20.000Z', type: 'work_trace', session_id: 's', work_item_id: id, stage: 4, step: 4, step_guid: stepOf(bug, '4.4').guid, ...extra }) as DrillmasterEvent
     const events = [
       ...fixture,
       trace({ id: 'ev_cut', hook: 'PostToolUse', tool: 'mcp__x__work_gate', input: '{"step":"4.4","text":"a very long report...' }),
-      trace({ id: 'ev_prefixed', hook: 'PostToolUse', tool: 'mcp__x__work_gate', stage: null, step: null, step_guid: undefined, input: '{"step":"step 4.4"}' }),
+      trace({ id: 'ev_prefixed', hook: 'PostToolUse', tool: 'mcp__x__work_item_gate', stage: null, step: null, step_guid: undefined, input: '{"step":"step 4.4"}' }),
       trace({ id: 'ev_failed', hook: 'PostToolUseFailure', tool: 'Bash', input: '{"command":"npm test"}', error: true }),
     ]
     const calls = stepOf(workItemPageView(events, id)!, '4.4').calls
     expect(calls.slice(-3).map((call) => [call.tool, call.did, call.failed])).toEqual([
-      ['work_gate', '{"step":"4.4","text":"a very long report...', false],
-      ['work_gate', 'step 4.4', false],
+      ['work_item_gate', '{"step":"4.4","text":"a very long report...', false],
+      ['work_item_gate', 'step 4.4', false],
       ['Bash', 'npm test', true],
     ])
   })

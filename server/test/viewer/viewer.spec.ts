@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { RUN_VIEWER_PORT, VIEWER_PORT } from './port.js'
+import { RUN_VIEWER_PORT, STAGELESS_VIEWER_PORT, VIEWER_PORT } from './port.js'
 import { DEMO_DIR } from './global-setup.js'
 
 const RUN_VIEWER = `http://127.0.0.1:${RUN_VIEWER_PORT}`
@@ -50,14 +50,15 @@ test('explains a symbol when the pointer rests on it', async ({ page }) => {
   const spec = walkStep(page, 'write the spec')
   await spec.scrollIntoViewIfNeeded()
   await spec.getByTestId('stop').hover()
-  await expect(page.getByTestId('tip')).toHaveText("you approve this step: kind == 'feature'")
+  // The recorded run's old condition kind == 'feature' reads as its label.
+  await expect(page.getByTestId('tip')).toHaveText('you approve this step: feature')
   await expect(page.getByTestId('key')).toContainText('Drillmaster reviews')
 })
 
 test("shows the demo's work sent back by Drillmaster, the item at Owner's gate, and the measure Drillmaster judged", async ({ page }) => {
   await page.goto('/')
   await expect(walkStep(page, 'describe the PR').getByTestId('reviews-sent-back')).toHaveText('↩ 1')
-  await expect(walkStep(page, 'Owner approves').getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item here now: #2 JSON export')
+  await expect(walkStep(page, 'Owner approves').getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item here now: #2: JSON export')
   await expect(page.getByTestId('workflow-overview').getByTestId('measure-pill')).toHaveAttribute('data-tip', /^missed docs once in this stage\. missed docs: /)
 })
 
@@ -65,8 +66,8 @@ test('follows a live session: a new work item appears without reloading', async 
   await page.goto('/')
   const firstStage = page.getByTestId('stage-row').first()
   await expect(firstStage.getByTestId('item-box')).toHaveCount(0)
-  await request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'work_start', arguments: { issue: '#3 live', description: 'started while the viewer is open' } } })
-  await expect(firstStage.getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item here now: #3 live', { timeout: 10_000 })
+  await request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'work_item_start', arguments: { key: '#3', title: 'live', description: 'started while the viewer is open' } } })
+  await expect(firstStage.getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item here now: #3: live', { timeout: 10_000 })
 })
 
 test('jumps from a stage in the overview to where that stage is drawn in full', async ({ page }) => {
@@ -89,10 +90,10 @@ test('names a past moment and its workflow, with the way back to now; live names
   await expect(page.getByTestId('moment')).toHaveCount(0)
 })
 
-test('says conditions in plain words: a split by its value, other steps in a sentence', async ({ page }) => {
+test('says conditions in plain words: a split by its label, other steps in a sentence', async ({ page }) => {
   await page.goto(`${RUN_VIEWER}/`)
   await expect(walkStep(page, 'find the cause').getByTestId('step-note')).toHaveText('bug')
-  await expect(walkStep(page, 'document it for users').getByTestId('step-note')).toHaveText('only when kind is feature or user visible is yes')
+  await expect(walkStep(page, 'document it for users').getByTestId('step-note')).toHaveText('only when feature or user visible')
 })
 
 const workItemId = async (page: Page, issue: string) => {
@@ -108,7 +109,7 @@ test('opens a work item on its route: lit where it went, faded where it skipped,
   await page.goto(`${RUN_VIEWER}/#/p/${project}/items/${id}`)
   await expect(page.getByTestId('item-state')).toHaveText(DELIVERED_2)
   await expect(routeStep(page, '2.2 write the spec').getByTestId('stop')).toHaveAttribute('data-reached', 'skipped')
-  await expect(routeStep(page, '2.2 write the spec').getByTestId('step-note')).toHaveText('skipped: only when kind is feature')
+  await expect(routeStep(page, '2.2 write the spec').getByTestId('step-note')).toHaveText('skipped: only when feature')
   await expect(routeStep(page, '4.4 have the change reviewed').getByTestId('reviews-passed')).toHaveText('✓')
   await expect(routeStep(page, '3.1 reproduce the bug with a failing test').getByTestId('measure-pill')).toHaveText('PF 1')
   await expect(page.getByTestId('no-step').getByTestId('measure-pill')).toHaveText('PC 1')
@@ -140,20 +141,35 @@ test('shows a work item in flight at a past moment: where it is, and what it doe
   await expect(page.getByTestId('item-state')).toHaveText('in progress at have the change reviewed')
   await expect(page.getByTestId('moment')).toHaveText('20 Nov, 19:10 UTC · workflow 2.1.0')
   await expect(page.getByTestId('here')).toHaveAttribute('data-tip', '#5 is here now')
-  await expect(routeStep(page, '4.3 show the bug is fixed').getByTestId('step-note')).toHaveText('skipped: only when kind is bug')
+  await expect(routeStep(page, '4.3 show the bug is fixed').getByTestId('step-note')).toHaveText('skipped: only when bug')
   await routeStep(page, '4.4 have the change reviewed').click()
   await expect(page.getByTestId('step-detail')).toContainText('Agent is working on this step')
 })
 
-test('finds a work item by its number from the header, and says when there is none', async ({ page }) => {
+test('finds a work item by its key from the header, a bare number being #n, and says when there is none', async ({ page }) => {
   await page.goto(`${RUN_VIEWER}/`)
-  const find = page.getByLabel('find a work item by its number')
+  const find = page.getByLabel('find a work item by its key or id')
   await find.fill('2')
   await find.press('Enter')
   await expect(page.getByTestId('item-state')).toHaveText(DELIVERED_2)
   await find.fill('99')
   await find.press('Enter')
   await expect(page.getByText('no #99')).toBeVisible()
+})
+
+test('finds a work item by its key or by its wi_ id', async ({ page }) => {
+  await page.goto('/')
+  const items = ((await (await page.request.get(`/api/projects/${await servedProject(page, `http://127.0.0.1:${VIEWER_PORT}`)}/work-items`)).json()) as { items: { key: string; work_item_id: string }[] }).items
+  const find = page.getByLabel('find a work item by its key or id')
+  await find.fill('#2')
+  await find.press('Enter')
+  await expect(page.getByTestId('item-key')).toHaveText('#2')
+  await find.fill(items.find((item) => item.key === '#1')!.work_item_id)
+  await find.press('Enter')
+  await expect(page.getByTestId('item-key')).toHaveText('#1')
+  await find.fill('KEE-12')
+  await find.press('Enter')
+  await expect(page.getByText('no KEE-12')).toBeVisible()
 })
 
 test('opens work items from the Workflow page: one goes straight to it, several give a short list', async ({ page }) => {
@@ -263,7 +279,14 @@ test('a closed step shows its plain-text caption and the policies that apply, an
   const runTests = page.getByTestId('step-line').filter({ hasText: 'run the tests' })
   await expect(runTests.getByTestId('step-caption')).toHaveText('Write a test for the change, then run npm test until it is green.')
   await expect(runTests.getByTestId('step-applies')).toHaveText('test, 5 rules')
-  await expect(runTests.locator('[data-fact=input]')).toHaveAttribute('data-tip', 'Sets size (small or large), by Agent: How big is the change?')
+  await expect(runTests.locator('[data-fact=label]')).toHaveCount(0)
+  // A step whose condition reads labels says which, and what each means.
+  const ownerApproves = page.getByTestId('step-line').filter({ hasText: 'Owner approves' })
+  await expect(ownerApproves.locator('[data-fact=label]')).toHaveText('reads large, docs')
+  await expect(ownerApproves.locator('[data-fact=label]')).toHaveAttribute(
+    'data-tip',
+    'Whether it applies reads the labels large (The change touches several files.) and docs (Users see the change, so it needs user docs.)',
+  )
 
   const describePr = page.getByTestId('step-line').filter({ hasText: 'describe the PR' })
   await expect(describePr.getByTestId('step-caption')).toHaveText('Write the PR description: what changed and why.')
@@ -392,7 +415,7 @@ test('the process page shows a staged change as one line, marks closed steps, sh
   })
   try {
     const band = page.getByTestId('staged-band')
-    await expect(band).toContainText('Staged: 3 changes to workflow 1.0.0, making 2.0.0 (major)')
+    await expect(band).toContainText('Staged: 3 changes to workflow 1.0.1, making 2.0.0 (major)')
     await expect(band.getByTestId('staged-approval')).toHaveText('Not handed in yet')
     // Switch order: "now" first, "after the change" second, with "after the change" active.
     const switchButtons = band.getByRole('group', { name: 'which workflow the page shows' }).getByRole('button')
@@ -561,4 +584,137 @@ test('overhaul: objective, trends, step & item modals, scoped hover, retrospecti
     await yes()
     await stage({ action: 'remove', n: 1 })
   }
+})
+
+// Issue #39: a work item is named by its key and title; its labels are what Agent reported, checked by Drillmaster.
+const demoItem = async (page: Page, key: string) => {
+  const project = await servedProject(page, `http://127.0.0.1:${VIEWER_PORT}`)
+  const items = ((await (await page.request.get(`/api/projects/${project}/work-items`)).json()) as { items: { key: string; work_item_id: string }[] }).items
+  return { project, id: items.find((item) => item.key === key)!.work_item_id }
+}
+
+test('lists work items by key and title, with the labels each reported true, and filters by key, title or id', async ({ page }) => {
+  const { project, id } = await demoItem(page, '#2')
+  await page.goto(`/#/p/${project}/items`)
+  const row = page.getByTestId('item-row').filter({ hasText: 'JSON export' })
+  await expect(row.getByTestId('item-row-key')).toHaveText('#2')
+  await expect(row.getByTestId('item-row-title')).toHaveText('JSON export')
+  await expect(row.getByTestId('item-row-labels')).toHaveText('small, docs')
+  await page.getByLabel('filter work items').fill('json')
+  await expect(page.getByTestId('item-row')).toHaveCount(1)
+  await page.getByLabel('filter work items').fill(id)
+  await expect(page.getByTestId('item-row').getByTestId('item-row-key')).toHaveText(['#2'])
+  await page.getByLabel('filter work items').fill('#1')
+  await expect(page.getByTestId('item-row').getByTestId('item-row-title')).toHaveText(['CSV export'])
+})
+
+test("shows a work item's key and title, every label as reported or not, and Drillmaster's label checks with the refusals", async ({ page }) => {
+  const { project, id } = await demoItem(page, '#1')
+  await page.goto(`/#/p/${project}/items/${id}`)
+  await expect(page.getByTestId('item-key')).toHaveText('#1')
+  await expect(page.getByTestId('item-title')).toHaveText('CSV export')
+  const labels = page.getByTestId('item-label')
+  await expect(labels).toHaveText(['small true', 'large false', 'docs true', 'breaking not reported'])
+  await expect(labels.last()).toHaveAttribute('data-value', 'not reported')
+  await expect(labels.last()).toHaveAttribute('data-tip', 'breaking: not reported. The change breaks something users rely on.')
+  const records = page.getByTestId('label-record')
+  await expect(records).toHaveCount(0)
+  await page.getByRole('button', { name: 'label checks · 4 ›' }).click()
+  await expect(records.getByTestId('label-record-head')).toHaveText(['Drillmaster disagreed · at 1.1', 'Drillmaster agreed · at 1.1', 'refused: label not reported · at 1.2', 'Drillmaster agreed · at 1.2'])
+  await expect(records.first()).toContainText('small true, large false')
+  await expect(records.first()).toContainText('The change touches src/csv.js and its test: two files.')
+  await expect(records.nth(2)).toContainText('docs')
+  await expect(records.nth(2)).toContainText('Step "Owner approves" needs it to tell whether it applies.')
+})
+
+test("shows a start's label check on the work item it started", async ({ page }) => {
+  const { project, id } = await demoItem(page, '#2')
+  await page.goto(`/#/p/${project}/items/${id}`)
+  await page.getByRole('button', { name: 'label checks · 2 ›' }).click()
+  await expect(page.getByTestId('label-record-head')).toHaveText(['Drillmaster agreed · at start', 'Drillmaster agreed · at 1.2'])
+})
+
+test('shows the files Agent handed in with a step, and with a report', async ({ page }) => {
+  const { project, id } = await demoItem(page, '#1')
+  await page.goto(`/#/p/${project}/items/${id}`)
+  await routeStep(page, '2.1 Owner approves').click()
+  const handedIn = page.getByTestId('step-detail').getByTestId('handed-in-artifacts')
+  await expect(handedIn.getByRole('link')).toHaveText('after.png ↗')
+  await expect(handedIn.getByRole('img', { name: 'after.png' })).toBeVisible()
+  expect((await page.request.get((await handedIn.getByRole('link').getAttribute('href'))!)).status()).toBe(200)
+  await routeStep(page, '1.1 run the tests').click()
+  const detail = page.getByTestId('step-detail')
+  await detail.getByRole('button', { name: 'assumption ›' }).click()
+  await expect(detail.getByTestId('report-artifacts').getByRole('link')).toHaveText('sample.csv ↗')
+  await detail.getByRole('button', { name: 'decision ›' }).click()
+  await expect(detail).toContainText('small: src/csv.js and its test are one change.')
+  // The delivery keeps no files of its own now: they went with the hand-in and the report.
+  await page.getByRole('button', { name: 'delivered', exact: true }).click()
+  await expect(page.getByTestId('delivery-detail')).toContainText('CSV export with a header line')
+  await expect(page.getByTestId('delivery-detail').getByRole('button', { name: /^artifacts/ })).toHaveCount(0)
+})
+
+test("names the project's key format on the Workflow page: its own pattern, else the built-in formats", async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('key-format')).toHaveText('work item keys match #[1-9]\\d*')
+  await page.goto(`${RUN_VIEWER}/`)
+  await expect(page.getByTestId('key-format')).toHaveText('work item keys: a tracker key such as KEE-12, or a GitHub issue: #12 or owner/repo#12')
+})
+
+test('the process page names the key pattern, and marks it when a staged change changes it', async ({ page, request }) => {
+  await openProcess(page)
+  await expect(page.getByTestId('key-format')).toHaveText('work item keys match #[1-9]\\d*')
+  const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
+  const yes = () => request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
+  await yes()
+  await stage({ action: 'add', change: 'Linear keys', purpose: 'the tickets moved to Linear', ops: [{ op: 'set_key_pattern', pattern: 'DEMO-[1-9]\\d*' }], open_items: 'go_through' })
+  try {
+    const keyFormat = page.getByTestId('key-format')
+    await expect(keyFormat).toHaveText('work item keys match DEMO-[1-9]\\d* changed')
+    await expect(keyFormat.getByTestId('key-format-mark')).toHaveAttribute('data-tip', 'was #[1-9]\\d*')
+    await page.getByTestId('staged-band').getByRole('button', { name: 'now' }).click()
+    await expect(keyFormat).toHaveText('work item keys match #[1-9]\\d*')
+  } finally {
+    await yes()
+    await stage({ action: 'remove', n: 1 })
+  }
+  await expect(page.getByTestId('staged-band')).toHaveCount(0)
+})
+
+test('the changes page shows a change of the key pattern, the pattern as code', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('link', { name: 'changes' }).click()
+  const change = page.getByTestId('change').filter({ hasText: 'keys are issues of this repository' })
+  await change.getByRole('button').click()
+  const edit = page.getByTestId('change-detail').getByTestId('edit')
+  await expect(edit).toHaveText(['newkey pattern#[1-9]\\d*'])
+  await expect(edit.locator('code')).toHaveText('#[1-9]\\d*')
+})
+
+test('splits each measure by label, an item that never reported one as not reported', async ({ page }) => {
+  await page.goto('/')
+  const splits = page.getByTestId('measure-trends').getByTestId('measure-split')
+  await expect(splits.filter({ hasText: 'docs' })).toContainText('true: 1')
+  await expect(splits.filter({ hasText: 'breaking' })).toContainText('not reported: 1')
+})
+
+test('shows the files an old delivery kept with the delivery, and its PR', async ({ page }) => {
+  const { project, id } = await workItemId(page, '#2')
+  await page.goto(`${RUN_VIEWER}/#/p/${project}/items/${id}`)
+  await page.getByRole('button', { name: 'delivered', exact: true }).click()
+  const delivery = page.getByTestId('delivery-detail')
+  await expect(delivery).toContainText('PR: local')
+  await delivery.getByRole('button', { name: 'artifacts · 5 ›' }).click()
+  await expect(delivery.getByTestId('delivery-artifacts').getByRole('link')).toHaveText(['src/summary.js ↗', 'test/summary.test.js ↗', 'README.md ↗', 'CHANGES.md ↗', 'docs/change-2.diff ↗'])
+})
+
+test('a work item of a workflow with no stages yet is at the built-in step, by its name', async ({ page }) => {
+  const stageless = `http://127.0.0.1:${STAGELESS_VIEWER_PORT}`
+  const project = await servedProject(page, stageless)
+  const items = ((await (await page.request.get(`${stageless}/api/projects/${project}/work-items`)).json()) as { items: { key: string; work_item_id: string }[] }).items
+  await page.goto(`${stageless}/#/p/${project}/items/${items.find((item) => item.key === 'KEE-1')!.work_item_id}`)
+  await expect(page.getByTestId('item-key')).toHaveText('KEE-1')
+  await expect(page.getByTestId('item-state')).toHaveText('in progress at do the work')
+  await routeStep(page, '0.1 do the work').click()
+  await expect(page.getByTestId('step-detail')).toContainText('Agent is working on this step')
 })

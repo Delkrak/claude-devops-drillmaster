@@ -5,13 +5,15 @@ import { eventLine, MEASURED_ANSWER_EXAMPLE, measuresToJudge, readMeasuredAnswer
 import { FEEDBACK_REFS_HELP, FeedbackInput, ReflectionInput, resolveFeedback } from './feedback.js'
 import { itemsCountedFor, judgeExperiments } from './experiments.js'
 import { stepUnchanged } from './updates.js'
-import { averageMeasure, BASELINE_WINDOW, currentMeasureName, eventsOfWorkItem, isCountedMeasure, itemsWithMeasure, judgedMeasuresOf, lastItemsWithMeasure, measureBaseline, measureBaselineSd, measureDeliveredItems, rejectionsByRule, type ItemMeasures } from './measures.js'
-import { frictionJudgementsOf, ownerInputsOf, type OwnerInput } from './ownerInputs.js'
-import { extractFirstJsonObject, InvalidAnswer } from './review.js'
+import { averageMeasure, BASELINE_WINDOW, currentMeasureName, isCountedMeasure, itemsWithMeasure, judgedMeasuresOf, lastItemsWithMeasure, measureBaseline, measureBaselineSd, measureDeliveredItems, rejectionsByRule, type ItemMeasures } from './measures.js'
+import { frictionJudgementsOf, ownerInputsOf, ownerKeyCandidatesOf, type OwnerInput, type OwnerKeyCandidate } from './ownerInputs.js'
+import { extractFirstJsonObject, InvalidAnswer, labelRecordsOf, recordsOfNoItem } from './review.js'
 import { InvalidReference, newGuid, parseRef, refOfGuid, resolveRef, stepGuidAt, stepPosition, type RefKind } from './refs.js'
-import type { ProjectState, StagedState, WorkItemState } from './state.js'
+import { namedLabelsOf, type ProjectState, type StagedState, type WorkItemState } from './state.js'
 import type { PostMortemArgs } from './work.js'
-import { AT_START, bumpVersion, GateKind, InputOption, InputSetter, isMeasureOf, JudgedMeasure, PolicyRule, ToolCapture, SkipDecider, UpdateLevel, WorkflowDocument, workflowForReading, WorkItemInput, type VersionLevel } from './workflow.js'
+import { bumpVersion, GateKind, isMeasureOf, JudgedMeasure, PolicyRule, ToolCapture, SkipDecider, UpdateLevel, WorkflowDocument, workflowForReading, WorkItemLabel, type VersionLevel } from './workflow.js'
+import { conditionText, labelsOf, parseCondition, renameLabel } from './conditions.js'
+import { isOldCondition, labelConditionOf, labelsOfInputs } from './labels.js'
 
 export const RETRO_REVIEW_KIND = 'retrospective'
 export const STAGE_REVIEW_KIND = 'stage_review'
@@ -34,7 +36,10 @@ const StepInput = z
   })
   .strict()
 const RuleInput = PolicyRule.omit({ guid: true }).strict()
-const NewInput = WorkItemInput.omit({ guid: true }).strict()
+const NewLabel = WorkItemLabel.omit({ guid: true, from_input: true }).strict()
+/** An input as the ops before labels added it (issue #39): kept so staged changes from then still apply. */
+const OldInputOption = z.object({ value: z.string().min(1), description: z.string().min(1) })
+const OldInput = z.object({ name: z.string().min(1), options: z.array(OldInputOption).min(2), set_at: z.string().min(1).optional(), by: z.string().optional(), instruction: z.string().min(1) }).strict()
 const NewToolCapture = ToolCapture.omit({ guid: true }).strict()
 /** An `if` to set, or "" to remove it. */
 const ChangedCondition = z.string()
@@ -120,16 +125,13 @@ export const WorkflowOp = z.preprocess(
     z.object({ op: z.literal('add_rule'), policy: z.string().min(1), rule: RuleInput }).strict(),
     z.object({ op: z.literal('change_rule'), rule: Ref, text: z.string().min(1).optional(), verified_by: z.string().min(1).optional() }).strict(),
     z.object({ op: z.literal('remove_rule'), rule: Ref }).strict(),
-    z.object({ op: z.literal('add_input'), input: NewInput }).strict(),
+    z.object({ op: z.literal('add_label'), label: NewLabel }).strict(),
+    z.object({ op: z.literal('change_label'), label: Ref, name: NewLabel.shape.name.optional(), description: z.string().min(1).optional() }).strict(),
+    z.object({ op: z.literal('remove_label'), label: Ref }).strict(),
+    // Ops on inputs, written before labels: converted to label ops where they are applied.
+    z.object({ op: z.literal('add_input'), input: OldInput }).strict(),
     z
-      .object({
-        op: z.literal('change_input'),
-        input: Ref,
-        options: z.array(InputOption).min(2).optional(),
-        set_at: Ref.optional(),
-        by: InputSetter.optional(),
-        instruction: z.string().min(1).optional(),
-      })
+      .object({ op: z.literal('change_input'), input: Ref, options: z.array(OldInputOption).min(2).optional(), set_at: Ref.optional(), by: z.string().optional(), instruction: z.string().min(1).optional() })
       .strict(),
     z.object({ op: z.literal('remove_input'), input: Ref }).strict(),
     z.object({ op: z.literal('add_tool_capture'), capture: NewToolCapture }).strict(),
@@ -140,6 +142,8 @@ export const WorkflowOp = z.preprocess(
     z.object({ op: z.literal('change_measure'), measure: z.string().min(1), definition: z.string().min(1).optional(), show: z.boolean().optional(), short: JudgedMeasure.shape.short.optional(), color: JudgedMeasure.shape.color.optional() }).strict(),
     z.object({ op: z.literal('remove_measure'), measure: z.string().min(1) }).strict(),
     z.object({ op: z.literal('end_experiment'), id: z.number().int().positive(), outcome: z.enum(['kept', 'rethought']) }).strict(),
+    // The project's own key format (issue #39): "" removes it.
+    z.object({ op: z.literal('set_key_pattern'), pattern: z.string() }).strict(),
   ]),
 )
 export type WorkflowOp = z.infer<typeof WorkflowOp>
@@ -168,14 +172,15 @@ export function levelOfOp(op: WorkflowOp): VersionLevel {
     case 'add_measure':
     case 'change_measure':
     case 'remove_measure':
+    case 'set_key_pattern':
       return 'patch'
     default:
       return 'minor'
   }
 }
 
-/** A change to what Agent does opens an experiment; ending one, or changing what is measured, doesn't. */
-export const opensWorkflowExperiment = (ops: readonly WorkflowOp[]) => ops.some((op) => !['end_experiment', 'add_measure', 'change_measure', 'remove_measure'].includes(op.op))
+/** A change to what Agent does opens an experiment; ending one, changing what is measured, or setting the key pattern doesn't. */
+export const opensWorkflowExperiment = (ops: readonly WorkflowOp[]) => ops.some((op) => !['end_experiment', 'add_measure', 'change_measure', 'remove_measure', 'set_key_pattern'].includes(op.op))
 
 export function levelOfOps(ops: readonly WorkflowOp[]): VersionLevel {
   const highest = ops.map(levelOfOp).reduce<VersionLevel>((level, opLevel) => (LEVEL_RANK[opLevel] > LEVEL_RANK[level] ? opLevel : level), 'patch')
@@ -227,49 +232,75 @@ function requireMeasure(workflow: WorkflowDocument, name: string) {
   return measure
 }
 
-function requireInput(workflow: WorkflowDocument, inputRef: string) {
-  const { guid } = resolveForChange(workflow, inputRef, 'input')
-  return workflow.inputs.find((input) => input.guid === guid)!
+function requireLabel(workflow: WorkflowDocument, labelRef: string) {
+  const name = parseRef(labelRef, 'label').name
+  const label = workflow.labels.find((candidate) => candidate.name === name)
+  if (!label) throw new InvalidChange(`The workflow lists no label "${name}"${workflow.labels.length ? `; its labels are ${workflow.labels.map((candidate) => candidate.name).join(', ')}` : ''}.`)
+  return label
+}
+
+/** The labels an input became (an op written before labels names the input). */
+function labelsOfInput(workflow: WorkflowDocument, inputRef: string) {
+  const name = parseRef(inputRef, 'label').name
+  const labels = workflow.labels.filter((label) => (label.from_input?.name ?? label.name) === name)
+  if (!labels.length) throw new InvalidChange(`The workflow has no input "${name}"; its labels are ${workflow.labels.map((label) => label.name).join(', ') || 'none'}.`)
+  return labels
+}
+
+/** A condition as the workflow stores it: one written before labels names the labels its inputs became. */
+const labelConditionIn = (workflow: WorkflowDocument, text: string) => (isOldCondition(text) ? labelConditionOf(text, workflow.labels) : text)
+
+/** A work item's labels as a prompt lists them: "bug true, ui false", or "none reported". */
+export function labelsOfItemInWords(state: ProjectState, item: WorkItemState) {
+  const reported = namedLabelsOf(state, item)
+  return reported.length ? reported.map((label) => `${label.name} ${label.value}`).join(', ') : 'none reported'
 }
 
 /** Sets `if` on a stage or step from a change: "" removes it. */
-function setCondition(component: { if?: string }, condition: string | undefined) {
+function setCondition(workflow: WorkflowDocument, component: { if?: string }, condition: string | undefined) {
   if (condition === undefined) return
   if (condition.trim() === '') delete component.if
-  else component.if = condition
+  else component.if = labelConditionIn(workflow, condition)
 }
 
 const withoutUndefined = (fields: Record<string, unknown>) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined))
 
+/** The stages and steps whose `if` names a label. */
+const conditionsNaming = (workflow: WorkflowDocument, name: string) => [
+  ...workflow.stages.filter((stage) => stage.if && labelsOf(parseCondition(stage.if)).includes(name)).map((stage) => `stage ${stage.n}`),
+  ...workflow.stages.flatMap((stage) => stage.steps.filter((step) => step.if && labelsOf(parseCondition(step.if)).includes(name)).map((step) => `step ${stage.n}.${step.n}`)),
+]
+
+/** A label's new name, in every condition that names it. */
+function renameInConditions(workflow: WorkflowDocument, from: string, to: string) {
+  for (const component of [...workflow.stages, ...workflow.stages.flatMap((stage) => stage.steps)]) {
+    if (component.if) component.if = conditionText(renameLabel(parseCondition(component.if), from, to))
+  }
+}
+
 const ruleRefsOf = (rules: readonly string[]) => rules.map((ruleRef) => parseRef(ruleRef, 'rule').name)
 
 /**
- * Applies the operations in order. Stages and steps are renumbered after each one; an input set at
- * a work step stays at it, followed by GUID, even when the step's number changes.
+ * Applies the operations in order. Stages and steps are renumbered after each one. Ops on inputs,
+ * staged before labels, change the labels those inputs became; where an input was set and by whom
+ * are dropped.
  */
 export function applyWorkflowOps(current: WorkflowDocument, ops: readonly WorkflowOp[], makeGuid: () => string = newGuid): WorkflowDocument {
   let workflow: WorkflowDocument = structuredClone(current)
-  const stepGuidOfInput = new Map<string, string>()
-  const followStepOf = (input: { guid: string; set_at: string }) => {
-    const at = stepPosition(input.set_at)
-    const stepGuid = at && stepGuidAt(workflow, at.stage, at.step)
-    if (stepGuid) stepGuidOfInput.set(input.guid, stepGuid)
-    else stepGuidOfInput.delete(input.guid)
-  }
-  for (const input of workflow.inputs) followStepOf(input)
-  const newStep = (step: z.infer<typeof StepInput>) => ({ guid: makeGuid(), n: 0, ...step, rules: ruleRefsOf(step.rules) })
+  const condition = (text: string | undefined) => (text ? { if: labelConditionIn(workflow, text) } : {})
+  const newStep = (step: z.infer<typeof StepInput>) => ({ guid: makeGuid(), n: 0, ...step, ...condition(step.if), rules: ruleRefsOf(step.rules) })
   for (const op of ops) {
     switch (op.op) {
       case 'add_stage': {
         const insertAt = op.after === undefined ? workflow.stages.length : op.after === '0' ? 0 : requireStage(workflow, op.after).n
-        workflow.stages.splice(insertAt, 0, { guid: makeGuid(), n: 0, name: op.name, purpose: op.purpose, ...(op.if ? { if: op.if } : {}), steps: op.steps.map(newStep) })
+        workflow.stages.splice(insertAt, 0, { guid: makeGuid(), n: 0, name: op.name, purpose: op.purpose, ...condition(op.if), steps: op.steps.map(newStep) })
         break
       }
       case 'change_stage': {
         const { op: _op, stage: stageRef, if: condition, ...stageChanges } = op
         const stage = requireStage(workflow, stageRef)
         Object.assign(stage, withoutUndefined(stageChanges))
-        setCondition(stage, condition)
+        setCondition(workflow, stage, condition)
         break
       }
       case 'remove_stage': {
@@ -296,7 +327,7 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
         Object.assign(step, withoutUndefined({ ...otherChanges, rules: stepChanges.rules && ruleRefsOf(stepChanges.rules) }))
         if (skippable === 'no') delete step.skippable
         else if (skippable !== undefined) step.skippable = skippable
-        setCondition(step, condition)
+        setCondition(workflow, step, condition)
         break
       }
       case 'remove_step': {
@@ -326,27 +357,57 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
         policy.rules.splice(ruleIndex, 1)
         break
       }
+      case 'add_label': {
+        if (workflow.labels.some((label) => label.name === op.label.name)) throw new InvalidChange(`Label "${op.label.name}" already exists; change it instead.`)
+        workflow.labels.push({ guid: makeGuid(), ...op.label })
+        break
+      }
+      case 'change_label': {
+        const label = requireLabel(workflow, op.label)
+        if (op.name !== undefined && op.name !== label.name) {
+          if (workflow.labels.some((candidate) => candidate.name === op.name)) throw new InvalidChange(`Label "${op.name}" already exists.`)
+          renameInConditions(workflow, label.name, op.name)
+          label.name = op.name
+        }
+        if (op.description !== undefined) label.description = op.description
+        break
+      }
+      case 'remove_label': {
+        const removed = requireLabel(workflow, op.label)
+        const naming = conditionsNaming(workflow, removed.name)
+        if (naming.length) throw new InvalidChange(`Label "${removed.name}" is named in the if of ${naming.join(', ')}. Change those first.`)
+        workflow.labels = workflow.labels.filter((label) => label.guid !== removed.guid)
+        break
+      }
       case 'add_input': {
-        if (workflow.inputs.some((input) => input.name === op.input.name)) throw new InvalidChange(`Input "${op.input.name}" already exists; change it instead.`)
-        const setAt = op.input.set_at === AT_START ? AT_START : requireStep(workflow, op.input.set_at).step
-        const input = { guid: makeGuid(), ...op.input }
-        workflow.inputs.push(input)
-        if (setAt !== AT_START) stepGuidOfInput.set(input.guid, setAt.guid)
+        if (workflow.labels.some((label) => (label.from_input?.name ?? label.name) === op.input.name)) throw new InvalidChange(`Input "${op.input.name}" already exists; change it instead.`)
+        const { set_at: _setAt, by: _by, ...input } = op.input
+        workflow.labels.push(...labelsOfInputs([{ guid: makeGuid(), ...input }], workflow.labels, workflow.labels))
         break
       }
       case 'change_input': {
-        const { op: _op, input: inputRef, set_at: setAt, ...inputChanges } = op
-        const input = requireInput(workflow, inputRef)
-        Object.assign(input, withoutUndefined(inputChanges))
-        if (setAt === AT_START) {
-          input.set_at = AT_START
-          stepGuidOfInput.delete(input.guid)
-        } else if (setAt !== undefined) stepGuidOfInput.set(input.guid, requireStep(workflow, setAt).step.guid)
+        const labels = labelsOfInput(workflow, op.input)
+        const origin = labels[0]!.from_input ?? { guid: labels[0]!.guid, name: labels[0]!.name }
+        const yesNo = labels.length === 1 && labels[0]!.from_input?.option === undefined
+        // An option's label keeps its option's description and the input's instruction apart, so a description is rebuilt from them.
+        const instruction = op.instruction ?? (yesNo ? labels[0]!.description : (origin.instruction ?? ''))
+        const options =
+          op.options ??
+          (yesNo ? [{ value: 'yes', description: 'yes' }, { value: 'no', description: 'no' }] : labels.map((label) => ({ value: label.from_input!.option!, description: label.from_input!.option_description ?? label.description })))
+        // Where the input is set (set_at) and by whom (by) are dropped: an op changing only those changes nothing.
+        const others = workflow.labels.filter((label) => !labels.includes(label))
+        const changed = labelsOfInputs([{ guid: origin.guid, name: origin.name, options, instruction }], workflow.labels, others).map((label) => {
+          const before = labels.find((candidate) => candidate.guid === label.guid)
+          return op.instruction === undefined && op.options === undefined && before ? before : label
+        })
+        const at = workflow.labels.indexOf(labels[0]!)
+        workflow.labels = workflow.labels.filter((label) => !labels.includes(label))
+        workflow.labels.splice(at, 0, ...changed)
         break
       }
       case 'remove_input': {
-        const removed = requireInput(workflow, op.input)
-        workflow.inputs = workflow.inputs.filter((input) => input.guid !== removed.guid)
+        const removed = new Set(labelsOfInput(workflow, op.input).map((label) => label.guid))
+        workflow.labels = workflow.labels.filter((label) => !removed.has(label.guid))
         break
       }
       case 'add_tool_capture':
@@ -380,19 +441,16 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
         workflow.measures = workflow.measures.filter((measure) => measure !== removed)
         break
       }
+      case 'set_key_pattern':
+        if (op.pattern.trim() === '') delete workflow.key_pattern
+        else workflow.key_pattern = op.pattern.trim()
+        break
       case 'end_experiment':
         if (!workflow.experiments.some((experiment) => experiment.id === op.id)) throw new InvalidChange(`There is no running workflow experiment ${op.id}.`)
         workflow.experiments = workflow.experiments.filter((experiment) => experiment.id !== op.id)
         break
     }
     workflow = renumberStagesAndSteps(workflow)
-    for (const input of workflow.inputs) {
-      const stepGuid = stepGuidOfInput.get(input.guid)
-      if (!stepGuid) continue
-      const step = refOfGuid(workflow, stepGuid)
-      if (!step) throw new InvalidChange(`Input "${input.name}" is set at work step ${input.set_at}, which this change removes. Move the input (change_input with set_at) or remove it.`)
-      input.set_at = step.name
-    }
   }
   const parsed = WorkflowDocument.safeParse({ ...workflow, version: bumpVersion(current.version, levelOfOps(ops)) })
   if (!parsed.success) throw new InvalidChange(`The changed workflow is invalid: ${z.prettifyError(parsed.error)}`)
@@ -401,7 +459,7 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
 
 /**
  * A staged change, applied as one workflow version (`next`, the workflow after its changes), with one
- * workflow experiment for all its changes, unless it only ends experiments or changes measures, or
+ * workflow experiment for all its changes, unless it only ends experiments, changes measures or sets the key pattern, or
  * its measure could never show an improvement.
  */
 export function withExperiment(current: WorkflowDocument, next: WorkflowDocument, ops: readonly WorkflowOp[], handIn: { experiment: PlanExperiment; experiment_problem?: string }, deliveredItems: readonly ItemMeasures[], today: string, title: string) {
@@ -436,13 +494,13 @@ export const stagedTitle = (retroIds: readonly string[], changes: readonly { cha
 
 const noDifference = (change: string, measure: string) => `"${change}" makes no difference to ${measure}.`
 
-export const WORKFLOW_OP_REFERENCE = `Operations. These fields are markdown: instruction, purpose, rule, text, verified_by, definition, and an option's description; start an instruction and a rule with one sentence that sums it up. Names, references, values and conditions are plain. They name what they change by reference: a stage by its number ("1"), a step by "<stage>.<step>" ("1.2"), a rule by "<policy> <rule id>" ("pr 1.1"), a work item input by its name. Stages and steps are renumbered after each operation; refer to them as they are after the previous operation. An input stays at its step when the step's number changes.
+export const WORKFLOW_OP_REFERENCE = `Operations. These fields are markdown: instruction, purpose, rule, text, verified_by, definition, and an option's description; start an instruction and a rule with one sentence that sums it up. Names, references, values and conditions are plain. They name what they change by reference: a stage by its number ("1"), a step by "<stage>.<step>" ("1.2"), a rule by "<policy> <rule id>" ("pr 1.1"), a work item label by its name. Stages and steps are renumbered after each operation; refer to them as they are after the previous operation.
 {"op":"add_stage","name":"build","purpose":"<what the stage achieves>","after":"1","steps":[{"name":"write the tests first","instruction":"<the work to do in this step, as an order to Agent>","gate":"self","rules":["test 1.1"],"report":["test result"]}]}   (after: the stage it follows, "0" to put it first; omit to append)
 {"op":"change_stage","stage":"1","purpose":"..."}   (any of name, purpose, if ("" removes it))
 {"op":"remove_stage","stage":"2"}
-{"op":"add_step","stage":"1","after":"1.1","step":{"name":"...","instruction":"...","gate":"self|drillmaster|owner","rules":["<policy> <rule id>"],"report":["..."],"skippable":"self|drillmaster|owner","update":"patch|minor|major|none","if":"kind == 'bug'"}}   (after: the step it follows, "0" to put it first; omit to append. skippable, update and if are optional, see below)
+{"op":"add_step","stage":"1","after":"1.1","step":{"name":"...","instruction":"...","gate":"self|drillmaster|owner","rules":["<policy> <rule id>"],"report":["..."],"skippable":"self|drillmaster|owner","update":"patch|minor|major|none","if":"bug"}}   (after: the step it follows, "0" to put it first; omit to append. skippable, update and if are optional, see below)
 {"op":"change_step","step":"1.2","gate":"drillmaster"}   (any of name, instruction, gate, rules, report, skippable ("no" makes it unskippable), update, if ("" removes it))
-A stage's or step's if makes it apply only to some work items, by their inputs, as a pipeline step's if does: "kind == 'bug'", "kind != 'bug'", "kind in ['bug', 'chore']", joined with &&, || and !. Drillmaster skips it, saying why, for a work item it doesn't apply to. It may read only inputs set at work_start or at a step before it. Use it for work only some work items need (a failing test first for a bug, a spec for a feature); use skippable when only the work can tell.
+A stage's or step's if makes it apply only to some work items, by their labels: label names joined with and, or, not and parentheses, "bug", "not bug", "bug or chore", "ui and not build". A name is the value Agent reported for the label, true or false. Drillmaster skips it, saying why, for a work item it doesn't apply to; while it can't be told because a label is not reported, the work item waits for it. Use it for work only some work items need (a failing test first for a bug, a spec for a feature); use skippable when only the work can tell.
 A step's skippable says who decides that a work item can skip it (for example a step not every kind of work item needs); leave it out for a step every work item must do.
 A step's update lets an open work item move to the latest workflow version before the step starts, when the latest differs by at least that level; the item keeps the steps it did that are unchanged, and resumes at the first that changed. Put it on the first step of a stage that is done in a later session (for example the first build step), so work captured earlier runs on the current workflow. Leave it out (none) elsewhere.
 {"op":"remove_step","step":"1.2"}
@@ -450,9 +508,9 @@ A step's update lets an open work item move to the latest workflow version befor
 {"op":"add_rule","policy":"pr","rule":{"id":"1.2","rule":"...","verified_by":"..."}}
 {"op":"change_rule","rule":"pr 1.1","text":"...","verified_by":"..."}   (any of text, verified_by)
 {"op":"remove_rule","rule":"pr 1.1"}
-{"op":"add_input","input":{"name":"kind","options":[{"value":"bug","description":"existing behaviour is wrong"},{"value":"feature","description":"new behaviour"}],"set_at":"start","by":"agent|drillmaster|owner","instruction":"<how to choose the option>"}}   (set_at: "start" for work_start, or the step whose gate sets it, e.g. "1.1"; work can't go on without it)
-{"op":"change_input","input":"kind","instruction":"..."}   (any of options, set_at, by, instruction)
-{"op":"remove_input","input":"kind"}
+{"op":"add_label","label":{"name":"bug","description":"<when the label is true>"}}   (Agent reports every label, true or false, with the call that moves the work item, and Drillmaster checks it)
+{"op":"change_label","label":"bug","description":"..."}   (any of name, description; a new name is written into every if that names the label)
+{"op":"remove_label","label":"bug"}   (refused while an if names it)
 {"op":"add_tool_capture","capture":{"name":"tests","command":"npm (run )?test","keep":"|~ \`^# (tests|pass|fail) \` | pattern \`# <what> <count>\`"}}   (what the trace of a Bash or PowerShell call keeps of a matching command's output, instead of its last 20 lines: command is a regular expression found anywhere in the command line (Agent often runs "cd <folder> && npm test", so don't anchor it with ^), keep a pipeline in LogQL's syntax (https://grafana.com/docs/loki/latest/logql/): line filters |= != |~ !~, | json, | logfmt, | pattern, | regexp, field filters like | count > 0, and | line_format. Add one when a gate's claim about a command's output could not be checked)
 {"op":"change_tool_capture","capture":"tests","keep":"..."}   (any of command, keep)
 {"op":"remove_tool_capture","capture":"tests"}
@@ -460,7 +518,8 @@ A step's update lets an open work item move to the latest workflow version befor
 {"op":"add_measure","measure":{"name":"policy friction","short":"PF","color":"orange|rose|violet|sky","definition":"<what counts as one occurrence: something that should not happen>","show":true}}   (Drillmaster judges a defined measure in its post mortem of each work item delivered from then on, placing each occurrence at the step that should have caught it; show puts it on the viewer's pages. It is never judged on work items delivered before, so an experiment on it takes its baseline from the work items judged so far, however few)
 {"op":"change_measure","measure":"policy friction","definition":"..."}   (any of definition, show, short, color; work items judged before keep their judgement)
 {"op":"remove_measure","measure":"policy friction"}   (not while the objective or a running experiment uses it)
-{"op":"end_experiment","id":1,"outcome":"kept|rethought"}`
+{"op":"end_experiment","id":1,"outcome":"kept|rethought"}
+{"op":"set_key_pattern","pattern":"KEE-\\\\d+"}   (the project's own key format: a new work item's key must match the pattern whole, case kept, instead of the built-in formats (a tracker key such as KEE-2132, a GitHub issue #12, or owner/repo#12); "" removes it. Keys of work items already started stay. A patch, measured by no experiment)`
 
 export function deliveredSinceLastRetro(state: ProjectState, events: readonly DrillmasterEvent[]) {
   const lastRetroAt = state.latestRetroId ? state.retros[state.latestRetroId]!.at : ''
@@ -534,9 +593,16 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
     ),
   )
   const definedMeasureLines = workflow.measures.map((measure) => `- "${measure.name}" (judged): ${measure.definition}`)
-  const reportLines = recentItemEvents
-    .filter((event) => ['work_reported', 'gate_verdict', 'review_failed', 'post_mortem_written'].includes(event.type))
-    .map((event) => `- ${JSON.stringify(event)}`)
+  // Label checks and refusals: an item's own, its start's (which name its key), and those of starts no work item joins.
+  const startRecordLines = [...recentItemIds].flatMap((workItemId) => labelRecordsOf(events, workItemId).filter((record) => !record.work_item_id).map((record) => `- ${JSON.stringify({ ...record, joins: workItemId })}`))
+  const refusedStartLines = recordsOfNoItem(events)
+    .filter((record) => record.at > lastRetroAt)
+    .map((record) => `- start refused, no work item: ${JSON.stringify(record)}`)
+  const reportLines = [
+    ...recentItemEvents.filter((event) => ['work_reported', 'gate_verdict', 'review_failed', 'post_mortem_written', 'labels_checked', 'labels_needed'].includes(event.type)).map((event) => `- ${JSON.stringify(event)}`),
+    ...startRecordLines,
+    ...refusedStartLines,
+  ]
   const measureLines = workflow.objective.measures.map(
     (measure) =>
       `- ${measure}: last ${itemsWithMeasure(recentDelivered, measure).length} items ${averageMeasure(recentDelivered, measure) ?? 'n/a'}; all ${itemsWithMeasure(allDelivered, measure).length} items ${averageMeasure(allDelivered, measure) ?? 'n/a'}`,
@@ -584,7 +650,7 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
     `Delivered work items since the last retrospective: ${recentDelivered.map((item) => `${item.work_item_id} (${item.issue})`).join(', ') || 'none'}`,
     `Open work items, partly done (their reports and Owner's words below count too): ${openItems.map((item) => `${item.work_item_id} (${item.issue}) at ${item.stage === null ? 'delivery' : `step ${item.stage}.${item.step}`}`).join(', ') || 'none'}`,
     '',
-    "Owner's inputs (chat prompts) since the last retrospective, each where it belongs; a prompt Drillmaster read as Owner's decision on a gate, skip, input or hand-in is marked so:",
+    "Owner's inputs (chat prompts) since the last retrospective, each where it belongs; a prompt Drillmaster read as Owner's decision on a gate, skip, hand-in or (before labels) an input is marked so:",
     ...(ownerInputLines.length ? ownerInputLines : ['- none']),
     '',
     "Owner's answers to Agent's own questions in AskUserQuestion since the last retrospective:",
@@ -640,7 +706,7 @@ export function buildStageReviewPrompt(state: ProjectState, events: readonly Dri
     workflowForReading(after),
     '',
     'Open work items:',
-    ...(openItems.length ? openItems.map((item) => `- ${item.work_item_id} (${item.issue}) on workflow ${item.workflow_version}, at ${item.stage === null ? 'the end' : `step ${item.stage}.${item.step}`}, inputs: ${Object.entries(item.inputs).map(([name, input]) => `${name}=${input.value}`).join(', ') || 'none'}`) : ['- none']),
+    ...(openItems.length ? openItems.map((item) => `- ${item.work_item_id} (${item.issue}) on workflow ${item.workflow_version}, at ${item.stage === null ? 'the end' : `step ${item.stage}.${item.step}`}, labels: ${labelsOfItemInWords(state, item)}`) : ['- none']),
     '',
     `Measures (Owner's objective: "${workflow.objective.text}"):`,
     ...measureLines,
@@ -727,12 +793,14 @@ export function readStageReviewAnswer(workflow: WorkflowDocument, after: Workflo
   }
   const experimentProblem = opensWorkflowExperiment(ops)
     ? cannotShowImprovement(measure, experiment.target, deliveredItems)
-    : 'These changes only end experiments or change what is measured, so there is nothing to measure.'
+    : 'These changes only end experiments, change what is measured or set the key pattern, so there is nothing to measure.'
   return { review: reviewAnswer.review.trim() || 'Nothing to add.', experiment, ...(experimentProblem ? { experiment_problem: experimentProblem } : {}) }
 }
 
 export function buildPostMortemPrompt(item: WorkItemState, workflow: WorkflowDocument, events: readonly DrillmasterEvent[]) {
-  const itemEvents = eventsOfWorkItem(events, item.work_item_id)
+  // A start's label checks and refusals name its key, not the item: they join it here.
+  const startRecords = new Set<DrillmasterEvent>(labelRecordsOf(events, item.work_item_id).filter((record) => !record.work_item_id))
+  const itemEvents = events.filter((event) => startRecords.has(event) || ('work_item_id' in event && event.work_item_id === item.work_item_id))
   const eventLines = itemEvents.map(eventLine)
   const delivered = measureDeliveredItems(events)
   const experimentLines = workflow.experiments.map((experiment) => {
@@ -748,6 +816,7 @@ export function buildPostMortemPrompt(item: WorkItemState, workflow: WorkflowDoc
     '',
     'Everything recorded for the work item, oldest first:',
     ...eventLines.slice(-MAX_EVENTS_IN_POST_MORTEM_PROMPT),
+    ...ownerKeyLines(ownerKeyCandidatesOf(events, item.work_item_id)),
     '',
     `The workflow it ran on (version ${workflow.version}):`,
     workflowForReading(workflow),
@@ -761,6 +830,33 @@ export function buildPostMortemPrompt(item: WorkItemState, workflow: WorkflowDoc
     'Answer with JSON only:',
     `{"keep":[{"refs":["step 1.1"],"text":"what in the workflow helped"}],"change":[{"refs":["rule pr 1.1"],"text":"what got in the way, and how to change it"}],"experiment_reflections":[{"experiment":1,"text":"how this running workflow experiment did"}],${MEASURED_ANSWER_EXAMPLE}}`,
   ].join('\n')
+}
+
+const MAX_QUOTED_KEY_WORDS = 1000
+const quoted = (text: string) => JSON.stringify(text.length > MAX_QUOTED_KEY_WORDS ? `${text.slice(0, MAX_QUOTED_KEY_WORDS)}...` : text)
+
+/**
+ * Where Owner may have supplied the work item's key (issue #39), with what Agent asked: a key Owner
+ * supplies when Agent had to ask for it is Owner's friction, at start and at resume alike.
+ */
+function ownerKeyLines(candidates: readonly OwnerKeyCandidate[]) {
+  if (!candidates.length) return []
+  return [
+    '',
+    "Where Owner may have supplied the work item's key: a work item starts and resumes only by its ticket's key, and when Agent has none it creates the ticket or asks Owner for the key. A key Owner supplies in chat counts toward a measure that counts Owner's friction when Agent had asked Owner for the key, at start and at resume alike; whether Agent asked, you decide from Agent's own words below. Owner naming the key unasked, as part of the request, is no friction.",
+    ...candidates.map((candidate) => {
+      const said = candidate.kind === 'chat' ? `Owner said in chat: ${quoted(candidate.event.prompt ?? '')}` : `Owner answered in AskUserQuestion: ${quoted((candidate.event.answers ?? []).map((answer) => `${answer.question} ${answer.answer}${answer.notes ? ` (${answer.notes})` : ''}`).join('; '))}`
+      // The questions are on the AskUserQuestion's PostToolUse trace (`asked`, recorded once they were shown); its PreToolUse trace holds them only in its input.
+      const questions = (candidate.asked_in?.asked ?? candidate.event.asked ?? []).map((question) => question.question).join('; ')
+      const asked =
+        candidate.kind === 'answer'
+          ? `Agent's question: ${quoted(questions || candidate.asked_in?.input || '')}`
+          : candidate.asked_in
+            ? `Agent's message before it: ${quoted(candidate.asked_in.agent_message ?? '')}`
+            : 'No message of Agent before it was traced.'
+      return `- ${candidate.event.id}, right before the work item's ${candidate.take_up}: ${said}. ${asked}`
+    }),
+  ]
 }
 
 const withMeasured = (measured: MeasureJudgement[] | undefined) => (measured ? { measured } : {})

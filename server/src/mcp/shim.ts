@@ -2,7 +2,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { defaultFolderOf } from '../adapters/projects.js'
-import { NOT_A_PROJECT, TOOLS, type ToolDefinition, type ToolResult } from '../app.js'
+import { NOT_A_PROJECT, refusalOfOldCall, TOOLS, type ToolDefinition, type ToolResult } from '../app.js'
 import { requestJson } from '../client.js'
 import { projectToServe } from '../projectLocator.js'
 import { findOrStartProjectServer } from '../projectServer.js'
@@ -14,7 +14,7 @@ const errorResult = (text: string): CallToolResult => ({ content: [{ type: 'text
 
 /** The Drillmaster repository a setup call names, so its project can be served before .drillmaster exists. */
 function setupPlaceOf(projectDir: string, toolName: string, toolArgs: Record<string, unknown>) {
-  if (toolName !== 'workflow_retrospective' || toolArgs.action !== 'setup' || typeof toolArgs.drillmaster_repository !== 'string') return undefined
+  if (toolName !== 'workflow_setup' || typeof toolArgs.drillmaster_repository !== 'string') return undefined
   return { url: toolArgs.drillmaster_repository, folder: typeof toolArgs.folder === 'string' ? toolArgs.folder : defaultFolderOf(projectDir) }
 }
 
@@ -75,7 +75,8 @@ export async function runShim(env: NodeJS.ProcessEnv = process.env) {
     if (request.params.name === UPGRADE_TOOL.name) return upgrade()
     const toolArgs = request.params.arguments ?? {}
     const project = projectToServe(projectDir, setupPlaceOf(projectDir, request.params.name, toolArgs))
-    if (!project) return errorResult(NOT_A_PROJECT)
+    // An old setup call names the new one, also where there is no project yet (issue #39).
+    if (!project) return errorResult(refusalOfOldCall(request.params.name, toolArgs) ?? NOT_A_PROJECT)
     try {
       // Claude Code shows the model structuredContent instead of the text when both are there, and
       // the text is the rendering Agent should read.

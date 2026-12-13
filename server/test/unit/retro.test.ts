@@ -4,10 +4,10 @@ import { averageMeasure, measureBaseline, measureDeliveredItems } from '../../sr
 import { z } from 'zod'
 import type { PlanExperiment } from '../../src/core/events.js'
 import type { ItemMeasures } from '../../src/core/measures.js'
-import { applyWorkflowOps, InvalidChange, levelOfOps, readPostMortemAnswer, readRetroAnswer, readStageReviewAnswer, withExperiment, WorkflowOp } from '../../src/core/retro.js'
+import { applyWorkflowOps, InvalidChange, levelOfOps, readPostMortemAnswer, readRetroAnswer, readStageReviewAnswer, withExperiment, WORKFLOW_OP_REFERENCE, WorkflowOp } from '../../src/core/retro.js'
 import { applyStagedChanges } from '../../src/core/stage.js'
 import type { WorkflowDocument } from '../../src/core/workflow.js'
-import { workflowZero } from '../../src/core/workflow.js'
+import { migrateWorkflow, workflowZero, WorkflowDocument as WorkflowSchema } from '../../src/core/workflow.js'
 import { EXPERIMENT_1, OBJECTIVE, WORKFLOW_3 } from '../helpers.js'
 
 const w0 = workflowZero(OBJECTIVE as never)
@@ -72,16 +72,74 @@ describe('workflow operations', () => {
     expect(() => applyWorkflowOps(w0, [{ op: 'add_stage', name: 'b', purpose: 'p', steps: [{ ...testStep }] }])).toThrow(/unknown rule/)
   })
 
-  it('keeps the GUIDs of what it changes, and keeps an input at its step when the step moves', () => {
-    const size = { name: 'size', options: [{ value: 's', description: 'small' }, { value: 'l', description: 'large' }], set_at: '1.2', by: 'agent' as const, instruction: 'pick' }
-    const withSize = applyWorkflowOps(WORKFLOW_3, [{ op: 'add_input', input: size }], sequentialGuids())
-    const next = applyWorkflowOps(withSize, [
-      { op: 'add_step', stage: '1', after: '0', step: { name: 'read the issue', instruction: 'Read it.', gate: 'self', rules: [], report: [] } },
+  it('keeps the GUIDs of what it changes; a label renamed is renamed in every if, and refuses removal while an if names it', () => {
+    const withLarge = applyWorkflowOps(WORKFLOW_3, [{ op: 'add_label', label: { name: 'large', description: 'It touches several files.' } }], sequentialGuids())
+    expect(withLarge.labels).toEqual([{ guid: 'guid-1', name: 'large', description: 'It touches several files.' }])
+    const next = applyWorkflowOps(withLarge, [
+      { op: 'add_step', stage: '1', after: '0', step: { name: 'read the issue', instruction: 'Read it.', gate: 'self', rules: [], report: [], if: 'large' } },
       { op: 'change_step', step: 'step 1.3', name: 'describe the pull request' },
+      { op: 'change_label', label: 'large', name: 'big' },
     ])
     expect(next.stages[0]!.steps[2]).toMatchObject({ name: 'describe the pull request', guid: WORKFLOW_3.stages[0]!.steps[1]!.guid })
-    expect(next.inputs[0]).toMatchObject({ guid: 'guid-1', set_at: '1.3' })
-    expect(() => applyWorkflowOps(next, [{ op: 'remove_step', step: '1.3' }])).toThrow(/Input "size" is set at work step 1.3, which this change removes/)
+    expect([next.labels[0], next.stages[0]!.steps[0]!.if]).toEqual([{ guid: 'guid-1', name: 'big', description: 'It touches several files.' }, 'big'])
+    expect(() => applyWorkflowOps(next, [{ op: 'remove_label', label: 'big' }])).toThrow(/Label "big" is named in the if of step 1\.1\. Change those first\./)
+    expect(applyWorkflowOps(next, [{ op: 'change_step', step: '1.1', if: '' }, { op: 'remove_label', label: 'big' }]).labels).toEqual([])
+  })
+
+  it('takes the input ops written before labels, as the labels they become, dropping where they were set', () => {
+    const size = { name: 'size', options: [{ value: 's', description: 'small' }, { value: 'l', description: 'large' }], set_at: '1.2', by: 'agent' as const, instruction: 'pick' }
+    const withSize = applyWorkflowOps(WORKFLOW_3, [{ op: 'add_input', input: size }], sequentialGuids())
+    expect(withSize.labels.map((label) => [label.name, 'set_at' in label, label.from_input?.option])).toEqual([
+      ['s', false, 's'],
+      ['l', false, 'l'],
+    ])
+    const ifSmall = applyWorkflowOps(withSize, [{ op: 'change_step', step: '2.1', if: "size == 's'" }])
+    expect(ifSmall.stages[1]!.steps[0]!.if).toBe('s')
+  })
+
+  it("names an added input's option like a label the workflow already lists after its input", () => {
+    const withBug = applyWorkflowOps(WORKFLOW_3, [{ op: 'add_label', label: { name: 'bug', description: 'Something is wrong.' } }], sequentialGuids())
+    const kind = { name: 'kind', options: [{ value: 'bug', description: 'wrong' }, { value: 'feature', description: 'new' }], instruction: 'Bug or feature?' }
+    expect(applyWorkflowOps(withBug, [{ op: 'add_input', input: kind }], sequentialGuids()).labels.map((label) => label.name)).toEqual(['bug', 'kind-bug', 'feature'])
+  })
+
+  describe('an input op written before labels, changing an input with options', () => {
+    const size = { name: 'size', options: [{ value: 's', description: 'Small.' }, { value: 'l', description: 'large' }], instruction: 'How big is it?' }
+    const withSize = applyWorkflowOps(WORKFLOW_3, [{ op: 'add_input', input: size }], sequentialGuids())
+    const descriptions = (workflow: WorkflowDocument) => workflow.labels.map((label) => label.description)
+
+    it('keeps where each label came from: its option, its description and the input instruction', () => {
+      expect(descriptions(withSize)).toEqual(['Small. How big is it? One of: s, l.', 'large. How big is it? One of: s, l.'])
+      expect(withSize.labels.map((label) => label.from_input)).toEqual([
+        { guid: 'guid-1', name: 'size', option: 's', option_description: 'Small.', instruction: 'How big is it?' },
+        { guid: 'guid-1', name: 'size', option: 'l', option_description: 'large', instruction: 'How big is it?' },
+      ])
+      expect(WorkflowSchema.parse(withSize).labels).toEqual(withSize.labels)
+    })
+
+    it('rebuilds the descriptions from them when only the instruction changes', () => {
+      const reworded = applyWorkflowOps(withSize, [{ op: 'change_input', input: 'size', instruction: 'How many files?' }])
+      expect(descriptions(reworded)).toEqual(['Small. How many files? One of: s, l.', 'large. How many files? One of: s, l.'])
+      expect(reworded.labels.map((label) => label.guid)).toEqual(withSize.labels.map((label) => label.guid))
+    })
+
+    it('keeps the instruction when only the options change', () => {
+      const regrouped = applyWorkflowOps(withSize, [{ op: 'change_input', input: 'size', options: [{ value: 's', description: 'one file' }, { value: 'm', description: 'a few' }, { value: 'l', description: 'many' }] }])
+      expect(descriptions(regrouped)).toEqual(['one file. How big is it? One of: s, m, l.', 'a few. How big is it? One of: s, m, l.', 'many. How big is it? One of: s, m, l.'])
+    })
+
+    it('reads a stored document whose labels came from an input before they kept that, filling it in', () => {
+      // As Drillmaster stored them then: "<option description>. <instruction> One of: ...".
+      const told = ['Small.. How big is it? One of: s, l.', 'large. How big is it? One of: s, l.']
+      const stored = { ...withSize, version: '3.1.0', labels: withSize.labels.map(({ from_input, ...label }, index) => ({ ...label, description: told[index]!, from_input: { guid: from_input!.guid, name: from_input!.name, option: from_input!.option } })) }
+      expect(WorkflowSchema.safeParse(stored).success).toBe(true)
+      // After the version that kept it, from that version; with none, from its description.
+      const origins = withSize.labels.map((label) => label.from_input)
+      expect(migrateWorkflow(stored, withSize).labels.map((label) => label.from_input)).toEqual(origins)
+      expect(migrateWorkflow(stored).labels.map((label) => label.from_input)).toEqual(origins)
+      const reworded = applyWorkflowOps(migrateWorkflow(stored), [{ op: 'change_input', input: 'size', instruction: 'How many files?' }])
+      expect(descriptions(reworded)).toEqual(['Small. How many files? One of: s, l.', 'large. How many files? One of: s, l.'])
+    })
   })
 
   it('reads operations written before references', () => {
@@ -106,6 +164,7 @@ describe('applying a plan', () => {
     workflow_version: '0.0.0',
     delivered_at: `2026-11-0${n}T10:00:00Z`,
     inputs: {},
+    labels: {},
     passed_step_guids: [],
     rejections_by_rule: {},
     values: { gate_rejections_per_item: n, review_rounds_per_item: 0, minutes_per_item: 1, tool_calls_per_item: 5 },
@@ -163,7 +222,7 @@ describe("reading Drillmaster's answers", () => {
     const ops = [WorkflowOp.parse({ op: 'end_experiment', id: 4, outcome: 'kept' })]
     const endOnly = readStageReviewAnswer(workflow, applyWorkflowOps(workflow, ops), ops, { review: 'Fine.', experiment: 'none' })
     expect(endOnly).toMatchObject({ review: 'Fine.', experiment: { measure: WORKFLOW_3.objective.measures[0] } })
-    expect(endOnly.experiment_problem).toBe('These changes only end experiments or change what is measured, so there is nothing to measure.')
+    expect(endOnly.experiment_problem).toBe('These changes only end experiments, change what is measured or set the key pattern, so there is nothing to measure.')
   })
 
   it('sets the version level from what changes', () => {
@@ -184,10 +243,10 @@ describe("reading Drillmaster's answers", () => {
     })
   })
 
-  it('resolves the references in the findings, and keeps feedback on a tool', () => {
-    const read = readRetroAnswer(WORKFLOW_3, { findings: { ...findings, keep: [{ refs: ['step 1.1'], text: 'tests first' }], improve: [{ refs: ['tool work_deliver', 'policy nowhere'], text: 'take .js files' }] }, proposals: [] }, ['work_deliver'])
+  it('resolves the references in the findings, and keeps feedback on a tool, named as the tool is called now', () => {
+    const read = readRetroAnswer(WORKFLOW_3, { findings: { ...findings, keep: [{ refs: ['step 1.1'], text: 'tests first' }], improve: [{ refs: ['tool work_deliver', 'policy nowhere'], text: 'take .js files' }] }, proposals: [] }, ['work_item_deliver'])
     expect(read.findings.keep).toEqual([{ refs: [{ ref: 'step 1.1', guid: WORKFLOW_3.stages[0]!.steps[0]!.guid }], text: 'tests first' }])
-    expect(read.findings.improve).toEqual([{ refs: [{ ref: 'tool work_deliver', guid: null }], text: 'take .js files' }])
+    expect(read.findings.improve).toEqual([{ refs: [{ ref: 'tool work_item_deliver', guid: null }], text: 'take .js files' }])
   })
 
 
@@ -219,6 +278,7 @@ describe('measures', () => {
         workflow_version: '0.0.0',
         delivered_at: at(10),
         inputs: {},
+        labels: {},
         passed_step_guids: [],
         rejections_by_rule: {},
         values: { owner_friction_per_item: 2, gate_rejections_per_item: 0, review_rounds_per_item: 0, minutes_per_item: 10, tool_calls_per_item: 1 },
@@ -253,5 +313,36 @@ describe('the measures a retrospective defines', () => {
     expect(() => applyWorkflowOps(added, [{ op: 'change_measure', measure: 'happiness', show: false }])).toThrow(/defines no measure "happiness"/)
     const inObjective = applyWorkflowOps(added, [{ op: 'set_objective', measures: ['policy friction'] }])
     expect(() => applyWorkflowOps(inObjective, [{ op: 'remove_measure', measure: 'policy friction' }])).toThrow(/neither counted by Drillmaster nor defined/)
+  })
+})
+
+describe("a project's own key pattern (issue #39)", () => {
+  it('sets it, changes it and removes it with "", as a patch that opens no experiment', () => {
+    const set = applyWorkflowOps(WORKFLOW_3, [{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }])
+    expect(set).toMatchObject({ version: '3.0.1', key_pattern: 'KEE-\\d+' })
+    expect(levelOfOps([{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }])).toBe('patch')
+    const plan = { changes: [{ change: 'keys are Linear keys', ops: [{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }] }], experiment: { measure: 'gate_rejections_per_item', purpose: 'p' } }
+    expect(applyPlan(WORKFLOW_3, plan, [], '2026-12-13', 'plan 1')).toMatchObject({ level: 'patch', workflow: { experiments: [], key_pattern: 'KEE-\\d+' } })
+    expect(applyWorkflowOps(set, [{ op: 'set_key_pattern', pattern: '(KEE|OPS)-\\d+' }]).key_pattern).toBe('(KEE|OPS)-\\d+')
+    expect(applyWorkflowOps(set, [{ op: 'set_key_pattern', pattern: '' }])).not.toHaveProperty('key_pattern')
+  })
+
+  it('refuses a pattern that is not a regular expression', () => {
+    expect(() => applyWorkflowOps(WORKFLOW_3, [{ op: 'set_key_pattern', pattern: 'KEE-(\\d+' }])).toThrow(InvalidChange)
+    expect(() => applyWorkflowOps(WORKFLOW_3, [{ op: 'set_key_pattern', pattern: 'KEE-(\\d+' }])).toThrow(/the key pattern KEE-\(\\d\+ is not a regular expression/)
+  })
+
+  it('says a staged change that only sets the key pattern is not measured', () => {
+    const ops = [WorkflowOp.parse({ op: 'set_key_pattern', pattern: 'KEE-\\d+' })]
+    const reviewed = readStageReviewAnswer(WORKFLOW_3, applyWorkflowOps(WORKFLOW_3, ops), ops, { review: 'Fine.', experiment: { measure: 'gate_rejections_per_item', purpose: 'p' } })
+    expect(reviewed.experiment_problem).toBe('These changes only end experiments, change what is measured or set the key pattern, so there is nothing to measure.')
+  })
+
+  it('is in the operations Agent is told about', () => {
+    expect(WORKFLOW_OP_REFERENCE).toContain('{"op":"set_key_pattern","pattern":"KEE-\\\\d+"}')
+  })
+
+  it('stores the pattern without the spaces around it, so it still matches keys', () => {
+    expect(applyWorkflowOps(WORKFLOW_3, [{ op: 'set_key_pattern', pattern: ' KEE-\\d+ ' }]).key_pattern).toBe('KEE-\\d+')
   })
 })

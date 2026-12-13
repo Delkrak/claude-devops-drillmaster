@@ -1,77 +1,106 @@
 import { describe, expect, it } from 'vitest'
-import { conditionInWords, describeInputsOf, evaluateCondition, InvalidCondition, parseCondition } from '../../src/core/conditions.js'
+import { conditionInWords, describeLabelsOf, evaluateCondition, InvalidCondition, parseCondition } from '../../src/core/conditions.js'
+import { labelConditionOf, labelsOfInputs, optionLabelGuid } from '../../src/core/labels.js'
 import { migrateWorkflow, WorkflowDocument } from '../../src/core/workflow.js'
 import { WORKFLOW_3 } from '../helpers.js'
 
-const evaluate = (text: string, inputs: Record<string, string>) => evaluateCondition(parseCondition(text), inputs)
+const evaluate = (text: string, labels: Record<string, boolean | undefined>) => evaluateCondition(parseCondition(text), labels)
 
 describe('the if of a stage or step', () => {
   it('says a condition in plain words, with brackets where parts join the other way', () => {
     const words = (text: string) => conditionInWords(parseCondition(text))
-    expect(words("kind == 'feature' || user_visible == 'yes'")).toBe('kind is feature or user visible is yes')
-    expect(words("kind == 'feature' && (user_visible == 'yes' || risk == 'high')")).toBe('kind is feature and (user visible is yes or risk is high)')
-    expect(words("(kind == 'bug' && size == 'large') || risk == 'high'")).toBe('(kind is bug and size is large) or risk is high')
-    expect(words("kind == 'a' || kind == 'b' || kind == 'c'")).toBe('kind is a or kind is b or kind is c')
+    expect(words('feature or user_visible')).toBe('feature or user visible')
+    expect(words('feature and (user_visible or high-risk)')).toBe('feature and (user visible or high risk)')
+    expect(words('(bug and large) or high-risk')).toBe('(bug and large) or high risk')
+    expect(words('not (ui and build)')).toBe('not (ui and build)')
   })
 
-
-  it('reads comparisons joined with &&, || and !, grouped with parentheses', () => {
-    expect(evaluate("kind == 'bug'", { kind: 'bug' })).toBe(true)
-    expect(evaluate("kind != 'bug'", { kind: 'bug' })).toBe(false)
-    expect(evaluate("kind in ['bug', 'chore']", { kind: 'chore' })).toBe(true)
-    expect(evaluate(`kind == "feature" || user_visible == 'yes'`, { kind: 'bug', user_visible: 'yes' })).toBe(true)
-    expect(evaluate("kind == 'feature' && !(size == 'small')", { kind: 'feature', size: 'large' })).toBe(true)
-    expect(evaluate("!(kind == 'feature' && size == 'small')", { kind: 'feature', size: 'small' })).toBe(false)
+  it('reads labels joined with and, or and not, grouped with parentheses', () => {
+    expect(evaluate('bug', { bug: true })).toBe(true)
+    expect(evaluate('not bug', { bug: true })).toBe(false)
+    expect(evaluate('bug or chore', { bug: false, chore: true })).toBe(true)
+    expect(evaluate('feature and not small', { feature: true, small: false })).toBe(true)
+    expect(evaluate('not (feature and small)', { feature: true, small: true })).toBe(false)
   })
 
-  it('needs an unset input only where it decides the outcome', () => {
-    expect(evaluate("kind == 'bug'", {})).toEqual({ missing: ['kind'] })
-    expect(evaluate("kind == 'bug' || size == 'large'", { kind: 'bug' })).toBe(true)
-    expect(evaluate("kind == 'bug' && size == 'large'", { kind: 'feature' })).toBe(false)
-    expect(evaluate("kind == 'bug' && size == 'large'", { kind: 'bug' })).toEqual({ missing: ['size'] })
-    expect(evaluate("!(kind == 'bug')", {})).toEqual({ missing: ['kind'] })
+  it('needs a label not reported only where it decides the outcome', () => {
+    expect(evaluate('bug', {})).toEqual({ missing: ['bug'] })
+    expect(evaluate('bug or large', { bug: true })).toBe(true)
+    expect(evaluate('bug and large', { bug: false })).toBe(false)
+    expect(evaluate('bug and large', { bug: true })).toEqual({ missing: ['large'] })
+    expect(evaluate('not bug', {})).toEqual({ missing: ['bug'] })
   })
 
-  it('says why a condition is not met by the inputs it reads', () => {
-    expect(describeInputsOf(parseCondition("kind == 'bug' || size == 'large'"), { kind: 'feature' })).toBe('kind is feature, size is not set')
+  it('says why a condition is not met by the labels it names', () => {
+    expect(describeLabelsOf(parseCondition('bug or large'), { bug: false })).toBe('bug is reported false, large is not reported')
+    expect(describeLabelsOf(parseCondition('not bug'), { bug: true })).toBe('bug is reported true')
   })
 
-  it('refuses what it cannot read, saying where', () => {
+  it('refuses what it cannot read, saying where, and the old form with a hint', () => {
     expect(() => parseCondition('')).toThrow(InvalidCondition)
-    expect(() => parseCondition("kind = 'bug'")).toThrow(/unexpected "="/)
-    expect(() => parseCondition('kind == bug')).toThrow(/expected a quoted value at "bug"/)
-    expect(() => parseCondition("kind == 'bug' size == 'large'")).toThrow(/expected &&, \|\| or the end at "size"/)
-    expect(() => parseCondition("(kind == 'bug'")).toThrow(/expected "\)" at the end/)
-    expect(() => parseCondition("inputs.kind == 'bug'")).toThrow(/unexpected "\."/)
+    expect(() => parseCondition('bug large')).toThrow(/expected and, or or the end at "large"/)
+    expect(() => parseCondition('(bug')).toThrow(/expected "\)" at the end/)
+    expect(() => parseCondition("kind == 'bug'")).toThrow(/names labels, joined with and, or, not/)
+    expect(() => parseCondition('ui && build')).toThrow(/names labels, joined with and, or, not/)
   })
 })
 
 describe('a workflow with conditions', () => {
-  const kind = { guid: 'guid-kind', name: 'kind', options: [{ value: 'bug', description: 'wrong' }, { value: 'feature', description: 'new' }], set_at: 'start', by: 'agent' as const, instruction: 'Bug or feature?' }
-  const withIf = (stageIf: string | undefined, stepIf: string | undefined, input = kind) => {
+  const bug = { guid: 'guid-bug', name: 'bug', description: 'Something is wrong.' }
+  const withIf = (stageIf: string | undefined, stepIf: string | undefined, label = bug) => {
     const workflow = structuredClone(WORKFLOW_3)
     if (stageIf) workflow.stages[1]!.if = stageIf
     if (stepIf) workflow.stages[0]!.steps[1]!.if = stepIf
-    return { ...workflow, inputs: [input] }
+    return { ...workflow, labels: [label] }
   }
 
-  it('takes a condition on inputs set at start or before it', () => {
-    expect(() => WorkflowDocument.parse(withIf("kind == 'feature'", "kind == 'bug'"))).not.toThrow()
-    expect(() => WorkflowDocument.parse(withIf("kind == 'feature'", undefined, { ...kind, set_at: '1.2' }))).not.toThrow()
+  it('takes a condition on any label it lists, wherever the label is reported', () => {
+    expect(() => WorkflowDocument.parse(withIf('not bug', 'bug'))).not.toThrow()
   })
 
-  it('refuses one that reads an unknown input, an unknown option, or an input set at or after it', () => {
+  it('refuses one that names a label it does not list', () => {
     const problems = (workflow: unknown) => WorkflowDocument.safeParse(workflow).error?.issues.map((issue) => issue.message)
-    expect(problems(withIf("size == 'large'", undefined))).toEqual(['the if of work stage 2: it reads input "size", which does not exist'])
-    expect(problems(withIf(undefined, "kind == 'chore'"))).toEqual(['the if of work step 1.2: input "kind" has no option "chore"; its options are bug, feature'])
-    expect(problems(withIf(undefined, "kind == 'bug'", { ...kind, set_at: '1.2' }))).toEqual(['the if of work step 1.2: it reads input "kind", which is set at work step 1.2, not before'])
-    expect(problems(withIf("kind == 'bug'", undefined, { ...kind, set_at: '2.1' }))).toEqual(['the if of work stage 2: it reads input "kind", which is set at work step 2.1, not before'])
-    expect(problems(withIf(undefined, 'kind ='))).toEqual(['the if of work step 1.2: "kind =": unexpected "=" at 6.'])
+    expect(problems(withIf('large', undefined))).toEqual([`the if of work stage 2: it names label "large", which the workflow doesn't list`])
   })
 
-  it('reads metrics written before they were inputs, keeping their GUIDs', () => {
-    const migrated = migrateWorkflow({ ...WORKFLOW_3, inputs: undefined, metrics: [{ guid: 'guid-size', name: 'size', categories: kind.options, at_step: '1.1', by: 'agent', instruction: 'How big?' }] })
-    expect(migrated.inputs).toEqual([{ guid: 'guid-size', name: 'size', options: kind.options, set_at: '1.1', by: 'agent', instruction: 'How big?' }])
+  it('reads a label written with where it was decided, dropping it', () => {
+    expect(WorkflowDocument.parse(withIf(undefined, 'bug', { ...bug, set_at: '1.2' } as typeof bug)).labels).toEqual([bug])
+  })
+
+  it('refuses a label named like a keyword', () => {
+    expect(WorkflowDocument.safeParse(withIf(undefined, undefined, { ...bug, name: 'not' })).success).toBe(false)
+  })
+})
+
+describe('inputs written before labels', () => {
+  const kind = { guid: 'guid-kind', name: 'kind', options: [{ value: 'bug', description: 'wrong' }, { value: 'feature', description: 'new' }], set_at: 'start', by: 'owner', instruction: 'Bug or feature?' }
+  const ui = { guid: 'guid-ui', name: 'ui', options: [{ value: 'yes', description: 'it shows' }, { value: 'no', description: "it doesn't" }], set_at: 'start', by: 'agent', instruction: 'Does it change the UI?' }
+
+  it('become a label of the same GUID for a yes/no input, and one label per option otherwise', () => {
+    const migrated = migrateWorkflow({ ...WORKFLOW_3, labels: undefined, inputs: [kind, ui] })
+    expect(migrated.labels.map((label) => [label.name, label.guid])).toEqual([
+      ['bug', optionLabelGuid('guid-kind', 'bug')],
+      ['feature', optionLabelGuid('guid-kind', 'feature')],
+      ['ui', 'guid-ui'],
+    ])
+    expect(migrated).not.toHaveProperty('inputs')
+  })
+
+  it("describe an option's label by the option, the input's instruction and its options, a sentence each", () => {
+    const sentences = labelsOfInputs([{ ...kind, options: [{ value: 'bug', description: 'Something is wrong.' }, { value: 'feature', description: 'new' }] }])
+    expect(sentences.map((label) => label.description)).toEqual(['Something is wrong. Bug or feature? One of: bug, feature.', 'new. Bug or feature? One of: bug, feature.'])
+  })
+
+  it('turn their conditions into conditions on labels', () => {
+    const labels = migrateWorkflow({ ...WORKFLOW_3, labels: undefined, inputs: [kind, ui] }).labels
+    expect(labelConditionOf("kind == 'bug' && ui == 'yes'", labels)).toBe('bug and ui')
+    expect(labelConditionOf("kind != 'bug' || ui == 'no'", labels)).toBe('not bug or not ui')
+    expect(labelConditionOf("kind in ['bug', 'feature']", labels)).toBe('bug or feature')
+  })
+
+  it('read metrics written before they were inputs, keeping their GUIDs', () => {
+    const migrated = migrateWorkflow({ ...WORKFLOW_3, labels: undefined, metrics: [{ guid: 'guid-size', name: 'size', categories: ui.options, at_step: '1.1', by: 'agent', instruction: 'How big?' }] })
+    expect(migrated.labels).toEqual([{ guid: 'guid-size', name: 'size', description: 'How big?', from_input: { guid: 'guid-size', name: 'size' } }])
     expect(migrated).not.toHaveProperty('metrics')
   })
 })

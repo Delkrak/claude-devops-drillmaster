@@ -1,6 +1,6 @@
 import type { DrillmasterEvent } from './events.js'
 import { refOfGuid, type RefKind } from './refs.js'
-import { foldState } from './state.js'
+import { foldState, labelNameOf } from './state.js'
 import { canonicalJson } from './updates.js'
 import type { WorkflowDocument } from './workflow.js'
 
@@ -20,8 +20,11 @@ function definitionIn(workflow: WorkflowDocument, guid: string): { kind: RefKind
       return { kind: ref.kind, name: ref.name, definition: withoutPlacement(workflow.policies.flatMap((policy) => policy.rules).find((rule) => rule.guid === guid)!) }
     case 'capture':
       return { kind: ref.kind, name: ref.name, definition: withoutPlacement(workflow.tool_captures.find((capture) => capture.guid === guid)!) }
-    default:
-      return { kind: ref.kind, name: ref.name, definition: withoutPlacement(workflow.inputs.find((input) => input.guid === guid)!) }
+    default: {
+      const label = workflow.labels.find((candidate) => candidate.guid === guid)
+      // An input with options before labels shows the labels its options became.
+      return { kind: ref.kind, name: ref.name, definition: label ? withoutPlacement(label) : { labels: workflow.labels.filter((candidate) => candidate.from_input?.guid === guid).map(withoutPlacement) } }
+    }
   }
 }
 
@@ -39,6 +42,9 @@ export interface HistoryEntry {
  */
 export function componentHistory(events: readonly DrillmasterEvent[], guid: string) {
   const state = foldState(events)
+  // A label by the name its work item's version gives it, else the latest's, else the name it was reported by.
+  const labelsInWords = (labels: readonly { guid: string; name: string; value: boolean }[], workItemId: string) =>
+    labels.map((label) => `${labelNameOf(state, state.workItems[workItemId], label.guid, label.name)} ${label.value}`).join(', ')
   const versionEvents = events.filter((event) => event.type === 'project_initialized' || event.type === 'workflow_changed')
   const versions: { version: string; at: string; reason: string; name: string | null; definition: unknown; change: 'added' | 'changed' | 'same' | 'removed' }[] = []
   let kind: RefKind | undefined
@@ -57,6 +63,10 @@ export function componentHistory(events: readonly DrillmasterEvent[], guid: stri
   if (!kind) return undefined
 
   const names = new Set(versions.map((version) => version.name).filter((name): name is string => name !== null))
+  // A label made from an input follows that input's old input_set events; an input with options, its option labels'.
+  const fromInputs = state.versions.flatMap((workflow) => workflow.labels.filter((label) => label.guid === guid || label.from_input?.guid === guid))
+  const inputNames = new Set(fromInputs.flatMap((label) => (label.from_input ? [label.from_input.name] : [])))
+  const labelGuids = new Set(fromInputs.map((label) => label.guid))
   const feedback: HistoryEntry[] = events.flatMap((event) => {
     const entries =
       event.type === 'post_mortem_written'
@@ -79,11 +89,17 @@ export function componentHistory(events: readonly DrillmasterEvent[], guid: stri
               ? `skip ${event.accepted ? 'accepted' : 'rejected'} by ${event.by}: ${event.why}`
               : event.type === 'input_set'
                 ? `input ${event.name}: ${event.value}`
-                : undefined
-      return text && event.type !== 'work_trace' ? [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id, text }] : []
+                : event.type === 'labels_reported'
+                  ? `labels reported: ${labelsInWords(event.labels, event.work_item_id)}`
+                  : undefined
+      return text && event.type !== 'work_trace' ? [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id ?? null, text }] : []
     }
-    if (kind === 'input' && event.type === 'input_set' && names.has(event.name)) {
-      return [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id, text: `${event.value} (by ${event.by})${event.explanation ? `: ${event.explanation}` : ''}` }]
+    if (kind === 'label' && event.type === 'input_set' && (names.has(event.name) || inputNames.has(event.name))) {
+      return [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id, text: `input ${event.name}: ${event.value} (by ${event.by})${event.explanation ? `: ${event.explanation}` : ''}` }]
+    }
+    const reported = event.type === 'labels_reported' ? event.labels.filter((label) => label.guid === guid || labelGuids.has(label.guid)) : []
+    if (kind === 'label' && reported.length && event.type === 'labels_reported') {
+      return [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id, text: `reported: ${labelsInWords(reported, event.work_item_id)}` }]
     }
     if (kind === 'rule' && event.type === 'gate_verdict' && event.rule && [...names].some((name) => event.rule!.split(', ').includes(name))) {
       return [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id, text: `${event.accepted ? 'accepted' : 'rejected'} by ${event.by}, citing it: ${event.why}` }]

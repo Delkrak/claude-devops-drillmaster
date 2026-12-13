@@ -78,6 +78,6 @@ describe('the texts that tell Agent to stage', () => {
     const description = /^description: (.*)$/m.exec(skill)![1]!
     const steps = skill.split(/\n(?=\d+\. \*\*)/).slice(1).map((step) => step.split('\n## ')[0]!)
     expect(steps.length).toBeGreaterThan(5)
-    expect(unnamed([description, ...steps.filter((step) => /workflow_stage\(\{action: "(add|amend|remove|rebase)"|\*\*Stage|\*\*Keep shaping/.test(step))])).toEqual([])
+    expect(unnamed([description, ...steps.filter((step) => /workflow_stage\(\{action: "(add|patch|remove|rebase)"|\*\*Stage|\*\*Keep shaping/.test(step))])).toEqual([])
   })
 })

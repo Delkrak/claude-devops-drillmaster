@@ -6,6 +6,9 @@ import { DotDrillmasterResolver, projectKey } from '../../src/adapters/projects.
 import { Drillmaster } from '../../src/app.js'
 import { VERSION } from '../../src/version.js'
 import { OBJECTIVE, pinByHand, reviewOf, stageAndApply, tempDir, testPorts } from '../helpers.js'
+import { useRepositoryTimeout } from '../repositoryTimeout.js'
+
+useRepositoryTimeout()
 
 // A server whose pin is behind its build (Keeper: pinned 0.4.0, served by a newer plugin) serves
 // and records, but writes nothing to the Drillmaster repository: older builds can't read what it
@@ -38,7 +41,7 @@ async function newProject(name: string) {
   await mkdir(work)
   execFileSync('git', ['init', '--quiet'], { cwd: work })
   const setUp = machine(`w_setup_${name}`)
-  const setup = await setUp.callTool(work, 'workflow_retrospective', { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: name })
+  const setup = await setUp.callTool(work, 'workflow_setup', { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: name })
   expect(setup.isError).toBeUndefined()
   await setUp.idle()
 }

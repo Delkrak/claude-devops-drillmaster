@@ -35,10 +35,15 @@ function partsOf(workflow: WorkflowDocument) {
     }
   }
   for (const policy of workflow.policies) for (const rule of policy.rules) parts.set(rule.guid, canonicalJson({ policy: policy.name, ...rule }))
-  for (const input of workflow.inputs) parts.set(input.guid, canonicalJson(input))
+  for (const label of workflow.labels) parts.set(label.guid, canonicalJson(label))
   for (const capture of workflow.tool_captures) parts.set(capture.guid, canonicalJson(capture))
+  // The project's own key format has no GUID: there is one, or none (issue #39).
+  if (workflow.key_pattern !== undefined) parts.set(KEY_PATTERN_PART, canonicalJson(workflow.key_pattern))
   return parts
 }
+
+/** The key pattern among the parts a change touched, which are otherwise GUIDs. */
+const KEY_PATTERN_PART = 'key_pattern'
 
 export function effectOf(before: WorkflowDocument, after: WorkflowDocument): ChangeEffect {
   const partsBefore = partsOf(before)
@@ -101,7 +106,7 @@ export function checkEdit(base: WorkflowDocument, before: readonly StagedChange[
     })
   if (drifted.length) {
     throw new InvalidChange(
-      `This edit makes ${drifted.map(({ index, change }) => `change ${index + 1} ("${change.change}")`).join(', ')} touch other stages, steps or rules than before: their references are numbers, and this edit moves what they point at. Amend them first, or make this edit last.`,
+      `This edit makes ${drifted.map(({ index, change }) => `change ${index + 1} ("${change.change}")`).join(', ')} touch other stages, steps or rules than before: their references are numbers, and this edit moves what they point at. Patch them first, or make this edit last.`,
     )
   }
   return result
@@ -133,7 +138,7 @@ export function stagedAskEffect(state: ProjectState): string[] | { error: string
     const before = changes.length ? applyStagedChanges(base, changes).workflow : base
     const after = applyStagedChanges(base, asked).workflow
     const edits = workflowEdits(before, after).map((edited) => `${edited.what} ${edited.ref}${edited.name ? ` "${edited.name}"` : ''}${edited.was ? ` (was ${edited.was})` : ''}`)
-    return edits.length ? edits : ['changes no stage, step or rule (only the objective, inputs or captures, or the words about it)']
+    return edits.length ? edits : ['changes no stage, step or rule (only the objective, labels or captures, or the words about it)']
   } catch (error) {
     return { error: (error as Error).message }
   }
@@ -153,9 +158,10 @@ function placedParts(workflow: WorkflowDocument) {
     })
   })
   for (const policy of workflow.policies) for (const rule of policy.rules) parts.set(rule.guid, { policy: policy.name, ...rule })
-  for (const input of workflow.inputs) parts.set(input.guid, { ...input })
+  for (const label of workflow.labels) parts.set(label.guid, { ...label })
   for (const capture of workflow.tool_captures) parts.set(capture.guid, { ...capture })
   parts.set('objective', { objective: workflow.objective })
+  if (workflow.key_pattern !== undefined) parts.set(KEY_PATTERN_PART, { key_pattern: workflow.key_pattern })
   for (const measure of workflow.measures ?? []) parts.set(`measure ${typeof measure === 'string' ? measure : (measure as { name: string }).name}`, typeof measure === 'string' ? { measure } : { ...(measure as object) })
   for (const experiment of workflow.experiments ?? []) parts.set(`experiment ${(experiment as { id?: number }).id ?? canonicalJson(experiment)}`, { ...(experiment as object) })
   return parts

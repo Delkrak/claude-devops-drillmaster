@@ -1,7 +1,9 @@
 import type { NewEvent } from './events.js'
+import { WORK_ITEM_ID_PATTERN } from './issueKey.js'
 import { pendingOwnerQuestions } from './questions.js'
 import type { ProjectState, WorkItemState } from './state.js'
 import { captureToolOutput } from './toolCapture.js'
+import { TAKE_UP_TOOLS, tracedToolPattern } from './toolNames.js'
 import { atStep, workflowOfWorkItem } from './work.js'
 
 export interface HookPayload {
@@ -100,14 +102,18 @@ export function exitCodeOf(toolResponse: unknown): number | undefined {
   return found as number | undefined
 }
 
-export const isDrillmasterTool = (toolName: string | undefined, name: string) => toolName === name || (toolName?.endsWith(`__${name}`) ?? false)
+/** A take-up call, under its name now or before 0.15 (whose recorded payloads still replay). */
+const TAKE_UP_TOOL = tracedToolPattern(TAKE_UP_TOOLS)
+/** The work item a result names: `work_item_id: wi_...`, in its text or its JSON. No refusal text matches it. */
+const NAMED_WORK_ITEM = new RegExp(`${WORK_ITEM_ID_PATTERN.source}\\s*\\\\?"?([A-Za-z0-9_-]+)`)
 
-/** The work item a work_start or work_resume call took up, which binds the session to it. */
+/**
+ * The work item a work_item_start or work_item_resume call took up, which binds the session to it.
+ * A result the hook can see is an error took nothing up.
+ */
 export function takenUpWorkItemId(payload: HookPayload): string | undefined {
-  const takesUp = isDrillmasterTool(payload.tool_name, 'work_start') || isDrillmasterTool(payload.tool_name, 'work_resume')
-  if (payload.hook_event_name !== 'PostToolUse' || !takesUp) return undefined
-  const match = /work_item_id\\?"?\s*:\s*\\?"?([A-Za-z0-9_-]+)/.exec(JSON.stringify(payload.tool_response ?? ''))
-  return match?.[1]
+  if (payload.hook_event_name !== 'PostToolUse' || !payload.tool_name || !TAKE_UP_TOOL.test(payload.tool_name) || toolResponseIsError(payload.tool_response)) return undefined
+  return NAMED_WORK_ITEM.exec(JSON.stringify(payload.tool_response ?? ''))?.[1]
 }
 
 function toolResponseIsError(toolResponse: unknown) {
@@ -200,17 +206,17 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
 }
 
 const OWNER_DECIDES =
-  "Owner decides Owner gates, skips, inputs and hand-ins of the staged change in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_status is called (for a hand-in, workflow_stage show or apply; for your question to stage a change, any workflow_stage call)."
+  "Owner decides Owner gates, skips and hand-ins of the staged change in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_item_status is called (for a hand-in, workflow_stage show or apply; for your question to stage a change, any workflow_stage call)."
 
 /** A reminder, while decisions wait for Owner: Owner's message may decide one, and Drillmaster reads it when asked to. */
 function questionsWaiting(state: ProjectState, workItemId: string | null) {
   const waiting = pendingOwnerQuestions(state).filter((question) => ('work_item_id' in question ? question.work_item_id === workItemId : true))
   if (waiting.length === 0) return undefined
-  // The staged change's questions (a hand-in, Agent's question to stage an edit) are read by workflow_stage, not work_status.
+  // The staged change's questions (a hand-in, Agent's question to stage an edit) are read by workflow_stage, not work_item_status.
   const ofStaging = (question: (typeof waiting)[number]) => question.kind === 'staged_change' || question.kind === 'staged_edit'
   const plan = waiting.some(ofStaging)
   const work = waiting.some((question) => !ofStaging(question))
-  const call = work ? `work_status${plan ? ' (for the staged change, workflow_stage show)' : ''}` : 'workflow_stage show'
+  const call = work ? `work_item_status${plan ? ' (for the staged change, workflow_stage show)' : ''}` : 'workflow_stage show'
   const asks = waiting.map((question) => question.header.toLowerCase()).join(', ')
   return {
     hookSpecificOutput: {
@@ -282,10 +288,10 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
     `Drillmaster runs this project (workflow version ${workflow.version}). Owner's objective: "${workflow.objective.text}".`,
     'Every action you take is recorded in the work traces. Load the /devops-drillmaster:concept skill if any Drillmaster term is unclear.',
     item?.status === 'delivered'
-      ? `Your last work item, ${item.work_item_id} (${item.issue}), is delivered. What Owner asks for on it still counts on it; start new work with work_start, or take up one from an earlier session with work_resume.`
+      ? `Your last work item, ${item.work_item_id} (${item.issue}), is delivered. What Owner asks for on it still counts on it; start new work with work_item_start, or take up one from an earlier session with work_item_resume.`
       : item
         ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? 'no work stage yet' : `work step ${item.stage}.${item.step}`}.`
-        : 'Start every work item with the work_start tool, or take up one from an earlier session with work_resume, and report to Drillmaster as you go. The /devops-drillmaster:work skill shows how.',
+        : "Start every work item with the work_item_start tool, with its ticket's key (create the ticket first, or ask Owner for its key), or take up one from an earlier session with work_item_resume, and report to Drillmaster as you go. The /devops-drillmaster:work skill shows how.",
   ]
   if (item?.pending_gate) {
     lines.push(`The ${item.pending_gate.gate} gate of work step ${item.pending_gate.stage}.${item.pending_gate.step} is pending.`)
@@ -296,7 +302,7 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
     const shows =
       ofStaging === ownerQuestions.length
         ? 'workflow_stage show shows what Owner decides on'
-        : `work_status shows what Owner decides on${ofStaging ? ' (for a hand-in, or your question to stage a change, workflow_stage show)' : ''}`
+        : `work_item_status shows what Owner decides on${ofStaging ? ' (for a hand-in, or your question to stage a change, workflow_stage show)' : ''}`
     lines.push(`${ownerQuestions.length} decision${ownerQuestions.length > 1 ? 's wait' : ' waits'} for Owner (${ownerQuestions.map((question) => question.header.toLowerCase()).join(', ')}); ${shows}.`)
   }
   lines.push(OWNER_DECIDES)

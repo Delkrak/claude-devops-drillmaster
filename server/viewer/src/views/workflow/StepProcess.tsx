@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { AfterStep, RemovedStage, StepProcess } from '../../types'
 import { firstSentencePlain, InlineMarkdown, Markdown } from '../../ui/Markdown'
+import { readsLabelsTip } from '../labelWords'
 
 // One stage as an archival timetable card: a filled stone band on top (its number, name, purpose,
 // and "open all steps"), then its steps along a continuous vertical train track down the left
@@ -535,7 +536,8 @@ const styles = stylex.create({
 export const stepAnchorId = (guid: string) => `step-${guid}`
 export const stageAnchorId = (n: number) => `stage-${n}`
 
-const BY_WORDS: Record<string, string> = { self: 'Agent', agent: 'Agent', drillmaster: 'Drillmaster', owner: 'you' }
+/** Who decides a skip. */
+const BY_WORDS: Record<string, string> = { self: 'Agent', drillmaster: 'Drillmaster', owner: 'you' }
 const UPDATE_WORDS: Record<NonNullable<StepProcess['update']>, string> = {
   patch: 'takes any newer workflow first',
   minor: 'takes a newer minor or major workflow first',
@@ -574,7 +576,7 @@ export function GateStop({ kind, size = 18, tip }: { kind: StopKind; size?: numb
   )
 }
 
-type FactKind = 'report' | 'skip' | 'update' | 'input'
+type FactKind = 'report' | 'skip' | 'update' | 'label'
 
 /** Plain-word micro-tag for a fact about a step; full detail shows in its tip on hover or focus. */
 function Fact({ kind, label, tip, changed }: { kind: FactKind; label: string; tip: string; changed: boolean }) {
@@ -609,15 +611,12 @@ export function stepMarksOf(step: ShownStep): string[] {
   return marks
 }
 
-const setsOf = (process: StepProcess) =>
-  process.inputs.map((input) => `Sets ${input.name} (${input.options.map((option) => option.value).join(' or ')}), by ${BY_WORDS[input.by] ?? input.by}: ${input.instruction}`).join(' ')
-
 function factsOf(process: StepProcess): { kind: FactKind; label: string; tip: string }[] {
   const facts: { kind: FactKind; label: string; tip: string }[] = []
   if (process.report.length) facts.push({ kind: 'report', label: 'reports', tip: `Reports ${process.report.join(', ')}` })
-  if (process.inputs.length) {
-    const names = process.inputs.map((input) => input.name).join(', ')
-    facts.push({ kind: 'input', label: `sets ${names}`, tip: setsOf(process) })
+  if (process.labels.length) {
+    const names = process.labels.map((label) => label.name).join(', ')
+    facts.push({ kind: 'label', label: `reads ${names}`, tip: readsLabelsTip(process.labels) })
   }
   if (process.skippable) facts.push({ kind: 'skip', label: 'skippable', tip: process.skippable === 'owner' ? 'Skippable: you decide' : `Skippable: ${BY_WORDS[process.skippable]} decides` })
   if (process.update) facts.push({ kind: 'update', label: 'updates', tip: `Updates: ${UPDATE_WORDS[process.update]}` })

@@ -18,7 +18,7 @@ export interface WorkflowPageStep {
   process: StepProcess
 }
 
-/** What a step asks: the work, how it is checked, and what it sets. */
+/** What a step asks: the work, how it is checked, and the labels whether it applies reads. */
 export interface StepProcess {
   instruction: string
   gate: 'self' | 'drillmaster' | 'owner'
@@ -26,7 +26,7 @@ export interface StepProcess {
   skippable: 'self' | 'drillmaster' | 'owner' | null
   update: 'patch' | 'minor' | 'major' | 'none' | null
   when: string | null
-  inputs: { name: string; by: string; instruction: string; options: { value: string; description: string }[] }[]
+  labels: { name: string; description: string }[]
   rules: { ref: string; policy: string; id: string; rule: string; verified_by: string }[]
 }
 
@@ -112,7 +112,7 @@ export interface MarkCount {
 /** Agent's question that waits for Owner: an edit Agent wanted to stage, which Owner's yes stages. */
 export interface AskedBand {
   ask: string
-  edit: 'add' | 'amend' | 'remove'
+  edit: 'add' | 'patch' | 'remove'
   change: string | null
   purpose: string | null
   does: string[]
@@ -126,12 +126,16 @@ export interface WorkflowPage {
   stages: WorkflowPageStage[]
   delivered: number
   waiting_to_deliver: WorkItemRef[]
+  /** Open work items at the built-in step 0.1 "do the work", which a workflow with no stages yet gives them. */
+  at_built_in_step: WorkItemRef[]
   measures: ShownMeasure[]
   no_step: MarkCount[]
   tool_captures: ToolCaptureLine[]
+  /** The project's own key format, which a new work item's key must match; null: the built-in formats. */
+  key_pattern: string | null
   staged: StagedBand | null
   asked: AskedBand | null
-  after: { workflow_version: string; stages: AfterStage[]; removed_stages: RemovedStage[]; tool_captures: ToolCaptureLine[] } | null
+  after: { workflow_version: string; stages: AfterStage[]; removed_stages: RemovedStage[]; tool_captures: ToolCaptureLine[]; key_pattern: string | null } | null
 }
 
 /** One occurrence of a shown measure on a work item. */
@@ -156,8 +160,9 @@ export interface WorkItemPageStep {
   happened: {
     skip: { by: string; why: string } | null
     verdicts: { at: string; by: string; accepted: boolean; why: string }[]
-    reports: { kind: string; text: string }[]
+    reports: { kind: string; text: string; artifacts: WorkItemArtifact[] }[]
     submitted: string | null
+    submitted_artifacts: WorkItemArtifact[]
     waiting_for: 'drillmaster' | 'owner' | null
   }
   evidence: {
@@ -168,18 +173,30 @@ export interface WorkItemPageStep {
   marks: ItemMark[]
 }
 
+/** A label check or a call refused for labels not reported, its start's included (issue #39). */
+export type ItemLabelRecord =
+  | { type: 'labels_checked'; at: string; at_start: boolean; step: string | null; labels: { name: string; value: boolean }[]; accepted: boolean; why: string; error: string | null }
+  | { type: 'labels_needed'; at: string; at_start: boolean; step: string | null; labels: { name: string }[]; needed_by: { kind: 'stage' | 'step'; name: string } }
+
 export interface WorkItemPage {
   at: string
   work_item_id: string
+  /** How the work item is named: `KEY: title`, the key alone, or the title alone for an old item without a key. */
   issue: string
+  key: string | null
+  title: string
+  /** The labels it reported true: "bug, ui". */
   kind: string | null
   description: string
   status: 'active' | 'delivered'
   workflow_version: string
   stages: { n: number; guid: string; name: string; steps: WorkItemPageStep[] }[]
-  delivered: { at: string; summary: string | null; added_steps: { at: string; text: string; why: string }[]; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
+  delivered: { at: string; summary: string | null; artifacts: WorkItemArtifact[]; added_steps: { at: string; text: string; why: string }[]; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
   measures: ShownMeasure[]
   marks_no_step: ItemMark[]
+  /** Each label of its workflow version, then any other it reported; value null for one not reported yet. */
+  labels: { name: string; description: string; value: boolean | null }[]
+  label_records: ItemLabelRecord[]
 }
 
 export interface WorkItemsList {
@@ -190,6 +207,8 @@ export interface WorkItemsList {
 export interface WorkItemsEntry {
   work_item_id: string
   issue: string
+  key: string | null
+  title: string
   kind: string | null
   summary: string
   status: 'active' | 'delivered'
@@ -200,7 +219,7 @@ export interface WorkItemsEntry {
 
 export interface WorkflowEdit {
   what: 'new' | 'changed' | 'moved' | 'removed'
-  kind: 'step' | 'rule'
+  kind: 'step' | 'rule' | 'key_pattern'
   ref: string
   name: string
   was: string | null
@@ -249,7 +268,7 @@ export interface ProjectMeasureTrend {
   last_5: number | null
   all: number | null
   per_item: { work_item_id: string; issue: string; value: number | null }[]
-  by_input: { input: string; options: { option: string; items: number; mean: number | null }[] }[]
+  by_label: { label: string; options: { option: string; items: number; mean: number | null }[] }[]
 }
 
 export interface RetroFindingItem {

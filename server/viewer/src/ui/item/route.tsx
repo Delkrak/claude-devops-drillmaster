@@ -392,12 +392,14 @@ function formatBytes(bytes?: number) {
 export function ArtifactList({
   artifacts,
   urlOf,
+  testId = 'delivery-artifacts',
 }: {
   artifacts: readonly { name: string; path?: string; media_type?: string; bytes?: number }[]
   urlOf: (name: string) => string
+  testId?: string
 }) {
   return (
-    <div data-testid="delivery-artifacts" {...stylex.props(styles.artifactGrid)}>
+    <div data-testid={testId} {...stylex.props(styles.artifactGrid)}>
       {artifacts.map((artifact) => {
         const hrefUrl = urlOf(artifact.name)
         const isImage = Boolean(artifact.media_type?.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg)$/i.test(artifact.name))

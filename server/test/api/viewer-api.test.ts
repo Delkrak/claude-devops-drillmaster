@@ -20,14 +20,14 @@ beforeAll(async () => {
   app = new Drillmaster(ports)
   server = await listen(app, 0, ID)
   const call = (args: Record<string, unknown>) => {
-    const { name, arguments: toolArgs } = workToolCall('work_report', args)
+    const { name, arguments: toolArgs } = workToolCall('work_item_report', args)
     return app.callTool(DIR, name, toolArgs)
   }
-  const started = (await call({ action: 'start', issue: '#9' })).structuredContent as { agent_token: string }
+  const started = (await call({ action: 'start', key: '#9', title: 'CSV export' })).structuredContent as { agent_token: string }
   const token = started.agent_token
   await app.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt: 'do #9' })
   await call({ token, action: 'report', kind: 'impediment', text: 'no fixtures' })
-  await call({ token, action: 'gate', step: '1.1', self_check: [{ rule: 'test 1.1', accepted: true, evidence: 'green' }], text: 'green' })
+  await call({ token, action: 'gate', step: '1.1', self_check_report: [{ rule: 'test 1.1', accepted: true, evidence: 'green' }], text: 'green' })
 })
 afterAll(() => server.close())
 
@@ -43,10 +43,10 @@ describe('viewer API', () => {
 
   it("serves the work items, latest first, and one work item's route at a moment", async () => {
     const [item] = (await get(`/api/projects/${ID}/work-items`)).body.items
-    expect(item).toMatchObject({ issue: '#9', status: 'active', at_step: 'say what the pull request changes', marks: [] })
+    expect(item).toMatchObject({ issue: '#9: CSV export', key: '#9', title: 'CSV export', status: 'active', at_step: 'say what the pull request changes', marks: [] })
     const page = (await get(`/api/projects/${ID}/work-items/${item.work_item_id}`)).body
     expect(page.stages[0].steps.map((step: { status: string }) => step.status)).toEqual(['passed', 'here'])
-    expect(page.stages[0].steps[0].happened.reports).toEqual([{ kind: 'impediment', text: 'no fixtures' }])
+    expect(page.stages[0].steps[0].happened.reports).toEqual([{ kind: 'impediment', text: 'no fixtures', artifacts: [] }])
     const before = (await get(`/api/projects/${ID}/work-items/${item.work_item_id}?at=${item.started_at}`)).body
     expect(before.stages[0].steps[0].status).toBe('here')
     expect((await get(`/api/projects/${ID}/work-items/wi_unknown`)).status).toBe(404)
@@ -74,12 +74,12 @@ describe('viewer API', () => {
   it('gives the Workflow page now, or at a moment, and refuses a moment that is no time', async () => {
     const now = (await get(`/api/projects/${ID}/workflow`)).body
     expect(now.workflow_version).toBe('3.0.0')
-    expect(now.stages[0].steps.map((step: any) => step.here_now.map((item: any) => item.issue))).toEqual([[], ['#9']])
+    expect(now.stages[0].steps.map((step: any) => step.here_now.map((item: any) => item.issue))).toEqual([[], ['#9: CSV export']])
     const gate = (await app.events(DIR)).find((event) => event.type === 'gate_verdict')!
     const beforeGate = new Date(Date.parse(gate.at) - 1).toISOString()
     const then = (await get(`/api/projects/${ID}/workflow?at=${beforeGate}`)).body
     expect(then.at).toBe(beforeGate)
-    expect(then.stages[0].steps.map((step: any) => step.here_now.map((item: any) => item.issue))).toEqual([['#9'], []])
+    expect(then.stages[0].steps.map((step: any) => step.here_now.map((item: any) => item.issue))).toEqual([['#9: CSV export'], []])
     expect(await get(`/api/projects/${ID}/workflow?at=yesterday`)).toMatchObject({ status: 400, body: { error: expect.stringMatching(/date and time/) } })
     expect((await get(`/api/projects/${projectId('/projects/other')}/workflow`)).status).toBe(404)
   })
@@ -124,7 +124,7 @@ describe('viewer API', () => {
     const { body } = await get(`/api/projects/${ID}`)
     expect(body.workflow.version).toBe('3.0.0')
     expect(body.versions.map((v: any) => v.version)).toEqual(['0.0.0', '1.0.0', '2.0.0', '3.0.0'])
-    expect(body.work_items[0]).toMatchObject({ issue: '#9', status: 'active', stage: 1, step: 2, reports: 2, added_steps: 0 })
+    expect(body.work_items[0]).toMatchObject({ issue: '#9: CSV export', status: 'active', stage: 1, step: 2, reports: 2, added_steps: 0 })
     expect(body.measures[0]).toMatchObject({ name: 'owner_friction_per_item', all: null })
     expect(body.retrospectives).toEqual([])
   })

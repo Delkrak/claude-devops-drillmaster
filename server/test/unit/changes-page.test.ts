@@ -72,4 +72,13 @@ describe('the changes page', () => {
       { what: 'removed', kind: 'rule', ref: 'rule test 1.1', name: 'the tests run green before a PR', was: null },
     ])
   })
+
+  it("names the project's own key pattern when a version sets, changes or removes it (issue #39)", () => {
+    const kee = { ...WORKFLOW_3, key_pattern: 'KEE-\\d+' }
+    const ops = { ...WORKFLOW_3, key_pattern: 'OPS-\\d+' }
+    expect(workflowEdits(WORKFLOW_3, kee)).toEqual([{ what: 'new', kind: 'key_pattern', ref: 'key pattern', name: 'KEE-\\d+', was: null }])
+    expect(workflowEdits(kee, ops)).toEqual([{ what: 'changed', kind: 'key_pattern', ref: 'key pattern', name: 'OPS-\\d+', was: 'KEE-\\d+' }])
+    expect(workflowEdits(kee, WORKFLOW_3)).toEqual([{ what: 'removed', kind: 'key_pattern', ref: 'key pattern', name: 'KEE-\\d+', was: null }])
+    expect(workflowEdits(kee, { ...kee })).toEqual([])
+  })
 })
