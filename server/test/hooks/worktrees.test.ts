@@ -15,7 +15,7 @@ import { OBJECTIVE, TEST_REPOSITORY, tempDir, testPorts } from '../helpers.js'
 
 const HOOK = path.resolve(import.meta.dirname, '../../../scripts/hook.mjs')
 const PLACE = { url: TEST_REPOSITORY, folder: 'worktrees' }
-const WORK_START_TOOL = 'mcp__plugin_devops-drillmaster_drillmaster__work_item_start'
+const WORK_START_TOOL = 'mcp__plugin_drillmaster_drillmaster__work_item_start'
 
 let server: RunningServer
 let home: Awaited<ReturnType<typeof tempDir>>

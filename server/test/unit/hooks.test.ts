@@ -67,7 +67,7 @@ describe('handling hooks', () => {
     const outcome = handleHook(
       state,
       'PostToolUse',
-      { session_id: 's1', tool_name: 'mcp__plugin_devops-drillmaster_drillmaster__work_start', tool_input: { issue: '#12', description: 'd' }, tool_response: markdownStartResponse },
+      { session_id: 's1', tool_name: 'mcp__plugin_drillmaster_drillmaster__work_start', tool_input: { issue: '#12', description: 'd' }, tool_response: markdownStartResponse },
       false,
     )
     expect(outcome.events).toEqual([
@@ -152,8 +152,8 @@ describe('hook helpers', () => {
     expect(takenUpWorkItemId({ ...base, tool_response: { work_item_id: 'wi_7' } })).toBe('wi_7')
     expect(takenUpWorkItemId({ ...base, tool_name: 'work_item_report', tool_response: startResponse })).toBeUndefined()
     expect(takenUpWorkItemId({ ...base, tool_name: 'Bash', tool_response: startResponse })).toBeUndefined()
-    expect(takenUpWorkItemId({ ...base, tool_name: 'mcp__plugin_devops-drillmaster_drillmaster__work_resume', tool_response: { work_item_id: 'wi_3' } })).toBe('wi_3')
-    expect(takenUpWorkItemId({ ...base, tool_name: 'mcp__plugin_devops-drillmaster_drillmaster__work_item_resume', tool_response: { work_item_id: 'wi_3' } })).toBe('wi_3')
+    expect(takenUpWorkItemId({ ...base, tool_name: 'mcp__plugin_drillmaster_drillmaster__work_resume', tool_response: { work_item_id: 'wi_3' } })).toBe('wi_3')
+    expect(takenUpWorkItemId({ ...base, tool_name: 'mcp__plugin_drillmaster_drillmaster__work_item_resume', tool_response: { work_item_id: 'wi_3' } })).toBe('wi_3')
     expect(takenUpWorkItemId({ ...base, tool_name: 'work_start', tool_response: { work_item_id: 'wi_4' } })).toBe('wi_4')
   })
 

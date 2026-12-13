@@ -78,16 +78,45 @@ describe('server/scripts/sandbox.mjs', () => {
     expect(await answers(daemon().url)).toBe(true)
   })
 
-  it('starts Claude with the real reviewer unless --reviewer says otherwise', async () => {
-    // A stand-in for claude on the PATH, which says which reviewer it was given.
+  /** Runs start with a stand-in for claude on the PATH, which says which reviewer and which arguments it was given. */
+  const startWithStandIn = async (...args: string[]) => {
     const bin = path.join(root.dir, 'bin')
     await mkdir(bin, { recursive: true })
-    await writeFile(path.join(bin, 'claude.cmd'), '@echo reviewer=%DRILLMASTER_REVIEWER%\r\n')
-    await writeFile(path.join(bin, 'claude'), '#!/bin/sh\necho "reviewer=$DRILLMASTER_REVIEWER"\n', { mode: 0o755 })
-    const start = (...args: string[]) =>
-      execFileSync(process.execPath, [SCRIPT, 'start', sandbox, ...args], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, DRILLMASTER_REVIEWER: '' } })
-    expect(start()).toContain('reviewer=claude')
-    expect(start('--reviewer', 'none')).toContain('reviewer=none')
+    await writeFile(path.join(bin, 'claude.cmd'), '@echo reviewer=%DRILLMASTER_REVIEWER% args=%*\r\n')
+    await writeFile(path.join(bin, 'claude'), '#!/bin/sh\necho "reviewer=$DRILLMASTER_REVIEWER args=$*"\n', { mode: 0o755 })
+    try {
+      return { out: execFileSync(process.execPath, [SCRIPT, 'start', sandbox, ...args], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, DRILLMASTER_REVIEWER: '' } }), failed: false }
+    } catch (error) {
+      const failure = error as { stdout: string; stderr: string }
+      return { out: `${failure.stdout}${failure.stderr}`, failed: true }
+    }
+  }
+
+  it('starts Claude with the real reviewer unless --reviewer says otherwise', async () => {
+    expect((await startWithStandIn()).out).toContain('reviewer=claude')
+    expect((await startWithStandIn('--reviewer', 'none')).out).toContain('reviewer=none')
+  })
+
+  it('starts Claude on the plugin build that made the sandbox, or on the one --plugin names, as an absolute folder', async () => {
+    const repository = path.resolve(import.meta.dirname, '../../..')
+    const unquoted = (out: string) => out.replaceAll('"', '')
+    expect(unquoted((await startWithStandIn()).out)).toContain(`--plugin-dir ${repository}`)
+    const other = path.join(root.dir, 'other build')
+    await mkdir(path.join(other, '.claude-plugin'), { recursive: true })
+    await writeFile(path.join(other, '.claude-plugin', 'plugin.json'), '{"name":"drillmaster"}')
+    const started = await startWithStandIn('--plugin', path.relative(process.cwd(), other))
+    expect(started.failed).toBe(false)
+    expect(unquoted(started.out)).toContain(`--plugin-dir ${other}`)
+    expect(started.out).toContain(`on the plugin build in ${other}`)
+  })
+
+  it('refuses a --plugin folder that holds no plugin', async () => {
+    const empty = path.join(root.dir, 'no-plugin')
+    await mkdir(empty, { recursive: true })
+    const refused = await startWithStandIn('--plugin', empty)
+    expect(refused.failed).toBe(true)
+    expect(refused.out).toContain(`${empty} holds no plugin: it has no .claude-plugin/plugin.json.`)
+    expect(refused.out).not.toContain('args=')
   })
 
   it("won't make a sandbox in a folder that holds something", () => {

@@ -65,7 +65,7 @@ describe('the session-start notice about the pin', () => {
     await pin('0.4.0')
     await announce()
     const { output } = await sessionStart()
-    expect(output.systemMessage).toMatch(/serves this project, which is pinned to Drillmaster 0\.4\.0.*writes nothing to the Drillmaster repository.*every worktree and on every machine.*\/devops-drillmaster:upgrade/s)
+    expect(output.systemMessage).toMatch(/serves this project, which is pinned to Drillmaster 0\.4\.0.*writes nothing to the Drillmaster repository.*every worktree and on every machine.*\/drillmaster:upgrade/s)
     expect(output.hookSpecificOutput?.additionalContext).toMatch(/Drillmaster runs this project[\s\S]*pinned to Drillmaster 0\.4\.0/)
   })
 

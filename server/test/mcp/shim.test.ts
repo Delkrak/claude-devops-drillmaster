@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { projectKey } from '../../src/adapters/projects.js'
 import { VERSION } from '../../src/version.js'
 import { OBJECTIVE, pinByHand, tempDir } from '../helpers.js'
+import { OLD_UPGRADE_COMMAND } from '../oldNames.js'
 
 const SERVER_DIR = path.resolve(import.meta.dirname, '../..')
 let home: Awaited<ReturnType<typeof tempDir>>
@@ -78,7 +79,7 @@ describe('stdio MCP shim', () => {
   it('says a folder that is no project has no viewer, and points at setup', async () => {
     const result = await client.callTool({ name: 'viewer_open', arguments: {} })
     expect(result.isError).toBeFalsy()
-    expect(text(result)).toMatch(/not a Drillmaster project.*\/devops-drillmaster:setup/s)
+    expect(text(result)).toMatch(/not a Drillmaster project.*\/drillmaster:setup/s)
   })
 
   it("sets the project up through the project's own server, at this version", async () => {
@@ -149,12 +150,14 @@ describe("the upgrade tool, answered by the plugin's own shim", () => {
 
   it("moves a pin behind this version only when Owner's latest message is the command, and serves on", async () => {
     await pin('0.4.0')
-    await ownerTypes('what does upgrade do?')
-    const refused = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
-    expect(refused.isError).toBe(true)
-    expect(text(refused)).toMatch(/only when Owner's latest message is the command \/devops-drillmaster:upgrade/)
-    expect(pinOnMain().drillmaster_version).toBe('0.4.0')
-    await ownerTypes('/devops-drillmaster:upgrade')
+    for (const words of ['what does upgrade do?', OLD_UPGRADE_COMMAND]) {
+      await ownerTypes(words)
+      const refused = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
+      expect(refused.isError).toBe(true)
+      expect(text(refused)).toMatch(/only when Owner's latest message is the command \/drillmaster:upgrade/)
+      expect(pinOnMain().drillmaster_version).toBe('0.4.0')
+    }
+    await ownerTypes('/drillmaster:upgrade')
     const moved = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
     expect(moved.isError).toBeFalsy()
     expect(text(moved)).toMatch(new RegExp(`Moved this project's pin from Drillmaster 0\\.4\\.0 to ${VERSION.replace(/\./g, '\\.')}.*no restart is needed`))

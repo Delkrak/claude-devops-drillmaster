@@ -20,7 +20,7 @@ let home: Awaited<ReturnType<typeof tempDir>>
 let project: Awaited<ReturnType<typeof tempDir>>
 let drillmasterRepository: string
 let client: Client
-const pluginRoot = () => path.join(installed.dir, 'devops-drillmaster')
+const pluginRoot = () => path.join(installed.dir, 'drillmaster')
 const serverInfoFile = () => path.join(home.dir, 'projects', projectKey({ url: drillmasterRepository, folder: 'installed' }), 'daemon.json')
 const environment = () => ({ ...(process.env as Record<string, string>), DRILLMASTER_HOME: home.dir, CLAUDE_PROJECT_DIR: project.dir, CLAUDE_PLUGIN_ROOT: pluginRoot(), DRILLMASTER_REVIEWER: 'none' })
 

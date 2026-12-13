@@ -6,7 +6,7 @@ import { OBJECTIVE, TEST_REPOSITORY, testPorts, workToolCall } from '../helpers.
 let server: RunningServer
 const PROJECT = '/projects/session'
 const SESSION = 'session-1'
-const WORK_START = 'mcp__plugin_devops-drillmaster_drillmaster__work_item_start'
+const WORK_START = 'mcp__plugin_drillmaster_drillmaster__work_item_start'
 
 const post = async (route: string, body: unknown) => {
   const res = await fetch(`${server.url}${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
