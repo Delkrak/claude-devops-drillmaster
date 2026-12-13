@@ -4,17 +4,17 @@ import {
   VERSION,
   __export,
   drillmasterHome,
+  drillmasterServerAt,
   projectServerInfoFile,
   projectToServe,
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-NMUIVT6S.js";
+} from "./chunk-HJJSHL32.js";
 
 // src/projectServer.ts
 import { spawn as spawn2 } from "node:child_process";
-import { rm as rm2 } from "node:fs/promises";
-import path6 from "node:path";
+import path7 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/adapters/repositoryPublisher.ts
@@ -330,14 +330,14 @@ function conditionInWords(condition) {
   }
 }
 var describeLabelsOf = (condition, labels) => labelsOf(condition).map((name) => `${name} ${labels[name] === void 0 ? "is not reported" : `is reported ${labels[name]}`}`).join(", ");
-function mapLabels(condition, rename2) {
+function mapLabels(condition, rename3) {
   switch (condition.kind) {
     case "label":
-      return { kind: "label", name: rename2(condition.name) };
+      return { kind: "label", name: rename3(condition.name) };
     case "not":
-      return { kind: "not", operand: mapLabels(condition.operand, rename2) };
+      return { kind: "not", operand: mapLabels(condition.operand, rename3) };
     default:
-      return { kind: condition.kind, left: mapLabels(condition.left, rename2), right: mapLabels(condition.right, rename2) };
+      return { kind: condition.kind, left: mapLabels(condition.left, rename3), right: mapLabels(condition.right, rename3) };
   }
 }
 var renameLabel = (condition, from, to) => mapLabels(condition, (name) => name === from ? to : name);
@@ -1303,10 +1303,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path7) {
-  if (!path7)
+function getElementAtPath(obj, path8) {
+  if (!path8)
     return obj;
-  return path7.reduce((acc, key) => acc?.[key], obj);
+  return path8.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -1646,11 +1646,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path7, issues) {
+function prefixIssues(path8, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path7);
+    iss.path.unshift(path8);
     return iss;
   });
 }
@@ -2112,16 +2112,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path7 = []) => {
+  const processError = (error63, path8 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path7, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path8, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path8, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path8, ...issue2.path]);
       } else {
-        const fullpath = [...path7, ...issue2.path];
+        const fullpath = [...path8, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -2160,17 +2160,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path7 = []) => {
+  const processError = (error63, path8 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path7, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path8, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path8, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path8, ...issue2.path]);
       } else {
-        const fullpath = [...path7, ...issue2.path];
+        const fullpath = [...path8, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -2209,8 +2209,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path7 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path7) {
+  const path8 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path8) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -19348,13 +19348,13 @@ function resolveRef2(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path7 = ref.slice(1).split("/").filter(Boolean);
-  if (path7.length === 0) {
+  const path8 = ref.slice(1).split("/").filter(Boolean);
+  if (path8.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path7[0] === defsKey) {
-    const key = path7[1] === void 0 ? void 0 : decodeJSONPointerSegment(path7[1]);
+  if (path8[0] === defsKey) {
+    const key = path8[1] === void 0 ? void 0 : decodeJSONPointerSegment(path8[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -20313,8 +20313,8 @@ function jsonFields(line, wanted) {
     return all;
   }
   const fields = {};
-  for (const { name, path: path7 } of wanted) {
-    const value = path7.split(/\.|(?=\[)/).reduce((node2, key) => {
+  for (const { name, path: path8 } of wanted) {
+    const value = path8.split(/\.|(?=\[)/).reduce((node2, key) => {
       if (!node2 || typeof node2 !== "object") return void 0;
       const index = /^\[(\d+)\]$/.exec(key);
       return index ? Array.isArray(node2) ? node2[Number(index[1])] : void 0 : node2[key];
@@ -20415,10 +20415,10 @@ function ownerInputsOf(events) {
   for (const event of events) {
     if (event.type === "work_item_delivered" && deliveryCounts(closings, event)) deliveredItems.add(event.work_item_id);
     if (event.type === "session_bound") {
-      const open3 = openBySession.get(event.session_id);
-      if (open3?.takesUp) {
-        open3.input.work_item_id = event.work_item_id;
-        open3.input.after_delivery = deliveredItems.has(event.work_item_id);
+      const open4 = openBySession.get(event.session_id);
+      if (open4?.takesUp) {
+        open4.input.work_item_id = event.work_item_id;
+        open4.input.after_delivery = deliveredItems.has(event.work_item_id);
         settle2(event.session_id);
       }
       continue;
@@ -20447,19 +20447,19 @@ function ownerInputsOf(events) {
       const latest = latestBySession.get(event.session_id);
       if (latest) latest.changed_work_after = true;
     }
-    const open2 = openBySession.get(event.session_id);
-    if (!open2 || open2.takesUp || !event.tool || !isActingDrillmasterTool(event.tool)) continue;
+    const open3 = openBySession.get(event.session_id);
+    if (!open3 || open3.takesUp || !event.tool || !isActingDrillmasterTool(event.tool)) continue;
     const takeUp = TAKE_UP_TOOL.exec(event.tool)?.[1];
     if (takeUp) {
-      open2.input.role = currentToolName(takeUp) === "work_item_start" ? "start" : "resume";
-      open2.takesUp = open2.input.role;
+      open3.input.role = currentToolName(takeUp) === "work_item_start" ? "start" : "resume";
+      open3.takesUp = open3.input.role;
       if (event.hook === "PostToolUse" && event.work_item_id) {
-        open2.input.work_item_id = event.work_item_id;
-        open2.input.after_delivery = deliveredItems.has(event.work_item_id);
+        open3.input.work_item_id = event.work_item_id;
+        open3.input.after_delivery = deliveredItems.has(event.work_item_id);
         settle2(event.session_id);
       }
     } else {
-      if (RETROSPECTIVE_TOOL.test(event.tool)) Object.assign(open2.input, { role: "retrospective", work_item_id: null, after_delivery: false });
+      if (RETROSPECTIVE_TOOL.test(event.tool)) Object.assign(open3.input, { role: "retrospective", work_item_id: null, after_delivery: false });
       settle2(event.session_id);
     }
   }
@@ -21924,19 +21924,19 @@ var RepositoryPublisher = class _RepositoryPublisher {
     await this.mainAsTheRemoteHasIt();
     const folder = this.place.folder;
     const files = await this.remoteFiles();
-    const ownFile = versionFile(folder, workflow.version);
+    const ownFile2 = versionFile(folder, workflow.version);
     const versionFiles = files.filter((file2) => this.isVersionFile(file2.path));
     const layoutOne = files.find((file2) => file2.path === layoutOneWorkflowFile(folder));
     if (versionFiles.length || layoutOne) {
       const noHistory = !files.some((file2) => file2.path.endsWith(".jsonl"));
       const thisWorkflow = gitBlobId(workflowJson(workflow));
-      const unfinished = layoutOne ? layoutOne.blob === thisWorkflow && !versionFiles.length : versionFiles.length === 1 && versionFiles[0].path === ownFile && versionFiles[0].blob === thisWorkflow;
+      const unfinished = layoutOne ? layoutOne.blob === thisWorkflow && !versionFiles.length : versionFiles.length === 1 && versionFiles[0].path === ownFile2 && versionFiles[0].blob === thisWorkflow;
       if (unfinished && noHistory) return;
       throw new RepositoryConflict(`Folder "${folder}" of ${this.place.url} already holds a Drillmaster project. Pick another folder.`);
     }
     await this.git.writeFiles(
       MAIN2,
-      { [pinFile(folder)]: pinJson({ drillmaster_version: drillmasterVersion, layout: LAYOUT }), [ownFile]: workflowJson(workflow) },
+      { [pinFile(folder)]: pinJson({ drillmaster_version: drillmasterVersion, layout: LAYOUT }), [ownFile2]: workflowJson(workflow) },
       `${folder}: set up, workflow ${workflow.version}`
     );
     await this.git.push(MAIN2, (filePath) => this.ownsEventFile(filePath) || filePath === pinFile(folder), { addOnly: this.isVersionFile });
@@ -22091,10 +22091,321 @@ var RepositoryPublisher = class _RepositoryPublisher {
   waitingFor = [];
 };
 
+// src/daemon/claim.ts
+import path3 from "node:path";
+var CLAIM_OPTIONS = {
+  emptyWaitMs: 2e3,
+  emptyPollMs: 50,
+  busyWaitMs: 5e3,
+  busyPollMs: 500,
+  maxRounds: 10,
+  transientTries: 5,
+  transientDelayMs: 50,
+  leftoverAgeMs: 6e4
+};
+var parseInfo = (content) => {
+  try {
+    const info = JSON.parse(content);
+    return typeof info?.pid === "number" ? info : void 0;
+  } catch {
+    return void 0;
+  }
+};
+var codeOf = (error62) => error62?.code;
+var TRANSIENT = /* @__PURE__ */ new Set(["EBUSY", "EACCES", "EPERM"]);
+var sameFile = (a, b) => a.content === b.content && a.identity.ino === b.identity.ino && a.identity.size === b.identity.size && a.identity.mtimeNs === b.identity.mtimeNs;
+var ownFile = (infoFile, pid, kind) => `${infoFile}.${pid}.${kind}`;
+var Claim = class {
+  constructor(infoFile, pid, ports, options) {
+    this.infoFile = infoFile;
+    this.pid = pid;
+    this.ports = ports;
+    this.options = options;
+    this.note = options.note ?? (() => {
+    });
+  }
+  infoFile;
+  pid;
+  ports;
+  options;
+  note;
+  async retrying(call) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await call();
+      } catch (error62) {
+        if (!TRANSIENT.has(codeOf(error62) ?? "") || attempt >= this.options.transientTries) throw error62;
+        await this.ports.sleep(this.options.transientDelayMs);
+      }
+    }
+  }
+  async remove(file2) {
+    try {
+      await this.retrying(() => this.ports.unlink(file2));
+    } catch (error62) {
+      if (codeOf(error62) !== "ENOENT") throw error62;
+    }
+  }
+  /** Creates the file with this content, failing with EEXIST when it exists: by a link, or where links don't work, by create-then-write. */
+  async place(from, content) {
+    if (from !== void 0) return this.retrying(() => this.ports.link(from, this.infoFile));
+    const handle = await this.retrying(() => this.ports.openExclusive(this.infoFile));
+    try {
+      await this.ports.writeHandle(handle, content);
+    } finally {
+      await this.ports.closeHandle(handle);
+    }
+  }
+  /**
+   * Whether hard links work in this folder (not on FAT, exFAT, some network or synced folders). Their
+   * errors there can't be told from a moment's refusal on Windows, so a probe decides, not the claim.
+   */
+  async linksWork() {
+    const probe = ownFile(this.infoFile, this.pid, "probe");
+    const probeLink = ownFile(this.infoFile, this.pid, "probe-link");
+    await this.ports.writeFile(probe, "");
+    try {
+      await this.retrying(() => this.ports.link(probe, probeLink));
+      return true;
+    } catch (error62) {
+      return codeOf(error62) === "EEXIST";
+    } finally {
+      await this.remove(probeLink);
+      await this.remove(probe);
+    }
+  }
+  /** Removes what processes that are gone left beside daemon.json, once it is a minute old. */
+  async removeLeftovers() {
+    const dir = path3.dirname(this.infoFile);
+    const pattern = new RegExp(`^${path3.basename(this.infoFile).replace(/[.]/g, "\\.")}\\.(\\d+)\\.(tmp|stale|probe|probe-link)$`);
+    for (const name of await this.ports.list(dir)) {
+      const pid = Number(pattern.exec(name)?.[1]);
+      if (!pid || pid === this.pid) continue;
+      const file2 = path3.join(dir, name);
+      const read = await this.ports.read(file2);
+      if (!read || this.ports.now() - Number(read.identity.mtimeNs / 1000000n) < this.options.leftoverAgeMs) continue;
+      if (await this.ports.isProcess(pid)) continue;
+      await this.remove(file2).catch(() => {
+      });
+    }
+  }
+  /** What the daemon.json there now is: gone, a server that answers, or dead (with what was read, to take it over). */
+  async judge() {
+    let judged;
+    let since = 0;
+    for (; ; ) {
+      const file2 = await this.retrying(() => this.ports.read(this.infoFile));
+      if (!file2) return { kind: "gone" };
+      if (!judged || !sameFile(judged, file2)) {
+        judged = file2;
+        since = this.ports.now();
+      }
+      const waited = this.ports.now() - since;
+      const info = parseInfo(file2.content);
+      if (!info) {
+        if (waited >= this.options.emptyWaitMs) return { kind: "dead", file: file2 };
+        await this.ports.sleep(this.options.emptyPollMs);
+        continue;
+      }
+      if (info.pid === this.pid) return { kind: "dead", file: file2 };
+      if (await this.ports.answers(info)) return { kind: "alive" };
+      if (!await this.ports.isProcess(info.pid)) return { kind: "dead", file: file2 };
+      if (waited >= this.options.busyWaitMs) return { kind: "dead", file: file2 };
+      await this.ports.sleep(this.options.busyPollMs);
+    }
+  }
+  /**
+   * Moves daemon.json to this process's .stale name and removes it, when it is still `expected`. Only
+   * one rename gets each file; one that got another file (a claim made meanwhile) puts it back.
+   */
+  async removeIfStill(expected) {
+    const stale = ownFile(this.infoFile, this.pid, "stale");
+    try {
+      await this.retrying(() => this.ports.rename(this.infoFile, stale));
+    } catch (error62) {
+      if (codeOf(error62) === "ENOENT") return false;
+      throw error62;
+    }
+    const moved = await this.retrying(() => this.ports.read(stale));
+    const removed = moved !== void 0 && sameFile(moved, expected);
+    if (moved && !removed) {
+      this.note("moved another");
+      await this.putBack(stale, moved);
+    }
+    await this.remove(stale);
+    return removed;
+  }
+  /** Puts back a file moved by mistake, by a link (the same file), or where links don't work, as a copy. */
+  async putBack(stale, moved) {
+    try {
+      try {
+        await this.place(stale, moved.content);
+      } catch (error62) {
+        if (codeOf(error62) === "EEXIST") throw error62;
+        await this.place(void 0, moved.content);
+      }
+    } catch (error62) {
+      if (codeOf(error62) !== "EEXIST") throw error62;
+      this.note("put-back lost");
+    }
+  }
+  async claim(ownInfo) {
+    const links = await this.linksWork();
+    if (!links) this.note("no links");
+    await this.removeLeftovers();
+    const content = JSON.stringify(ownInfo);
+    const tmp = ownFile(this.infoFile, this.pid, "tmp");
+    if (links) {
+      await this.remove(tmp);
+      await this.ports.writeFile(tmp, content);
+    }
+    try {
+      for (let round = 0; round < this.options.maxRounds; round++) {
+        try {
+          await this.place(links ? tmp : void 0, content);
+          return "won";
+        } catch (error62) {
+          if (codeOf(error62) !== "EEXIST") throw error62;
+        }
+        const judged = await this.judge();
+        if (judged.kind === "alive") return "lost";
+        if (judged.kind === "dead" && await this.removeIfStill(judged.file)) this.note("took over");
+      }
+      return { failed: `${this.infoFile} was still taken after ${this.options.maxRounds} tries` };
+    } finally {
+      if (links) await this.remove(tmp);
+    }
+  }
+};
+function claimInfoFile(infoFile, ownInfo, ports, options = CLAIM_OPTIONS) {
+  return new Claim(infoFile, ownInfo.pid, ports, options).claim(ownInfo);
+}
+async function removeInfoFileOf(infoFile, pid, ports, removerPid, options = CLAIM_OPTIONS) {
+  const claim2 = new Claim(infoFile, removerPid, ports, options);
+  const file2 = await claim2.retrying(() => ports.read(infoFile));
+  if (!file2 || parseInfo(file2.content)?.pid !== pid) return false;
+  return claim2.removeIfStill(file2);
+}
+async function checkClaim(infoFile, ownPid, ports) {
+  try {
+    const read = await ports.read(infoFile);
+    const info = read && parseInfo(read.content);
+    return info && info.pid !== ownPid ? "lost" : "kept";
+  } catch {
+    return "kept";
+  }
+}
+var CLAIM_READ_EVERY_MS = 3e4;
+function watchClaim(infoFile, ownPid, ports, watchPorts, onLost) {
+  let stopped = false;
+  let reading = false;
+  let again = false;
+  let watcher;
+  const stop = () => {
+    stopped = true;
+    watcher?.close();
+    watcher = void 0;
+    timer.clear();
+  };
+  const check2 = async () => {
+    if (stopped) return;
+    if (reading) {
+      again = true;
+      return;
+    }
+    reading = true;
+    try {
+      do {
+        again = false;
+        if (await checkClaim(infoFile, ownPid, ports) === "lost" && !stopped) {
+          stop();
+          onLost();
+          return;
+        }
+      } while (again && !stopped);
+    } finally {
+      reading = false;
+    }
+  };
+  const timer = watchPorts.every(CLAIM_READ_EVERY_MS, () => void check2());
+  try {
+    watcher = watchPorts.watch(
+      path3.dirname(infoFile),
+      () => void check2(),
+      () => {
+        watcher?.close();
+        watcher = void 0;
+      }
+    );
+  } catch {
+  }
+  return stop;
+}
+
+// src/daemon/claimPorts.ts
+import { watch } from "node:fs";
+import { link, open as open2, readdir, rename as rename2, unlink, writeFile as writeFile2 } from "node:fs/promises";
+function nodeClaimPorts(projectKeyOfServer) {
+  return {
+    openExclusive: (file2) => open2(file2, "wx"),
+    writeHandle: async (handle, content) => {
+      await handle.writeFile(content);
+    },
+    closeHandle: (handle) => handle.close(),
+    writeFile: (file2, content) => writeFile2(file2, content),
+    link: (existing, newPath) => link(existing, newPath),
+    rename: (from, to) => rename2(from, to),
+    unlink: (file2) => unlink(file2),
+    read: async (file2) => {
+      let handle;
+      try {
+        handle = await open2(file2, "r");
+      } catch (error62) {
+        if (error62.code === "ENOENT") return void 0;
+        throw error62;
+      }
+      try {
+        const stats = await handle.stat({ bigint: true });
+        const content = await handle.readFile("utf8");
+        return { identity: { ino: stats.ino, size: stats.size, mtimeNs: stats.mtimeNs }, content };
+      } finally {
+        await handle.close();
+      }
+    },
+    list: (dir) => readdir(dir),
+    answers: async (info) => {
+      const health = await drillmasterServerAt(info.url);
+      return health?.project === projectKeyOfServer && health.pid === info.pid;
+    },
+    isProcess: async (pid) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (error62) {
+        return error62.code === "EPERM";
+      }
+    },
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  };
+}
+var nodeWatchPorts = {
+  watch: (dir, onEvent, onError) => {
+    const watcher = watch(dir, { persistent: false }, () => onEvent());
+    watcher.on("error", onError);
+    return { close: () => watcher.close() };
+  },
+  every: (ms, fire) => {
+    const timer = setInterval(fire, ms);
+    timer.unref();
+    return { clear: () => clearInterval(timer) };
+  }
+};
+
 // src/env.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { mkdirSync, readFileSync as readFileSync2, writeFileSync } from "node:fs";
-import path5 from "node:path";
+import path6 from "node:path";
 
 // src/adapters/claudeReviewer.ts
 import { spawn } from "node:child_process";
@@ -22216,8 +22527,8 @@ var UnavailableReviewer = class {
 
 // src/adapters/artifacts.ts
 import { execFile as execFile2 } from "node:child_process";
-import { mkdir as mkdir2, readFile, realpath, stat, writeFile as writeFile2 } from "node:fs/promises";
-import path3 from "node:path";
+import { mkdir as mkdir2, readFile, realpath, stat, writeFile as writeFile3 } from "node:fs/promises";
+import path4 from "node:path";
 var MAX_ARTIFACT_BYTES = 5 * 1024 * 1024;
 var IMAGE_TYPES = {
   ".png": "image/png",
@@ -22247,17 +22558,17 @@ var isGitIgnored = (projectDir, file2) => new Promise((resolve) => {
 });
 async function readArtifactFromWorkFolder(projectDir, requestedPath) {
   const workFolder = await realpath(projectDir);
-  const file2 = await realpath(path3.resolve(workFolder, requestedPath)).catch(() => {
+  const file2 = await realpath(path4.resolve(workFolder, requestedPath)).catch(() => {
     throw new InvalidArtifact(`Artifact ${requestedPath} does not exist.`);
   });
-  const relative = path3.relative(workFolder, file2);
-  if (relative.startsWith("..") || path3.isAbsolute(relative)) throw new InvalidArtifact(`Artifact ${requestedPath} is outside the work folder.`);
-  const mediaType = MEDIA_TYPES[path3.extname(file2).toLowerCase()];
+  const relative = path4.relative(workFolder, file2);
+  if (relative.startsWith("..") || path4.isAbsolute(relative)) throw new InvalidArtifact(`Artifact ${requestedPath} is outside the work folder.`);
+  const mediaType = MEDIA_TYPES[path4.extname(file2).toLowerCase()];
   if (!mediaType) throw new InvalidArtifact(`Artifact ${requestedPath} is none of the files Drillmaster keeps: ${ACCEPTED_ARTIFACTS}. Leave it out, or hand it in as one of those.`);
   const { size } = await stat(file2);
   if (size > MAX_ARTIFACT_BYTES) throw new InvalidArtifact(`Artifact ${requestedPath} is ${size} bytes; the limit is ${MAX_ARTIFACT_BYTES}.`);
   if (await isGitIgnored(workFolder, relative)) throw new InvalidArtifact(`Artifact ${requestedPath} is ignored by git, so it may hold secrets.`);
-  return { relativePath: relative.split(path3.sep).join("/"), mediaType, bytes: await readFile(file2) };
+  return { relativePath: relative.split(path4.sep).join("/"), mediaType, bytes: await readFile(file2) };
 }
 var artifactName = (relativePath) => relativePath.replace(/[^a-zA-Z0-9._-]/g, "_");
 var FileArtifactStore = class {
@@ -22266,13 +22577,13 @@ var FileArtifactStore = class {
   }
   projectsRoot;
   file(projectId, workItemId, name) {
-    return path3.join(this.projectsRoot, projectId, "artifacts", workItemId, name);
+    return path4.join(this.projectsRoot, projectId, "artifacts", workItemId, name);
   }
   async save(projectId, workItemId, artifact, eventId) {
     const name = artifactName(`${eventId}-${artifact.relativePath}`);
     const file2 = this.file(projectId, workItemId, name);
-    await mkdir2(path3.dirname(file2), { recursive: true });
-    await writeFile2(file2, artifact.bytes);
+    await mkdir2(path4.dirname(file2), { recursive: true });
+    await writeFile3(file2, artifact.bytes);
     return { name, path: artifact.relativePath, media_type: artifact.mediaType, bytes: artifact.bytes.length };
   }
   async read(projectId, workItemId, name) {
@@ -22282,8 +22593,8 @@ var FileArtifactStore = class {
 };
 
 // src/adapters/stores.ts
-import { appendFile, mkdir as mkdir3, readdir, readFile as readFile2 } from "node:fs/promises";
-import path4 from "node:path";
+import { appendFile, mkdir as mkdir3, readdir as readdir2, readFile as readFile2 } from "node:fs/promises";
+import path5 from "node:path";
 var inTimeOrder = (events) => events.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
 var JsonlStore = class {
   constructor(projectsRoot) {
@@ -22292,12 +22603,12 @@ var JsonlStore = class {
   projectsRoot;
   appendQueueByProject = /* @__PURE__ */ new Map();
   eventsFile(projectId) {
-    return path4.join(this.projectsRoot, projectId, "events.jsonl");
+    return path5.join(this.projectsRoot, projectId, "events.jsonl");
   }
   append(projectId, event) {
     const previousAppend = this.appendQueueByProject.get(projectId) ?? Promise.resolve();
     const thisAppend = previousAppend.then(async () => {
-      await mkdir3(path4.dirname(this.eventsFile(projectId)), { recursive: true });
+      await mkdir3(path5.dirname(this.eventsFile(projectId)), { recursive: true });
       await appendFile(this.eventsFile(projectId), JSON.stringify(event) + "\n", "utf8");
     });
     this.appendQueueByProject.set(projectId, thisAppend.catch(() => {
@@ -22319,7 +22630,7 @@ var JsonlStore = class {
   }
   async projectIds() {
     try {
-      return await readdir(this.projectsRoot);
+      return await readdir2(this.projectsRoot);
     } catch {
       return [];
     }
@@ -22329,7 +22640,7 @@ var JsonlStore = class {
 // src/env.ts
 function repositoryOptionsFromEnv(env = process.env) {
   const home = drillmasterHome(env);
-  const writerFile = path5.join(home, "writer.json");
+  const writerFile = path6.join(home, "writer.json");
   let writer;
   try {
     writer = JSON.parse(readFileSync2(writerFile, "utf8")).writer;
@@ -22338,15 +22649,15 @@ function repositoryOptionsFromEnv(env = process.env) {
     mkdirSync(home, { recursive: true });
     writeFileSync(writerFile, JSON.stringify({ writer }) + "\n");
   }
-  return { writer, projectsRoot: path5.join(home, "projects") };
+  return { writer, projectsRoot: path6.join(home, "projects") };
 }
 var secondsToMs = (seconds) => seconds ? Number(seconds) * 1e3 : void 0;
 function portsFromEnv(env = process.env) {
   const clockSetting = env.DRILLMASTER_CLOCK ?? "system";
   const reviewerSetting = env.DRILLMASTER_REVIEWER ?? "claude";
   return {
-    store: new JsonlStore(path5.join(drillmasterHome(env), "projects")),
-    artifacts: new FileArtifactStore(path5.join(drillmasterHome(env), "projects")),
+    store: new JsonlStore(path6.join(drillmasterHome(env), "projects")),
+    artifacts: new FileArtifactStore(path6.join(drillmasterHome(env), "projects")),
     clock: clockSetting.startsWith("fixed:") ? steppingClock(clockSetting.slice("fixed:".length)) : systemClock,
     ids: randomIds,
     reviewer: reviewerSetting.startsWith("scripted:") ? ScriptedReviewer.fromFile(reviewerSetting.slice("scripted:".length)) : reviewerSetting === "claude" ? new ClaudeReviewer({
@@ -22395,7 +22706,7 @@ var majorOf2 = (version2) => version2.split(".")[0];
 var ownBuildServes = (pinnedVersion2) => SEMVER.test(pinnedVersion2) && majorOf2(pinnedVersion2) === majorOf2(VERSION) && compareVersions(pinnedVersion2, VERSION) <= 0;
 function ownCliCommand() {
   const thisModule = fileURLToPath(import.meta.url);
-  return path6.join(path6.dirname(thisModule), `cli${path6.extname(thisModule)}`);
+  return path7.join(path7.dirname(thisModule), `cli${path7.extname(thisModule)}`);
 }
 function cannotServeReason(version2) {
   if (!SEMVER.test(version2)) return `The pinned Drillmaster version "${version2}" is not a version (major.minor.patch).`;
@@ -22470,7 +22781,7 @@ async function stopProjectServer(projectKeyOfServer, env = process.env, onlyPid)
     const deadline = Date.now() + STOP_TIMEOUT_MS;
     while (Date.now() < deadline && await runningProjectServer(projectKeyOfServer, env)) await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
   }
-  await rm2(projectServerInfoFile(projectKeyOfServer, env), { force: true });
+  await removeInfoFileOf(projectServerInfoFile(projectKeyOfServer, env), info.pid, nodeClaimPorts(projectKeyOfServer), process.pid);
   return running !== void 0;
 }
 async function upgradeProject(projectDir, env = process.env) {
@@ -22610,6 +22921,11 @@ export {
   isUpgradeCommand,
   repositoryOptionsFromEnv,
   portsFromEnv,
+  claimInfoFile,
+  removeInfoFileOf,
+  watchClaim,
+  nodeClaimPorts,
+  nodeWatchPorts,
   CannotServeProject,
   FIRST_PROJECT_SERVER_VERSION,
   ownBuildServes,
