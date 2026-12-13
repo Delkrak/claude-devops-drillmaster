@@ -53,7 +53,7 @@ the plugin `drillmaster`; round 20 (#44, PR #51, 0.17.0, merged) adds the closed
 - 🟩 `work_item_status` also takes a key or a work item id instead of a token, so an agent can read
   any item's status, its reports and traces at a step, and what waits for Owner, without resuming
   it and taking it over from the session working on it.
-- 🟥 The two find tools only read; `work_item_status` reads Owner's words for the item it names,
+- 🟩 The two find tools only read; `work_item_status` reads Owner's words for the item it names,
   as it does by token today, and takes nothing up. The two new tools are listed in the README's
   tools table; Owner gets a command over them in #50.
 
@@ -363,7 +363,7 @@ The result:
   markdown: they go in `LITERAL`); `test/unit/work-item-tools.test.ts:35` (the old `work_status`
   refusal shows the new status call). Round 19's scan for the old plugin name and round 17's
   scan for old tool names cover the new texts.
-- 🟥 README: the tools table (around README.md:351) gains the two tools with their arguments, and
+- 🟩 README: the tools table (around README.md:351) gains the two tools with their arguments, and
   `work_item_status`'s row says it names the item by token, key or id; PRODUCT.md names them.
 
 ## Build order
@@ -405,7 +405,7 @@ Tests first in each phase; each phase leaves the suite green.
    Keeper-shaped fixture from round 17 (open `KEE-n`, `#118`, `new: ...`, a delivered item
    without a post mortem) and an abandoned item; the friction test (a find after Owner's words is
    not what they led to); the hook test (a find binds nothing); a description test.
-4. 🟥 README (tools table) and PRODUCT.md.
+4. 🟩 README (tools table) and PRODUCT.md.
 5. 🟥 Version 0.18.0, typecheck, full suite, viewer tests, `npm run bundle`
    (`server/bundle/SOURCES.sha256` matches).
 6. 🟥 Sandbox (`sandbox-test` skill) and a test guide: a seed workflow (two policies, three stages,
