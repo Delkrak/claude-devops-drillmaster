@@ -61,7 +61,8 @@ describe("the sandbox's seed workflow", () => {
     const empty = migrateWorkflow({ version: '0.0.0', objective: { text: 'o', measures: ['gate_rejections_per_item'] }, stages: [], policies: [], inputs: [], tool_captures: [], experiments: [] } as never)
     const { workflow } = applyStagedChanges(empty, [{ ...change, added_by: 'seed' }])
     expect(workflow.version).toBe('1.0.0')
-    expect(workflow.stages.map((stage) => [stage.name, stage.steps.length])).toEqual([['plan', 2], ['build', 3], ['deliver', 2]])
+    expect(workflow.labels.map((label) => label.name)).toEqual(['bug', 'ui', 'docs'])
+    expect(workflow.stages.map((stage) => [stage.name, stage.steps.length])).toEqual([['plan', 3], ['build', 3], ['deliver', 2]])
   })
 })
 
