@@ -303,7 +303,7 @@ sequenceDiagram
 |---|---|
 | `/drillmaster:concept` | Explains the Drillmaster concept: the philosophy, the chain of command and the workflow. |
 | `/drillmaster:setup` | Owner sets the objective, its measures and the Drillmaster repository, and Drillmaster creates workflow `0.0.0`, which holds only that objective. |
-| `/drillmaster:open` | Opens this project's viewer in your browser and gives its address as a link, starting the project's server when it isn't running. Works from the Claude desktop app's Code tab, in the work folder or a worktree of it. |
+| `/drillmaster:open-viewer` | Opens this project's viewer and gives its address as a link, starting the project's server when it isn't running. In the Claude desktop app's Code tab it opens in Claude's own browser pane; elsewhere in your browser. Works in the work folder or a worktree of it. |
 | `/drillmaster:work` | How Agent runs a work item with the drillmaster tools: start it by its ticket's key, do each step, report, report its labels, hand in each gate, ask Owner, and deliver it with the post mortem. |
 | `/drillmaster:upgrade` | Owner types it to move the project's pin to the version of the plugin the session runs, after updating the plugin everywhere (see Upgrading). |
 | `/drillmaster:retrospective` | Drillmaster's findings, talked through with Owner; each change Owner agrees is staged, handed in, approved by its hand-in number in Owner's own words, and applied as one workflow version with one workflow experiment. |
@@ -361,7 +361,7 @@ on different versions run side by side and know nothing of each other.
 | `work_item_deliver` | Delivers the work item with Agent's workflow post mortem, once every gate has passed. Its summary is the last accepted gate hand-in. |
 | `work_item_abandon` | Closes a work item early, by its key or its work item id, once Owner said in Owner's own words to abandon it, with Agent's reason and workflow post mortem. It keeps its key, counts in no measure and can't be resumed. |
 | `work_item_status` | Shows where a work item is, its labels and the labels it waits for, with its work reports, work traces, and what waits for Owner; reads Owner's words and records Owner's decisions. |
-| `viewer_open` | Opens the project's read-only viewer in Owner's browser and gives its address, starting the project's server when it isn't running. |
+| `viewer_open` | Opens the project's read-only viewer in Owner's browser, or with `system_browser: false` leaves that to Agent (Claude's browser pane), and gives its address, starting the project's server when it isn't running. |
 | `drillmaster_upgrade` | Moves the project's pin to the plugin's version when Owner's latest message is `/drillmaster:upgrade`; says what moved or what stands in the way. Answered by the plugin itself. |
 
 Every work tool answers in markdown, for Agent, and with the same data as `structuredContent`. A
@@ -499,7 +499,7 @@ claude --plugin-dir <path to this repo>
 The CLI:
 
 ```
-drillmaster open      # this project's viewer in your browser (in Claude: /drillmaster:open)
+drillmaster open-viewer   # this project's viewer in your browser (in Claude: /drillmaster:open-viewer)
 drillmaster upgrade   # pin the project to this Drillmaster (in Claude: Owner types /drillmaster:upgrade)
 drillmaster init --objective "<Owner's objective>" --measure gate_rejections_per_item --repository <git url> [--folder <name>]
 drillmaster inspect [--json]
@@ -508,10 +508,11 @@ drillmaster inspect [--json]
 ## The viewer
 
 Each project's server also serves a read-only web viewer of that project at its own address,
-on a port that changes from run to run. To open it, type `/drillmaster:open` in a Claude
-session in the work folder or a worktree of it, or run `drillmaster open` there. Both start the
-project's server when it isn't running, open your browser and give the address;
-`DRILLMASTER_BROWSER=none` gives only the address. Each page answers one question for Owner:
+on a port that changes from run to run. To open it, type `/drillmaster:open-viewer` in a Claude
+session in the work folder or a worktree of it, or run `drillmaster open-viewer` there. Both start
+the project's server when it isn't running and give the address. In the Claude desktop app's Code
+tab the viewer opens in Claude's own browser pane, beside the chat; anywhere else, and when the
+pane can't open it, in your browser. `DRILLMASTER_BROWSER=none` gives only the address. Each page answers one question for Owner:
 - **Workflow** (it opens here): the pipeline, where the work items are, and where each measure the
   workflow shows happened, as a pill in its colour with its short name and count (`PF 2`). The
   overview comes first; scrolling brings in each stage's steps.

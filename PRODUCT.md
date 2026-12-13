@@ -43,7 +43,7 @@ experiment and measured.
 
 ## Capabilities and Constraints
 
-- Served locally per project by the project's Drillmaster server (`drillmaster open`); one project
+- Served locally per project by the project's Drillmaster server (`drillmaster open-viewer`, `/drillmaster:open-viewer`); one project
   per viewer.
 - Look-only for now: no decisions are taken in the viewer.
 - What Owner comes to do, as stories:

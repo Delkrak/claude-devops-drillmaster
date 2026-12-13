@@ -268,7 +268,7 @@ Opens in place, under its three lines, and stays open until closed. More than on
 - `cd server && npm run bundle`.
 - A sandbox with a workflow to read (its own home; it never touches a real project):
   `node server/scripts/sandbox.mjs create <dir> --seed`, then
-  `DRILLMASTER_HOME=<dir>/home DRILLMASTER_BROWSER=none node server/bundle/cli.js open --project <dir>/project`
+  `DRILLMASTER_HOME=<dir>/home DRILLMASTER_BROWSER=none node server/bundle/cli.js open-viewer --project <dir>/project`
   prints the viewer's address. Stop it with `node server/scripts/sandbox.mjs stop <dir>`.
 - For development with reload: `npm run viewer:dev` in `server/`.
 
