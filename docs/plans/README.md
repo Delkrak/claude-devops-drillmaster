@@ -24,4 +24,4 @@ phase's commit when the phase is done, and the status below follows.
 | 17 | [round-17.md](round-17.md): the API cleaned up; a work item is found by its key (issue #39) | built | 86dd6c8.. |
 | 19 | [round-19.md](round-19.md): the repository is claude-drillmaster, the plugin is drillmaster (issue #43) | built, PR #47 (stacked on #45) | 49881a8.. |
 | 20 | [round-20.md](round-20.md): a work item that was abandoned ends early, with a reason and a post mortem (issue #44) | built, stacked on #47 | |
-| 21 | [round-21.md](round-21.md): MCP tools for agents to find work items and the parts of the workflow, and to read any work item (issue #46) | approved, building | |
+| 21 | [round-21.md](round-21.md): MCP tools for agents to find work items and the parts of the workflow, and to read any work item (issue #46) | built, in review (PR #53) | |

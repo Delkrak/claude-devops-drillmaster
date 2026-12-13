@@ -408,7 +408,7 @@ Tests first in each phase; each phase leaves the suite green.
 4. 🟩 README (tools table) and PRODUCT.md.
 5. 🟩 Version 0.18.0, typecheck, full suite, viewer tests, `npm run bundle`
    (`server/bundle/SOURCES.sha256` matches).
-6. 🟥 Sandbox (`sandbox-test` skill) and a test guide: a seed workflow (two policies, three stages,
+6. 🟩 Sandbox (`sandbox-test` skill) and a test guide: a seed workflow (two policies, three stages,
    labels `bug` and `ui`) and items active, waiting for Owner, delivered and abandoned. Owner asks
    in plain words, naming no tool: "resume the login one" (passes when the agent calls
    `work_item_find` and resumes the right item by its key); "what is waiting for me"; "is there
