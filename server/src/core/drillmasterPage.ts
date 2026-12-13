@@ -2,7 +2,7 @@ import type { ComplaintsGrouped, DrillmasterEvent, PostMortemWritten, WorkReport
 import { marksOf, OLD_FRICTION } from './marks.js'
 import { extractFirstJsonObject } from './review.js'
 import { foldState } from './state.js'
-import { currentToolName, namesOfTool } from './toolNames.js'
+import { currentToolName, namesOfTool, OLD_TOOL_NAMES } from './toolNames.js'
 
 export const COMPLAINT_GROUPING_REVIEW_KIND = 'complaint_grouping'
 
@@ -53,8 +53,9 @@ export function complaintsByTool(events: readonly DrillmasterEvent[], toolNames:
     }
     if (event.type === 'work_reported' && (event as WorkReported).kind === 'impediment') {
       const report = event as WorkReported
-      // A tool is named on its own or with its MCP prefix, "work_item_gate" or "mcp__drillmaster__work_item_gate", or by its name before 0.15.
-      for (const tool of toolNames.filter((name) => namesOfTool(name).some((named) => new RegExp(`(?<![A-Za-z0-9])${named}(?![A-Za-z0-9_])`).test(report.text)))) {
+      // A tool is named on its own or with its MCP prefix, "work_item_gate" or "mcp__drillmaster__work_item_gate", or by its name before 0.15;
+      // a tool gone in 0.15 that keeps its name (work_input) is counted under it, as its post mortem complaints are.
+      for (const tool of [...new Set([...toolNames, ...Object.values(OLD_TOOL_NAMES)])].filter((name) => namesOfTool(name).some((named) => new RegExp(`(?<![A-Za-z0-9])${named}(?![A-Za-z0-9_])`).test(report.text)))) {
         addComplaint(tool, { id: event.id, at: event.at, source: 'agent impediment', work_item_id: report.work_item_id, issue: issueOf(report.work_item_id), text: report.text })
       }
     }

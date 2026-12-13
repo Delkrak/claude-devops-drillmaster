@@ -41,6 +41,12 @@ describe("the page of what's wrong in Drillmaster", () => {
     expect(drillmasterPageView(unplaced, TOOLS).uncovered.map((complaint) => complaint.source)).toEqual(['a measure'])
   })
 
+  it('counts an impediment that names a tool gone in 0.15, under that name, as its post mortem complaints are (Keeper, KEE-21)', () => {
+    const impediment = { id: 'ev_kee21', at: '2026-11-26T18:09:58.680Z', type: 'work_reported', work_item_id: 'wi_x', stage: 4, step: 3, kind: 'impediment', text: 'work_input only reopens steps skipped by an input.' } as DrillmasterEvent
+    const input = drillmasterPageView([...fixture, impediment], TOOLS).tools.find((tool) => tool.tool === 'work_input')
+    expect(input?.ungrouped).toMatchObject([{ id: 'ev_kee21', source: 'agent impediment' }])
+  })
+
   it('counts an impediment Agent reported that names a tool, also by its MCP name', () => {
     const impediment = { id: 'ev_x', at: '2026-11-23T00:00:00.000Z', type: 'work_reported', work_item_id: 'wi_x', stage: 1, step: 1, kind: 'impediment', text: 'mcp__drillmaster__work_status does not say the gate.' } as DrillmasterEvent
     const status = drillmasterPageView([...fixture, impediment], TOOLS).tools.find((tool) => tool.tool === 'work_item_status')!
