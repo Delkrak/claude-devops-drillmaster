@@ -67,7 +67,8 @@ environment, but only the agent knows which tools it has; see "Who decides" belo
 - 🟧 The CLI's `drillmaster open` becomes `drillmaster open-viewer` too (Q5), with its
   `--project <dir>`: `cli.ts` (the case and USAGE), the README's CLI section and "The viewer",
   PRODUCT.md:46, the comment at `viewer.ts:7`. `drillmaster open` then fails with
-  `drillmaster open is now drillmaster open-viewer.` and the usage, not just "Unknown command",
+  `drillmaster open is now drillmaster open-viewer.` and the usage (`case 'open'` refuses
+  before `parseArgs` and `requireProject`, so in any folder and with any flags), not just "Unknown command",
   so a habit or an old script finds the new name. A unit test runs both.
 - 🟧 Round 21 (#46) adds `skills/find` and edits the same list in `old-names.test.ts`: whichever
   lands second merges the other in and keeps both names.
@@ -144,9 +145,10 @@ Tests first in each step; each step leaves the suite green.
      `true` and the `system_browser: false` text for `false`; not a project opens nothing.
    - 🟧 `server/test/mcp/shim.test.ts`: the listed tool has the `system_browser` property;
      `viewer_open({system_browser: false})` gives the exact text; a wrong argument (an unknown
-     one, and `system_browser: "no"`) is refused with `isError`, and starts no server: checked
-     right after the test that stops the server, nothing answers at its old address and
-     `daemon.json` is unchanged.
+     one, and `system_browser: "no"`) is refused with `isError`, and starts no server: the
+     refused calls go inside the test that stops the server (`shim.test.ts:123-134`), after the
+     kill and the wait and before its own `viewer_open({})`; `daemon.json` still holds the killed
+     pid after them.
 3. 🟧 The skill and docs:
    - 🟧 `git mv skills/open skills/open-viewer`; `skills/open-viewer/SKILL.md` (`name: open-viewer`)
      as under "What the skill does"; its description says it opens the
@@ -155,8 +157,11 @@ Tests first in each step; each step leaves the suite green.
      `show_pane` and the link, and it excludes `mcp__remote-devices__` and Claude in Chrome by
      name.
    - 🟧 The CLI: `drillmaster open-viewer`, and `drillmaster open` refused naming it; a unit test
-     (`server/test/unit/cli-open-viewer.test.ts`) runs both with `DRILLMASTER_BROWSER=none`.
-   - 🟧 `PRODUCT.md:46`, the comment at `viewer.ts:7`.
+     (`server/test/unit/cli-open-viewer.test.ts`, the sources through tsx, a folder that is no
+     project, so no server starts): `open-viewer` fails with "not a Drillmaster project", which
+     shows the command exists; `open` exits non-zero with the refusal naming `open-viewer`.
+   - 🟧 `PRODUCT.md:46`, the comment at `viewer.ts:7`, and the "How to see it" command in
+     `docs/plans/process-page-spec.md:271` (`cli.js open-viewer`), a how-to still in use.
    - 🟧 `README.md`: the Skills table (`/drillmaster:open-viewer`), the CLI section's hint (README:502), the tools table (`viewer_open`), "The
      viewer".
 4. 🟧 Version (given by the Dispatcher, see "Stacking"), typecheck, full suite, `npm run bundle`
