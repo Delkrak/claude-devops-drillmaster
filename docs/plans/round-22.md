@@ -42,8 +42,8 @@ Two more places remove the file without knowing it is still the one they mean:
 ## What changes for Owner
 
 - 🟧 Nothing to do. However many sessions, hooks and MCP servers start a project's server at once,
-  exactly one server is announced in `daemon.json`; any other stops by itself within about 5 s,
-  after finishing its in-flight work.
+  exactly one server is announced in `daemon.json`; any other notices within a second (30 s at
+  most) and stops by itself, after finishing its in-flight work.
 - 🟧 A `daemon.json` left behind by a server that crashed, empty or naming a dead server, is
   taken over by the next server, as today.
 - 🟧 A session whose MCP server was talking to a server that then stopped by itself gets one
@@ -111,11 +111,21 @@ own pid), and both win. Instead:
 
 ### A server that is no longer named stops
 
-- 🟧 Once it has claimed, a server reads `daemon.json` every 5 s. If it names another pid, this
-  server stops. A missing file, an empty or unparseable one (an earlier build mid-claim, or the
-  no-link fallback), or its own pid changes nothing.
+- 🟧 Once it has claimed, a server listens for changes in the project's folder (`fs.watch` on the
+  folder, not on `daemon.json`: on Linux a watch on a file follows its inode, so after a takeover
+  it would watch the moved-away file) and re-reads `daemon.json` on each event (Owner, Q1: "why
+  poll, why not listen?"). Events may be coalesced, and on network or synced folders they may not
+  come at all, so it also reads the file every 30 s. If it names another pid, this server stops. A
+  missing file, an empty or unparseable one (an earlier build mid-claim, or the no-link fallback),
+  a read that fails (`EBUSY` or `EPERM` from an antivirus, `ENOENT`), or its own pid changes
+  nothing. The re-read doesn't look at the event's file name (it may be null, and moves come under
+  other names: `.tmp`, `.stale`, `.probe`), and re-reads run one at a time: events during a read
+  make one more read after it.
+- 🟧 A watcher that fails (its `error` event, or `fs.watch` throwing where it isn't supported)
+  leaves the 30 s read; the server keeps serving.
 - 🟧 It stops through the same single routine as SIGINT and SIGTERM: a `stopping` flag makes a
-  second call a no-op, the 5 s check's timer is cleared, the port is closed, its work ends
+  second call a no-op, the watcher is closed and the 30 s timer cleared (an open watch keeps a
+  handle on the folder, which on Windows can block deleting it), the port is closed, its work ends
   (`app.idle()`), and then it exits. Stopped by the check, it leaves the file alone (it isn't
   its own); stopped by a signal, it removes the file only while it is its own (below).
 - 🟧 This is what makes the rare cases end with one server: a put-back that lost (above), an
@@ -148,8 +158,8 @@ A server of an earlier build (0.17.0 and before) still claims the old way. The n
   judged, so it is put back, not removed.
 - 🟧 **An earlier server writing over a new claim:** an earlier build overwrites only a file whose
   server doesn't answer within 1.5 s. If that happens to a busy new server, the new server is no
-  longer named and stops within 5 s. The earlier one serves until the next start of the new build
-  replaces it.
+  longer named and stops at its next check. The earlier one serves until the next start of the new
+  build replaces it.
 - 🟧 **A late earlier server after `upgradeProject`:** an earlier-build start launched a server;
   `upgradeProject` (projectServer.ts:142-154) stops the running one (line 151) and only then
   pushes the pin (line 152). A late server that announces itself between the two reads the old
@@ -166,7 +176,7 @@ A server of an earlier build (0.17.0 and before) still claims the old way. The n
   a session (upgrade.ts:26-55, POST /projects/pin), moves the pin inside the running new-build
   server without stopping it, so a late earlier-build server there finds it announced and loses.
 - 🟧 Once every server is of a build with this round's claim, a late server loses to whatever is
-  named, or stops at its 5 s check.
+  named, or stops at its next check.
 
 ### Windows and Linux
 
@@ -226,11 +236,11 @@ Tests first. The harness test is written against the claim as it is today, moved
   earlier build's new empty file moved during a takeover (3); races that need more are run as
   directed schedules (below). Starts: no file, an empty file, a file naming a dead server, one
   naming a live server that answers late. In each schedule: exactly one claimer is named in
-  `daemon.json`; every other one lost or stops at its next 5 s check (a step the scheduler runs
-  too); and no `.tmp`, `.stale`, `.probe` or `.probe-link` is left. Content and identity that
-  disagree are a mismatch, put back, never a failure of the oracle. It is deterministic, and the
-  claim as it is today fails it on every run: the schedule where B reads between A's `open(wx)`
-  and A's write is among the first ones run.
+  `daemon.json`; every other one lost or stops at its next check (a step the scheduler runs, as
+  after a watch event or the 30 s read); and no `.tmp`, `.stale`, `.probe` or `.probe-link` is
+  left. Content and identity that disagree are a mismatch, put back, never a failure of the
+  oracle. It is deterministic, and the claim as it is today fails it on every run: the schedule
+  where B reads between A's `open(wx)` and A's write is among the first ones run.
 - 🟧 **Three claimers over a dead file**, swept with at most 3 switches, plus the lost put-back,
   which needs 4, as a directed schedule: A judges the file dead; B takes it over and links; A
   moves B's file and sees another identity; C links; A's put-back gets `EEXIST`. Then B stops at
@@ -250,10 +260,13 @@ Tests first. The harness test is written against the claim as it is today, moved
   probe fails, the fallback still ends with one server named.
 - 🟧 **Real processes, real filesystem** (test/unit/project-server.test.ts, both OSes in CI): an
   empty `daemon.json` is taken over by the next server after the 2 s wait; four real servers
-  started at once over a dead `daemon.json` end with one announced and, within 5 s plus their
-  stop (the test allows 20 s, for Windows CI), the others exited. This checks the real `link`,
-  `rename` and `stat`; it can pass by chance on today's code, which is why the in-memory test
-  above is the one that proves the fix.
+  started at once over a dead `daemon.json` end with one announced and the others exited (the test
+  allows 20 s, for Windows CI). A server whose file is replaced by another pid's stops soon after
+  (the watch; the test allows 5 s for Windows CI). A failing watch falling back to the read, and
+  the read on a short interval, are tested through the unit seam (the watch and the timer go
+  through `ClaimFs`'s neighbour, the check's own small interface), not in a real process. This
+  checks the real `link`, `rename` and `stat`; it can pass by chance on today's code, which is why
+  the in-memory test above is the one that proves the fix.
 - 🟧 **The sandbox script:** `stop()` (scripts/sandbox.mjs:136-155, its `done` at line 150) counts
   as done once the server's daemon.json no longer names it and no `.stale` of its pid is left, or
   the process is gone; its test stays green on both OSes.
@@ -271,8 +284,8 @@ Tests first in each phase; each phase leaves the suite green.
    by move, retries, the probe and fallback, leftovers; the sync after the claim. The interleaving
    tests pass.
 4. 🟧 `removeInfoFileOf` in a server's stop and in `stopProjectServer`; the second stop in
-   `upgradeProject` (earlier builds only); the single stop routine and the 5 s check; the sandbox
-   script's `stop()`.
+   `upgradeProject` (earlier builds only); the single stop routine, the folder watch and the 30 s
+   read; the sandbox script's `stop()`.
 5. 🟧 Real-process tests on both OSes.
 6. 🟧 Version (from the Dispatcher, by the PR's place in the stack), typecheck, full suite,
    viewer tests, `npm run bundle` (SOURCES.sha256 matches).
@@ -284,16 +297,18 @@ Tests first in each phase; each phase leaves the suite green.
 
 Asked one at a time, each with a recommendation.
 
-- 🟧 Q1: Does a server that finds another pid in `daemon.json` stop by itself (checked every 5 s)?
-  Recommended: yes; without it, a lost put-back, an earlier build writing over a claim, or a busy
-  server taken over leave a server running unannounced on the project's clone.
-- 🟧 Q2: A late server of an earlier build after a CLI upgrade: have `upgradeProject` look once
-  more after it moved the pin and stop an announced server of an earlier build, or leave it to
-  the next start of the new build? Recommended: stop it; it costs nothing when there is none, it
-  keeps a server of this build, and it ends the only case where such a server may write to the
-  clone. A later one is held by the newer pin.
-- 🟧 Q3: On a filesystem without hard links, fall back to today's two-step write covered by the
-  empty-file wait, or refuse to start with a message? Recommended: fall back.
+- 🟧 Q1: Does a server that finds another pid in `daemon.json` stop by itself (as first proposed,
+  checked every 5 s)? Recommended: yes; without it, a lost put-back, an earlier build writing over
+  a claim, or a busy server taken over leave a server running unannounced on the project's clone.
+  Owner: "why poll, why not listen?"; then, offered listening on the folder with a 30 s backup
+  read, chose that.
+- 🟧 Q2 (Owner: "Stop earlier build again"): A late server of an earlier build after a CLI upgrade:
+  have `upgradeProject` look once more after it moved the pin and stop an announced server of an
+  earlier build, or leave it to the next start of the new build? Recommended: stop it; it costs
+  nothing when there is none, it keeps a server of this build, and it ends the only case where
+  such a server may write to the clone. A later one is held by the newer pin.
+- 🟧 Q3 (Owner: "Fall back"): On a filesystem without hard links, fall back to today's two-step
+  write covered by the empty-file wait, or refuse to start with a message? Recommended: fall back.
 
 ## Stacking
 
@@ -304,6 +319,6 @@ Asked one at a time, each with a recommendation.
 ## Done when
 
 - 🟧 However many servers start for a project at once, or over a dead `daemon.json`, exactly one
-  is announced and every other one stops within about 5 s, on Windows and Linux.
+  is announced and every other one stops by itself, on Windows and Linux.
 - 🟧 The in-memory interleaving test fails on today's claim on every run and passes after.
 - 🟧 The suite, viewer tests, typecheck and bundle pass.
