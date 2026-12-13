@@ -35,6 +35,7 @@ import {
   boolean,
   bumpVersion,
   cannotServeReason,
+  claimInfoFile,
   compareVersions,
   conditionInWords,
   conditionText,
@@ -82,6 +83,8 @@ import {
   namedLabelsOf,
   namesOfTool,
   newGuid,
+  nodeClaimPorts,
+  nodeWatchPorts,
   number,
   object,
   optional,
@@ -103,6 +106,7 @@ import {
   record,
   refOfGuid,
   rejectionsByRule,
+  removeInfoFileOf,
   renameLabel,
   repositoryOptionsFromEnv,
   resolveRef,
@@ -121,12 +125,13 @@ import {
   unknown,
   upgradeProject,
   viewWorkflow,
+  watchClaim,
   withoutWorkItemId,
   workReportsOf,
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-EQGDGZT4.js";
+} from "./chunk-KMH7ARNU.js";
 import {
   VERSION,
   __commonJS,
@@ -135,11 +140,10 @@ import {
   projectKey,
   projectServerInfoFile,
   projectToServe,
-  readProjectServerInfo,
   requestJson,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-NMUIVT6S.js";
+} from "./chunk-HJJSHL32.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -7367,7 +7371,7 @@ var require_dist = __commonJS({
 import { parseArgs } from "node:util";
 
 // src/daemon/main.ts
-import { mkdir, open, readFile as readFile2, rm, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import path3 from "node:path";
 
 // src/app.ts
@@ -13085,18 +13089,18 @@ function targetStageOf(workflow, ref) {
 }
 function refuseKeyOfOpenItem(state, key, except) {
   const holders = keyHolders(state, key).filter((item) => item.work_item_id !== except);
-  const open2 = holders.filter(isOpen);
-  if (!open2.length) {
+  const open = holders.filter(isOpen);
+  if (!open.length) {
     if (!holders.length) return;
     throw new UserError(
       [`Key ${key} is held by an abandoned work item, which keeps its key:`, ...holders.map((item) => itemLine(item)), "Reopening a closed work item isn't possible yet: ask Owner for the key to use instead.", FIND_POINTER].join("\n"),
       409
     );
   }
-  const one = open2.length === 1;
+  const one = open.length === 1;
   const resume = one ? `Resume it with work_item_resume({key: "${key}"}) instead.` : "Resume one of them by its work item id: work_item_resume({work_item_id}) instead.";
-  const holding = one ? "An open work item already has" : `${open2.length} open work items already have`;
-  throw new UserError([`${holding} key ${key}: a key is unique among open work items.`, ...open2.map((item) => itemLine(item)), resume, FIND_POINTER].join("\n"), 409);
+  const holding = one ? "An open work item already has" : `${open.length} open work items already have`;
+  throw new UserError([`${holding} key ${key}: a key is unique among open work items.`, ...open.map((item) => itemLine(item)), resume, FIND_POINTER].join("\n"), 409);
 }
 function refuseTitleOfKey(title, key) {
   if (sameKey(title, key)) throw new InvalidKey(`The title "${title}" is the new key ${key}: give a title that says what the work item is, in \`patch.title\`.`);
@@ -13104,12 +13108,12 @@ function refuseTitleOfKey(title, key) {
 }
 function openItemOf(state, args, options = {}) {
   const action = options.action ?? "resume";
-  const open2 = Object.values(state.workItems).filter(isOpen);
+  const open = Object.values(state.workItems).filter(isOpen);
   const lastMovedAt = (item) => {
     const id = options.events ? lastMoveOf(options.events, item.work_item_id) : void 0;
     return id ? options.events.find((event) => event.id === id)?.at : void 0;
   };
-  const openList = open2.length ? ["The open work items:", ...open2.map((item) => itemLine(item, lastMovedAt(item)))] : ["There are no open work items."];
+  const openList = open.length ? ["The open work items:", ...open.map((item) => itemLine(item, lastMovedAt(item)))] : ["There are no open work items."];
   if (args.work_item_id !== void 0) {
     const item = state.workItems[args.work_item_id.trim()];
     if (!item) throw new UserError([`There is no work item ${args.work_item_id}.`, ...openList, FIND_POINTER].join("\n"));
@@ -13414,39 +13418,35 @@ async function runDaemon(projectKeyOfServer, env = process.env) {
   }
   const app = new Drillmaster(portsFromEnv(env), { recordRawHookPayloads: env.DRILLMASTER_RECORD === "1", repositories: repositoryOptionsFromEnv(env) });
   const server = await listen(app, Number(env.DRILLMASTER_PORT ?? 0), projectKeyOfServer);
-  app.syncRepositoriesEvery(REPOSITORY_SYNC_INTERVAL_MS);
   const ownInfo = { port: server.port, pid: process.pid, url: server.url, version: VERSION };
-  if (!await claimInfoFile(infoFile, ownInfo, projectKeyOfServer, env)) {
-    console.error("Another Drillmaster server for this project started at the same time; this one stops.");
+  const ports = nodeClaimPorts(projectKeyOfServer);
+  const outcome = await claimInfoFile(infoFile, ownInfo, ports).catch((error) => ({ failed: error instanceof Error ? error.message : String(error) }));
+  if (outcome !== "won") {
+    console.error(outcome === "lost" ? "Another Drillmaster server for this project started at the same time; this one stops." : `Drillmaster could not announce itself as this project's server (${outcome.failed}); this one stops.`);
     await server.close();
     return;
   }
+  app.syncRepositoriesEvery(REPOSITORY_SYNC_INTERVAL_MS);
   console.error(`Drillmaster ${VERSION} serves project ${projectKeyOfServer} at ${server.url}.`);
-  const stopServer = async () => {
+  let stopping = false;
+  let stopWatching = () => {
+  };
+  const stopServer = async (ownFileToRemove) => {
+    if (stopping) return;
+    stopping = true;
+    stopWatching();
     await server.close();
     await app.idle();
-    try {
-      const announcedInfo = JSON.parse(await readFile2(infoFile, "utf8"));
-      if (announcedInfo.pid === process.pid) await rm(infoFile, { force: true });
-    } catch {
-    }
+    if (ownFileToRemove) await removeInfoFileOf(infoFile, process.pid, ports, process.pid).catch(() => {
+    });
     process.exit(0);
   };
-  process.on("SIGINT", stopServer);
-  process.on("SIGTERM", stopServer);
-}
-async function claimInfoFile(infoFile, ownInfo, projectKeyOfServer, env) {
-  try {
-    const handle = await open(infoFile, "wx");
-    await handle.writeFile(JSON.stringify(ownInfo));
-    await handle.close();
-    return true;
-  } catch {
-    const otherInfo = await readProjectServerInfo(projectKeyOfServer, env);
-    if (otherInfo && otherInfo.pid !== ownInfo.pid && await runningProjectServer(projectKeyOfServer, env)) return false;
-    await writeFile(infoFile, JSON.stringify(ownInfo));
-    return true;
-  }
+  stopWatching = watchClaim(infoFile, process.pid, ports, nodeWatchPorts, () => {
+    console.error(`${infoFile} names another Drillmaster server for this project; this one stops.`);
+    void stopServer(false);
+  });
+  process.on("SIGINT", () => void stopServer(true));
+  process.on("SIGTERM", () => void stopServer(true));
 }
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/zod-compat.js
@@ -16889,14 +16889,14 @@ function systemBrowserOf(args) {
 }
 var NOT_A_PROJECT_TO_VIEW = "This folder is not a Drillmaster project: it has no .drillmaster file, so there is no viewer to open. Owner sets it up with /drillmaster:setup.";
 async function openViewer(projectDir, env = process.env, options = {}) {
-  const { systemBrowser = true, open: open2 = openInBrowser, startCommand } = options;
+  const { systemBrowser = true, open = openInBrowser, startCommand } = options;
   const project = projectToServe(projectDir);
   if (!project) return { text: NOT_A_PROJECT_TO_VIEW };
   const before = await runningProjectServerOf(project.key, env);
   const serverUrl = await findOrStartProjectServer(project, env, startCommand);
   const url = `${serverUrl}/`;
   const opens = systemBrowser && env.DRILLMASTER_BROWSER !== "none";
-  if (opens) open2(url);
+  if (opens) open(url);
   const lines = [
     `Drillmaster viewer of this project: ${url}`,
     ...serverChange(before, serverUrl),

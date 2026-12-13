@@ -108,7 +108,7 @@ async function requestJson(url, method, route, body) {
 }
 
 // src/version.ts
-var VERSION = "0.19.0";
+var VERSION = "0.20.0";
 
 // src/oldPlugin.ts
 import { execFileSync } from "node:child_process";
@@ -233,6 +233,7 @@ export {
   projectKey,
   defaultFolderOf,
   DotDrillmasterResolver,
+  drillmasterServerAt,
   requestJson,
   VERSION,
   oldPluginRuns,
