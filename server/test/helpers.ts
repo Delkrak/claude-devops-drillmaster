@@ -11,6 +11,7 @@ import type { ProjectState } from '../src/core/state.js'
 import { migrateWorkflow, type WorkflowDocument } from '../src/core/workflow.js'
 import { FolderResolver, folderKey } from '../src/adapters/projects.js'
 import type { Ports } from '../src/ports.js'
+import { serverCommandFor, type StartCommand } from '../src/projectServer.js'
 
 /** Deterministic ports: memory store, fixed clock, sequential ids, scripted reviewer. */
 export function testPorts(script: Record<string, unknown[]> = {}): Ports & { reviewer: ScriptedReviewer } {
@@ -282,4 +283,10 @@ export async function pinByHand(repository: string, folder: string, version: str
 export function withoutClaudeConfig(env: NodeJS.ProcessEnv, configDir: string): NodeJS.ProcessEnv {
   const { CLAUDE_CODE_PLUGIN_CACHE_DIR: _cache, ...rest } = env
   return { ...rest, CLAUDE_CONFIG_DIR: configDir }
+}
+
+/** This build's real project server, run from the sources (vitest's own process has no tsx loader). */
+export const fromSources: StartCommand = (version, projectKeyOfServer) => {
+  const { args } = serverCommandFor(version, projectKeyOfServer)
+  return { command: process.execPath, args: ['--import', 'tsx', path.join(import.meta.dirname, '..', 'src', 'cli.ts'), ...args.slice(args.indexOf('daemon'))] }
 }

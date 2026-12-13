@@ -10,7 +10,7 @@ import { workflowZero } from '../../src/core/workflow.js'
 import { projectServerInfoFile, runningProjectServerOf } from '../../src/projectLocator.js'
 import { CannotServeProject, findOrStartProjectServer, ownBuildServes, pinStanding, serverCommandFor, stopProjectServer, upgradeProject, type StartCommand } from '../../src/projectServer.js'
 import { VERSION } from '../../src/version.js'
-import { OBJECTIVE, pinByHand, tempDir } from '../helpers.js'
+import { fromSources, OBJECTIVE, pinByHand, tempDir } from '../helpers.js'
 
 const SERVER_DIR = path.resolve(import.meta.dirname, '../..')
 /** How late the losing start of a race starts its server (issue: a late loser announced itself after the winner stopped). */
@@ -23,11 +23,6 @@ let key: string
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 const [MAJOR, MINOR, PATCH] = VERSION.split('.').map(Number) as [number, number, number]
 
-/** This build's real server, run from the sources (vitest's own process has no tsx loader). */
-const fromSources: StartCommand = (version, projectKeyOfServer) => {
-  const { args } = serverCommandFor(version, projectKeyOfServer)
-  return { command: process.execPath, args: ['--import', 'tsx', path.join(SERVER_DIR, 'src', 'cli.ts'), ...args.slice(args.indexOf('daemon'))] }
-}
 
 /** A stand-in for a project's server of another version: it answers /health as that project's server. */
 async function standInServer(version: string) {

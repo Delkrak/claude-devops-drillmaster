@@ -126,7 +126,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-YDENDTI7.js";
+} from "./chunk-EQGDGZT4.js";
 import {
   VERSION,
   __commonJS,
@@ -139,7 +139,7 @@ import {
   requestJson,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-ZZ35PRLI.js";
+} from "./chunk-NMUIVT6S.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -16869,22 +16869,38 @@ async function upgradeInSession(projectDir, env, serverUrlOf) {
 import { spawn } from "node:child_process";
 var VIEWER_OPEN_TOOL = {
   name: "viewer_open",
-  description: "Opens this project's read-only Drillmaster viewer in Owner's default browser, and gives its address. Starts the project's server first when it isn't running. Show Owner the address as a link.",
-  inputSchema: { type: "object", properties: {} }
+  description: "Opens this project's read-only Drillmaster viewer in Owner's default browser, unless system_browser is false, and gives its address. Starts the project's server first when it isn't running. Pass system_browser: false when you open the address in a browser inside Claude yourself. Show Owner the address as a link.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      system_browser: {
+        type: "boolean",
+        description: "Whether to open the viewer in Owner's default browser (default true). False when you open the address in Claude's own browser pane, so it doesn't open twice."
+      }
+    }
+  }
 };
+var VIEWER_OPEN_ARGUMENTS = "viewer_open takes one optional argument, system_browser (true or false): nothing was opened. Call viewer_open({}) or viewer_open({system_browser: false}).";
+function systemBrowserOf(args) {
+  const keys = Object.keys(args);
+  if (keys.some((name) => name !== "system_browser")) return void 0;
+  if (args.system_browser === void 0) return { systemBrowser: true };
+  return typeof args.system_browser === "boolean" ? { systemBrowser: args.system_browser } : void 0;
+}
 var NOT_A_PROJECT_TO_VIEW = "This folder is not a Drillmaster project: it has no .drillmaster file, so there is no viewer to open. Owner sets it up with /drillmaster:setup.";
-async function openViewer(projectDir, env = process.env) {
+async function openViewer(projectDir, env = process.env, options = {}) {
+  const { systemBrowser = true, open: open2 = openInBrowser, startCommand } = options;
   const project = projectToServe(projectDir);
   if (!project) return { text: NOT_A_PROJECT_TO_VIEW };
   const before = await runningProjectServerOf(project.key, env);
-  const serverUrl = await findOrStartProjectServer(project, env);
+  const serverUrl = await findOrStartProjectServer(project, env, startCommand);
   const url = `${serverUrl}/`;
-  const opens = env.DRILLMASTER_BROWSER !== "none";
-  if (opens) openInBrowser(url);
+  const opens = systemBrowser && env.DRILLMASTER_BROWSER !== "none";
+  if (opens) open2(url);
   const lines = [
     `Drillmaster viewer of this project: ${url}`,
     ...serverChange(before, serverUrl),
-    opens ? "Asked the default browser to open it." : "Not opened in a browser (DRILLMASTER_BROWSER=none): open the address."
+    opens ? "Asked the default browser to open it." : !systemBrowser ? "Not opened in the system browser (system_browser: false): open the address in Claude's browser pane." : "Not opened in a browser (DRILLMASTER_BROWSER=none): open the address."
   ];
   return { url, text: lines.join("\n") };
 }
@@ -16918,9 +16934,11 @@ async function runShim(env = process.env) {
     return url;
   };
   const mcp = new Server({ name: "drillmaster", version: VERSION }, { capabilities: { tools: {} } });
-  const viewerOpen = async () => {
+  const viewerOpen = async (args) => {
+    const asked = systemBrowserOf(args);
+    if (!asked) return errorResult(VIEWER_OPEN_ARGUMENTS);
     try {
-      const { text } = await openViewer(projectDir, env);
+      const { text } = await openViewer(projectDir, env, asked);
       const project = projectToServe(projectDir);
       if (project) serverUrlByProject.delete(project.key);
       return { content: [{ type: "text", text }] };
@@ -16946,7 +16964,7 @@ async function runShim(env = process.env) {
     }
   });
   mcp.setRequestHandler(CallToolRequestSchema, async (request) => {
-    if (request.params.name === VIEWER_OPEN_TOOL.name) return viewerOpen();
+    if (request.params.name === VIEWER_OPEN_TOOL.name) return viewerOpen(request.params.arguments ?? {});
     if (request.params.name === UPGRADE_TOOL.name) return upgrade();
     const toolArgs = request.params.arguments ?? {};
     const project = projectToServe(projectDir, setupPlaceOf(projectDir, request.params.name, toolArgs));
@@ -16977,7 +16995,8 @@ Usage:
                                         the folder of the Drillmaster repository, named in .drillmaster.
   drillmaster inspect [--project <dir>] [--json]
                                         Show the project's events and folded state.
-  drillmaster open [--project <dir>]    Open the project's read-only viewer in the browser, and give its address
+  drillmaster open-viewer [--project <dir>]
+                                        Open the project's read-only viewer in the browser, and give its address
                                         (starts the project's server when it isn't running).
   drillmaster upgrade [--project <dir>]
                                         Pin the project to this Drillmaster, ${VERSION}, never back: the
@@ -17044,7 +17063,11 @@ ${USAGE}`);
 ${JSON.stringify(inspection.state, null, 2)}`);
       return;
     }
-    case "open": {
+    case "open":
+      throw new Error(`drillmaster open is now drillmaster open-viewer.
+
+${USAGE}`);
+    case "open-viewer": {
       const { values } = parseArgs({ args: commandArgs, options: { project: { type: "string" } } });
       const projectDir = values.project ?? process.cwd();
       requireProject(projectDir);
