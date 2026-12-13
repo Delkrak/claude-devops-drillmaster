@@ -1,4 +1,4 @@
-# Round 23: /drillmaster:open opens the viewer inside Claude when it can (issue #42)
+# Round 23: /drillmaster:open-viewer opens the viewer inside Claude when it can (issue #42)
 
 Legend: 🟥 not built, already in a version of the plan Owner has seen; 🟧 not built, new or
 changed since the version Owner last saw; 🟩 built.
@@ -9,7 +9,8 @@ this is the next number no one uses.
 ## Context
 
 Owner's words: "change request: /drillmaster:open should get agent to open the website inside
-claude, if done from claude cli".
+claude, if done from claude cli". In refinement: "i don't know the wording, but claude harness
+has a web browser. I want it to open in that." and "also rename the command to open-viewer".
 
 Today (round 11, #18) `/drillmaster:open` (`skills/open/SKILL.md`) calls `viewer_open({})`. The
 plugin's own MCP shim answers that tool (`server/src/mcp/shim.ts:39`, `viewerOpen`), whatever
@@ -30,19 +31,21 @@ environment, but only the agent knows which tools it has; see "Who decides" belo
 
 ## What changes for Owner
 
-- 🟧 In the Claude desktop app's Code tab, `/drillmaster:open` opens the viewer in Claude's own
+- 🟧 The command is `/drillmaster:open-viewer` (Owner); `/drillmaster:open` is gone.
+- 🟧 In the Claude desktop app's Code tab, `/drillmaster:open-viewer` opens the viewer in Claude's own
   browser pane, beside the chat, and brings the pane forward. No system browser window opens.
 - 🟧 Everywhere else (a terminal CLI, an IDE extension, a cloud session) it does what it does
   today: the system browser, plus the link.
 - 🟧 Either way the agent gives the address as a markdown link, and says when it started the
   project's server.
 
-## Decisions (recommendations; Owner answers the questions below)
+## Decisions (Owner answered Q1 and Q2; the rest are recommendations)
 
-### Which clients count as "inside Claude" (Q1, Q2)
+### Which clients count as "inside Claude" (Q1, Q2, answered)
 
 - 🟧 **Only the desktop app's built-in browser pane, with the `mcp__Claude_Browser__` prefix.**
-  That pane is part of Claude: Owner sees it beside the chat. The others don't count:
+  Owner: "claude harness has a web browser. I want it to open in that." That pane is part of
+  Claude: Owner sees it beside the chat. The others don't count:
   - 🟧 `mcp__remote-devices__Claude_Browser__*` (a cloud session linked to Owner's computer): the
     project's server runs where the session runs, so `127.0.0.1` in the pane on Owner's computer
     is a different machine. Today's behaviour.
@@ -53,6 +56,17 @@ environment, but only the agent knows which tools it has; see "Who decides" belo
     which Owner may not see at all. Today's behaviour.
 - 🟧 "From claude cli" is read as "from Claude Code", the CLI Owner runs in the desktop app's Code
   tab. A **plain terminal CLI** has no pane: it keeps today's system browser plus link (Q1).
+
+### The command's name (Owner)
+
+- 🟧 `skills/open` becomes `skills/open-viewer`, its `name:` `open-viewer`: the command is
+  `/drillmaster:open-viewer`. No alias is kept for `/drillmaster:open`: a plugin skill has one
+  name, and the old one then says it is an unknown command.
+- 🟧 The README names the new command; `old-names.test.ts`'s list of shipped skills says
+  `open-viewer`; `commands.test.ts` then checks every `/drillmaster:<skill>` against it.
+- 🟧 The CLI keeps `drillmaster open` (Q5): it is a terminal command, not the slash command.
+- 🟧 Round 21 (#46) adds `skills/find` and edits the same list in `old-names.test.ts`: whichever
+  lands second merges the other in and keeps both names.
 
 ### Who decides: the skill, from the agent's tools
 
@@ -93,7 +107,7 @@ environment, but only the agent knows which tools it has; see "Who decides" belo
   - 🟧 call `viewer_open({system_browser: false})`;
   - 🟧 when it gives an address, call `tabs_context`. When a tab is already at that address's
     origin, front it (`tabs_select`) and `navigate` it to the address, so a second
-    `/drillmaster:open` doesn't pile up tabs (Q4); otherwise `preview_start({url})`;
+    `/drillmaster:open-viewer` doesn't pile up tabs (Q4); otherwise `preview_start({url})`;
   - 🟧 when `tabs_context`'s pane line or `preview_start`'s text says the pane is not displayed
     (closed, hidden or covered), call `show_pane({pane: "preview"})`, on both paths: Owner asked
     to see the viewer. `tabs_select` alone doesn't bring the pane on screen;
@@ -130,19 +144,20 @@ Tests first in each step; each step leaves the suite green.
      right after the test that stops the server, nothing answers at its old address and
      `daemon.json` is unchanged.
 3. 🟧 The skill and docs:
-   - 🟧 `skills/open/SKILL.md` as under "What the skill does"; its description says it opens the
+   - 🟧 `git mv skills/open skills/open-viewer`; `skills/open-viewer/SKILL.md` (`name: open-viewer`)
+     as under "What the skill does"; its description says it opens the
      viewer inside Claude when it can.
    - 🟧 A unit test on the skill's text: it names `mcp__Claude_Browser__`, `system_browser: false`,
      `show_pane` and the link, and it excludes `mcp__remote-devices__` and Claude in Chrome by
      name.
-   - 🟧 `README.md`: the Skills table (`/drillmaster:open`), the tools table (`viewer_open`), "The
+   - 🟧 `README.md`: the Skills table (`/drillmaster:open-viewer`), the CLI section's hint (README:502), the tools table (`viewer_open`), "The
      viewer".
 4. 🟧 Version (given by the Dispatcher, see "Stacking"), typecheck, full suite, `npm run bundle`
    (`server/bundle/SOURCES.sha256` matches).
 5. 🟧 Sandbox (`sandbox-test` skill) and a test guide for Owner. The sandbox script runs only the
    terminal `claude --plugin-dir`, with the sandbox's own `DRILLMASTER_HOME`; the Code tab has
    neither. So:
-   - 🟧 **Terminal** (`sandbox.mjs start`, the sandbox's home): `/drillmaster:open` opens the
+   - 🟧 **Terminal** (`sandbox.mjs start`, the sandbox's home): `/drillmaster:open-viewer` opens the
      system browser, as today, with the link; in the no-project folder nothing opens.
    - 🟧 **Desktop app's Code tab**: first `sandbox.mjs stop <dir>`, so no server of the sandbox's
      home serves the same project. Owner installs `drillmaster` from the PR's branch in the
@@ -173,28 +188,29 @@ Tests first in each step; each step leaves the suite green.
 
 - 🟧 Other PRs bump the version too: #46 (round 21), #52 (round 22) and a PR from Gemini. Before
   the PR is opened, the Dispatcher says where it goes in the stack and which version it gets; it
-  is linked with `gh stack link`. The change is a new optional tool argument and a skill change: a
-  minor bump.
+  is linked with `gh stack link`. The change is a new optional tool argument, a skill change and a
+  renamed command: a minor bump (before 1.0).
 - 🟧 Issue #42's title still says `/devops-drillmaster:open`; it is renamed to
-  `/drillmaster:open` when the PR is opened, if Owner says so.
+  `/drillmaster:open-viewer` when the PR is opened, if Owner says so.
 
 ## Questions for Owner
 
 Asked one at a time, each with a recommendation.
 
-- 🟧 Q1: Which clients count as "inside Claude"? Recommended: only the Claude desktop app's
-  built-in browser pane; a plain terminal CLI, an IDE extension and a cloud session keep today's
-  system browser plus link.
-- 🟧 Q2: Claude in Chrome? Recommended: it doesn't count; it opens Owner's own Chrome, outside
-  Claude.
+- 🟧 Q1 (answered): "i don't know the wording, but claude harness has a web browser. I want it
+  to open in that." So: the desktop app's built-in browser pane; elsewhere, today's behaviour.
+- 🟧 Q2 (answered by Q1): Claude in Chrome doesn't count; it is Owner's own Chrome, not the
+  harness's browser.
 - 🟧 Q3: The pane is there but can't open the viewer. Recommended: fall back to the system
   browser and say so. Alternative: only the link.
-- 🟧 Q4: A second `/drillmaster:open` with the viewer already in the pane. Recommended: reuse that
-  tab (front it and reload it). Alternative: a new tab every time.
+- 🟧 Q4: A second `/drillmaster:open-viewer` with the viewer already in the pane. Recommended:
+  reuse that tab (front it and reload it). Alternative: a new tab every time.
+- 🟧 Q5: The CLI command `drillmaster open`. Recommended: keep it; Owner's rename is of the slash
+  command. Alternative: `drillmaster open-viewer` too.
 
 ## Done when
 
-- 🟧 In the desktop app's Code tab, `/drillmaster:open` shows the viewer in Claude's browser pane,
-  with the link, and opens no system browser window.
+- 🟧 In the desktop app's Code tab, `/drillmaster:open-viewer` shows the viewer in Claude's
+  browser pane, with the link, and opens no system browser window.
 - 🟧 In a terminal CLI it does what it does today.
 - 🟧 The suite, typecheck and bundle pass, and the sandbox shows the guide's steps.
