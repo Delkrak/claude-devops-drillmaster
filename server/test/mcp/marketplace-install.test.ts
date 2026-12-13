@@ -13,7 +13,7 @@ import { OBJECTIVE, tempDir } from '../helpers.js'
 // Everything it runs (the MCP command, the hooks, the project server, the viewer) must come from them.
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dirname, '../../..')
-const PLUGIN_TOOLS = ['workflow_get', 'work_start', 'work_resume', 'work_skip', 'work_input', 'work_report', 'work_gate', 'work_deliver', 'work_post_mortem', 'workflow_retrospective', 'workflow_stage', 'work_status', 'viewer_open', 'drillmaster_upgrade']
+const PLUGIN_TOOLS = ['workflow_get', 'workflow_setup', 'workflow_retrospective', 'workflow_stage', 'work_item_start', 'work_item_resume', 'work_item_update', 'work_item_skip', 'work_item_report', 'work_item_gate', 'work_item_deliver', 'work_item_status', 'viewer_open', 'drillmaster_upgrade']
 
 let installed: Awaited<ReturnType<typeof tempDir>>
 let home: Awaited<ReturnType<typeof tempDir>>
@@ -79,8 +79,8 @@ describe('the plugin installed from the marketplace', () => {
 
   it("sets a project up, which starts the project's server from the plugin's files, with its viewer", async () => {
     const setup = await client.callTool({
-      name: 'workflow_retrospective',
-      arguments: { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'installed' },
+      name: 'workflow_setup',
+      arguments: { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'installed' },
     })
     expect(setup.isError).toBeFalsy()
     const { url, version } = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string; version: string }

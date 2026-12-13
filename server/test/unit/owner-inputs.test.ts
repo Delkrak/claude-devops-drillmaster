@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { DrillmasterEvent } from '../../src/core/events.js'
+import type { DrillmasterEvent, WorkTrace } from '../../src/core/events.js'
 import { measureDeliveredItems } from '../../src/core/measures.js'
-import { ownerInputsOf } from '../../src/core/ownerInputs.js'
+import { ownerInputsOf, ownerKeyCandidates, ownerKeyCandidatesOf } from '../../src/core/ownerInputs.js'
 import { WORKFLOW_3 } from '../helpers.js'
 
 const at = (n: number) => `2026-11-09T10:${String(n).padStart(2, '0')}:00Z`
@@ -55,6 +55,14 @@ describe("Owner's inputs, each where it belongs", () => {
     ])
   })
 
+  it('gives an input before setup to the dialogue about the workflow, by the old call and the new (issue #39)', () => {
+    for (const setupTool of ['workflow_setup', 'workflow_retrospective']) {
+      clock = 0
+      const events = [prompt('set Drillmaster up for this project', 'wi_1'), tool(`mcp__plugin_devops-drillmaster_drillmaster__${setupTool}`, 'wi_1')]
+      expect(ownerInputsOf(events).map(({ role, work_item_id: workItemId }) => [role, workItemId]), setupTool).toEqual([['retrospective', null]])
+    }
+  })
+
   it("takes an input Drillmaster read as Owner accepting a question as a decision, not friction", () => {
     clock = 0
     const events = [
@@ -84,5 +92,47 @@ describe("Owner's inputs, each where it belongs", () => {
       event({ type: 'owner_inputs_judged', work_item_id: 'wi_2', inputs: [{ event: inputs[3]!.event_id, friction: false, why: 'a wish, not a correction' }] }),
     ])
     expect(judged.map((item) => item.values.owner_friction_per_item)).toEqual([1, 0])
+  })
+})
+
+describe("where Owner may have supplied a work item's key (issue #39)", () => {
+  const trace = (fields: Record<string, unknown>) => event({ type: 'work_trace', session_id: 's1', work_item_id: null, stage: null, step: null, ...fields })
+  const takeUp = (tool: string, workItemId: string, extra: Record<string, unknown> = {}) => trace({ hook: 'PostToolUse', tool, work_item_id: workItemId, ...extra })
+
+  it("finds Owner's words right before a start, with Agent's message before them", () => {
+    clock = 0
+    const asked = trace({ hook: 'Stop', agent_message: 'Which ticket is this? I need its key.' })
+    const said = trace({ hook: 'UserPromptSubmit', prompt: 'KEE-12' })
+    const bound = event({ type: 'session_bound', session_id: 's1', work_item_id: 'wi_1' })
+    const start = takeUp('mcp__plugin_devops-drillmaster_drillmaster__work_item_start', 'wi_1')
+    const events = [asked, said, bound, start]
+    expect(ownerKeyCandidates(events, start as WorkTrace)).toEqual([{ event: said, kind: 'chat', asked_in: asked, take_up: 'start' }])
+    expect(ownerKeyCandidatesOf(events, 'wi_1').map((candidate) => candidate.event.id)).toEqual([said.id])
+  })
+
+  it("finds Owner's answer in AskUserQuestion right before a resume, under the tool's name before 0.15 too, but not answers Agent filled in", () => {
+    clock = 0
+    const said = trace({ hook: 'UserPromptSubmit', prompt: 'go on with the export' })
+    const question = trace({ hook: 'PreToolUse', tool: 'AskUserQuestion', tool_use_id: 'tu_1', asked: [{ question: 'Which ticket is the export?', options: ['KEE-12', 'KEE-13'] }] })
+    const answer = trace({ hook: 'PostToolUse', tool: 'AskUserQuestion', tool_use_id: 'tu_1', answers: [{ question: 'Which ticket is the export?', answer: 'KEE-12' }] })
+    const resume = takeUp('mcp__x__work_resume', 'wi_1')
+    expect(ownerKeyCandidates([said, question, answer, resume], resume as WorkTrace)).toEqual([
+      { event: said, kind: 'chat', asked_in: null, take_up: 'resume' },
+      { event: answer, kind: 'answer', asked_in: question, take_up: 'resume' },
+    ])
+    const filledIn = trace({ hook: 'PostToolUse', tool: 'AskUserQuestion', tool_use_id: 'tu_2', agent_answers: [{ question: 'Which ticket?', answer: 'KEE-12' }] })
+    const again = takeUp('mcp__x__work_item_resume', 'wi_1')
+    expect(ownerKeyCandidates([said, filledIn, again], again as WorkTrace).map((candidate) => candidate.kind)).toEqual(['chat'])
+  })
+
+  it('takes a refused take-up for none, and an input that led elsewhere for no candidate', () => {
+    clock = 0
+    const said = trace({ hook: 'UserPromptSubmit', prompt: 'KEE-12' })
+    const refused = takeUp('mcp__x__work_item_start', 'wi_1', { error: true })
+    expect(ownerKeyCandidatesOf([said, refused], 'wi_1')).toEqual([])
+    const retro = trace({ hook: 'UserPromptSubmit', prompt: "let's run a retrospective" })
+    const ran = trace({ hook: 'PostToolUse', tool: 'mcp__x__workflow_retrospective' })
+    const start = takeUp('mcp__x__work_item_start', 'wi_2')
+    expect(ownerKeyCandidates([retro, ran, start], start as WorkTrace)).toEqual([])
   })
 })

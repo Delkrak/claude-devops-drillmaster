@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { compareVersions } from '../../src/core/versions.js'
 import { VERSION } from '../../src/version.js'
-import { dayOf, eventFolder, FIRST_VERSION_OF_LAYOUT, filesOfWriter, gitBlobId, highestVersion, isStaleInItem, isStaleOnMain, layoutOfPin, versionFile, workflowJson } from '../../src/core/repositoryLayout.js'
+import { dayOf, eventFolder, FIRST_VERSION_OF_LAYOUT, filesOfWriter, gitBlobId, highestVersion, isPublishMoment, isStaleInItem, isStaleOnMain, layoutOfPin, mergeMessage, versionFile, workflowJson } from '../../src/core/repositoryLayout.js'
 import { foldState } from '../../src/core/state.js'
 
 const at = '2026-12-11T10:00:00.000Z'
@@ -74,6 +74,17 @@ describe("a writer's files", () => {
     expect(Object.keys(files.items[0]!.files).sort()).toEqual(['shop/items/wi_1/events/w_a.jsonl', 'shop/items/wi_1/traces/w_a.jsonl'])
   })
 
+  it("publishes the artifacts of this writer's reports and gate hand-ins, and of an old delivery, each under its own name", () => {
+    const artifact = (name: string) => ({ name, path: name.replace(/^e\w+-/, ''), media_type: 'image/png', bytes: 4 })
+    const item = event({ type: 'work_item_started', work_item_id: 'wi_1', issue: '#1: export', key: '#1', title: 'export', workflow_version: '0.0.0' })
+    const report = event({ type: 'work_reported', work_item_id: 'wi_1', kind: 'better_way', text: 't', stage: 0, step: 1, artifacts: [artifact('e_r-shot.png')] })
+    const handIn = event({ type: 'gate_submitted', work_item_id: 'wi_1', stage: 0, step: 1, gate: 'self', self_check: [], text: 't', artifacts: [artifact('e_g-shot.png')] })
+    const oldDelivery = event({ type: 'work_item_delivered', work_item_id: 'wi_1', pr: '#2', artifacts: [artifact('after.png')] })
+    const theirs = event({ type: 'gate_submitted', work_item_id: 'wi_1', stage: 0, step: 1, gate: 'self', self_check: [], text: 't', artifacts: [artifact('e_b-other.png')], writer: 'w_b' })
+    const events = [started, item, report, handIn, oldDelivery, theirs]
+    expect(filesOfWriter(events, foldState(events), 'shop', 'w_a').items[0]!.artifacts.map((saved) => saved.name)).toEqual(['e_r-shot.png', 'e_g-shot.png', 'after.png'])
+  })
+
   it('computes the id git gives a file', () => {
     const id = execFileSync('git', ['hash-object', '--stdin'], { input: 'a line\n', encoding: 'utf8' }).trim()
     expect(gitBlobId('a line\n')).toBe(id)
@@ -111,5 +122,19 @@ describe('what a publish deletes', () => {
     expect(layoutOfPin(undefined)).toBeUndefined()
     expect(layoutOfPin('{"drillmaster_version":"0.9.0"}')).toBe(1)
     expect(layoutOfPin('{"drillmaster_version":"0.10.0","layout":2}')).toBe(2)
+  })
+})
+
+describe('when Drillmaster publishes, and what a merge says', () => {
+  it('publishes a change of key, title or description (issue #39)', () => {
+    expect(isPublishMoment(event({ type: 'work_item_edited', work_item_id: 'wi_1', changes: { key: { from: null, to: '#1' } } }))).toBe(true)
+    // A start publishes once it is stored whole, not at its event.
+    expect(isPublishMoment(event({ type: 'work_item_started', work_item_id: 'wi_1', issue: '#1', workflow_version: '0.0.0' }))).toBe(false)
+  })
+
+  it('says on which workflow a work item was delivered, and its PR only for one delivered before 0.15', () => {
+    const item = { work_item_id: 'wi_1', issue: '#1: export', pr: null, workflow_version: '1.0.0', rejections: 1 } as never
+    expect(mergeMessage(item)).toBe('wi_1 (#1: export): delivered on workflow 1.0.0, 1 gate rejection')
+    expect(mergeMessage({ ...(item as object), pr: '#40' } as never)).toBe('wi_1 (#1: export): delivered as #40 on workflow 1.0.0, 1 gate rejection')
   })
 })

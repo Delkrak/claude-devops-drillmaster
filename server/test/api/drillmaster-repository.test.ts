@@ -10,6 +10,9 @@ import { Drillmaster } from '../../src/app.js'
 import { VERSION } from '../../src/version.js'
 import { workflowZero } from '../../src/core/workflow.js'
 import { FINDINGS, OBJECTIVE, reviewOf, stageAndApply, tempDir, testPorts } from '../helpers.js'
+import { useRepositoryTimeout } from '../repositoryTimeout.js'
+
+useRepositoryTimeout()
 
 let root: Awaited<ReturnType<typeof tempDir>>
 let drillmasterRepository: string
@@ -39,10 +42,10 @@ const postMortem = { keep: [{ refs: [], text: 'k' }], change: [{ refs: [], text:
 
 const tokenByIssue: Record<string, string> = {}
 
-async function startItem(issue: string) {
-  const started = await app.callTool(work, 'work_start', { issue, description: `work on ${issue}` })
+async function startItem(key: string) {
+  const started = await app.callTool(work, 'work_item_start', { key, title: 'the work under test', description: `work on ${key}` })
   const { agent_token: token, work_item_id: workItemId } = started.structuredContent as { agent_token: string; work_item_id: string }
-  tokenByIssue[issue] = token
+  tokenByIssue[key] = token
   return { token, workItemId }
 }
 
@@ -70,11 +73,11 @@ afterAll(() => root.remove())
 describe('a project kept in its Drillmaster repository', () => {
   it('traces nothing in a folder without .drillmaster, where setup is the only tool', async () => {
     expect(await app.hook(work, 'SessionStart', { session_id: 's0', source: 'startup' })).toEqual({ stored: 0, output: undefined })
-    expect(textOf(await app.callTool(work, 'work_start', { issue: '#1', description: 'd' }))).toMatch(/not a Drillmaster project: it has no .drillmaster file/)
+    expect(textOf(await app.callTool(work, 'work_item_start', { key: '#1', title: 'the work item under test', description: 'd' }))).toMatch(/not a Drillmaster project: it has no .drillmaster file/)
   })
 
   it('sets up by pushing the pin and workflow 0.0.0 to main first, then naming the repository in .drillmaster', async () => {
-    const setup = await app.callTool(work, 'workflow_retrospective', { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'shop' })
+    const setup = await app.callTool(work, 'workflow_setup', { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'shop' })
     expect(setup.isError).toBeUndefined()
     await app.idle()
     expect(JSON.parse(await readFile(path.join(work, '.drillmaster'), 'utf8'))).toEqual({ drillmaster_repository: drillmasterRepository, folder: 'shop' })
@@ -89,19 +92,19 @@ describe('a project kept in its Drillmaster repository', () => {
   it('refuses a repository that does not take a push, and a folder that holds a project, writing nothing', async () => {
     const other = path.join(root.dir, 'other')
     await mkdir(other)
-    const nowhere = await app.callTool(other, 'workflow_retrospective', { action: 'setup', objective: 'x', measures: OBJECTIVE.measures, drillmaster_repository: path.join(root.dir, 'nowhere.git') })
+    const nowhere = await app.callTool(other, 'workflow_setup', { objective: 'x', measures: OBJECTIVE.measures, drillmaster_repository: path.join(root.dir, 'nowhere.git') })
     expect(textOf(nowhere)).toMatch(/does not take a push/)
-    const taken = await app.callTool(other, 'workflow_retrospective', { action: 'setup', objective: 'x', measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'shop' })
+    const taken = await app.callTool(other, 'workflow_setup', { objective: 'x', measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'shop' })
     expect(textOf(taken)).toMatch(/Folder "shop" of .* already holds a Drillmaster project/)
     expect(existsSync(path.join(other, '.drillmaster'))).toBe(false)
-    const moved = await app.callTool(work, 'workflow_retrospective', { action: 'setup', objective: 'x', measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'elsewhere' })
+    const moved = await app.callTool(work, 'workflow_setup', { objective: 'x', measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'elsewhere' })
     expect(textOf(moved)).toMatch(/belongs to the project in .* \(folder shop\), as its .drillmaster says/)
   })
 
   it('refuses a folder with an old .drillmaster folder before it pushes anything, saying what to do', async () => {
     const old = path.join(root.dir, 'old-coach')
     await mkdir(path.join(old, '.drillmaster'), { recursive: true })
-    const refused = await app.callTool(old, 'workflow_retrospective', { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'old-coach' })
+    const refused = await app.callTool(old, 'workflow_setup', { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'old-coach' })
     expect(textOf(refused)).toMatch(/has a .drillmaster folder, left by an older Drillmaster .* Move it out of the way or delete it, then run setup again/)
     expect(git(drillmasterRepository, 'ls-tree', '-r', '--name-only', 'main', 'old-coach')).toBe('')
   })
@@ -112,16 +115,16 @@ describe('a project kept in its Drillmaster repository', () => {
     const place = { url: drillmasterRepository, folder: 'half' }
     await RepositoryPublisher.forProject(path.join(root.dir, 'home-w_a', 'projects'), projectKey(place), place, 'w_a').setUp(workflowZero(OBJECTIVE as never), VERSION)
     expect(JSON.parse(git(drillmasterRepository, 'show', 'main:half/workflows/0.0.0.json'))).toMatchObject({ version: '0.0.0' })
-    const again = await app.callTool(half, 'workflow_retrospective', { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'half' })
+    const again = await app.callTool(half, 'workflow_setup', { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'half' })
     expect(again.isError).toBeUndefined()
     expect(JSON.parse(await readFile(path.join(half, '.drillmaster'), 'utf8'))).toEqual({ drillmaster_repository: drillmasterRepository, folder: 'half' })
     expect(textOf(await app.callTool(half, 'workflow_get', {}))).not.toMatch(/no workflow yet/)
-    const otherObjective = await app.callTool(path.join(root.dir, 'other'), 'workflow_retrospective', { action: 'setup', objective: 'something else', measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'half' })
+    const otherObjective = await app.callTool(path.join(root.dir, 'other'), 'workflow_setup', { objective: 'something else', measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'half' })
     expect(textOf(otherObjective)).toMatch(/Folder "half" of .* already holds a Drillmaster project/)
   })
 
   it('pushes each workflow change to main before it applies, so main has the workflow history', async () => {
-    await app.callTool(work, 'workflow_retrospective', { action: 'run' })
+    await app.callTool(work, 'workflow_retrospective', {})
     const applied = await stageAndApply(app, scripted, work, buildAndShip)
     expect(applied.structuredContent).toMatchObject({ workflow_version: '1.0.0' })
     expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/workflows/1.0.0.json'))).toMatchObject({ version: '1.0.0', stages: [{ name: 'build' }, { name: 'ship' }] })
@@ -145,7 +148,7 @@ describe('a project kept in its Drillmaster repository', () => {
     git(elsewhere, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'workflow 1.1.0 from another machine')
     git(elsewhere, 'push', '--quiet', 'origin', 'main')
 
-    await app.callTool(work, 'workflow_retrospective', { action: 'run' })
+    await app.callTool(work, 'workflow_retrospective', {})
     const refused = await stageAndApply(app, scripted, work, timeIt)
     expect(textOf(refused)).toMatch(/didn't take workflow 1.1.0, so it doesn't apply: The workflow on main is version 1.1.0, not 1.0.0/)
     expect((await app.state(work)).workflow?.version).toBe('1.0.0')
@@ -154,8 +157,12 @@ describe('a project kept in its Drillmaster repository', () => {
   it('keeps each open work item on its own branch, pushed at each stage end', async () => {
     const one = await startItem('#1')
     const two = await startItem('#2')
-    await app.callTool(work, 'work_gate', { token: one.token, step: '1.1', self_check: check('test 1.1'), text: 'green' })
-    await app.callTool(work, 'work_gate', { token: two.token, step: '1.1', self_check: check('test 1.1'), text: 'green' })
+    // A start is a publish moment once the whole start is stored: each item has its branch before its first gate.
+    await app.idle()
+    expect(branchesOf(drillmasterRepository)).toEqual([`drillmaster/${one.workItemId}`, `drillmaster/${two.workItemId}`, 'main'])
+    expect(git(drillmasterRepository, 'show', `drillmaster/${one.workItemId}:shop/items/${one.workItemId}/events/w_a.jsonl`)).toContain('"work_item_started"')
+    await app.callTool(work, 'work_item_gate', { token: one.token, step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
+    await app.callTool(work, 'work_item_gate', { token: two.token, step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
     await app.idle()
     expect(branchesOf(drillmasterRepository)).toEqual([`drillmaster/${one.workItemId}`, `drillmaster/${two.workItemId}`, 'main'])
     expect(git(drillmasterRepository, 'show', `drillmaster/${one.workItemId}:shop/items/${one.workItemId}/events/w_a.jsonl`)).toContain('"gate_verdict"')
@@ -163,17 +170,17 @@ describe('a project kept in its Drillmaster repository', () => {
   })
 
   it('squash-merges a work item into main once its workflow is complete, and deletes its branch', async () => {
-    const item = Object.values((await app.state(work)).workItems).find((candidate) => candidate.issue === '#1')!
+    const item = Object.values((await app.state(work)).workItems).find((candidate) => candidate.key === '#1')!
     const itemToken = tokenByIssue['#1']!
-    await app.callTool(work, 'work_gate', { token: itemToken, step: '2.1', self_check: [], text: 'tagged' })
     await writeFile(path.join(work, 'shot.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
-    await app.callTool(work, 'work_deliver', { token: itemToken, pr: '#40', summary: 'done', artifacts: ['shot.png'] })
-    await app.callTool(work, 'work_post_mortem', { token: itemToken, ...postMortem })
+    await app.callTool(work, 'work_item_gate', { token: itemToken, step: '2.1', self_check_report: [], text: 'tagged', artifacts: ['shot.png'] })
+    await app.callTool(work, 'work_item_deliver', { token: itemToken, post_mortem: postMortem })
     await app.idle()
+    const handIn = (await app.events(work)).find((event) => event.type === 'gate_submitted' && event.work_item_id === item.work_item_id && event.artifacts)!
     expect(branchesOf(drillmasterRepository)).not.toContain(`drillmaster/${item.work_item_id}`)
-    expect(git(drillmasterRepository, 'log', '-1', '--format=%s', 'main')).toBe(`${item.work_item_id} (#1): delivered as #40 on workflow 1.0.0, 0 gate rejections`)
+    expect(git(drillmasterRepository, 'log', '-1', '--format=%s', 'main')).toBe(`${item.work_item_id} (#1: the work under test): delivered on workflow 1.0.0, 0 gate rejections`)
     expect(git(drillmasterRepository, 'show', `main:shop/items/${item.work_item_id}/events/w_a.jsonl`)).toContain('"post_mortem_written"')
-    expect(git(drillmasterRepository, 'cat-file', '-s', `main:shop/items/${item.work_item_id}/artifacts/shot.png`)).toBe('4')
+    expect(git(drillmasterRepository, 'cat-file', '-s', `main:shop/items/${item.work_item_id}/artifacts/${handIn.id}-shot.png`)).toBe('4')
   })
 
   it('gives a second machine the project from its .drillmaster alone, without duplicates', async () => {
@@ -189,7 +196,7 @@ describe('a project kept in its Drillmaster repository', () => {
     expect(new Set(imported.map((event) => event.id)).size).toBe(imported.length)
     const state = await machineB.state(second)
     expect(state.workflow).toMatchObject({ version: '1.0.0' })
-    expect(Object.values(state.workItems).map((item) => item.issue).sort()).toEqual(['#1', '#2'])
+    expect(Object.values(state.workItems).map((item) => item.key).sort()).toEqual(['#1', '#2'])
   })
 
   it("keeps one staged change between machines, in each writer's staged file, apart from the workflow and the project", async () => {
@@ -254,7 +261,7 @@ describe('a project kept in its Drillmaster repository', () => {
     await app.hook(work, 'SessionStart', { session_id: 'a10', source: 'startup' })
     await app.idle()
     const { token } = await startItem('#3')
-    await app.callTool(work, 'work_gate', { token, step: '1.1', self_check: check('test 1.1'), text: 'green' })
+    await app.callTool(work, 'work_item_gate', { token, step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
     await app.idle()
     const brief = await app.hook(work, 'SessionStart', { session_id: 'a11', source: 'startup' })
     await app.idle()
@@ -262,6 +269,6 @@ describe('a project kept in its Drillmaster repository', () => {
     expect(JSON.stringify(brief.output)).toMatch(/layout 3, newer than layout 2 this Drillmaster knows/)
     expect(git(drillmasterRepository, 'rev-parse', 'main')).toBe(tip)
     expect(branchesOf(drillmasterRepository).filter((branch) => branch.startsWith('drillmaster/'))).toHaveLength(1)
-    expect(Object.values((await app.state(work)).workItems).map((item) => item.issue)).toContain('#3')
+    expect(Object.values((await app.state(work)).workItems).map((item) => item.key)).toContain('#3')
   })
 })

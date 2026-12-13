@@ -1,6 +1,8 @@
 import type { Artifact, AskedEdit, ChangeStaged, DrillmasterEvent, PlanChange, PlanExperiment, Proposal, StagedChange, StagingEventOf, WorkTrace } from './events.js'
 import type { UsedQuote } from './ownerWords.js'
 import { stepGuidAt } from './refs.js'
+import { nameOf, namedOf } from './issueKey.js'
+import { labelsOfInputSet } from './labels.js'
 import { findRule, migrateWorkflow, toSemver, type WorkflowDocument } from './workflow.js'
 
 /** A question of Drillmaster's to Owner by its key, the same each time it is asked, for Owner's words on it. */
@@ -19,6 +21,10 @@ export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_i
 
 export interface WorkItemState {
   work_item_id: string
+  /** The work item's key, such as KEE-12; null only for an item started before keys without one. */
+  key: string | null
+  title: string
+  /** How the work item is named everywhere: `nameOf` its key and title. */
   issue: string
   description: string
   workflow_version: string
@@ -29,10 +35,16 @@ export interface WorkItemState {
   pending_gate: { stage: number; step: number; gate: 'drillmaster' | 'owner'; text: string; review_failed?: string } | null
   gates_done: boolean
   status: 'active' | 'delivered'
+  /** Before 0.15: the pull request the work item was delivered as. */
   pr: string | null
   summary: string | null
+  /** The files Agent handed in with reports and gates, and an old delivery's. */
   artifacts: Artifact[]
-  inputs: Record<string, { value: string; by: string; explanation?: string }>
+  /**
+   * What Agent reported of the work item's labels, by label GUID, so a renamed label keeps its
+   * value; `name` as the defining version gave it then. A missing label was not reported yet.
+   */
+  labels: Record<string, { name: string; value: boolean }>
   sessions: string[]
   started_at: string
   traces: number
@@ -47,7 +59,9 @@ export interface WorkItemState {
   /** Of the skipped steps, those skipped because their `if` wasn't met. */
   condition_skipped_step_guids: string[]
   pending_skip: { stage: number; step: number; decided_by: 'drillmaster' | 'owner'; why: string } | null
-  /** The stages the current session works on, by GUID; null for every stage. */
+  /** The last stage the current session works on, by GUID; null for every stage, or a session before 0.15. */
+  target_stage_guid: string | null
+  /** Before 0.15: the stages the current session works on, by GUID; null for every stage. */
   stage_guids: string[] | null
   resumed: number
   last_update: { from_version: string; to_version: string } | null
@@ -313,10 +327,12 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
       case 'session_registered':
         state.sessions[event.session_id] ??= { session_id: event.session_id, work_item_id: null }
         break
-      case 'work_item_started':
+      case 'work_item_started': {
+        const named = namedOf(event)
         state.workItems[event.work_item_id] = {
           work_item_id: event.work_item_id,
-          issue: event.issue,
+          ...named,
+          issue: nameOf(named),
           description: event.description ?? '',
           workflow_version: toSemver(event.workflow_version),
           token_hash: event.token_hash,
@@ -328,7 +344,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
           pr: null,
           summary: null,
           artifacts: [],
-          inputs: {},
+          labels: {},
           sessions: [],
           started_at: event.at,
           traces: 0,
@@ -339,6 +355,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
           skipped_step_guids: [],
           condition_skipped_step_guids: [],
           pending_skip: null,
+          target_stage_guid: event.target_stage_guid ?? null,
           stage_guids: event.stage_guids ?? null,
           resumed: 0,
           last_update: null,
@@ -347,10 +364,22 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
           post_mortems: [],
         }
         break
+      }
+      case 'work_item_edited': {
+        const item = state.workItems[event.work_item_id]
+        if (item) {
+          if (event.changes.key) item.key = event.changes.key.to
+          if (event.changes.title) item.title = event.changes.title.to
+          if (event.changes.description) item.description = event.changes.description.to
+          item.issue = nameOf(item)
+        }
+        break
+      }
       case 'work_reported': {
         const item = state.workItems[event.work_item_id]
         if (item) {
           item.reports++
+          item.artifacts.push(...(event.artifacts ?? []))
           if (event.kind === 'assumption') item.assumptions.push({ text: event.text, stage: event.stage, step: event.step })
         }
         break
@@ -359,6 +388,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         const item = state.workItems[event.work_item_id]
         if (item) {
           item.reports++
+          item.artifacts.push(...(event.artifacts ?? []))
           if (event.gate !== 'self') item.pending_gate = { stage: event.stage, step: event.step, gate: event.gate, text: event.text }
         }
         break
@@ -389,15 +419,15 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         const item = state.workItems[event.work_item_id]
         if (item) {
           item.status = 'delivered'
-          item.pr = event.pr
+          item.pr = event.pr ?? null
           item.summary = event.summary ?? null
-          item.artifacts = event.artifacts ?? []
+          item.artifacts.push(...(event.artifacts ?? []))
         }
         break
       }
       case 'work_item_resumed': {
         const item = state.workItems[event.work_item_id]
-        if (item) Object.assign(item, { token_hash: event.token_hash, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1 })
+        if (item) Object.assign(item, { token_hash: event.token_hash, target_stage_guid: event.target_stage_guid ?? null, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1 })
         break
       }
       case 'work_item_updated': {
@@ -434,6 +464,8 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
           if (event.accepted) {
             if (guid) item.skipped_step_guids.push(guid)
             if (guid && event.by === 'condition') item.condition_skipped_step_guids.push(guid)
+            // A step that no longer applies closes the gate still pending there, as after review_failed.
+            if (event.by === 'condition' && item.pending_gate?.stage === event.stage && item.pending_gate.step === event.step) item.pending_gate = null
             item.stage = event.next.stage
             item.step = event.next.step
             item.gates_done = event.done
@@ -441,10 +473,16 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         }
         break
       }
+      case 'labels_reported': {
+        const item = state.workItems[event.work_item_id]
+        if (item) for (const label of event.labels) item.labels[label.guid] = { name: label.name, value: label.value }
+        break
+      }
       case 'input_set': {
         const item = state.workItems[event.work_item_id]
         if (!item) break
-        item.inputs[event.name] = { value: event.value, by: event.by, ...(event.explanation ? { explanation: event.explanation } : {}) }
+        // An input set before labels reports every label made from it, in the item's version then.
+        for (const label of labelsOfInputSet(findVersion(state, item.workflow_version)?.labels ?? [], event.name, event.value)) item.labels[label.guid] = { name: label.name, value: label.value }
         if (event.goes_back) {
           const kept = new Set(event.goes_back.kept)
           Object.assign(item, {
@@ -605,9 +643,11 @@ export type WorkflowView =
       version: string
       objective: WorkflowDocument['objective']
       stages: { n: number; name: string; purpose: string; if?: string; steps: number }[]
-      inputs: WorkflowDocument['inputs']
+      labels: WorkflowDocument['labels']
       tool_captures: WorkflowDocument['tool_captures']
       experiments: WorkflowDocument['experiments']
+      /** The project's own key format, when it has one (issue #39). */
+      key_pattern?: string
     }
   | { kind: 'stage'; version: string; stage: { n: number; name: string; purpose: string; if?: string }; steps: StepView[] }
   | { kind: 'full'; workflow: WorkflowDocument }
@@ -630,11 +670,49 @@ export interface WorkflowQuery {
 
 export const findVersion = (state: ProjectState, version: string) => state.versions.find((candidate) => candidate.version === version)
 
+/** Where a label's name was read: the work item's own version, the latest, or the name stored when it was reported. */
+type LabelNameSource = 'item' | 'latest' | 'stored'
+
+function resolveLabelName(state: Pick<ProjectState, 'versions' | 'workflow'>, item: Pick<WorkItemState, 'workflow_version' | 'labels'> | undefined, guid: string, stored?: string): { name: string; source: LabelNameSource } {
+  const own = item ? state.versions.find((version) => version.version === item.workflow_version)?.labels.find((label) => label.guid === guid) : undefined
+  if (own) return { name: own.name, source: 'item' }
+  const latest = state.workflow?.labels.find((label) => label.guid === guid)
+  if (latest) return { name: latest.name, source: 'latest' }
+  return { name: item?.labels[guid]?.name ?? stored ?? guid, source: 'stored' }
+}
+
+/**
+ * A label's name as readers show it, followed by its GUID: in the work item's own version, else in
+ * the latest, else the name stored when it was reported (`stored` for a label the item no longer holds).
+ */
+export const labelNameOf = (state: Pick<ProjectState, 'versions' | 'workflow'>, item: Pick<WorkItemState, 'workflow_version' | 'labels'> | undefined, guid: string, stored?: string) =>
+  resolveLabelName(state, item, guid, stored).name
+
+/**
+ * A work item's labels by the names readers show, each GUID once. Two GUIDs that come to one name (a
+ * label renamed in a newer version and its name given to another) stay apart: the item's own
+ * version keeps the name, and the other says where its name was read.
+ */
+export function namedLabelsOf(state: Pick<ProjectState, 'versions' | 'workflow'>, item: Pick<WorkItemState, 'workflow_version' | 'labels'>): { guid: string; name: string; value: boolean }[] {
+  const resolved = Object.entries(item.labels).map(([guid, label]) => ({ guid, value: label.value, ...resolveLabelName(state, item, guid) }))
+  const shownNames = new Map<string, string>()
+  for (const source of ['item', 'latest', 'stored'] as const) {
+    for (const label of resolved.filter((candidate) => candidate.source === source)) {
+      const where = source === 'latest' ? `in workflow ${state.workflow!.version}` : 'as reported'
+      const taken = new Set(shownNames.values())
+      let name = taken.has(label.name) ? `${label.name} (${where})` : label.name
+      for (let n = 2; taken.has(name); n++) name = `${label.name} (${where}, ${n})`
+      shownNames.set(label.guid, name)
+    }
+  }
+  return resolved.map((label) => ({ guid: label.guid, name: shownNames.get(label.guid)!, value: label.value }))
+}
+
 export class WorkflowQueryError extends Error {}
 
 export function viewWorkflow(state: ProjectState, query: WorkflowQuery): WorkflowView {
   if (!state.workflow) {
-    throw new WorkflowQueryError('This project has no workflow yet. Owner sets the objective first (setup).')
+    throw new WorkflowQueryError('This project has no workflow yet. Owner sets the objective first (/devops-drillmaster:setup, which calls workflow_setup).')
   }
   const workflow = query.version === undefined ? state.workflow : findVersion(state, query.version)
   if (!workflow) {
@@ -673,8 +751,10 @@ export function viewWorkflow(state: ProjectState, query: WorkflowQuery): Workflo
     version: workflow.version,
     objective: workflow.objective,
     stages: workflow.stages.map((stage) => ({ n: stage.n, name: stage.name, purpose: stage.purpose, ...(stage.if ? { if: stage.if } : {}), steps: stage.steps.length })),
-    inputs: workflow.inputs,
+    // Where a label came from (an input before 0.15) is left out, as workflowForReading leaves it out.
+    labels: workflow.labels.map(({ from_input: _origin, ...label }) => label),
     tool_captures: workflow.tool_captures,
     experiments: workflow.experiments,
+    ...(workflow.key_pattern !== undefined ? { key_pattern: workflow.key_pattern } : {}),
   }
 }

@@ -263,13 +263,19 @@ export interface SessionRegistered extends EventEnvelope {
 export interface WorkItemStarted extends EventEnvelope {
   type: 'work_item_started'
   work_item_id: string
+  /** The work item's name (`nameOf`), for servers before 0.15; before 0.15, the issue Agent gave. */
   issue: string
+  /** From 0.15: the work item's key and title. Absent on older events, whose issue is split. */
+  key?: string
+  title?: string
+  /** From 0.15: the last stage the session works on; the session stops after it. */
+  target_stage_guid?: string
   description?: string
   workflow_version: string
   token_hash: string
   stage: number | null
   step: number | null
-  /** GUIDs of the stages this session works on; absent for every stage. */
+  /** GUIDs of the stages this session works on; absent for every stage. From 0.15, every stage up to the target, for servers before it. */
   stage_guids?: string[]
 }
 
@@ -278,7 +284,71 @@ export interface WorkItemResumed extends EventEnvelope {
   type: 'work_item_resumed'
   work_item_id: string
   token_hash: string
+  target_stage_guid?: string
   stage_guids?: string[]
+}
+
+/** A label Agent reported for a work item: its GUID, its name as the defining version gave it then, and true or false. */
+export interface ReportedLabel {
+  guid: string
+  name: string
+  value: boolean
+}
+
+/**
+ * Agent reported labels of a work item (issue #39): a patch of the item's labels, a dictionary of
+ * what Agent reported, by label GUID. Written with the start, gate or skip that carries it (and in
+ * phase 2 of round 17 by the input tool of then), at the item's position when the call was made.
+ */
+export interface LabelsReported extends EventEnvelope {
+  type: 'labels_reported'
+  work_item_id: string
+  stage: number | null
+  step: number | null
+  step_guid?: string
+  labels: ReportedLabel[]
+}
+
+/**
+ * Drillmaster checked the labels a call reports (issue #39), as it judges a gate. A disagreement
+ * refuses the call; `error` when the reviewer failed. A start's check runs before the work item
+ * exists: it names the start's key, and no work item.
+ */
+export interface LabelsChecked extends EventEnvelope {
+  type: 'labels_checked'
+  work_item_id?: string
+  key?: string
+  stage: number | null
+  step: number | null
+  step_guid?: string
+  labels: ReportedLabel[]
+  accepted: boolean
+  /** Why Drillmaster disagrees: which labels, and why. The error when the check failed. */
+  why: string
+  error?: string
+}
+
+/**
+ * A start, gate or skip refused because a stage's or step's `if` can't be told without labels that
+ * are not reported (issue #39). Logged only: it changes nothing in the fold and counts in no measure.
+ */
+export interface LabelsNeeded extends EventEnvelope {
+  type: 'labels_needed'
+  work_item_id?: string
+  key?: string
+  stage: number | null
+  step: number | null
+  step_guid?: string
+  labels: { guid: string; name: string }[]
+  needed_by: { kind: 'stage' | 'step'; guid: string; name: string }
+}
+
+/** Agent changed a work item's key, title or description (work_item_update). */
+export interface WorkItemEdited extends EventEnvelope {
+  type: 'work_item_edited'
+  work_item_id: string
+  changes: { key?: { from: string | null; to: string }; title?: { from: string; to: string }; description?: { from: string; to: string } }
+  why?: string
 }
 
 /** A work item moved to a newer workflow version at an update step, keeping the steps it had done that are unchanged. */
@@ -371,11 +441,14 @@ export interface WorkReported extends EventEnvelope {
   step_guid?: string
   kind: ReportKind
   text: string
+  /** Before 0.15: a decision's choice and who made it, a question's question and answer. */
   chosen?: string
   by?: string
   why?: string
   asked?: string
   answer?: string
+  /** From 0.15: files that show what the report is about, stored under the event. */
+  artifacts?: Artifact[]
 }
 
 export interface SelfCheck {
@@ -395,6 +468,8 @@ export interface GateSubmitted extends EventEnvelope {
   text: string
   /** The traces at this step whose tool captures kept output, as evidence for the gate. */
   capture_traces?: string[]
+  /** From 0.15: files that show the result, stored under the event. */
+  artifacts?: Artifact[]
 }
 
 export interface InputAnswer {
@@ -403,7 +478,7 @@ export interface InputAnswer {
   explanation?: string
 }
 
-/** A work item input set, at work_start (no step) or at a step; a later one changes it. */
+/** A work item input set before labels, at the start (no step) or at a step; a later one changes it. */
 export interface InputSet extends EventEnvelope {
   type: 'input_set'
   work_item_id: string
@@ -457,7 +532,9 @@ export interface ReviewFailed extends EventEnvelope {
 export interface WorkItemDelivered extends EventEnvelope {
   type: 'work_item_delivered'
   work_item_id: string
-  pr: string
+  /** Before 0.15: the pull request, and the artifacts of the delivery. */
+  pr?: string
+  /** From 0.15: the text of the last accepted gate hand-in; what Drillmaster says when every step was skipped. */
   summary?: string
   artifacts?: Artifact[]
 }
@@ -561,6 +638,10 @@ export type DrillmasterEvent =
   | ReviewFailed
   | InputSet
   | WorkItemDelivered
+  | WorkItemEdited
+  | LabelsReported
+  | LabelsChecked
+  | LabelsNeeded
   | PostMortemWritten
   | LateMeasuresJudged
   | OwnerInputsJudged

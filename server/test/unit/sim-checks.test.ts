@@ -43,6 +43,7 @@ describe('simulation run checks', () => {
 describe('the checks of a pipeline run', () => {
   const pipeline = migrateWorkflow({
     ...w0,
+    labels: undefined,
     version: '1.0.0',
     stages: [{ n: 1, name: 'build', purpose: 'p', steps: [{ n: 1, name: 'reproduce', instruction: 'i', gate: 'self', rules: [], report: [], if: "kind == 'bug'" }, { n: 2, name: 'code', instruction: 'i', gate: 'self', rules: [], report: [] }] }],
     inputs: [{ name: 'kind', options: [{ value: 'bug', description: 'b' }, { value: 'feature', description: 'f' }], set_at: 'start', by: 'agent', instruction: 'which?' }],

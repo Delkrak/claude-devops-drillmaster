@@ -95,6 +95,7 @@ const styles = stylex.create({
   edit: { display: 'grid', gridTemplateColumns: '72px 120px minmax(0, 1fr)', columnGap: space.sm, paddingBlock: '3px' },
   editWhat: { color: colors.dim, fontWeight: font.weightHeavy },
   editRef: { color: colors.dim, fontVariantNumeric: 'tabular-nums' },
+  editCode: { fontFamily: font.mono, fontSize: '0.92em', overflowWrap: 'anywhere' },
   bars: {
     display: 'grid',
     gridTemplateColumns: '1fr 1fr',
@@ -215,11 +216,12 @@ export function MeasureBars({ before, after, tone }: { before: number; after: nu
 export const StagedChanges = ({ children }: { children: ReactNode }) => <ol {...stylex.props(styles.stagedList)}>{children}</ol>
 export const Edits = ({ children }: { children: ReactNode }) => <ul {...stylex.props(styles.edits)}>{children}</ul>
 
-export const EditLine = ({ what, refName, name }: { what: string; refName: string; name: string }) => (
-  <li {...stylex.props(styles.edit)}>
+/** One edit a change made: what, to which ref, and its name; `code` for a name that is code, as a key pattern is. */
+export const EditLine = ({ what, refName, name, code = false }: { what: string; refName: string; name: string; code?: boolean }) => (
+  <li data-testid="edit" {...stylex.props(styles.edit)}>
     <span {...stylex.props(styles.editWhat)}>{what}</span>
     <span {...stylex.props(styles.editRef)}>{refName}</span>
-    <span>{name}</span>
+    {code ? <code {...stylex.props(styles.editCode)}>{name}</code> : <span>{name}</span>}
   </li>
 )
 

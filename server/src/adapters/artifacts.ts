@@ -45,7 +45,7 @@ export async function readArtifactFromWorkFolder(projectDir: string, requestedPa
   const relative = path.relative(workFolder, file)
   if (relative.startsWith('..') || path.isAbsolute(relative)) throw new InvalidArtifact(`Artifact ${requestedPath} is outside the work folder.`)
   const mediaType = MEDIA_TYPES[path.extname(file).toLowerCase()]
-  if (!mediaType) throw new InvalidArtifact(`Artifact ${requestedPath} is none of the files Drillmaster keeps: ${ACCEPTED_ARTIFACTS}. Deliver without it, or as one of those.`)
+  if (!mediaType) throw new InvalidArtifact(`Artifact ${requestedPath} is none of the files Drillmaster keeps: ${ACCEPTED_ARTIFACTS}. Leave it out, or hand it in as one of those.`)
   const { size } = await stat(file)
   if (size > MAX_ARTIFACT_BYTES) throw new InvalidArtifact(`Artifact ${requestedPath} is ${size} bytes; the limit is ${MAX_ARTIFACT_BYTES}.`)
   if (await isGitIgnored(workFolder, relative)) throw new InvalidArtifact(`Artifact ${requestedPath} is ignored by git, so it may hold secrets.`)
@@ -61,8 +61,8 @@ export class FileArtifactStore implements ArtifactStore {
     return path.join(this.projectsRoot, projectId, 'artifacts', workItemId, name)
   }
 
-  async save(projectId: string, workItemId: string, artifact: { relativePath: string; mediaType: string; bytes: Buffer }): Promise<Artifact> {
-    const name = artifactName(artifact.relativePath)
+  async save(projectId: string, workItemId: string, artifact: { relativePath: string; mediaType: string; bytes: Buffer }, eventId: string): Promise<Artifact> {
+    const name = artifactName(`${eventId}-${artifact.relativePath}`)
     const file = this.file(projectId, workItemId, name)
     await mkdir(path.dirname(file), { recursive: true })
     await writeFile(file, artifact.bytes)
@@ -78,8 +78,8 @@ export class FileArtifactStore implements ArtifactStore {
 export class MemoryArtifactStore implements ArtifactStore {
   private readonly bytesByKey = new Map<string, Buffer>()
 
-  async save(projectId: string, workItemId: string, artifact: { relativePath: string; mediaType: string; bytes: Buffer }): Promise<Artifact> {
-    const name = artifactName(artifact.relativePath)
+  async save(projectId: string, workItemId: string, artifact: { relativePath: string; mediaType: string; bytes: Buffer }, eventId: string): Promise<Artifact> {
+    const name = artifactName(`${eventId}-${artifact.relativePath}`)
     this.bytesByKey.set(`${projectId}/${workItemId}/${name}`, artifact.bytes)
     return { name, path: artifact.relativePath, media_type: artifact.mediaType, bytes: artifact.bytes.length }
   }

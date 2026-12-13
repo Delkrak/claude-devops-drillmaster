@@ -4,11 +4,12 @@ import { handleHook } from '../../src/core/hooks.js'
 import { measureDeliveredItems } from '../../src/core/measures.js'
 import { decideOwnerQuestion, pendingOwnerQuestions } from '../../src/core/questions.js'
 import { foldState } from '../../src/core/state.js'
-import type { WorkflowDocument } from '../../src/core/workflow.js'
+import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
 import { WORKFLOW_3 } from '../helpers.js'
 
 const at = '2026-11-09T10:00:00Z'
-const MOOD: WorkflowDocument['inputs'][number] = {
+/** An input Owner set, before labels: its labels are Agent's now. */
+const MOOD = {
   name: 'value',
   options: [
     { value: 'low', description: 'nice to have' },
@@ -19,7 +20,7 @@ const MOOD: WorkflowDocument['inputs'][number] = {
   by: 'owner',
   instruction: 'How much is this worth to you?',
 }
-const WORKFLOW: WorkflowDocument = { ...WORKFLOW_3, version: '1.0.0', inputs: [MOOD] }
+const WORKFLOW: WorkflowDocument = migrateWorkflow({ ...WORKFLOW_3, version: '1.0.0', labels: undefined, inputs: [MOOD] })
 const asEvents = (events: object[]) => events.map((event, i) => ({ id: `x${i}`, at, ...event })) as DrillmasterEvent[]
 
 const base = asEvents([
@@ -32,7 +33,6 @@ const base = asEvents([
   { type: 'gate_submitted', work_item_id: 'wi_1', stage: 2, step: 1, gate: 'owner', self_check: [], text: 'PR #40' },
 ])
 const GATE_QUESTION = 'Owner gate of wi_1 (#7), step 2.1 "Owner approves": is this what Owner wants?'
-const INPUT_QUESTION = 'Input "value" for wi_1 (#7): How much is this worth to you?'
 
 const hook = (events: DrillmasterEvent[], hookEvent: string, payload: Record<string, unknown>) => handleHook(foldState(events), hookEvent, { session_id: 's1', ...payload }, false)
 const ask = (events: DrillmasterEvent[], toolUseId: string, input: Record<string, unknown>) =>
@@ -41,21 +41,9 @@ const answered = (events: DrillmasterEvent[], toolUseId: string, input: Record<s
   hook(events, 'PostToolUse', { tool_name: 'AskUserQuestion', tool_use_id: toolUseId, tool_input: input, tool_response: { answers } })
 
 describe("Owner's pending questions", () => {
-  it('asks the Owner gate, and the input Owner sets at a step already passed', () => {
+  it('asks the Owner gate, and never a label, though it was an input Owner set', () => {
     const questions = pendingOwnerQuestions(foldState(base))
-    expect(questions.map((question) => [question.kind, question.question])).toEqual([
-      ['owner_gate', GATE_QUESTION],
-      ['owner_input', INPUT_QUESTION],
-    ])
-    expect(questions[1]).toMatchObject({
-      question: INPUT_QUESTION,
-      header: 'value',
-      options: [
-        { label: 'low', description: 'nice to have' },
-        { label: 'high', description: 'Owner needs it' },
-      ],
-      decides_on: expect.stringContaining('How much is this worth to you?'),
-    })
+    expect(questions.map((question) => [question.kind, question.question])).toEqual([['owner_gate', GATE_QUESTION]])
   })
 
   it("says what Owner decides on at an Owner gate: Agent's report, the assumptions, and the rules", () => {
@@ -121,7 +109,7 @@ describe("Owner decides in Owner's own words; the hooks only record and remind",
     expect(outcome.events.map((event) => event.type)).toEqual(['work_trace'])
     expect((outcome.output as any).hookSpecificOutput).toEqual({
       hookEventName: 'UserPromptSubmit',
-      additionalContext: "Drillmaster: 2 decisions wait for Owner (owner gate, value). Drillmaster reads Owner's words, and records what Owner accepted or rejected, when work_status is called.",
+      additionalContext: "Drillmaster: 1 decision waits for Owner (owner gate). Drillmaster reads Owner's words, and records what Owner accepted or rejected, when work_item_status is called.",
     })
   })
 
@@ -133,7 +121,7 @@ describe("Owner decides in Owner's own words; the hooks only record and remind",
     ])
     const state = foldState([...base, ...old])
     expect(state.workItems.wi_1).toMatchObject({ stage: 2, step: 1, pending_gate: null, rejections: 1 })
-    expect(pendingOwnerQuestions(state).map((question) => question.kind)).toEqual(['owner_input'])
+    expect(pendingOwnerQuestions(state)).toEqual([])
   })
 
   it("drops the assumptions of a step when Owner sends its gate back, and keeps those of other steps", () => {
@@ -151,14 +139,12 @@ describe("Owner decides in Owner's own words; the hooks only record and remind",
 
   it('passes the Owner gate on an acceptance, and sends it back on a rejection, with Owner\'s words as why', () => {
     const state = foldState(base)
-    const [gate, input] = pendingOwnerQuestions(state)
+    const [gate] = pendingOwnerQuestions(state)
     const accepted = decideOwnerQuestion(state, gate!, { decision: 'accepted', owner_words: 'x9', quote: 'ship it' })
     expect(accepted.events[0]).toMatchObject({ type: 'gate_verdict', accepted: true, by: 'owner', via: 'chat', owner_words: 'x9', why: 'Owner accepted in chat: "ship it"', done: true })
     const rejected = decideOwnerQuestion(state, gate!, { decision: 'rejected', owner_words: 'x9', quote: 'rename the file' })
     expect(rejected.events[0]).toMatchObject({ type: 'gate_verdict', accepted: false, by: 'owner', via: 'chat', why: 'Owner rejected in chat: "rename the file"', next: { stage: 2, step: 1 } })
     expect(rejected.lines).toEqual(['Owner rejected the Owner gate of step 2.1 in chat: "rename the file". Do what Owner asks, and hand the gate in again.'])
-    expect(decideOwnerQuestion(state, input!, { decision: 'rejected', owner_words: 'x9', quote: 'no' })).toEqual({ events: [], lines: [] })
-    expect(decideOwnerQuestion(state, input!, { decision: 'accepted', owner_words: 'x9', quote: 'high', value: 'high' }).events).toContainEqual(expect.objectContaining({ type: 'input_set', value: 'high', by: 'owner', owner_words: 'x9' }))
   })
 })
 

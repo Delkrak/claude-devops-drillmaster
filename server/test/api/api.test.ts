@@ -53,7 +53,20 @@ describe('REST API', () => {
   })
 
   it('lists the tools and answers workflow_get', async () => {
-    expect((await call('GET', '/tools')).body.tools.map((t: { name: string }) => t.name)).toEqual(['workflow_get', 'work_start', 'work_resume', 'work_skip', 'work_input', 'work_report', 'work_gate', 'work_deliver', 'work_post_mortem', 'workflow_retrospective', 'workflow_stage', 'work_status'])
+    expect((await call('GET', '/tools')).body.tools.map((t: { name: string }) => t.name)).toEqual([
+      'workflow_get',
+      'workflow_setup',
+      'workflow_retrospective',
+      'workflow_stage',
+      'work_item_start',
+      'work_item_resume',
+      'work_item_update',
+      'work_item_skip',
+      'work_item_report',
+      'work_item_gate',
+      'work_item_deliver',
+      'work_item_status',
+    ])
     const { body } = await call('POST', '/tools/call', { project: PROJECT, name: 'workflow_get', arguments: {} })
     expect(body.structuredContent).toMatchObject({ kind: 'overview', version: '0.0.0', objective: OBJECTIVE, stages: [] })
   })

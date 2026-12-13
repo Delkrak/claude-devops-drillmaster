@@ -2,6 +2,7 @@ import { api, usePolled } from '../api'
 import { href } from '../router'
 import type { StagedBand } from '../types'
 import { FindBox, HeaderLink, MomentLabel, NavGroup, OwnerRailCard } from '../ui/Shell'
+import { findWorkItem, soughtOf } from './keys'
 
 /** The menu: every page of a project, the one shown marked. */
 const PAGES = [
@@ -19,7 +20,6 @@ export const stagedIndicatorOf = (staged: StagedBand | null | undefined): Staged
   return staged.hand_in !== null && staged.hand_in.decided === null ? 'waiting' : 'draft'
 }
 
-const issueNumberOf = (issue: string) => /^#?(\d+)\b/.exec(issue)?.[1] ?? null
 
 export function ProjectNav({
   projectId,
@@ -44,13 +44,13 @@ export function ProjectNav({
   )
   const indicator: StagedIndicator = staged !== undefined ? staged : polled.status === 'ready' && polled.data ? stagedIndicatorOf(polled.data.staged) : null
 
-  const hrefOfWorkItem = async (number: string) => {
-    const foundItem = (await api.workItems(projectId, at)).items.find((item) => issueNumberOf(item.issue) === number)
+  const hrefOfWorkItem = async (typed: string) => {
+    const foundItem = findWorkItem((await api.workItems(projectId, at)).items, typed)
     return foundItem ? href.workItem(projectId, foundItem.work_item_id, at) : null
   }
   return (
     <>
-      <FindBox hrefOfWorkItem={hrefOfWorkItem} />
+      <FindBox hrefOfWorkItem={hrefOfWorkItem} soughtOf={soughtOf} />
       {at && <MomentLabel at={at} version={version} nowHref={nowHref} />}
       <NavGroup heading="Operation">
         {PAGES.map(([page, label]) => {

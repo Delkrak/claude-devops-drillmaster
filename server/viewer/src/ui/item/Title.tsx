@@ -18,18 +18,9 @@ const styles = stylex.create({
     rowGap: space.md,
   },
   title: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '14px', fontFamily: font.sans },
-  issue: { margin: 0, color: colors.line, fontSize: '30px', fontWeight: font.weightHeavy },
-  kind: {
-    color: colors.dim,
-    fontSize: font.sizeXs,
-    fontWeight: font.weightHeavy,
-    textTransform: 'uppercase',
-    letterSpacing: '0.08em',
-    backgroundColor: colors.surfaceBand,
-    paddingBlock: '2px',
-    paddingInline: space.sm,
-    borderRadius: '4px',
-  },
+  issue: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: '12px', margin: 0, color: colors.line, fontSize: '30px', fontWeight: font.weightHeavy },
+  key: { fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' },
+  itemTitle: { fontWeight: font.weightBold },
   state: { marginInlineStart: 'auto', color: colors.dim, fontSize: font.sizeSm, fontWeight: font.weightBold },
   description: {
     paddingTop: space.md,
@@ -45,16 +36,32 @@ const styles = stylex.create({
   strong: { color: colors.line },
 })
 
-export function ItemTitle({ issue, kind, state, description }: { issue: string; kind: string | null; state: ReactNode; description: string }) {
+/**
+ * A work item's key and title (issue #39), its state, its labels and its description. An old item
+ * may have a key and no title, or a title and no key; `issue` names one with neither.
+ */
+export function ItemTitle({ itemKey, title, issue, state, labels, description }: { itemKey: string | null; title: string; issue: string; state: ReactNode; labels?: ReactNode; description: string }) {
   return (
     <header {...stylex.props(styles.card)}>
       <div {...stylex.props(styles.title)}>
-        <h2 {...stylex.props(styles.issue)}>{issue}</h2>
-        {kind && <span {...stylex.props(styles.kind)}>{kind}</span>}
+        <h2 {...stylex.props(styles.issue)}>
+          {itemKey && (
+            <span data-testid="item-key" {...stylex.props(styles.key)}>
+              {itemKey}
+            </span>
+          )}
+          {title && (
+            <span data-testid="item-title" {...stylex.props(styles.itemTitle)}>
+              {title}
+            </span>
+          )}
+          {!itemKey && !title && issue}
+        </h2>
         <span data-testid="item-state" {...stylex.props(styles.state)}>
           {state}
         </span>
       </div>
+      {labels}
       {description && (
         <div {...stylex.props(styles.description)}>
           <Markdown text={description} />

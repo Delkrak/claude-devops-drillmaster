@@ -4,7 +4,7 @@ import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import { InlineMarkdown } from '../Markdown'
 import type { MeasureTone } from '../workflow/marks'
 
-const COLUMNS = '14px 56px 68px minmax(0, 1fr) minmax(88px, auto) 112px'
+const COLUMNS = '14px 92px 96px minmax(0, 1fr) minmax(88px, auto) 112px'
 
 const styles = stylex.create({
   wrap: {
@@ -127,9 +127,11 @@ const styles = stylex.create({
   },
   dot: { width: '9px', height: '9px', borderRadius: '50%', backgroundColor: colors.line },
   dotDelivered: { backgroundColor: colors.notReached },
-  issue: { fontSize: font.sizeLg, fontWeight: font.weightHeavy, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' },
-  kind: { color: colors.dim, fontSize: font.sizeSm, fontWeight: font.weightBold, whiteSpace: 'nowrap' },
+  issue: { fontSize: font.sizeLg, fontWeight: font.weightHeavy, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
+  kind: { color: colors.dim, fontSize: font.sizeSm, fontWeight: font.weightBold, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
   summary: { color: colors.line, fontSize: '14px', lineHeight: 1.4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
+  rowTitle: { fontWeight: font.weightHeavy, marginInlineEnd: space.sm },
+  rowSummary: { color: colors.dim },
   where: { color: colors.line, fontSize: font.sizeSm, fontWeight: font.weightBold, whiteSpace: 'nowrap', textAlign: 'end' },
   whereDelivered: { color: colors.dim, fontWeight: font.weightMedium },
   pills: { display: 'flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center' },
@@ -210,7 +212,7 @@ export function ItemList({
               event.currentTarget.blur()
             }
           }}
-          placeholder="filter issues…"
+          placeholder="filter key, title, id…"
           aria-label="filter work items"
           {...stylex.props(styles.filter)}
         />
@@ -218,9 +220,9 @@ export function ItemList({
       <ul aria-label={label} {...stylex.props(styles.list)}>
         <li aria-hidden data-testid="items-header" {...stylex.props(styles.head)}>
           <span />
-          <span>#</span>
-          <span>kind</span>
-          <span>issue</span>
+          <span>key</span>
+          <span>labels</span>
+          <span>title</span>
           <span {...stylex.props(styles.headEnd)}>status</span>
           <span {...stylex.props(styles.headEnd)}>measures</span>
         </li>
@@ -230,15 +232,45 @@ export function ItemList({
   )
 }
 
-export function ItemRow({ itemHref, issue, kind, summary, where, delivered, pills }: { itemHref: string; issue: string; kind: string | null; summary: string; where: ReactNode; delivered: boolean; pills: readonly RowPill[] }) {
+/** A work item in the list: its key, the labels it reported true, its title and the first line of its description (issue #39). */
+export function ItemRow({
+  itemHref,
+  itemKey,
+  title,
+  labels,
+  summary,
+  where,
+  delivered,
+  pills,
+}: {
+  itemHref: string
+  itemKey: string | null
+  title: string
+  labels: string | null
+  summary: string
+  where: ReactNode
+  delivered: boolean
+  pills: readonly RowPill[]
+}) {
   return (
     <li>
       <a href={itemHref} data-testid="item-row" {...stylex.props(styles.row)}>
         <span aria-hidden {...stylex.props(styles.dot, delivered && styles.dotDelivered)} />
-        <span {...stylex.props(styles.issue)}>{issue}</span>
-        <span {...stylex.props(styles.kind)}>{kind}</span>
-        <span title={summary} {...stylex.props(styles.summary)}>
-          <InlineMarkdown text={summary} />
+        <span data-testid="item-row-key" title={itemKey ?? undefined} {...stylex.props(styles.issue)}>
+          {itemKey}
+        </span>
+        <span data-testid="item-row-labels" title={labels ?? undefined} {...stylex.props(styles.kind)}>
+          {labels}
+        </span>
+        <span title={title ? `${title}: ${summary}` : summary} {...stylex.props(styles.summary)}>
+          {title && (
+            <span data-testid="item-row-title" {...stylex.props(styles.rowTitle)}>
+              {title}
+            </span>
+          )}
+          <span {...stylex.props(title ? styles.rowSummary : null)}>
+            <InlineMarkdown text={summary} />
+          </span>
         </span>
         <span {...stylex.props(styles.where, delivered && styles.whereDelivered)}>{where}</span>
         <span {...stylex.props(styles.pills)}>

@@ -8,7 +8,7 @@ const render = (source: string, emphasizeFirstSentence = false) =>
 describe('Markdown renderer', () => {
   it('renders paragraphs, ordered and unordered lists, inline code, code blocks, emphasis, strong and links', () => {
     const md = [
-      'Run the full suite before PR. **Never** skip _flaky_ checks in `work_gate`.',
+      'Run the full suite before PR. **Never** skip _flaky_ checks in `work_item_gate`.',
       '',
       '1. Run `npm test` from `server/`.',
       '2. Fix the cause, **not** the test.',
@@ -22,7 +22,7 @@ describe('Markdown renderer', () => {
     ].join('\n')
 
     const html = render(md)
-    expect(html).toContain('<p>Run the full suite before PR. <strong>Never</strong> skip <em>flaky</em> checks in <code>work_gate</code>.</p>')
+    expect(html).toContain('<p>Run the full suite before PR. <strong>Never</strong> skip <em>flaky</em> checks in <code>work_item_gate</code>.</p>')
     expect(html).toContain('<ol><li>Run <code>npm test</code> from <code>server/</code>.</li><li>Fix the cause, <strong>not</strong> the test.</li></ol>')
     expect(html).toContain('<ul><li>Check the <a href="https://example.com/guide" target="_blank" rel="noreferrer">guide</a>.</li><li>Keep snake_case_names intact.</li></ul>')
     expect(html).toContain('<pre><code>npm test</code></pre>')

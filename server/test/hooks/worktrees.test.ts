@@ -15,7 +15,7 @@ import { OBJECTIVE, TEST_REPOSITORY, tempDir, testPorts } from '../helpers.js'
 
 const HOOK = path.resolve(import.meta.dirname, '../../../scripts/hook.mjs')
 const PLACE = { url: TEST_REPOSITORY, folder: 'worktrees' }
-const WORK_START_TOOL = 'mcp__plugin_devops-drillmaster_drillmaster__work_start'
+const WORK_START_TOOL = 'mcp__plugin_devops-drillmaster_drillmaster__work_item_start'
 
 let server: RunningServer
 let home: Awaited<ReturnType<typeof tempDir>>
@@ -43,7 +43,7 @@ const eventsSeenFrom = async (projectDir: string) =>
 async function workIn(projectDir: string, sessionId: string, issue: string) {
   expect(await runHook(projectDir, 'SessionStart', { session_id: sessionId, source: 'startup' })).toBe(0)
   expect(await runHook(projectDir, 'UserPromptSubmit', { session_id: sessionId, prompt: `do ${issue}` })).toBe(0)
-  const started = await post('/tools/call', { project: projectDir, name: 'work_start', arguments: { issue, description: `the work of ${issue}` } })
+  const started = await post('/tools/call', { project: projectDir, name: 'work_item_start', arguments: { key: issue, title: 'the work under test', description: `the work of ${issue}` } })
   expect(await runHook(projectDir, 'PostToolUse', { session_id: sessionId, tool_name: WORK_START_TOOL, tool_response: started.content })).toBe(0)
   return async () => {
     expect(await runHook(projectDir, 'PostToolUse', { session_id: sessionId, tool_name: 'Edit', tool_input: { file_path: path.join(projectDir, 'src', `${issue.slice(1)}.js`) }, tool_response: {} })).toBe(0)
@@ -89,7 +89,7 @@ describe('two git worktrees of one project', () => {
 
     const events = await eventsSeenFrom(secondWorktree)
     expect(events).toEqual(await eventsSeenFrom(mainWorktree))
-    const workItemOf = (issue: string) => events.find((event) => event.type === 'work_item_started' && event.issue === issue)! as { work_item_id: string }
+    const workItemOf = (issue: string) => events.find((event) => event.type === 'work_item_started' && event.key === issue)! as { work_item_id: string }
     const idOf = (issue: string) => workItemOf(issue).work_item_id
     const bound = events.flatMap((event) => (event.type === 'session_bound' ? [[event.session_id, event.work_item_id]] : []))
     expect(bound).toEqual([

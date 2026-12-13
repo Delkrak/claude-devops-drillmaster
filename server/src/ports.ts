@@ -7,7 +7,8 @@ export interface EventStore {
 }
 
 export interface ArtifactStore {
-  save(projectId: string, workItemId: string, artifact: { relativePath: string; mediaType: string; bytes: Buffer }): Promise<Artifact>
+  /** Saves a file as an artifact named `<eventId>-<name>`: under the event that carries it, so files of the same name don't overwrite each other. */
+  save(projectId: string, workItemId: string, artifact: { relativePath: string; mediaType: string; bytes: Buffer }, eventId: string): Promise<Artifact>
   read(projectId: string, workItemId: string, name: string): Promise<Buffer | undefined>
 }
 

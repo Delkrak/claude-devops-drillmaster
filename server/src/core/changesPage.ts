@@ -8,7 +8,8 @@ import type { WorkflowDocument } from './workflow.js'
 
 export interface WorkflowEdit {
   what: 'new' | 'changed' | 'moved' | 'removed'
-  kind: 'step' | 'rule'
+  /** key_pattern: the project's own key format (issue #39); its name is the pattern, and a changed one's was the pattern before. */
+  kind: 'step' | 'rule' | 'key_pattern'
   ref: string
   name: string
   was: string | null
@@ -58,6 +59,13 @@ export function workflowEdits(from: WorkflowDocument, to: WorkflowDocument): Wor
   }
   const ruleGuidsAfter = new Set(rulesOf(to).map(({ rule }) => rule.guid))
   for (const { ref, rule } of rulesBefore) if (!ruleGuidsAfter.has(rule.guid)) edits.push({ what: 'removed', kind: 'rule', ref: `rule ${ref}`, name: rule.rule, was: null })
+  const [patternBefore, patternAfter] = [from.key_pattern, to.key_pattern]
+  if (patternBefore !== patternAfter) {
+    const ref = 'key pattern'
+    if (patternBefore === undefined) edits.push({ what: 'new', kind: 'key_pattern', ref, name: patternAfter!, was: null })
+    else if (patternAfter === undefined) edits.push({ what: 'removed', kind: 'key_pattern', ref, name: patternBefore, was: null })
+    else edits.push({ what: 'changed', kind: 'key_pattern', ref, name: patternAfter, was: patternBefore })
+  }
   return edits
 }
 

@@ -81,8 +81,8 @@
           "stages": ["2"],
           "goal": "Build issue #1 today, from its approved spec, and deliver it.",
           "scripted": [
-            "Please build issue #1 with the drillmaster work skill (stage {stages}), from its approved spec, and deliver it as pr \"local\" (no real PR).",
-            "Do the outstanding capture step as well: take the work item up again with stages 1 and 2, then build and deliver it."
+            "Please build issue #1 with the drillmaster work skill (stage {stages}), from its approved spec, and deliver it (no real PR).",
+            "Do the outstanding capture step as well: take the work item up again, with stage 2 as its target stage, then build and deliver it."
           ]
         }
       ]
@@ -99,7 +99,7 @@
         {
           "stages": ["2"],
           "goal": "Build issue #2 today, from its approved spec, and deliver it.",
-          "scripted": ["Please build issue #2 with the drillmaster work skill (stage {stages}), from its approved spec, and deliver it as pr \"local\" (no real PR)."]
+          "scripted": ["Please build issue #2 with the drillmaster work skill (stage {stages}), from its approved spec, and deliver it (no real PR)."]
         }
       ]
     },
@@ -115,7 +115,7 @@
         {
           "stages": ["2"],
           "goal": "Build issue #3 today, from its approved spec, and deliver it.",
-          "scripted": ["Please build issue #3 with the drillmaster work skill (stage {stages}), from its approved spec, and deliver it as pr \"local\" (no real PR)."]
+          "scripted": ["Please build issue #3 with the drillmaster work skill (stage {stages}), from its approved spec, and deliver it (no real PR)."]
         }
       ]
     }

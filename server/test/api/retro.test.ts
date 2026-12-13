@@ -58,34 +58,38 @@ describe('the improvement loop', () => {
   let token: string
 
   it("sets workflow_0 from Owner's objective, once", async () => {
-    const undefinedMeasure = await tool('workflow_retrospective', { action: 'setup', drillmaster_repository: TEST_REPOSITORY, objective: 'ship features without Owner stepping in', measures: ['owner friction'] })
+    const undefinedMeasure = await tool('workflow_setup', { drillmaster_repository: TEST_REPOSITORY, objective: 'ship features without Owner stepping in', measures: ['owner friction'] })
     expect(undefinedMeasure.value).toMatch(/"owner friction" is neither counted by Drillmaster nor defined by the workflow/)
-    const oldFriction = await tool('workflow_retrospective', { action: 'setup', drillmaster_repository: TEST_REPOSITORY, objective: 'ship features', measures: ['owner_corrections_per_item'] })
+    const oldFriction = await tool('workflow_setup', { drillmaster_repository: TEST_REPOSITORY, objective: 'ship features', measures: ['owner_corrections_per_item'] })
     expect(oldFriction.value).toMatch(/owner_friction_per_item is no longer built in: define it, or measures of your own, in define_measures\./)
-    const setup = await tool('workflow_retrospective', {
-      action: 'setup',
+    // Setup is its own tool (issue #39): the old setup action is refused with the new call.
+    const oldSetup = await tool('workflow_retrospective', { action: 'setup', drillmaster_repository: TEST_REPOSITORY, objective: 'ship features', measures: ['owner friction'], define_measures: [OWNER_FRICTION] })
+    expect(oldSetup).toMatchObject({ isError: true, value: expect.stringMatching(/^workflow_retrospective has no setup action now: call workflow_setup\(\{objective, measures, define_measures\?, drillmaster_repository, folder\?\}\)\./) })
+    const setup = await tool('workflow_setup', {
       drillmaster_repository: TEST_REPOSITORY,
       objective: 'ship features without Owner stepping in',
       measures: ['owner friction'],
       define_measures: [OWNER_FRICTION],
     })
     expect(setup.value.workflow).toMatchObject({ version: '0.0.0', stages: [], measures: [OWNER_FRICTION] })
-    expect((await tool('workflow_retrospective', { action: 'setup', drillmaster_repository: TEST_REPOSITORY, objective: 'again', measures: ['minutes_per_item'] })).isError).toBe(true)
+    expect((await tool('workflow_setup', { drillmaster_repository: TEST_REPOSITORY, objective: 'again', measures: ['minutes_per_item'] })).isError).toBe(true)
   })
 
   it('runs a work item that Owner has to correct', async () => {
     await hook('SessionStart', { source: 'startup' })
     await hook('UserPromptSubmit', { prompt: 'add CSV export (issue #1)' })
-    const started = await tool('work_report', { action: 'start', issue: '#1' })
+    const started = await tool('work_item_report', { action: 'start', key: '#1', title: 'the work item under test' })
     token = started.value.agent_token
-    await hook('PostToolUse', { tool_name: 'mcp__x__work_start', tool_input: { issue: '#1' }, tool_response: { work_item_id: started.value.work_item_id } })
+    await hook('PostToolUse', { tool_name: 'mcp__x__work_item_start', tool_input: { key: '#1', title: 'the work item under test' }, tool_response: { work_item_id: started.value.work_item_id } })
     await hook('UserPromptSubmit', { prompt: 'you never ran the tests' })
     await hook('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout: 'ok' } })
-    expect((await tool('work_report', { token, action: 'deliver', pr: '#2' })).value).toMatchObject({ pr: '#2' })
-    const unknownRef = await tool('work_report', { token, action: 'post_mortem', keep: [{ refs: ['step 1.1'], text: 'x' }], change: [], experiment_reflections: [] })
+    // Workflow 0.0.0 has no stages: its built-in step 0.1 is the gate to pass before delivery.
+    expect((await tool('work_item_report', { token, action: 'deliver' })).value).toMatch(/Every work gate must pass/)
+    expect((await tool('work_item_gate', { token, step: '0.1', text: 'CSV export, tests green' })).value).toMatchObject({ verdict: 'accepted', done: true })
+    const unknownRef = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [{ refs: ['step 1.1'], text: 'x' }], change: [], experiment_reflections: [] } })
     expect(unknownRef.value).toBe('There is no step 1.1 in workflow 0.0.0.')
-    const pm = await tool('work_report', { token, action: 'post_mortem', keep: [{ refs: [], text: 'small PR' }], change: [{ refs: ['tool work_report'], text: 'a step for tests' }], experiment_reflections: [] })
-    expect(pm.value).toMatchObject({ recorded: 'post_mortem' })
+    const delivered = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [{ refs: [], text: 'small PR' }], change: [{ refs: ['tool work_item_report'], text: 'a step for tests' }], experiment_reflections: [] } })
+    expect(delivered.value).toMatchObject({ key: '#1', post_mortem: 'recorded', summary: 'CSV export, tests green' })
     await app.idle()
     const pms = (await state()).events.filter((e: any) => e.type === 'post_mortem_written').map((e: any) => e.author)
     expect(pms.sort()).toEqual(['agent', 'drillmaster'])
@@ -97,7 +101,11 @@ describe('the improvement loop', () => {
   })
 
   it("runs the retrospective from the post mortems and Owner's corrections: findings only, to discuss with Owner", async () => {
-    const retro = await tool('workflow_retrospective', { action: 'run' })
+    // It takes no action now (issue #39): the old run action is refused with the new call, before anything runs.
+    const oldRun = await tool('workflow_retrospective', { action: 'run' })
+    expect(oldRun).toMatchObject({ isError: true, value: 'workflow_retrospective takes no action now: call workflow_retrospective({}) to run it.' })
+    expect(reviewer.requests.some((r) => r.kind === 'retrospective')).toBe(false)
+    const retro = await tool('workflow_retrospective', {})
     expect(retro.value.findings.improve).toEqual([{ refs: [], text: 'add a test step' }])
     expect(retro.value).not.toHaveProperty('proposals')
     expect(retro.value.note).toMatch(/discuss them with Owner.*stage it: workflow_stage\(\{action: 'add'/)
@@ -152,7 +160,7 @@ describe('the improvement loop', () => {
   })
 
   it('starts the next work item on the new workflow', async () => {
-    const next = await tool('work_report', { action: 'start', issue: '#3' })
+    const next = await tool('work_item_report', { action: 'start', key: '#3', title: 'the work item under test' })
     expect(next.value).toMatchObject({ stage: 1, step: 1, workflow_version: '1.0.0' })
     expect(next.text).toContain('## Work step 1.1: run the tests')
     expect(next.text).toContain('Run npm test and fix what is red.')

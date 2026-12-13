@@ -2,6 +2,7 @@ import type { ComplaintsGrouped, DrillmasterEvent, PostMortemWritten, WorkReport
 import { marksOf, OLD_FRICTION } from './marks.js'
 import { extractFirstJsonObject } from './review.js'
 import { foldState } from './state.js'
+import { currentToolName, namesOfTool } from './toolNames.js'
 
 export const COMPLAINT_GROUPING_REVIEW_KIND = 'complaint_grouping'
 
@@ -45,14 +46,15 @@ export function complaintsByTool(events: readonly DrillmasterEvent[], toolNames:
       const postMortem = event as PostMortemWritten
       const source = postMortem.author === 'drillmaster' ? 'drillmaster post mortem' : 'agent post mortem'
       postMortem.change.forEach((feedback, index) => {
-        const toolsMentioned = new Set(feedback.refs.flatMap((mention) => TOOL_REF.exec(mention.ref)?.[1] ?? []))
+        // A tool named by its name before 0.15 is grouped under its name now.
+        const toolsMentioned = new Set(feedback.refs.flatMap((mention) => TOOL_REF.exec(mention.ref)?.[1] ?? []).map(currentToolName))
         for (const tool of toolsMentioned) addComplaint(tool, { id: `${event.id}#${index}`, at: event.at, source, work_item_id: event.work_item_id, issue: issueOf(event.work_item_id), text: feedback.text })
       })
     }
     if (event.type === 'work_reported' && (event as WorkReported).kind === 'impediment') {
       const report = event as WorkReported
-      // A tool is named on its own or with its MCP prefix: "work_gate", "mcp__drillmaster__work_gate".
-      for (const tool of toolNames.filter((name) => new RegExp(`(?<![A-Za-z0-9])${name}(?![A-Za-z0-9_])`).test(report.text))) {
+      // A tool is named on its own or with its MCP prefix, "work_item_gate" or "mcp__drillmaster__work_item_gate", or by its name before 0.15.
+      for (const tool of toolNames.filter((name) => namesOfTool(name).some((named) => new RegExp(`(?<![A-Za-z0-9])${named}(?![A-Za-z0-9_])`).test(report.text)))) {
         addComplaint(tool, { id: event.id, at: event.at, source: 'agent impediment', work_item_id: report.work_item_id, issue: issueOf(report.work_item_id), text: report.text })
       }
     }
@@ -69,7 +71,8 @@ export function drillmasterPageView(events: readonly DrillmasterEvent[], toolNam
   const tools = [...complaintsByTool(eventsUntilAt, toolNames)].map(([tool, complaints]): ToolComplaints => {
     const complaintById = new Map(complaints.map((complaint) => [complaint.id, complaint]))
     const problems = (latestGrouping?.groups ?? [])
-      .filter((group) => group.tool === tool)
+      // A grouping stored before 0.15 names the tool as it was called then.
+      .filter((group) => currentToolName(group.tool) === tool)
       .map((group) => ({ summary: group.summary, complaints: group.complaints.flatMap((id) => complaintById.get(id) ?? []).sort(newestFirst) }))
       .filter((problem) => problem.complaints.length > 0)
       .sort((a, b) => b.complaints.length - a.complaints.length)

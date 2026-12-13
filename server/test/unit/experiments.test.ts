@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { judgeExperiment, judgeExperiments } from '../../src/core/experiments.js'
-import { measureBaselineSd, splitMeasureByInput, standardDeviation, type ItemMeasures } from '../../src/core/measures.js'
+import { measureBaselineSd, splitMeasureByLabel, standardDeviation, type ItemMeasures } from '../../src/core/measures.js'
 import { EXPERIMENT_1, WORKFLOW_2 } from '../helpers.js'
 
-const item = (n: number, corrections: number, version = '2.0.0', inputs: Record<string, string> = {}): ItemMeasures => ({
+const item = (n: number, corrections: number, version = '2.0.0', labels: Record<string, boolean> = {}, inputs: Record<string, string> = {}): ItemMeasures => ({
   work_item_id: `wi_${n}`,
   issue: `#${n}`,
   workflow_version: version,
   delivered_at: `2026-11-1${n}T10:00:00Z`,
   inputs,
+  labels,
   passed_step_guids: [],
   rejections_by_rule: {},
   values: { owner_friction_per_item: corrections, gate_rejections_per_item: 0, review_rounds_per_item: 0, minutes_per_item: n, tool_calls_per_item: 1 },
@@ -48,12 +49,13 @@ describe('measure helpers', () => {
     expect(measureBaselineSd([item(1, 2), item(2, 2)], 'owner_friction_per_item')).toBe(0)
   })
 
-  it('splits a measure by a work item input', () => {
-    const items = [item(1, 2, '2.0.0', { size: 'small' }), item(2, 4, '2.0.0', { size: 'large' }), item(3, 0, '2.0.0', { size: 'small' }), item(4, 1)]
-    expect(splitMeasureByInput(items, 'owner_friction_per_item', 'size')).toEqual([
-      { option: 'small', items: 2, mean: 1 },
-      { option: 'large', items: 1, mean: 4 },
-      { option: 'not set', items: 1, mean: 1 },
+  it('splits a measure by a work item label, the items before labels by the input it came from', () => {
+    const small = { guid: 'guid-small', from_input: { name: 'size', option: 'small' } }
+    const items = [item(1, 2, '2.0.0', { 'guid-small': true }), item(2, 4, '2.0.0', { 'guid-small': false }), item(3, 0, '1.0.0', {}, { size: 'small' }), item(4, 1)]
+    expect(splitMeasureByLabel(items, 'owner_friction_per_item', small)).toEqual([
+      { option: 'true', items: 2, mean: 1 },
+      { option: 'false', items: 1, mean: 4 },
+      { option: 'not reported', items: 1, mean: 1 },
     ])
   })
 })

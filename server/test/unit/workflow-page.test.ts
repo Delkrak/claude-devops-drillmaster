@@ -68,8 +68,8 @@ describe('the Workflow page', () => {
 
   it('says each condition in plain words', () => {
     const page = workflowPageView(project(seedWorkflow()))!
-    expect(stepOf(page, 2, 1).when).toBe('kind is bug')
-    expect(stepOf(page, 3, 3).when).toBe('kind is feature or user visible is yes')
+    expect(stepOf(page, 2, 1).when).toBe('bug')
+    expect(stepOf(page, 3, 3).when).toBe('feature or user visible')
     expect(stepOf(page, 1, 1).when).toBeNull()
   })
 
@@ -79,6 +79,14 @@ describe('the Workflow page', () => {
     expect(stepOf(page, 2, 1).here_now).toEqual([])
     expect(stepOf(page, 2, 2).here_now.map((item) => item.issue)).toEqual(['#wi_1'])
     expect(page.stages[1]!.here_now.map((item) => item.issue)).toEqual(['#wi_1'])
+  })
+
+  it('counts an item at the built-in step 0.1 of a workflow with no stages yet as open, not as ready to deliver', () => {
+    const empty = migrateWorkflow({ ...seedWorkflow(), stages: [] } as never)
+    const events = [...project(empty), event({ type: 'work_item_started', work_item_id: 'wi_1', key: 'KEE-1', title: 'export', description: '', workflow_version: empty.version, token_hash: 'h', stage: 0, step: 1 })]
+    const page = workflowPageView(events)!
+    expect(page.at_built_in_step.map((item) => item.work_item_id)).toEqual(['wi_1'])
+    expect(page.waiting_to_deliver).toEqual([])
   })
 
   it('places an item on an older version at the same step in the current one', () => {
@@ -177,7 +185,7 @@ describe("every step's process and rules, and the workflow after the staged chan
         purpose: 'it works',
         steps: [
           { n: 1, name: 'run the tests', instruction: 'Run npm test.', gate: 'self', rules: ['test 1.1'], report: ['test result'], update: 'minor' },
-          { n: 2, name: 'describe the PR', instruction: 'Write the PR description.', gate: 'owner', rules: [], report: ['PR link'], skippable: 'owner' },
+          { n: 2, name: 'describe the PR', instruction: 'Write the PR description.', gate: 'owner', rules: [], report: ['PR link'], skippable: 'owner', if: "kind == 'feature'" },
           { n: 3, name: 'old step', instruction: 'Do the old thing.', gate: 'self', rules: [], report: [] },
         ],
       },
@@ -201,9 +209,11 @@ describe("every step's process and rules, and the workflow after the staged chan
       skippable: null,
       update: 'minor',
       when: null,
-      inputs: [{ name: 'kind', by: 'agent', instruction: 'What kind of work is it?', options: [{ value: 'bug', description: 'a fault' }, { value: 'feature', description: 'new' }] }],
+      labels: [],
       rules: [{ ref: 'test 1.1', policy: 'test', id: '1.1', rule: 'the tests run green', verified_by: 'the test output' }],
     })
+    // A step's labels are those its if (or its stage's) reads.
+    expect(page.stages[0]!.steps[1]!.process).toMatchObject({ when: 'feature', labels: [{ name: 'feature', description: 'new. What kind of work is it? One of: bug, feature.' }] })
     expect(page.tool_captures).toEqual([{ name: 'failures', command: 'npm test', keep: '|= "FAIL"' }])
     expect(page).toMatchObject({ staged: null, after: null })
   })
@@ -250,5 +260,20 @@ describe("every step's process and rules, and the workflow after the staged chan
     expect(page.after!.removed_stages).toEqual([
       { n: 1, name: 'build', steps: [{ ref: '1.1', name: 'run the tests' }, { ref: '1.2', name: 'describe the PR' }, { ref: '1.3', name: 'old step' }] },
     ])
+  })
+
+  it("shows the project's own key pattern, now and after the staged change (issue #39)", () => {
+    expect(workflowPageView([init])!.key_pattern).toBeNull()
+    const page = workflowPageView([init, staged('s1', null, 'keys are Linear keys', [{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }])])!
+    expect(page).toMatchObject({ key_pattern: null, staged: { level: 'patch', after_version: '1.0.1' }, after: { key_pattern: 'KEE-\\d+' } })
+    const withPattern = { ...init, workflow: { ...WORKFLOW, key_pattern: 'KEE-\\d+' } } as DrillmasterEvent
+    const removed = workflowPageView([withPattern, staged('s1', null, 'any key', [{ op: 'set_key_pattern', pattern: '' }])])!
+    expect(removed).toMatchObject({ key_pattern: 'KEE-\\d+', after: { key_pattern: null } })
+  })
+
+  it("names a waiting edit of one change as the patch it is (issue #39)", () => {
+    const first = staged('s1', null, 'lint first', [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }])
+    const asked = { id: 'a1', at: '2026-11-20T09:05:00Z', type: 'stage_asked', staging: { action: 'amend', n: 1, purpose: 'Owner fixed lint' }, key: 'amend-1-x', ask: 'Do you want to change the staged change "lint first": its purpose?', on_version: '1.0.0' } as DrillmasterEvent
+    expect(workflowPageView([init, first, asked])!.asked).toMatchObject({ edit: 'patch', change: 'lint first', purpose: 'Owner fixed lint' })
   })
 })

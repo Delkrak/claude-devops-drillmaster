@@ -171,3 +171,29 @@ test('the Process page closed, opened, and staged at 800 and 1440 @screens', asy
     await stage({ action: 'remove', n: 1 })
   }
 })
+
+// Issue #39 on the demo: #1 by its key and title, its labels as reported, Drillmaster's label checks
+// opened, and the screenshot handed in at the Owner gate; the work items list; the key format.
+test('the work item labels, label checks and handed-in files @screens', async ({ page }) => {
+  mkdirSync(SCREENS, { recursive: true })
+  const { VIEWER_PORT } = await import('./port.js')
+  const demo = `http://127.0.0.1:${VIEWER_PORT}`
+  const { project } = (await (await page.request.get(`${demo}/api/served`)).json()) as { project: string }
+  const items = ((await (await page.request.get(`${demo}/api/projects/${project}/work-items`)).json()) as { items: { key: string; work_item_id: string }[] }).items
+  await page.goto(`${demo}/#/p/${project}/items/${items.find((item) => item.key === '#1')!.work_item_id}`)
+  await page.getByTestId('item-labels').waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  await page.getByRole('button', { name: /^label checks/ }).click()
+  await page.screenshot({ path: path.join(SCREENS, 'labels-0-item.png') })
+  const ownerApproves = page.getByRole('button', { name: '2.1 Owner approves', exact: true })
+  await ownerApproves.click()
+  await page.mouse.move(0, 0)
+  await ownerApproves.evaluate((element) => window.scrollTo(0, element.getBoundingClientRect().top + window.scrollY - 140))
+  await page.screenshot({ path: path.join(SCREENS, 'labels-1-handed-in.png') })
+  await page.goto(`${demo}/#/p/${project}/items`)
+  await page.getByTestId('item-row').first().waitFor()
+  await page.screenshot({ path: path.join(SCREENS, 'labels-2-list.png') })
+  await page.goto(`${demo}/`)
+  await page.getByTestId('key-format').waitFor()
+  await page.screenshot({ path: path.join(SCREENS, 'labels-3-workflow.png') })
+})

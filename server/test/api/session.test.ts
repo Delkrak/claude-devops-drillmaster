@@ -6,7 +6,7 @@ import { OBJECTIVE, TEST_REPOSITORY, testPorts, workToolCall } from '../helpers.
 let server: RunningServer
 const PROJECT = '/projects/session'
 const SESSION = 'session-1'
-const WORK_START = 'mcp__plugin_devops-drillmaster_drillmaster__work_start'
+const WORK_START = 'mcp__plugin_devops-drillmaster_drillmaster__work_item_start'
 
 const post = async (route: string, body: unknown) => {
   const res = await fetch(`${server.url}${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -45,12 +45,13 @@ describe('a session working one item on workflow_0', () => {
   })
 
   it('starts the work item and binds the session from the PostToolUse hook', async () => {
-    const started = await tool('work_report', { action: 'start', issue: '#12' })
-    expect(started.value).toMatchObject({ work_item_id: 'wi_1', agent_token: 'secret_1', stage: null, step: null })
+    const started = await tool('work_item_report', { action: 'start', key: '#12', title: 'the work item under test' })
+    // Workflow 0.0.0 has no stages: the work item starts at the built-in step 0.1.
+    expect(started.value).toMatchObject({ work_item_id: 'wi_1', key: '#12', title: 'the work item under test', agent_token: 'secret_1', stage: 0, step: 1 })
     token = started.value.agent_token
     await hook('PostToolUse', {
       tool_name: WORK_START,
-      tool_input: { issue: '#12', description: 'the work item under test' },
+      tool_input: { key: '#12', title: 'the work item under test', description: 'the work item under test' },
       tool_response: [{ type: 'text', text: JSON.stringify(started.value, null, 2) }],
     })
     expect((await state()).state.sessions[SESSION]).toEqual({ session_id: SESSION, work_item_id: 'wi_1' })
@@ -72,10 +73,10 @@ describe('a session working one item on workflow_0', () => {
   })
 
   it('never stores Agent\'s token, only its hash, even when tools carry it', async () => {
-    const response = await tool('work_status', { token })
-    await hook('PreToolUse', { tool_name: 'mcp__x__work_status', tool_input: { token } })
+    const response = await tool('work_item_status', { token })
+    await hook('PreToolUse', { tool_name: 'mcp__x__work_item_status', tool_input: { token } })
     await hook('PostToolUse', {
-      tool_name: 'mcp__x__work_status',
+      tool_name: 'mcp__x__work_item_status',
       tool_input: { token },
       tool_response: [{ type: 'text', text: JSON.stringify({ agent_token: token, ...response.value }, null, 2) }],
     })
@@ -84,17 +85,17 @@ describe('a session working one item on workflow_0', () => {
     expect(stored).toContain('[redacted]')
   })
 
-  it('answers work_status for the token holder only', async () => {
-    const status = await tool('work_status', { token })
-    expect(status.value).toMatchObject({ work_item_id: 'wi_1', issue: '#12', stage: null, step: null, pending_gate: null, sessions: [SESSION], traces: 6 })
-    const withTraces = await tool('work_status', { token, last: 5, stage: 1 })
-    expect(withTraces.value.last_reports).toEqual([])
-    expect((await tool('work_status', { token: 'stolen' })).isError).toBe(true)
+  it('answers work_item_status for the token holder only', async () => {
+    const status = await tool('work_item_status', { token })
+    expect(status.value).toMatchObject({ work_item_id: 'wi_1', key: '#12', title: 'the work item under test', stage: 0, step: 1, pending_gate: null, sessions: [SESSION], traces: 6 })
+    const atStep = await tool('work_item_status', { token, step: '0.1' })
+    expect(atStep.value.captured.reports).toEqual([])
+    expect((await tool('work_item_status', { token: 'stolen' })).isError).toBe(true)
   })
 
-  it('refuses unknown hook events and bad work_report calls', async () => {
+  it('refuses unknown hook events and bad work tool calls', async () => {
     expect((await hook('Bogus', {})).status).toBe(404)
-    expect((await tool('work_report', { action: 'start' })).isError).toBe(true)
-    expect((await tool('work_report', { action: 'fly' })).isError).toBe(true)
+    expect((await tool('work_item_report', { action: 'start' })).isError).toBe(true)
+    expect((await tool('work_item_report', { action: 'fly' })).isError).toBe(true)
   })
 })
