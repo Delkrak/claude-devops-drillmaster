@@ -10,12 +10,21 @@ import { Shell } from '../ui/Shell'
 import { Key, type KeyMark } from '../ui/workflow/Key'
 import { stopKindOf } from '../ui/workflow/marks'
 import { Tip } from '../ui/workflow/Tip'
+import { ItemLabels } from './item/Labels'
 import { Route, type OpenedDepths } from './item/Route'
 import type { DetailDepth } from './item/StepDetail'
 import { keyMeasuresOf } from './measures'
 import { ProjectNav, stagedIndicatorOf } from './ProjectNav'
 
 export function ItemState({ page }: { page: Page }) {
+  if (page.abandoned) {
+    return (
+      <>
+        abandoned <Strong>{dayAndTime(page.abandoned.at)}</Strong>
+        {page.abandoned.step ? <> at step {page.abandoned.step}</> : null}
+      </>
+    )
+  }
   if (page.delivered) {
     return (
       <>
@@ -100,7 +109,14 @@ export function WorkItemPage({ projectId, workItemId, at }: { projectId: string;
       <Loading loaded={loaded}>
         {(loadedPage) => (
           <RouteColumn>
-            <ItemTitle issue={loadedPage.issue} kind={loadedPage.kind} state={<ItemState page={loadedPage} />} description={loadedPage.description} />
+            <ItemTitle
+              itemKey={loadedPage.key}
+              title={loadedPage.title}
+              issue={loadedPage.issue}
+              state={<ItemState page={loadedPage} />}
+              labels={<ItemLabels labels={loadedPage.labels} records={loadedPage.label_records} />}
+              description={loadedPage.description}
+            />
             <Route
               projectId={projectId}
               page={loadedPage}

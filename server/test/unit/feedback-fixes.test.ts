@@ -20,6 +20,7 @@ const item = (n: number, friction: number, passed: string[], rejections: Record<
   workflow_version: '2.0.0',
   delivered_at: `2026-11-1${n}T10:00:00Z`,
   inputs: {},
+  labels: {},
   passed_step_guids: passed,
   rejections_by_rule: rejections,
   values: { owner_friction_per_item: friction, gate_rejections_per_item: Object.values(rejections).reduce((sum, count) => sum + count, 0), review_rounds_per_item: 0, minutes_per_item: 1, tool_calls_per_item: 1 },
@@ -89,7 +90,7 @@ describe("the session's work stages, in outline", () => {
     const workflow = structuredClone(WORKFLOW_3)
     workflow.stages[1]!.steps[0]!.skippable = 'owner'
     workflow.stages[0]!.steps[1]!.if = "kind == 'feature'"
-    expect(renderSessionOutline(workflow, null, { stage: 1, step: 2 })).toBe(
+    expect(renderSessionOutline(workflow, () => true, { stage: 1, step: 2 })).toBe(
       [
         "**This session's work stages** (each step's instruction comes when you reach it):",
         '- Stage 1 "build"',
@@ -99,7 +100,7 @@ describe("the session's work stages, in outline", () => {
         '  - 2.1 Owner approves (Owner gate, skippable (Owner decides))',
       ].join('\n'),
     )
-    expect(renderSessionOutline(workflow, [workflow.stages[1]!.guid], { stage: 2, step: 1 })).not.toContain('Stage 1')
+    expect(renderSessionOutline(workflow, (stage) => stage.n === 2, { stage: 2, step: 1 })).not.toContain('Stage 1')
   })
 })
 

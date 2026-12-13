@@ -136,23 +136,27 @@ export const FirstScreen = ({
   children,
   testId,
   objective,
+  keyFormat,
   kpis = [],
   onScrollToSteps,
 }: {
   children: ReactNode
   testId: string
   objective?: string
+  /** The format of a work item's key, under the objective. */
+  keyFormat?: ReactNode
   kpis?: readonly KpiStat[]
   onScrollToSteps?: () => void
 }) => (
   <section data-testid={testId} {...stylex.props(styles.firstScreen)}>
-    {(objective || kpis.length > 0) && (
+    {(objective || keyFormat || kpis.length > 0) && (
       <div {...stylex.props(styles.headerBlock)}>
         {objective && (
           <p data-testid="project-objective" {...stylex.props(styles.objective)}>
             <InlineMarkdown text={objective} />
           </p>
         )}
+        {keyFormat}
         {kpis.length > 0 && (
           <div data-testid="measure-cards" {...stylex.props(styles.kpiGrid)}>
             {kpis.map((kpi) => (

@@ -2,16 +2,16 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { folderKey } from '../../src/adapters/projects.js'
 import { UnavailableReviewer } from '../../src/adapters/reviewers.js'
 import { Drillmaster } from '../../src/app.js'
-import { stagedEditKey, type StagedEdit } from '../../src/core/questions.js'
+import { stagedEditKey, stagedEditOf } from '../../src/core/questions.js'
 import { applyWorkflowOps, WorkflowOp } from '../../src/core/retro.js'
-import { FINDINGS, OWNER_ASKS_TO_STAGE, OWNER_REFUSES_TO_STAGE, ownerAsksToStage, ownerDecides, reviewOf, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
+import { FINDINGS, OWNER_ASKS_TO_STAGE, OWNER_REFUSES_TO_STAGE, ownerAsksToStage, ownerDecides, reviewOf, seedWorkflow, stageAndApply, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 const PROJECT = '/projects/stage'
 let app: Drillmaster
 let ports: ReturnType<typeof testPorts>
 
 const stage = async (args: Record<string, unknown>) => {
-  if (['add', 'amend', 'remove'].includes(args.action as string) && !ownerIsSilent) await ownerAsksToStage(app, PROJECT)
+  if (['add', 'patch', 'remove'].includes(args.action as string) && !ownerIsSilent) await ownerAsksToStage(app, PROJECT)
   const result = await app.callTool(PROJECT, 'workflow_stage', args)
   return result.isError ? (result.content[0] as { text: string }).text : (result.structuredContent as any)
 }
@@ -43,7 +43,7 @@ describe('the staged change, edit by edit', () => {
 
   it('records every retrospective that runs while it is staged', async () => {
     ports.reviewer.enqueue('retrospective', FINDINGS)
-    await app.callTool(PROJECT, 'workflow_retrospective', { action: 'run' })
+    await app.callTool(PROJECT, 'workflow_retrospective', {})
     expect((await stage({ action: 'show' })).retrospectives).toEqual([expect.any(String)])
   })
 
@@ -52,18 +52,31 @@ describe('the staged change, edit by edit', () => {
     expect(await stage({ action: 'add', ...DESCRIBE })).toMatchObject({ after_version: '4.0.0', level: 'major' })
     expect(await stage({ action: 'remove', n: 2 })).toMatch(/Change 2 \("describe the PR better"\) doesn't apply: There is no step 1\.3/)
     const lintLast = [{ op: 'add_step', stage: '1', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }]
-    expect(await stage({ action: 'amend', n: 2, ops: lintLast })).toMatch(/This edit makes change 3 \("describe the PR better"\) touch other stages, steps or rules than before/)
-    expect(await stage({ action: 'amend', n: 1, change: 'run the tests twice, always' })).toMatchObject({ changes: [{ change: 'run the tests twice, always' }, { change: 'lint before the PR' }, { change: 'describe the PR better' }] })
-    expect(await stage({ action: 'amend', n: 9, change: 'x' })).toMatch(/There is no change 9: the staged change has 3/)
+    expect(await stage({ action: 'patch', n: 2, patch: { ops: lintLast } })).toMatch(/This edit makes change 3 \("describe the PR better"\) touch other stages, steps or rules than before/)
+    expect(await stage({ action: 'patch', n: 1, patch: { change: 'run the tests twice, always' } })).toMatchObject({ changes: [{ change: 'run the tests twice, always' }, { change: 'lint before the PR' }, { change: 'describe the PR better' }] })
+    expect(await stage({ action: 'patch', n: 9, patch: { change: 'x' } })).toMatch(/There is no change 9: the staged change has 3/)
   })
 
   it('withdraws a hand-in on any edit, and numbers the next one on', async () => {
     ports.reviewer.enqueue('stage_review', reviewOf())
     expect(await stage({ action: 'hand_in' })).toMatchObject({ hand_in: { n: 1, decided: null } })
-    expect(await stage({ action: 'amend', n: 3, purpose: 'Owner asked what the PR does' })).toMatchObject({ hand_in: null, note: expect.stringContaining('Hand-in 1 is withdrawn') })
+    expect(await stage({ action: 'patch', n: 3, patch: { purpose: 'Owner asked what the PR does' } })).toMatchObject({ hand_in: null, note: expect.stringContaining('Hand-in 1 is withdrawn') })
     expect((await app.state(PROJECT)).ownerWordsUndecided).toEqual({})
     ports.reviewer.enqueue('stage_review', reviewOf())
     expect(await stage({ action: 'hand_in' })).toMatchObject({ hand_in: { n: 2 } })
+  })
+
+  it('stores a patch as an amend was stored, its fields at the top level, and refuses the old amend with the new call (issue #39)', async () => {
+    const patched = (await events()).findLast((event) => event.type === 'change_staged' && event.n === 3)!
+    expect(patched).toMatchObject({ edit: 'amend', n: 3, purpose: 'Owner asked what the PR does' })
+    expect(patched).not.toHaveProperty('patch')
+    const before = (await events()).length
+    expect(await stage({ action: 'amend', n: 3, purpose: 'x' })).toBe(
+      'workflow_stage has no amend action now: call workflow_stage({action: "patch", n, patch: {change?, purpose?, ops?, open_items?}}), giving only what changes.',
+    )
+    expect(await stage({ action: 'patch', n: 3, purpose: 'x' })).toMatch(/patch takes what changes in `patch`: workflow_stage\(\{action: "patch", n, patch: \{change\?, purpose\?, ops\?, open_items\?\}\}\)/)
+    expect(await stage({ action: 'patch', n: 3, patch: {} })).toMatch(/A patch changes at least one of change, purpose, ops and open_items/)
+    expect((await events()).slice(before).filter((event) => event.type !== 'work_trace')).toEqual([])
   })
 
   it('ignores an edit another machine made on a staged change that had moved on', async () => {
@@ -175,7 +188,7 @@ describe('one yes, one change, unless Owner names each', () => {
   const staged = async () => ((await one.state(DIR)).staged?.changes ?? []).map((change) => change.change)
   /** The reader's answer, scripted: it accepts the edit on these words of that line. */
   const readerSays = (edit: Record<string, unknown>, event: string, quote: string) =>
-    onePorts.reviewer.enqueue('owner_words', { decided: [{ question: `staged_edit ${stagedEditKey(edit as StagedEdit)}`, decision: 'accepted', event, quote }] })
+    onePorts.reviewer.enqueue('owner_words', { decided: [{ question: `staged_edit ${stagedEditKey(stagedEditOf(edit))}`, decision: 'accepted', event, quote }] })
   const add = (change: Record<string, unknown>) => ({ action: 'add', ...change })
 
   beforeAll(async () => {
@@ -218,10 +231,10 @@ describe('one yes, one change, unless Owner names each', () => {
     const yes = ((await onePorts.store.read(folderKey(DIR))) as any[]).findLast((event) => event.type === 'work_trace')!.id
     readerSays(add(TWICE), yes, 'yes, sounds good')
     expect(await call(add(TWICE))).toMatchObject({ changes: [{}, {}, { change: 'run the tests twice' }] })
-    const purpose = { action: 'amend', n: 3, purpose: 'Owner saw flaky tests' }
+    const purpose = { action: 'patch', n: 3, patch: { purpose: 'Owner saw flaky tests' } }
     readerSays(purpose, yes, 'sounds good')
     expect(await call(purpose)).toMatch(/Not staged.*a yes stages one change/)
-    const purposeAgain = { ...purpose, purpose: 'Owner saw flaky tests again' }
+    const purposeAgain = { ...purpose, patch: { purpose: 'Owner saw flaky tests again' } }
     readerSays(purposeAgain, yes, 'make the purpose flaky tests')
     expect(await call(purposeAgain)).toMatch(/Not staged.*not in it word for word/)
     expect(await staged()).toEqual(['lint before the PR', 'describe the PR better', 'run the tests twice'])
@@ -242,7 +255,7 @@ describe("Agent's question waits for Owner", () => {
     return result.isError ? (result.content[0] as { text: string }).text : (result.structuredContent as any)
   }
   const staged = async () => ((await asks.state(DIR)).staged?.changes ?? []).map((change) => change.change)
-  const keyOf = (edit: Record<string, unknown>) => `staged_edit ${stagedEditKey(edit as StagedEdit)}`
+  const keyOf = (edit: Record<string, unknown>) => `staged_edit ${stagedEditKey(stagedEditOf(edit))}`
   const add = (change: Record<string, unknown>) => ({ action: 'add', ...change })
   /** The reader finds nothing about this edit in Owner's words (the test's reader would take Owner's last no for it). */
   const readerFindsNothing = () => asksPorts.reviewer.enqueue('owner_words', { decided: [] })
@@ -313,14 +326,15 @@ describe("Agent's question waits for Owner", () => {
     expect(await staged()).toEqual(['lint before the PR', 'run the tests twice', 'describe the PR better', other.change, 'number the PR'])
   })
 
-  it("names what an amend changes, shows its operations whole, and refuses operations too long to show", async () => {
+  it("names what a patch changes, shows its operations whole, and refuses operations too long to show", async () => {
     const ops = [{ op: 'change_step', step: '1.1', instruction: `Run npm test twice. ${'x'.repeat(9_000)}` }]
-    expect(await call({ action: 'amend', n: 2, ops })).toMatch(/Ask Owner: "Do you want to change the staged change "run the tests twice": its workflow operations, to the ones below\?"/)
+    expect(await call({ action: 'patch', n: 2, patch: { ops } })).toMatch(/Ask Owner: "Do you want to change the staged change "run the tests twice": its workflow operations, to the ones below\?"/)
     expect((await asks.state(DIR)).stageAsk!.staging.ops).toEqual(ops)
     const tooLong = [{ op: 'change_step', step: '1.1', instruction: 'x'.repeat(10_001) }]
-    expect(await call({ action: 'amend', n: 2, ops: tooLong })).toMatch(/longer than 10000 characters.*Split it/)
+    expect(await call({ action: 'patch', n: 2, patch: { ops: tooLong } })).toMatch(/longer than 10000 characters.*Split it/)
     await says('yes, those operations')
-    await call({ action: 'show' })
+    // The waiting question names the call as Agent makes it now.
+    expect(await call({ action: 'show' })).toMatchObject({ waiting_question: { edit: 'patch', n: 2, patch: { ops } } })
     const shown = asksPorts.reviewer.requests.findLast((request) => request.kind === 'owner_words')!.prompt
     expect(shown).toContain('## Its workflow operations, whole')
     expect(shown).toContain('x'.repeat(9_000))
@@ -356,7 +370,7 @@ describe('every action with an edit Owner did not ask for waiting', () => {
     await app.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt: 'stage my changes and commit them' })
     expect(((await call({ action: 'add', ...TWICE })).content[0] as { text: string }).text).toMatch(/^Not staged/)
     const before = await changeStaged()
-    for (const args of [{ action: 'show' }, { action: 'add', ...DESCRIBE }, { action: 'amend', n: 1, purpose: 'changed' }, { action: 'remove', n: 1 }, { action: 'rebase' }, { action: 'hand_in' }, { action: 'apply' }, { action: 'drop' }]) {
+    for (const args of [{ action: 'show' }, { action: 'add', ...DESCRIBE }, { action: 'patch', n: 1, patch: { purpose: 'changed' } }, { action: 'remove', n: 1 }, { action: 'rebase' }, { action: 'hand_in' }, { action: 'apply' }, { action: 'drop' }]) {
       await call(args)
       expect([args.action, await changeStaged()]).toEqual([args.action, before])
       expect((await app.state(DIR)).staged!.changes.map((change) => change.change)).toEqual(['lint before the PR'])
@@ -376,5 +390,17 @@ describe('staging with the reviewer failing', () => {
     expect((refused.content[0] as { text: string }).text).toMatch(/^Not staged: Drillmaster could not read Owner's words: the reviewer timed out\. This is not Owner's answer\./)
     expect((await app.state(DIR)).staged).toBeNull()
     expect((await app.state(DIR)).ownerWordsJudged).toEqual({})
+  })
+})
+
+describe("a project's own key pattern, staged and applied (issue #39)", () => {
+  it('is a patch with no experiment, shown by workflow_get from then on', async () => {
+    const DIR = '/projects/key-pattern'
+    const ports = testPorts()
+    await seedWorkflow(ports, DIR, WORKFLOW_3)
+    const app = new Drillmaster(ports)
+    const applied = await stageAndApply(app, ports.reviewer, DIR, [{ change: 'keys are Linear keys', ops: [{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }] }])
+    expect(applied.structuredContent).toMatchObject({ workflow_version: '3.0.1', level: 'patch', experiment: null })
+    expect((await app.callTool(DIR, 'workflow_get', {})).structuredContent).toMatchObject({ kind: 'overview', version: '3.0.1', key_pattern: 'KEE-\\d+' })
   })
 })

@@ -48,7 +48,10 @@ function MarkText({ mark, measures, placed }: { mark: ItemMark; measures: readon
   )
 }
 
-function WhatHappened({ step, measures }: { step: WorkItemPageStep; measures: readonly ShownMeasure[] }) {
+/** Where a work item's artifact is served, by its name. */
+export type ArtifactUrl = (name: string) => string
+
+function WhatHappened({ step, measures, artifactUrl }: { step: WorkItemPageStep; measures: readonly ShownMeasure[]; artifactUrl?: ArtifactUrl }) {
   const { happened } = step
   const nothingHappened = !happened.skip && happened.verdicts.length === 0 && !happened.submitted && happened.reports.length === 0 && step.marks.length === 0
   return (
@@ -77,6 +80,7 @@ function WhatHappened({ step, measures }: { step: WorkItemPageStep; measures: re
         <ReportBox>
           <Label>Agent reported</Label>
           <Para>{happened.submitted}</Para>
+          {artifactUrl && happened.submitted_artifacts.length > 0 && <ArtifactList testId="handed-in-artifacts" artifacts={happened.submitted_artifacts} urlOf={artifactUrl} />}
         </ReportBox>
       )}
       {nothingHappened && <Para quiet>{step.status === 'here' ? 'Nothing reported here yet.' : 'Not reached yet.'}</Para>}
@@ -110,21 +114,23 @@ export function StepRunSection({
   measures,
   initialDepth = 1,
   onOpenDeeper,
+  artifactUrl,
 }: {
   step: WorkItemPageStep
   measures: readonly ShownMeasure[]
   initialDepth?: DetailDepth
   onOpenDeeper?: (depth: DetailDepth) => void
+  artifactUrl?: (name: string) => string
 }) {
   const isReached = step.status === 'passed' || step.status === 'here'
   const showsEvidence = isReached && hasEvidence(step)
   const hasCalls = isReached && step.calls.length > 0
 
   // Group additional reported artifacts (e.g. assumptions, impediments) by kind into clean toggle pills.
-  const reportsByKind = new Map<string, string[]>()
+  const reportsByKind = new Map<string, WorkItemPageStep['happened']['reports']>()
   for (const report of step.happened.reports) {
     const list = reportsByKind.get(report.kind) ?? []
-    list.push(report.text)
+    list.push(report)
     reportsByKind.set(report.kind, list)
   }
   const reportGroups = [...reportsByKind.entries()]
@@ -157,10 +163,10 @@ export function StepRunSection({
                 report
               </DeeperButton>
             )}
-            {reportGroups.map(([kind, texts]) => (
+            {reportGroups.map(([kind, reports]) => (
               <DeeperButton key={kind} active={openKinds.has(kind)} onOpen={() => toggleKind(kind)}>
                 {kind}
-                {texts.length > 1 ? ` · ${texts.length}` : ''} ›
+                {reports.length > 1 ? ` · ${reports.length}` : ''} ›
               </DeeperButton>
             ))}
             {showsEvidence && (
@@ -190,17 +196,18 @@ export function StepRunSection({
           </ActionRow>
         )}
 
-        {showReport && <WhatHappened step={step} measures={measures} />}
+        {showReport && <WhatHappened step={step} measures={measures} artifactUrl={artifactUrl} />}
       </Level>
 
       {reportGroups
         .filter(([kind]) => openKinds.has(kind))
-        .map(([kind, texts]) => (
+        .map(([kind, reports]) => (
           <Level key={kind} deeper>
-            {texts.map((text, index) => (
+            {reports.map((report, index) => (
               <ReportBox key={index}>
                 <Label>{kind}</Label>
-                <Para>{text}</Para>
+                <Para>{report.text}</Para>
+                {artifactUrl && report.artifacts.length > 0 && <ArtifactList testId="report-artifacts" artifacts={report.artifacts} urlOf={artifactUrl} />}
               </ReportBox>
             ))}
           </Level>
@@ -232,6 +239,7 @@ export function StepDetail({
   onOpenDeeper,
   processHref,
   stepProcess,
+  artifactUrl,
 }: {
   step: WorkItemPageStep
   measures: readonly ShownMeasure[]
@@ -239,16 +247,17 @@ export function StepDetail({
   onOpenDeeper: (depth: DetailDepth) => void
   processHref?: string
   stepProcess?: StepProcess
+  artifactUrl?: ArtifactUrl
 }) {
   const isReached = step.status === 'passed' || step.status === 'here'
   const showsEvidence = isReached && hasEvidence(step)
   const hasCalls = isReached && step.calls.length > 0
 
-  // Group additional reported artifacts (e.g. assumptions, impediments) by kind into clean toggle pills.
-  const reportsByKind = new Map<string, string[]>()
+  // Group additional reports (e.g. assumptions, impediments) by kind into clean toggle pills; each keeps the files reported with it.
+  const reportsByKind = new Map<string, WorkItemPageStep['happened']['reports']>()
   for (const report of step.happened.reports) {
     const list = reportsByKind.get(report.kind) ?? []
-    list.push(report.text)
+    list.push(report)
     reportsByKind.set(report.kind, list)
   }
   const reportGroups = [...reportsByKind.entries()]
@@ -283,10 +292,10 @@ export function StepDetail({
                 report
               </DeeperButton>
             )}
-            {reportGroups.map(([kind, texts]) => (
+            {reportGroups.map(([kind, reports]) => (
               <DeeperButton key={kind} active={openKinds.has(kind)} onOpen={() => toggleKind(kind)}>
                 {kind}
-                {texts.length > 1 ? ` · ${texts.length}` : ''} ›
+                {reports.length > 1 ? ` · ${reports.length}` : ''} ›
               </DeeperButton>
             ))}
             {showsEvidence && (
@@ -321,17 +330,18 @@ export function StepDetail({
           </ActionRow>
         )}
 
-        {showReport && <WhatHappened step={step} measures={measures} />}
+        {showReport && <WhatHappened step={step} measures={measures} artifactUrl={artifactUrl} />}
       </Level>
 
       {reportGroups
         .filter(([kind]) => openKinds.has(kind))
-        .map(([kind, texts]) => (
+        .map(([kind, reports]) => (
           <Level key={kind} deeper>
-            {texts.map((text, index) => (
+            {reports.map((report, index) => (
               <ReportBox key={index}>
                 <Label>{kind}</Label>
-                <Para>{text}</Para>
+                <Para>{report.text}</Para>
+                {artifactUrl && report.artifacts.length > 0 && <ArtifactList testId="report-artifacts" artifacts={report.artifacts} urlOf={artifactUrl} />}
               </ReportBox>
             ))}
           </Level>
@@ -370,7 +380,8 @@ export function DeliveryDetail({
   const [showArtifacts, setShowArtifacts] = useState(false)
   const [openAuthors, setOpenAuthors] = useState<Set<string>>(() => new Set())
   const [pr, setPr] = useState<string | null>(null)
-  const [artifacts, setArtifacts] = useState<WorkItemArtifact[]>([])
+  // A delivery before 0.15 kept files of its own; new ones go with reports and hand-ins.
+  const artifacts = delivered.artifacts
 
   useEffect(() => {
     if (!projectId || !workItemId) return
@@ -380,8 +391,6 @@ export function DeliveryDetail({
       .then((detail) => {
         if (!active) return
         setPr(detail.item.pr ?? null)
-        const list = (detail.item.artifacts ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : entry))
-        setArtifacts(list)
       })
       .catch(() => {})
     return () => {
@@ -474,7 +483,62 @@ export function DeliveryDetail({
   )
 }
 
-export const NoStepMarksDetail = ({ marks, measures }: { marks: readonly ItemMark[]; measures: readonly ShownMeasure[] }) => (
+/** A work item Owner had abandoned (issue #44): when, why, Owner's words, and the post mortems. */
+export function AbandonedDetail({ abandoned }: { abandoned: NonNullable<WorkItemPage['abandoned']> }) {
+  const [openAuthors, setOpenAuthors] = useState<Set<string>>(() => new Set())
+  const toggleAuthor = (author: string) =>
+    setOpenAuthors((current) => {
+      const next = new Set(current)
+      if (next.has(author)) next.delete(author)
+      else next.add(author)
+      return next
+    })
+  return (
+    <UnderStep testId="abandoned-detail">
+      <Level>
+        <ActionRow>
+          {abandoned.post_mortems.map((postMortem) => (
+            <DeeperButton key={postMortem.author} active={openAuthors.has(postMortem.author)} onOpen={() => toggleAuthor(postMortem.author)}>
+              {postMortem.author === 'drillmaster' ? 'Drillmaster' : 'Agent'} post-mortem · {postMortem.keep.length + postMortem.change.length} ›
+            </DeeperButton>
+          ))}
+        </ActionRow>
+        <ReportBox>
+          <ProcessHead>
+            <Label tone="sand">
+              abandoned{abandoned.step ? ` at step ${abandoned.step}` : ''} · {timeOfDay(abandoned.at)}
+            </Label>
+          </ProcessHead>
+          <Para>{abandoned.why}</Para>
+          {abandoned.quote && <Para quiet>Owner: “{abandoned.quote}”</Para>}
+        </ReportBox>
+      </Level>
+      {abandoned.post_mortems
+        .filter((postMortem) => openAuthors.has(postMortem.author))
+        .map((postMortem) => {
+          const name = postMortem.author === 'drillmaster' ? 'Drillmaster' : 'Agent'
+          return (
+            <Level key={postMortem.author} deeper>
+              {postMortem.keep.length > 0 && (
+                <ReportBox>
+                  <Label>{name}: keep</Label>
+                  <BulletList items={postMortem.keep} />
+                </ReportBox>
+              )}
+              {postMortem.change.length > 0 && (
+                <ReportBox>
+                  <Label tone="sand">{name}: change</Label>
+                  <BulletList items={postMortem.change} />
+                </ReportBox>
+              )}
+            </Level>
+          )
+        })}
+    </UnderStep>
+  )
+}
+
+export const NoStepMarksDetail =({ marks, measures }: { marks: readonly ItemMark[]; measures: readonly ShownMeasure[] }) => (
   <UnderStep testId="no-step-detail">
     <Level>
       {marks.map((mark, index) => (

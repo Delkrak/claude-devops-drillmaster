@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { projectKey } from '../../src/adapters/projects.js'
 import { VERSION } from '../../src/version.js'
 import { OBJECTIVE, pinByHand, tempDir } from '../helpers.js'
+import { OLD_UPGRADE_COMMAND } from '../oldNames.js'
 
 const SERVER_DIR = path.resolve(import.meta.dirname, '../..')
 let home: Awaited<ReturnType<typeof tempDir>>
@@ -50,22 +51,44 @@ afterAll(async () => {
 describe('stdio MCP shim', () => {
   it('lists the tools in a folder that is no project yet, where only setup works', async () => {
     const { tools } = await client.listTools()
-    expect(tools.map((t) => t.name)).toEqual(['workflow_get', 'work_start', 'work_resume', 'work_skip', 'work_input', 'work_report', 'work_gate', 'work_deliver', 'work_post_mortem', 'workflow_retrospective', 'workflow_stage', 'work_status', 'viewer_open', 'drillmaster_upgrade'])
+    expect(tools.map((t) => t.name)).toEqual([
+      'workflow_get',
+      'workflow_find',
+      'workflow_setup',
+      'workflow_retrospective',
+      'workflow_stage',
+      'work_item_start',
+      'work_item_resume',
+      'work_item_update',
+      'work_item_skip',
+      'work_item_report',
+      'work_item_gate',
+      'work_item_deliver',
+      'work_item_abandon',
+      'work_item_status',
+      'work_item_find',
+      'viewer_open',
+      'drillmaster_upgrade',
+    ])
     const before = await client.callTool({ name: 'workflow_get', arguments: {} })
     expect(before.isError).toBe(true)
     expect(text(before)).toMatch(/not a Drillmaster project/)
+    // Setup is its own tool (issue #39): the old call names it, though there is no project yet.
+    const oldSetup = await client.callTool({ name: 'workflow_retrospective', arguments: { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'shim' } })
+    expect(oldSetup.isError).toBe(true)
+    expect(text(oldSetup)).toMatch(/^workflow_retrospective has no setup action now: call workflow_setup\(/)
   })
 
   it('says a folder that is no project has no viewer, and points at setup', async () => {
     const result = await client.callTool({ name: 'viewer_open', arguments: {} })
     expect(result.isError).toBeFalsy()
-    expect(text(result)).toMatch(/not a Drillmaster project.*\/devops-drillmaster:setup/s)
+    expect(text(result)).toMatch(/not a Drillmaster project.*\/drillmaster:setup/s)
   })
 
   it("sets the project up through the project's own server, at this version", async () => {
     const setup = await client.callTool({
-      name: 'workflow_retrospective',
-      arguments: { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'shim' },
+      name: 'workflow_setup',
+      arguments: { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'shim' },
     })
     expect(setup.isError).toBeFalsy()
     const info = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string; version: string }
@@ -83,7 +106,7 @@ describe('stdio MCP shim', () => {
   })
 
   it('gives Claude Code the markdown rendering, without structuredContent to show instead', async () => {
-    const started = await client.callTool({ name: 'work_start', arguments: { issue: '#1', description: 'through the shim' } })
+    const started = await client.callTool({ name: 'work_item_start', arguments: { key: '#1', title: 'the work item under test', description: 'through the shim' } })
     expect(started.structuredContent).toBeUndefined()
     expect(text(started)).toContain('# Work item ')
     expect(text(started)).toContain('work_item_id: wi_')
@@ -99,10 +122,30 @@ describe('stdio MCP shim', () => {
     expect((await fetch(`${url}/`)).ok).toBe(true)
   })
 
+  it("can be told not to open the system browser, for Claude's own browser pane (issue #42)", async () => {
+    const { tools } = await client.listTools()
+    const viewerOpen = tools.find((t) => t.name === 'viewer_open')!
+    expect(viewerOpen.inputSchema.properties).toMatchObject({ system_browser: { type: 'boolean' } })
+    expect(viewerOpen.description).toMatch(/system_browser: false/)
+    const { url } = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string }
+    const result = await client.callTool({ name: 'viewer_open', arguments: { system_browser: false } })
+    expect(result.isError).toBeFalsy()
+    expect(text(result)).toBe(`Drillmaster viewer of this project: ${url}/\nNot opened in the system browser (system_browser: false): open the address in Claude's browser pane.`)
+  })
+
   it("starts the project's server when it isn't running, and says so", async () => {
     const before = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string; pid: number }
     process.kill(before.pid)
     await waitUntil(async () => !(await fetch(`${before.url}/health`).then(() => true, () => false)))
+    // A call with an argument the tool doesn't take is refused, and starts no server (issue #42).
+    for (const args of [{ browser: 'pane' }, { system_browser: 'no' }]) {
+      const refused = await client.callTool({ name: 'viewer_open', arguments: args })
+      expect(refused.isError).toBe(true)
+      expect(text(refused)).toMatch(/viewer_open takes one optional argument, system_browser \(true or false\)/)
+    }
+    // A killed server leaves its daemon.json (Windows) or removes it (SIGTERM elsewhere): no new one is announced.
+    const announced = await readFile(serverInfoFile(), 'utf8').then((info) => JSON.parse(info) as { pid: number }, () => undefined)
+    expect(announced?.pid ?? before.pid).toBe(before.pid)
     const result = await client.callTool({ name: 'viewer_open', arguments: {} })
     expect(result.isError).toBeFalsy()
     const after = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string; pid: number }
@@ -130,12 +173,14 @@ describe("the upgrade tool, answered by the plugin's own shim", () => {
 
   it("moves a pin behind this version only when Owner's latest message is the command, and serves on", async () => {
     await pin('0.4.0')
-    await ownerTypes('what does upgrade do?')
-    const refused = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
-    expect(refused.isError).toBe(true)
-    expect(text(refused)).toMatch(/only when Owner's latest message is the command \/devops-drillmaster:upgrade/)
-    expect(pinOnMain().drillmaster_version).toBe('0.4.0')
-    await ownerTypes('/devops-drillmaster:upgrade')
+    for (const words of ['what does upgrade do?', OLD_UPGRADE_COMMAND]) {
+      await ownerTypes(words)
+      const refused = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
+      expect(refused.isError).toBe(true)
+      expect(text(refused)).toMatch(/only when Owner's latest message is the command \/drillmaster:upgrade/)
+      expect(pinOnMain().drillmaster_version).toBe('0.4.0')
+    }
+    await ownerTypes('/drillmaster:upgrade')
     const moved = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
     expect(moved.isError).toBeFalsy()
     expect(text(moved)).toMatch(new RegExp(`Moved this project's pin from Drillmaster 0\\.4\\.0 to ${VERSION.replace(/\./g, '\\.')}.*no restart is needed`))

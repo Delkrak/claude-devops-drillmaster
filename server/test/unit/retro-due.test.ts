@@ -121,8 +121,8 @@ describe("Owner's discussion before a retrospective", () => {
 describe("a retrospective's opening", () => {
   it("gives Drillmaster the last retrospective's actions to judge first", () => {
     const events = [init, retro, decided, grown, ...delivered(1)]
-    const prompt = buildRetroPrompt(foldState(events), events, [{ name: 'work_deliver', description: 'Delivers. artifacts: images or text, at most 5 MB each.' }])
-    expect(prompt).toContain('- work_deliver: Delivers. artifacts: images or text, at most 5 MB each.')
+    const prompt = buildRetroPrompt(foldState(events), events, [{ name: 'work_item_deliver', description: 'Delivers. artifacts: images or text, at most 5 MB each.' }])
+    expect(prompt).toContain('- work_item_deliver: Delivers. artifacts: images or text, at most 5 MB each.')
     expect(prompt).toContain("Open by judging the last retrospective's actions")
     expect(prompt).toContain('- no change: Owner agreed none after retro_1')
   })

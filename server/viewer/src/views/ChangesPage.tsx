@@ -11,6 +11,7 @@ import { Shell } from '../ui/Shell'
 import { Tip } from '../ui/workflow/Tip'
 import { ProjectNav } from './ProjectNav'
 import { RetrospectivesView } from './RetrospectivesView'
+import { editWords } from './changeWords'
 
 const styles = stylex.create({
   tabsWrap: {
@@ -186,9 +187,10 @@ export function ChangesPage({ projectId, at }: { projectId: string; at: string |
                       <>
                         <DetailLabel>in the workflow</DetailLabel>
                         <Edits>
-                          {change.edits.map((edit) => (
-                            <EditLine key={`${edit.what}-${edit.ref}`} what={edit.what} refName={edit.was ? `${edit.ref} (was ${edit.was.replace(/^step /, '')})` : edit.ref} name={edit.name} />
-                          ))}
+                          {change.edits.map((edit) => {
+                            const words = editWords(edit)
+                            return <EditLine key={`${edit.what}-${edit.ref}`} what={words.what} refName={words.ref} name={words.name} code={words.code} />
+                          })}
                         </Edits>
                       </>
                     )}

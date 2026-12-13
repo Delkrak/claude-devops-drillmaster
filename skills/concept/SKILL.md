@@ -100,7 +100,13 @@ gate.
 #### Work item
 
 A work item is one unit of delivered work, such as an issue and the pull request that delivers it.
-It moves through the workflow one work stage at a time.
+It is found by its ticket's key (`KEE-2132`, `#12`), and its title says what it is. A key is never
+made up: without a ticket, Agent creates one or asks Owner for its key. It moves through the
+workflow one work stage at a time.
+
+A work item ends delivered, or abandoned when Owner says to end it early: closed at the step it
+stopped at, with Agent's reason and both post mortems. An abandoned work item keeps its key and
+counts in no measure.
 
 #### Work stage
 
@@ -117,6 +123,16 @@ policies. The work stages are numbered and carried out in order.
 A work step is one numbered step of a work stage, so it can be referenced. For each work stage, the
 work steps are carried out in order: work step 3.2 is the second work step of work stage 3. It ends
 with a work gate, and names what Agent must report at it. Only work steps have work gates.
+
+#### Work item label
+
+A work item label is what Agent reports about a work item, true or false, such as *bug* or *ui*. A
+work stage or work step can apply only to work items whose labels meet it, and is skipped for the
+others; one that can't be told without a label waits for it. Agent reports each label with the
+work that moves the work item on, and argues it. Drillmaster checks it; Owner is never asked.
+
+> *Example:* work step **3.1**, *write a failing test first*, applies only when *bug*. Agent reports
+> *bug* as true at the start, because the ticket says the login fails, and Drillmaster agrees.
 
 #### Work policy
 
@@ -172,8 +188,8 @@ A work step may require more.
 
 ### 3. Workflow post mortem
 
-Once a work item is delivered, Agent and Drillmaster each write a workflow post mortem on the work
-item as a whole. They may discuss it first, but each writes its own:
+Agent delivers a work item with its workflow post mortem on the work item as a whole, and
+Drillmaster then writes its own. They may discuss it first, but each writes its own:
 
 - *What to keep*
 - *What to change*

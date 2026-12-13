@@ -1,9 +1,9 @@
-import type { NewEvent } from './events.js'
+import type { AskedEdit, NewEvent } from './events.js'
 import { resolveRef, stepGuidAt, stepPosition } from './refs.js'
 import type { WordsWindow } from './ownerWords.js'
 import { questionKeyOf, type ProjectState, type WorkItemState } from './state.js'
-import { atStep, decideSkip, describeMove, describeUpdate, inputEventsWithMove, moveOn, nextPosition, stepAt, workflowOfWorkItem } from './work.js'
-import { AT_START, findRule, type WorkflowDocument, type WorkItemInput } from './workflow.js'
+import { atStep, decideSkip, DELIVER_LINE, describeMove, describeUpdate, moveOn, nextPosition, resumeLine, stepAt, whereItemIs, workflowOfWorkItem, type PostMortemArgs } from './work.js'
+import { findRule, type WorkflowDocument } from './workflow.js'
 
 const MAX_HEADER_LENGTH = 12
 const MAX_QUOTED_ANSWER_LENGTH = 300
@@ -25,8 +25,13 @@ export type OwnerQuestion = {
   | { kind: 'owner_gate'; work_item_id: string; stage: number; step: number }
   | { kind: 'staged_change'; hand_in: number }
   | { kind: 'staged_drop'; edit: string }
+  /**
+   * Whether Owner said to abandon the work item (issue #44): read only when Agent calls
+   * work_item_abandon, since the item's last move. It carries the call's checked reason and post
+   * mortem, which are stored when Owner's words accept it.
+   */
+  | { kind: 'item_abandon'; work_item_id: string; last_move: string; why: string; post_mortem: PostMortemArgs }
   | { kind: 'staged_edit'; edit: string; staging: StagedEdit; on_version: string }
-  | { kind: 'owner_input'; work_item_id: string; stage: number | null; step: number | null; input: string; options: QuestionOption[] }
   | { kind: 'step_skip'; work_item_id: string; stage: number; step: number; step_name: string }
 )
 
@@ -35,6 +40,23 @@ export type StagedEdit =
   | { action: 'add'; change: string; purpose: string; ops: unknown[]; open_items: 'redo' | 'go_through' }
   | { action: 'amend'; n: number; change?: string; purpose?: string; ops?: unknown[]; open_items?: 'redo' | 'go_through' }
   | { action: 'remove'; n: number }
+
+/**
+ * The edit a workflow_stage call asks for. A patch of one change (`{action: "patch", n, patch}`) is
+ * stored as an amend was before 0.15, its fields at the top level (issue #39), so its key and its
+ * events read as they always did.
+ */
+export function stagedEditOf(call: Record<string, unknown>): StagedEdit {
+  if (call.action !== 'patch') return call as StagedEdit
+  return { action: 'amend', n: call.n, ...(call.patch as object) } as StagedEdit
+}
+
+/** The call Agent makes for an edit: an amend stored is a patch made (issue #39). */
+export function callOfEdit(edit: AskedEdit) {
+  const { action, n, ...fields } = edit
+  if (action === 'amend') return { edit: 'patch' as const, n, patch: fields }
+  return { edit: action, ...(n !== undefined ? { n } : {}), ...fields }
+}
 
 /** A short, stable name for an edit, so Owner's words are read once for each edit and not for another. */
 export function stagedEditKey(edit: StagedEdit) {
@@ -71,7 +93,7 @@ export function stagedEditQuestion(state: ProjectState, edit: StagedEdit): Owner
     edit: stagedEditKey(edit),
     staging: edit,
     on_version: state.staged?.base_version ?? state.workflow.version,
-    question: `Did Owner ask to ${words}, or say yes when Agent asked whether to? Accepted only when Owner's own words ask for, or agree to, this change to the workflow itself: its stages, steps, gates, policies, rules or inputs. Words about staging, adding or committing files or code (git) are not about the workflow: leave it undecided. Owner need not say "Drillmaster": "change the workflow" counts. Rejected only when Owner said no to this edit; when Owner just did not ask for it, leave it undecided and say so.`,
+    question: `Did Owner ask to ${words}, or say yes when Agent asked whether to? Accepted only when Owner's own words ask for, or agree to, this change to the workflow itself: its stages, steps, gates, policies, rules or labels. Words about staging, adding or committing files or code (git) are not about the workflow: leave it undecided. Owner need not say "Drillmaster": "change the workflow" counts. Rejected only when Owner said no to this edit; when Owner just did not ask for it, leave it undecided and say so.`,
     header: 'Stage it',
     decides_on: [
       `## The edit: ${words}`,
@@ -176,6 +198,30 @@ export function stagedDropQuestion(state: ProjectState): OwnerQuestion | undefin
   }
 }
 
+/**
+ * Whether Owner said to abandon the work item (issue #44): read only when Agent calls
+ * work_item_abandon, and only while the item is open, so a delivery that lands meanwhile wins. The
+ * question asks only whether Owner said it: Drillmaster can't dispute an abandon Owner approved,
+ * so Agent's reason is shown to say which work it is, never to be weighed.
+ */
+export function itemAbandonQuestion(state: ProjectState, args: { work_item_id: string; last_move: string; why: string; post_mortem: PostMortemArgs }): OwnerQuestion | undefined {
+  const item = state.workItems[args.work_item_id]
+  if (!item || item.status !== 'active') return undefined
+  const names = [item.key, item.work_item_id, item.title ? `"${item.title}"` : undefined].filter(Boolean).join(', ')
+  return {
+    kind: 'item_abandon',
+    ...args,
+    question: [
+      `Did Owner say to abandon work item ${item.issue} (${item.work_item_id}), so it ends early without being delivered?`,
+      'Accepted when Owner said to abandon, drop, close out or stop that work item, whatever Agent\'s reason says; a no, a pause, or a change to the work is rejected.',
+      "Don't weigh Agent's reason or whether abandoning is wise: it is Owner's call, and the reason is shown only so you know which work this is.",
+      `A line said in a session on this work item may mean it without naming it ("drop it"). A line said in any other session counts only when it shows it means this item: it names it (${names}), or it answers Agent's question just before it that named the item. A "drop it" that shows no item may be about another item or the staged change.`,
+    ].join(' '),
+    header: 'Abandon',
+    decides_on: [`Work item ${item.work_item_id}${item.key ? ` ${item.key}` : ''}${item.title ? ` "${item.title}"` : ''}, ${whereItemIs(item)}.`, '', "Agent's reason:", args.why].join('\n'),
+  }
+}
+
 /** What Owner approves in a hand-in: each change, what it means for open work items, Drillmaster's review, and the experiment. */
 export function stagedPreview(staged: NonNullable<ProjectState['staged']>, handIn: NonNullable<NonNullable<ProjectState['staged']>['hand_in']> | null) {
   return [
@@ -197,30 +243,11 @@ export function stagedPreview(staged: NonNullable<ProjectState['staged']>, handI
   ].join('\n')
 }
 
-function ownerInputQuestions(state: ProjectState, item: WorkItemState): OwnerQuestion[] {
-  const workflow = workflowOfWorkItem(state, item)
-  const done = new Set([...item.passed_step_guids, ...item.skipped_step_guids])
-  const isDue = (input: WorkItemInput) => input.set_at === AT_START || done.has(resolveRef(workflow, input.set_at, { impliedKind: 'step' }).guid!)
-  return workflow.inputs
-    .filter((input) => input.by === 'owner' && !item.inputs[input.name] && isDue(input))
-    .map((input) => ({
-      kind: 'owner_input' as const,
-      work_item_id: item.work_item_id,
-      ...(input.set_at === AT_START ? { stage: null, step: null } : stepPosition(input.set_at)!),
-      input: input.name,
-      question: `Input "${input.name}" for ${item.work_item_id} (${item.issue}): ${input.instruction}`,
-      header: header(input.name),
-      options: input.options.map((option) => ({ label: option.value, description: option.description })),
-      decides_on: [`## ${item.issue}: ${input.name}`, ...(item.description ? ['', item.description] : []), '', `## The question`, input.instruction].join('\n'),
-    }))
-}
-
 export function pendingOwnerQuestions(state: ProjectState): OwnerQuestion[] {
   const items = Object.values(state.workItems)
   return [
     ...items.flatMap((item) => ownerGateQuestion(state, item) ?? []),
     ...items.flatMap((item) => stepSkipQuestion(state, item) ?? []),
-    ...items.flatMap((item) => (item.status === 'active' ? ownerInputQuestions(state, item) : [])),
     ...[stagedChangeQuestion(state)].filter((question) => question !== undefined),
     ...[stageAskQuestion(state)].filter((question) => question !== undefined),
   ]
@@ -243,8 +270,6 @@ export interface ChatDecision {
   owner_words: string
   /** Owner's words, short. */
   quote: string
-  /** For an input: the option Owner chose. */
-  value?: string
   /** For a staged edit: where the quote starts in Owner's line, and Owner's lines read for it, which it uses up. */
   quote_at?: number
   words_used?: string[]
@@ -261,7 +286,7 @@ const inChat = (chat: ChatDecision) => ` in chat ("${quote(chat.quote)}")`
 
 /**
  * Decides a question by a decision Drillmaster's judge read in Owner's own words: an acceptance
- * approves, or sets the input to the option Owner chose; a rejection sends a gate back, refuses a
+ * approves; a rejection sends a gate back, refuses a
  * skip, or declines a plan.
  */
 export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion, chat: ChatDecision): AnswerOutcome {
@@ -291,7 +316,7 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
         ],
         lines: [
           moved
-            ? `Owner approved the Owner gate of ${stepLabel}${inChat(chat)}. ${moved.update ? `${updateLine(describeUpdate(moved.update))} ` : ''}${nextLine(describeMove(moved))}`
+            ? `Owner approved the Owner gate of ${stepLabel}${inChat(chat)}. ${moved.update ? `${updateLine(describeUpdate(moved.update))} ` : ''}${nextLine(describeMove(moved), item)}`
             : `Owner rejected the Owner gate of ${stepLabel} in chat: "${quote(chat.quote)}". Do what Owner asks, and hand the gate in again.`,
         ],
       }
@@ -305,6 +330,17 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
             : `Owner sent hand-in ${question.hand_in} back in chat: "${quote(chat.quote)}". Talk it through with Owner, change what Owner asks, and hand it in again.`,
         ],
       }
+    case 'item_abandon': {
+      if (!accepted) return { events: [], lines: [] }
+      const item = state.workItems[question.work_item_id]!
+      return {
+        events: [
+          { type: 'work_item_abandoned', work_item_id: item.work_item_id, why: question.why, quote: chat.quote, owner_words: chat.owner_words, stage: item.stage, step: item.step },
+          { type: 'post_mortem_written', work_item_id: item.work_item_id, author: 'agent', ...question.post_mortem },
+        ],
+        lines: [`Owner had work item ${item.issue} abandoned${inChat(chat)}. It is closed, with your post mortem.`],
+      }
+    }
     case 'staged_drop':
       return accepted
         ? { events: [{ type: 'stage_dropped', base: state.latestStagingEvent, quote: chat.quote, owner_words: chat.owner_words }], lines: [`Owner had the staged change dropped${inChat(chat)}. Nothing is staged now.`] }
@@ -345,46 +381,42 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
         events: decided.events,
         lines: [
           accepted
-            ? `Owner approved skipping step ${question.stage}.${question.step}${inChat(chat)}. ${move.update ? `${updateLine(move.update)} ` : ''}${nextLine(move)}`
+            ? `Owner approved skipping step ${question.stage}.${question.step}${inChat(chat)}. ${move.update ? `${updateLine(move.update)} ` : ''}${nextLine(move, item)}`
             : `Owner rejected skipping step ${question.stage}.${question.step} in chat: "${quote(chat.quote)}". Do the step.`,
         ],
       }
-    }
-    case 'owner_input': {
-      const option = question.options.find((candidate) => candidate.label === chat.value)
-      if (!accepted || !option) return { events: [], lines: [] }
-      const at = question.stage === null || question.step === null ? null : { stage: question.stage, step: question.step }
-      const events = inputEventsWithMove(state, state.workItems[question.work_item_id]!, at, [{ name: question.input, value: option.label, explanation: chatWhy(chat), by: 'owner', owner_words: chat.owner_words }])
-      return { events, lines: [`Owner set input "${question.input}"${inChat(chat)}: ${option.label}.`] }
     }
   }
 }
 
 type MoveAnswer = ReturnType<typeof describeMove> & { update?: Parameters<typeof updateLine>[0] }
 
-const nextLine = (move: Pick<MoveAnswer, 'next' | 'done' | 'session_done' | 'waiting_for_inputs'>) =>
+const nextLine = (move: Pick<MoveAnswer, 'next' | 'done' | 'session_done' | 'waiting_for_labels'>, item: Pick<WorkItemState, 'key' | 'work_item_id'>) =>
   move.done
-    ? 'Every work gate has passed: deliver the work item.'
+    ? DELIVER_LINE
     : move.session_done
-      ? `This session's stages are done: the work item waits at step ${move.next.stage}.${move.next.step}. Stop, and tell Owner; a later session takes it up with work_resume.`
-      : move.waiting_for_inputs
-        ? `Next: step ${move.next.stage}.${move.next.step}, which waits for input ${move.waiting_for_inputs.join(', ')} (work_status shows who sets it).`
-        : `Next: step ${move.next.stage}.${move.next.step} (work_status shows it).`
+      ? `This session's stages are done: the work item waits at step ${move.next.stage}.${move.next.step}. Stop, and tell Owner. ${resumeLine(item)}`
+      : move.waiting_for_labels
+        ? `Next: step ${move.next.stage}.${move.next.step}, which can't be told without label ${move.waiting_for_labels.map((wait) => wait.label).join(', ')} (${move.waiting_for_labels[0]!.needed_by} needs it), not reported yet: send it as \`labels\` with work_item_skip when it makes the step not apply, or with the step's gate (work_item_gate) when it makes it apply.`
+        : `Next: step ${move.next.stage}.${move.next.step} (work_item_status shows it).`
 
 const updateLine = (update: { from_version: string; to_version: string; kept: string[] }) =>
   `The work item updated from workflow ${update.from_version} to ${update.to_version}, keeping ${update.kept.length ? `step ${update.kept.join(', ')}` : 'no step'} as done.`
 
-/** A question's key for Drillmaster's reading of Owner's words: an input's key names the input too. */
-export const wordsKeyOf = (question: OwnerQuestion) => (question.kind === 'owner_input' ? `${questionKeyOf(question)} ${question.input}` : questionKeyOf(question))
+/** A question's key for Drillmaster's reading of Owner's words. */
+export const wordsKeyOf = (question: OwnerQuestion) => questionKeyOf(question)
 
 /**
  * Where Owner's words for a question start counting: since its step began, and for an Owner gate
  * since Owner last decided there; for a skip since the work item started, after Owner last decided
- * at the step, with the words from before the step marked in advance (issue #15); for an input set at the start, since the work item started;
+ * at the step, with the words from before the step marked in advance (issue #15);
  * for a hand-in, since it was handed in; for a drop, since the staged change's last edit; for an
- * edit of the staged change, since the workflow last changed or the staged change was last dropped.
+ * edit of the staged change, since the workflow last changed or the staged change was last dropped;
+ * for an abandon, since the work item's last move, in every session (issue #44), each line marked
+ * with the work item its session was on.
  */
 export function wordsWindowOf(state: ProjectState, question: OwnerQuestion): WordsWindow {
+  if (question.kind === 'item_abandon') return { since: 'event', event: question.last_move, item: question.work_item_id }
   if (question.kind === 'staged_change') return { since: 'event', event: state.staged!.hand_in!.event }
   if (question.kind === 'staged_drop') return { since: 'event', event: question.edit }
   if (question.kind === 'staged_edit') return { since: 'event', event: state.stagingWordsSince, used: state.stagingWordsUsed }
@@ -397,7 +429,7 @@ export function wordsWindowOf(state: ProjectState, question: OwnerQuestion): Wor
     stage: question.stage,
     step: question.step,
     ...(guid ? { step_guid: guid } : {}),
-    afterOwnerDecision: question.kind !== 'owner_input',
+    afterOwnerDecision: true,
     ...(question.kind === 'step_skip' ? { inAdvance: true } : {}),
   }
 }

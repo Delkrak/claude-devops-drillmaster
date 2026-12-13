@@ -3,12 +3,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ownerDecides, TEST_REPOSITORY, withOwnerWordsJudge, workToolCall } from '../helpers.js'
-import { RUN_VIEWER_PORT, VIEWER_PORT } from './port.js'
+import { RUN_VIEWER_PORT, STAGELESS_VIEWER_PORT, VIEWER_PORT } from './port.js'
 
 const dist = (file: string) => import(pathToFileURL(path.resolve(import.meta.dirname, '../../dist', file)).href)
 
 /** A real folder, so the demo can deliver an image artifact from it. The same path in every process. */
 export const DEMO_DIR = path.join(os.tmpdir(), 'dm-viewer-demo', 'gates-demo')
+/** A project whose workflow has no stages yet: its work items have the one built-in step. */
+const STAGELESS_DIR = path.join(os.tmpdir(), 'dm-viewer-demo', 'stageless')
 const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
 
@@ -67,6 +69,7 @@ export default async function setup() {
   rmSync(DEMO_DIR, { recursive: true, force: true })
   mkdirSync(DEMO_DIR, { recursive: true })
   writeFileSync(path.join(DEMO_DIR, 'after.png'), Buffer.from(PNG_1X1, 'base64'))
+  writeFileSync(path.join(DEMO_DIR, 'sample.csv'), 'name;units\nbolts;12\n')
   const store = new JsonlStore(path.join(home, 'projects'))
 
   // The recorded run with Drillmaster's reviews, as the local event log keeps it (docs/design/workflow.html shows it).
@@ -91,7 +94,7 @@ export default async function setup() {
   }))
   const app = new Drillmaster({ store, artifacts: new FileArtifactStore(path.join(home, 'projects')), clock: systemClock, ids: sequentialIds(), reviewer, projects: new FolderResolver() })
   const missedDocs = { name: 'missed docs', short: 'MD', color: 'orange', definition: 'Owner had to ask for documentation Agent should have written.', show: true }
-  await app.callTool(DEMO_DIR, 'workflow_retrospective', { action: 'setup', drillmaster_repository: TEST_REPOSITORY, objective: 'every change is documented', measures: ['missed docs'], define_measures: [missedDocs] })
+  await app.callTool(DEMO_DIR, 'workflow_setup', { drillmaster_repository: TEST_REPOSITORY, objective: 'every change is documented', measures: ['missed docs'], define_measures: [missedDocs] })
   const workflow = {
     version: 1,
     objective: { text: 'every change is documented', measures: ['missed docs'] },
@@ -110,20 +113,16 @@ export default async function setup() {
         n: 2,
         name: 'review',
         purpose: 'Owner accepts the change',
-        steps: [{ n: 1, name: 'Owner approves', instruction: OWNER_APPROVES, gate: 'owner', rules: ['pr 1.1'], report: ['what to look at'], skippable: 'owner', update: 'minor' }],
+        // Owner looks only at a change that is large or that users see: the gate before it is refused until the labels tell which.
+        steps: [{ n: 1, name: 'Owner approves', instruction: OWNER_APPROVES, gate: 'owner', rules: ['pr 1.1'], report: ['what to look at'], skippable: 'owner', update: 'minor', if: 'large or docs' }],
       },
     ],
-    inputs: [
-      {
-        name: 'size',
-        options: [
-          { value: 'small', description: 'one file' },
-          { value: 'large', description: 'several files' },
-        ],
-        set_at: '1.1',
-        by: 'agent',
-        instruction: 'How big is the change?',
-      },
+    // Labels Agent reports, which Drillmaster checks; no item reports breaking.
+    labels: [
+      { name: 'small', description: 'The change touches one file and its test.' },
+      { name: 'large', description: 'The change touches several files.' },
+      { name: 'docs', description: 'Users see the change, so it needs user docs.' },
+      { name: 'breaking', description: 'The change breaks something users rely on.' },
     ],
     policies: [
       { name: 'test', rules: TEST_RULES },
@@ -146,47 +145,85 @@ export default async function setup() {
     ],
   }
   await store.append(projectId(DEMO_DIR), { id: 'demo_change', at: new Date().toISOString(), type: 'workflow_changed', workflow, reason: 'add a build stage' })
+  // The project's own keys: GitHub issues of this repository only.
+  const keys = { ...workflow, version: '1.0.1', key_pattern: '#[1-9]\\d*' }
+  await store.append(projectId(DEMO_DIR), { id: 'demo_keys', at: new Date().toISOString(), type: 'workflow_changed', workflow: keys, reason: 'keys are issues of this repository' })
 
   const call = async (args: Record<string, unknown>) => {
-    const { name, arguments: toolArgs } = workToolCall('work_report', args)
-    return (await app.callTool(DEMO_DIR, name, toolArgs)).structuredContent as any
+    const { name, arguments: toolArgs } = workToolCall('work_item_report', args)
+    const result = await app.callTool(DEMO_DIR, name, toolArgs)
+    // A refused call would leave the demo short of what the tests look for: say so here, not in a test.
+    if (result.isError) throw new Error(`${name} was refused: ${result.content[0]?.text}`)
+    return result.structuredContent as any
+  }
+  // A call the demo expects refused: for a label Drillmaster disagrees with, or one not reported.
+  const refused = async (args: Record<string, unknown>) => {
+    const { name, arguments: toolArgs } = workToolCall('work_item_report', args)
+    const result = await app.callTool(DEMO_DIR, name, toolArgs)
+    if (!result.isError) throw new Error(`${name} was not refused`)
   }
   // A self check answers every rule of the step.
   const checkAll = (policy: string, rules: { id: string }[]) => rules.map(({ id }) => ({ rule: `${policy} ${id}`, accepted: true, evidence: `checked ${policy} ${id}` }))
   const check = (rule: string) => (rule === 'test 1.1' ? checkAll('test', TEST_RULES) : checkAll('pr', PR_RULES))
-  const size = [{ name: 'size', value: 'small', explanation: 'one file' }]
+  const size = { small: true, large: false }
 
-  // Item 1: through the Drillmaster gate (rejected once), the Owner gate, delivery, an added step.
-  const one = await call({ action: 'start', issue: '#1 CSV export', description: 'Owner wants the report as CSV, with a header line.' })
-  await app.hook(DEMO_DIR, 'PostToolUse', { session_id: 'demo', tool_name: 'mcp__x__work_start', tool_input: { issue: '#1 CSV export' }, tool_response: { work_item_id: one.work_item_id } })
+  // Item 1: labels Drillmaster disagrees with once, a hand-in refused for a label not reported, the
+  // Drillmaster gate (rejected once), the Owner gate with a screenshot, delivery, an added step.
+  const one = await call({ action: 'start', key: '#1', title: 'CSV export', description: 'Owner wants the report as CSV, with a header line.' })
+  await app.hook(DEMO_DIR, 'PostToolUse', { session_id: 'demo', tool_name: 'mcp__x__work_item_start', tool_input: { key: '#1', title: 'CSV export' }, tool_response: { work_item_id: one.work_item_id } })
   await app.hook(DEMO_DIR, 'PostToolUse', { session_id: 'demo', tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout: 'ok' } })
-  await call({ token: one.agent_token, action: 'report', kind: 'assumption', text: 'CSV uses ; as separator' })
-  await call({ token: one.agent_token, action: 'gate', step: '1.1', self_check: check('test 1.1'), text: 'green', inputs: size })
-  await call({ token: one.agent_token, action: 'gate', step: '1.2', self_check: check('pr 1.1'), text: 'adds CSV export' })
-  await call({ token: one.agent_token, action: 'gate', step: '1.1', self_check: check('test 1.1'), text: 'green', inputs: size })
+  await call({ token: one.agent_token, action: 'report', kind: 'assumption', text: 'CSV uses ; as separator', artifacts: ['sample.csv'] })
+  reviewer.enqueue('labels', { accepted: false, why: 'The change touches src/csv.js and its test: two files.' })
+  await refused({ token: one.agent_token, action: 'gate', step: '1.1', self_check_report: check('test 1.1'), text: 'green', labels: size })
+  await call({ token: one.agent_token, action: 'report', kind: 'decision', text: 'small: src/csv.js and its test are one change.', why: 'Drillmaster counted the test as a file of its own.' })
+  await call({ token: one.agent_token, action: 'gate', step: '1.1', self_check_report: check('test 1.1'), text: 'green', labels: size })
+  await refused({ token: one.agent_token, action: 'gate', step: '1.2', self_check_report: check('pr 1.1'), text: 'adds CSV export' })
+  await call({ token: one.agent_token, action: 'gate', step: '1.2', self_check_report: check('pr 1.1'), text: 'adds CSV export', labels: { docs: true } })
+  await call({ token: one.agent_token, action: 'gate', step: '1.1', self_check_report: check('test 1.1'), text: 'green', labels: size })
   reviewer.enqueue('gate', { accepted: true, rule: null, why: 'The PR says what it changes.' })
-  await call({ token: one.agent_token, action: 'gate', step: '1.2', self_check: check('pr 1.1'), text: 'adds CSV export, with a What section' })
-  await call({ token: one.agent_token, action: 'gate', step: '2.1', text: 'look at src/csv.js' })
+  await call({ token: one.agent_token, action: 'gate', step: '1.2', self_check_report: check('pr 1.1'), text: 'adds CSV export, with a What section' })
+  await call({ token: one.agent_token, action: 'gate', step: '2.1', text: 'CSV export with a header line; the test checks the header. Look at src/csv.js.', artifacts: ['after.png'] })
   await ownerDecides(app, DEMO_DIR, () => 'Approve', 'demo')
-  await call({ token: one.agent_token, action: 'deliver', pr: '#40', summary: 'CSV export with a header line; the test checks the header.', artifacts: ['after.png'] })
-  await call({ token: one.agent_token, action: 'post_mortem', keep: [{ refs: ['step 1.1'], text: 'the gates' }], change: [{ refs: ['tool work_deliver'], text: 'take more file types' }], experiment_reflections: [{ experiment: 1, text: 'experiment 1 helped' }] })
+  await call({
+    token: one.agent_token,
+    action: 'deliver',
+    post_mortem: { keep: [{ refs: ['step 1.1'], text: 'the gates' }], change: [{ refs: ['tool work_item_deliver'], text: 'take more file types' }], experiment_reflections: [{ experiment: 1, text: 'experiment 1 helped' }] },
+  })
   await app.hook(DEMO_DIR, 'UserPromptSubmit', { session_id: 'demo', prompt: 'you forgot CHANGES.md' })
   await app.hook(DEMO_DIR, 'PostToolUse', { session_id: 'demo', tool_name: 'Edit', tool_input: { file_path: 'CHANGES.md' }, tool_response: {} })
   await call({ token: one.agent_token, action: 'report', kind: 'added_step', text: 'added a CHANGES.md line', why: 'Owner: you forgot CHANGES.md' })
   await app.idle()
 
   // Item 2: waiting at the Owner gate.
-  const two = await call({ action: 'start', issue: '#2 JSON export' })
-  await call({ token: two.agent_token, action: 'gate', step: '1.1', self_check: check('test 1.1'), text: 'green', inputs: size })
+  const two = await call({ action: 'start', key: '#2', title: 'JSON export', labels: size })
+  await call({ token: two.agent_token, action: 'gate', step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
   reviewer.enqueue('gate', { accepted: true, rule: null, why: 'ok' })
-  await call({ token: two.agent_token, action: 'gate', step: '1.2', self_check: check('pr 1.1'), text: 'adds JSON export' })
+  await call({ token: two.agent_token, action: 'gate', step: '1.2', self_check_report: check('pr 1.1'), text: 'adds JSON export', labels: { docs: true } })
   await call({ token: two.agent_token, action: 'gate', step: '2.1', text: 'look at src/json.js' })
+
+  // A project set up and nothing more: a work item at the built-in step 0.1 "do the work".
+  rmSync(STAGELESS_DIR, { recursive: true, force: true })
+  mkdirSync(STAGELESS_DIR, { recursive: true })
+  await app.callTool(STAGELESS_DIR, 'workflow_setup', { drillmaster_repository: TEST_REPOSITORY, objective: 'get started', measures: ['missed docs'], define_measures: [missedDocs] })
+  const first = await app.callTool(STAGELESS_DIR, 'work_item_start', { key: 'KEE-1', title: 'first thing', description: 'Before the workflow has stages.' })
+  if (first.isError) throw new Error(`work_item_start was refused: ${first.content[0]?.text}`)
+  // A work item Owner had abandoned (issue #44), naming it in Owner's words.
+  const second = await app.callTool(STAGELESS_DIR, 'work_item_start', { key: 'KEE-2', title: 'second thing', description: 'Owner dropped it.' })
+  if (second.isError) throw new Error(`work_item_start was refused: ${second.content[0]?.text}`)
+  const secondId = (second.structuredContent as { work_item_id: string }).work_item_id
+  const lastMove = ((await store.read(projectId(STAGELESS_DIR))) as { id: string; type: string; work_item_id?: string }[]).findLast((event) => event.type === 'work_item_started' && event.work_item_id === secondId)!.id
+  await app.hook(STAGELESS_DIR, 'UserPromptSubmit', { session_id: 'stageless', prompt: `decide item_abandon ${secondId} ${lastMove}: accepted, because drop KEE-2, we went another way` })
+  const abandoned = await app.callTool(STAGELESS_DIR, 'work_item_abandon', { key: 'KEE-2', why: 'Owner went another way', post_mortem: { keep: [], change: [{ refs: [], text: 'ask Owner before starting' }], experiment_reflections: [] } })
+  if (abandoned.isError) throw new Error(`work_item_abandon was refused: ${abandoned.content[0]?.text}`)
+  await app.idle()
 
   const server = await listen(app, VIEWER_PORT, projectId(DEMO_DIR))
   const runServer = await listen(app, RUN_VIEWER_PORT, projectId(runDir))
+  const stagelessServer = await listen(app, STAGELESS_VIEWER_PORT, projectId(STAGELESS_DIR))
   process.env.DRILLMASTER_VIEWER_HOME = home
   return async () => {
     await server.close()
     await runServer.close()
+    await stagelessServer.close()
   }
 }

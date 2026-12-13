@@ -36,6 +36,9 @@ experiment and measured.
 - Owner decides gates and proposals in Owner's own words, inside Claude Code; Drillmaster reads
   them and only informs and reminds. The viewer is for
   looking, for now; deciding in the viewer comes later, once the process works.
+- Owner asks Agent in plain words ("resume the login one", "what waits for me"); Agent finds the
+  work items and the parts of the workflow with its own tools, `work_item_find` and
+  `workflow_find`, and reads any work item with `work_item_status` by its key.
 - Solving a problem from the viewer means one of three things:
   - finding the cause: the step, rule or moment where it went wrong, and why;
   - taking it to a retrospective, so the workflow changes;
@@ -43,18 +46,19 @@ experiment and measured.
 
 ## Capabilities and Constraints
 
-- Served locally per project by the project's Drillmaster server (`drillmaster open`); one project
+- Served locally per project by the project's Drillmaster server (`drillmaster open-viewer`, `/drillmaster:open-viewer`); one project
   per viewer.
 - Look-only for now: no decisions are taken in the viewer.
 - What Owner comes to do, as stories:
   - Is it working? Whether Owner steps in less than before, and since which change.
-  - What happened to a work item? The steps it went through, the ones it skipped and why, and
-    where Owner stepped in.
+  - What happened to a work item, found by its key? The steps it went through, the ones it skipped
+    and why, and where Owner stepped in; for one Owner had abandoned, where it stopped and why.
   - What does Agent do? The steps a bug goes through, and the steps a feature goes through.
   - Did the change help? What the last retrospective changed, and whether that worked.
   - What is wrong in Drillmaster? The complaint about Drillmaster itself that is heard most.
-- Terms: Owner, Agent, Drillmaster, work item, work stage, work step, work gate, work policy and
-  rule, work item input, Owner input, friction, workflow retrospective, workflow experiment.
+- Terms: Owner, Agent, Drillmaster, work item (found by its key, such as KEE-12, and named by its
+  title), work stage, work step, work gate, work policy and rule, work item label, Owner input,
+  friction, workflow retrospective, workflow experiment.
 - Undecided: when the viewer starts letting Owner act.
 
 ## Evidence on Hand

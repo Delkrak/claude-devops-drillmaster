@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex'
 import { useState, type MouseEvent } from 'react'
+import { api } from '../../api'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { ItemMark, StepProcess, WorkflowPageStage, WorkItemPage, WorkItemPageStep } from '../../types'
 import type { MeasurePill } from '../../ui/workflow/marks'
@@ -7,7 +8,7 @@ import { measureTip, shortOfMeasure, toneOfMeasure } from '../measures'
 import { PipelineBoard, type PipelineStageItem } from '../workflow/PipelineBoard'
 import { StageModal } from '../workflow/StageModal'
 import { StepModal } from '../workflow/StepModal'
-import { DeliveryDetail, NoStepMarksDetail, type DetailDepth } from './StepDetail'
+import { AbandonedDetail, DeliveryDetail, NoStepMarksDetail, type DetailDepth } from './StepDetail'
 import { stepNoteOf } from './words'
 
 export type OpenedDepths = ReadonlyMap<string, DetailDepth>
@@ -150,6 +151,9 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
   const noStepOpen = opened.has(NO_STEP_KEY)
   const uncoveredPills = pillsOfMarks(page, page.marks_no_step, '; no step of the workflow covers it')
   const delivered = page.delivered
+  const abandoned = page.abandoned
+  const ended = delivered !== null || abandoned !== null
+  const artifactUrl = projectId ? (name: string) => api.artifactUrl(projectId, page.work_item_id, name) : undefined
 
   const stages: PipelineStageItem[] = page.stages.map((stage) => {
     const workflowStage = workflowStages?.get(stage.guid)
@@ -209,8 +213,12 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
               </span>
             )}
             {isHere && (
-              <span data-testid="here" data-tip={`${page.issue} is here now`} {...stylex.props(styles.herePill)}>
-                <span>{page.issue}</span>
+              <span
+                data-testid="here"
+                data-tip={abandoned ? `${page.issue} was abandoned here` : `${page.issue} is here now`}
+                {...stylex.props(styles.herePill)}
+              >
+                <span>{page.key ?? page.issue}</span>
                 <span aria-hidden {...stylex.props(styles.hereDot)} />
               </span>
             )}
@@ -232,8 +240,8 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
           reached: delivered !== null,
           testId: 'route-end',
           expanded: deliveryOpen,
-          ariaLabel: delivered ? 'delivered' : undefined,
-          onClick: delivered ? () => onOpen(DELIVERY_KEY, deliveryOpen ? null : 1) : undefined,
+          ariaLabel: delivered ? 'delivered' : abandoned ? 'abandoned' : undefined,
+          onClick: ended ? () => onOpen(DELIVERY_KEY, deliveryOpen ? null : 1) : undefined,
           left: delivered ? (
             <button
               type="button"
@@ -242,6 +250,15 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
               {...stylex.props(styles.deliverySummaryBtn)}
             >
               {deliveryOpen ? 'hide summary' : 'delivery summary'}
+            </button>
+          ) : abandoned ? (
+            <button
+              type="button"
+              data-testid="abandoned"
+              onClick={stopProp(() => onOpen(DELIVERY_KEY, deliveryOpen ? null : 1))}
+              {...stylex.props(styles.deliverySummaryBtn)}
+            >
+              {abandoned.step ? `abandoned at ${abandoned.step}` : 'abandoned'}
             </button>
           ) : undefined,
           right:
@@ -267,6 +284,7 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
           below:
             deliveryOpen || noStepOpen ? (
               <>
+                {deliveryOpen && abandoned && <AbandonedDetail abandoned={abandoned} />}
                 {deliveryOpen && delivered && <DeliveryDetail delivered={delivered} projectId={projectId} workItemId={page.work_item_id} />}
                 {noStepOpen && <NoStepMarksDetail marks={page.marks_no_step} measures={page.measures} />}
               </>
@@ -301,7 +319,7 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
             stage={modalStep.stage}
             step={modalStep.step}
             process={stepProcesses?.get(modalStep.step.guid)}
-            workItem={{ issue: page.issue, step: modalStep.step, measures: page.measures }}
+            workItem={{ issue: page.issue, step: modalStep.step, measures: page.measures, artifactUrl }}
             processHref={stepHref?.(modalStep.step.guid)}
             prev={prevEntry ? { label: `${prevEntry.stage.n}.${prevEntry.step.n} ${prevEntry.step.name}`, onClick: () => setModalStep(prevEntry) } : null}
             next={nextEntry ? { label: `${nextEntry.stage.n}.${nextEntry.step.n} ${nextEntry.step.name}`, onClick: () => setModalStep(nextEntry) } : null}

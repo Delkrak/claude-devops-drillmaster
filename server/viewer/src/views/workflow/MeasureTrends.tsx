@@ -131,7 +131,12 @@ const styles = stylex.create({
   barNull: {
     backgroundColor: colors.rule,
   },
+  // A work item is named "KEY: title" (issue #39): the key shows, the rest is in the tip.
   barLabel: {
+    maxWidth: '100%',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
     fontFamily: font.mono,
     fontSize: '10px',
     color: colors.dim,
@@ -195,7 +200,7 @@ export function MeasureTrends({
           const improved = measure.last_5 !== null && measure.all !== null && measure.last_5 < measure.all
           const numericValues = measure.per_item.map((item) => item.value ?? 0)
           const max = Math.max(...numericValues, 1)
-          const splits = measure.by_input.filter((group) => group.options.some((opt) => opt.items > 0))
+          const splits = measure.by_label.filter((group) => group.options.some((opt) => opt.items > 0))
           return (
             <div key={measure.name} {...stylex.props(styles.measure)}>
               <div {...stylex.props(styles.topRow)}>
@@ -240,8 +245,8 @@ export function MeasureTrends({
               {splits.length > 0 && (
                 <div {...stylex.props(styles.splits)}>
                   {splits.map((group) => (
-                    <div key={group.input} {...stylex.props(styles.splitRow)}>
-                      <span {...stylex.props(styles.splitName)}>{group.input}</span>
+                    <div key={group.label} data-testid="measure-split" data-label={group.label} {...stylex.props(styles.splitRow)}>
+                      <span {...stylex.props(styles.splitName)}>{group.label}</span>
                       {group.options
                         .filter((opt) => opt.items > 0)
                         .map((opt) => (

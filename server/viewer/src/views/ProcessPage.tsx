@@ -9,6 +9,7 @@ import { Shell } from '../ui/Shell'
 import { Tip } from '../ui/workflow/Tip'
 import { ProjectNav, stagedIndicatorOf } from './ProjectNav'
 import { AskedBand } from './workflow/AskedBand'
+import { KeyFormat } from './workflow/KeyFormat'
 import { StagedBand } from './workflow/StagedBand'
 import { StepHistoryModal } from './workflow/StepHistoryModal'
 import { RemovedStages, stageAnchorId, StageSteps, stepAnchorId, stopKindOf, type ShownStep } from './workflow/StepProcess'
@@ -387,6 +388,7 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
               ) : (
                 <p {...stylex.props(styles.version)}>Workflow {page.workflow_version}</p>
               )}
+              {after ? <KeyFormat pattern={after.key_pattern} before={page.key_pattern} /> : <KeyFormat pattern={page.key_pattern} />}
               {(stages.length > 0 || removedStages.length > 0) && (
                 <nav {...stylex.props(styles.stagesNav)} aria-label="stages" data-testid="stages-list">
                   <div {...stylex.props(styles.stagesHeader)}>

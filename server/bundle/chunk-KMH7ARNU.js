@@ -4,17 +4,17 @@ import {
   VERSION,
   __export,
   drillmasterHome,
+  drillmasterServerAt,
   projectServerInfoFile,
   projectToServe,
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-ZUGWR7FY.js";
+} from "./chunk-HJJSHL32.js";
 
 // src/projectServer.ts
 import { spawn as spawn2 } from "node:child_process";
-import { rm as rm2 } from "node:fs/promises";
-import path6 from "node:path";
+import path7 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/adapters/repositoryPublisher.ts
@@ -25,11 +25,38 @@ import { createHash as createHash2 } from "node:crypto";
 
 // src/core/refs.ts
 import { createHash, randomUUID } from "node:crypto";
-var REF_KINDS = ["step", "stage", "rule", "policy", "input", "capture", "tool"];
+
+// src/core/toolNames.ts
+var OLD_TOOL_NAMES = {
+  work_start: "work_item_start",
+  work_resume: "work_item_resume",
+  work_skip: "work_item_skip",
+  work_report: "work_item_report",
+  work_gate: "work_item_gate",
+  work_deliver: "work_item_deliver",
+  work_post_mortem: "work_item_deliver",
+  work_status: "work_item_status",
+  work_input: "work_input"
+};
+var isOldToolName = (name) => Object.hasOwn(OLD_TOOL_NAMES, name);
+function currentToolName(name) {
+  const cut = name.lastIndexOf("__");
+  const prefix = cut < 0 ? "" : name.slice(0, cut + 2);
+  const bare = name.slice(prefix.length);
+  return `${prefix}${isOldToolName(bare) ? OLD_TOOL_NAMES[bare] : bare}`;
+}
+var namesOfTool = (tool) => [.../* @__PURE__ */ new Set([tool, ...Object.entries(OLD_TOOL_NAMES).flatMap(([old, now]) => now === tool ? [old] : [])])];
+var tracedToolPattern = (tools) => new RegExp(`(?:^|__)(${[...new Set(tools.flatMap(namesOfTool))].join("|")})$`);
+var TAKE_UP_TOOLS = ["work_item_start", "work_item_resume"];
+var READ_ONLY_TOOLS = ["workflow_get", "workflow_find", "work_item_status", "work_item_find"];
+var GATE_TOOL = "work_item_gate";
+
+// src/core/refs.ts
+var REF_KINDS = ["step", "stage", "rule", "policy", "label", "capture", "tool"];
 var InvalidReference = class extends Error {
 };
 var isRefKind = (word) => REF_KINDS.includes(word);
-var OLD_KIND_NAMES = { metric: "input" };
+var OLD_KIND_NAMES = { metric: "label", input: "label" };
 var STEP_NAME = /^(\d+)\.(\d+)$/;
 var STAGE_NAME = /^\d+$/;
 var stepName = (stage, step) => `${stage}.${step}`;
@@ -75,10 +102,12 @@ function resolveRef(workflow, text, options = {}) {
       if (!policy) throw missing(`policy "${name}"`);
       return { kind, name, ref: `policy ${name}`, guid: policy.guid, title: name };
     }
-    case "input": {
-      const input2 = workflow.inputs.find((candidate) => candidate.name === name);
-      if (!input2) throw missing(`input "${name}"`);
-      return { kind, name, ref: `input ${name}`, guid: input2.guid, title: input2.instruction };
+    case "label": {
+      const label = workflow.labels.find((candidate) => candidate.name === name);
+      if (label) return { kind, name, ref: `label ${name}`, guid: label.guid, title: label.description };
+      const options2 = workflow.labels.filter((candidate) => candidate.from_input?.name === name && candidate.from_input.option !== void 0);
+      if (!options2.length) throw missing(`label "${name}"`);
+      return { kind, name, ref: `input ${name}`, guid: options2[0].from_input.guid, title: `one of the labels ${options2.map((option) => option.name).join(", ")}` };
     }
     case "capture": {
       const capture = workflow.tool_captures.find((candidate) => candidate.name === name);
@@ -86,8 +115,9 @@ function resolveRef(workflow, text, options = {}) {
       return { kind, name, ref: `capture ${name}`, guid: capture.guid, title: capture.keep };
     }
     case "tool": {
-      if (!options.toolNames?.includes(name)) throw new InvalidReference(`There is no Drillmaster tool "${name}"${options.toolNames ? `; the tools are ${options.toolNames.join(", ")}` : ""}.`);
-      return { kind, name, ref: `tool ${name}`, guid: null, title: name };
+      const tool = currentToolName(name);
+      if (!options.toolNames?.includes(tool)) throw new InvalidReference(`There is no Drillmaster tool "${name}"${options.toolNames ? `; the tools are ${options.toolNames.join(", ")}` : ""}.`);
+      return { kind, name: tool, ref: `tool ${tool}`, guid: null, title: tool };
     }
   }
 }
@@ -104,8 +134,10 @@ function refOfGuid(workflow, guid3) {
       if (rule.guid === guid3) return { kind: "rule", name: `${policy.name} ${rule.id}`, ref: `rule ${policy.name} ${rule.id}`, guid: guid3, title: rule.rule };
     }
   }
-  const input2 = workflow.inputs.find((candidate) => candidate.guid === guid3);
-  if (input2) return { kind: "input", name: input2.name, ref: `input ${input2.name}`, guid: guid3, title: input2.instruction };
+  const label = workflow.labels.find((candidate) => candidate.guid === guid3);
+  if (label) return { kind: "label", name: label.name, ref: `label ${label.name}`, guid: guid3, title: label.description };
+  const options = workflow.labels.filter((candidate) => candidate.from_input?.guid === guid3);
+  if (options.length) return { kind: "label", name: options[0].from_input.name, ref: `input ${options[0].from_input.name}`, guid: guid3, title: `one of the labels ${options.map((option) => option.name).join(", ")}` };
   const capture = workflow.tool_captures.find((candidate) => candidate.guid === guid3);
   return capture ? { kind: "capture", name: capture.name, ref: `capture ${capture.name}`, guid: guid3, title: capture.keep } : void 0;
 }
@@ -114,6 +146,344 @@ var newGuid = () => randomUUID();
 function guidFromSeed(seed) {
   const hex3 = createHash("sha256").update(seed).digest("hex");
   return `${hex3.slice(0, 8)}-${hex3.slice(8, 12)}-5${hex3.slice(13, 16)}-${(parseInt(hex3.slice(16, 17), 16) & 3 | 8).toString(16)}${hex3.slice(17, 20)}-${hex3.slice(20, 32)}`;
+}
+
+// src/core/issueKey.ts
+var TRACKER_KEY = /^[A-Z][A-Z0-9_]*-[1-9]\d*$/;
+var GITHUB_KEY = /^#[1-9]\d*$/;
+var REPO_KEY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}#[1-9]\d*$/;
+var MAX_TITLE_LENGTH = 80;
+var KEY_FORMATS = "a tracker key such as `KEE-2132` (Linear, Jira), a GitHub issue `#12`, or `owner/repo#12`";
+var WORK_ITEM_ID_PATTERN = /work_item_id\\?"?\s*:/;
+var withoutWorkItemId = (text) => text.replace(new RegExp(WORK_ITEM_ID_PATTERN.source, "g"), (found) => found.replace("work_item_id", "work item id"));
+var InvalidKey = class extends Error {
+};
+function builtInKey(text) {
+  const trimmed = text.trim();
+  if (TRACKER_KEY.test(trimmed.toUpperCase()) && !trimmed.includes("#")) return trimmed.toUpperCase();
+  if (GITHUB_KEY.test(trimmed) || REPO_KEY.test(trimmed)) return trimmed;
+  return void 0;
+}
+var keyPatternRegExp = (pattern) => new RegExp(`^(?:${pattern})$`);
+function parseKey(text, keyPattern) {
+  const trimmed = text.trim();
+  if (keyPattern !== void 0) {
+    if (keyPatternRegExp(keyPattern).test(trimmed)) return trimmed;
+    throw new InvalidKey(refusalOfKey(text, `a key matching this project's pattern \`${keyPattern}\``));
+  }
+  const key = builtInKey(trimmed);
+  if (key !== void 0) return key;
+  throw new InvalidKey(refusalOfKey(text, KEY_FORMATS));
+}
+var refusalOfKey = (text, formats) => [
+  `"${text}" is not a key. A work item's key is ${formats}.`,
+  "What the work item is goes in `title`, and what it is about in `description`.",
+  "When there is no ticket yet, create it first, or ask Owner for its key, then start with that key. Never make a key up."
+].join(" ");
+var sameKey = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+function parseTitle(text, key) {
+  const title = text.trim();
+  if (!title) throw new InvalidKey('A work item needs a title: a short name of what it is, such as "CI runner speed switch".');
+  if (/[\r\n]/.test(title)) throw new InvalidKey("A title is one line; what the work item is about goes in `description`.");
+  if (title.length > MAX_TITLE_LENGTH) throw new InvalidKey(`A title is at most ${MAX_TITLE_LENGTH} characters; this one has ${title.length}. Say more in \`description\`.`);
+  if (WORK_ITEM_ID_PATTERN.test(title)) throw new InvalidKey("A title may not hold work_item_id and a colon: that is how a result names a work item.");
+  if (builtInKey(title) !== void 0 || key !== void 0 && sameKey(title, key)) throw new InvalidKey(`"${title}" is a key: it goes in \`key\`, and the title says what the work item is.`);
+  const firstWord = title.split(/[\s:]/)[0] ?? "";
+  if (key !== void 0 && sameKey(firstWord, key)) throw new InvalidKey(`The title starts with the key ${key}: a title says what the work item is, without its key.`);
+  return title;
+}
+var nameOf = (item) => item.key && item.title ? `${item.key}: ${item.title}` : item.key || item.title;
+var namedOf = (event) => event.title !== void 0 ? { key: event.key ?? null, title: event.title } : splitOldIssue(event.issue);
+function splitOldIssue(issue2) {
+  const text = issue2.trim();
+  if (TRACKER_KEY.test(text) || GITHUB_KEY.test(text) || REPO_KEY.test(text)) return { key: text, title: "" };
+  const github = /^(#[1-9]\d*)(?:\s*:\s*|\s+)(\S.*)$/.exec(text);
+  if (github) return { key: github[1], title: github[2].trim() };
+  const tracker = /^([A-Z][A-Z0-9_]*-[1-9]\d*)\s*:\s*(\S.*)$/.exec(text);
+  if (tracker) return { key: tracker[1], title: tracker[2].trim() };
+  return { key: null, title: text };
+}
+var startKeyOf = (start) => namedOf(start).key ?? start.issue.trim();
+
+// src/core/conditions.ts
+var InvalidCondition = class extends Error {
+};
+var CONDITION_KEYWORDS = ["and", "or", "not"];
+var LABEL_NAME = /^[A-Za-z_][\w-]*$/;
+var OLD_FORM = /==|!=|&&|\|\||'|"|\bin\s*\[|!/;
+function tokenize(text) {
+  if (OLD_FORM.test(text)) {
+    throw new InvalidCondition(`"${text}": a condition names labels, joined with and, or, not and parentheses, such as "ui and not build"; it compares no values.`);
+  }
+  const tokens = [];
+  let at = 0;
+  while (at < text.length) {
+    const rest = text.slice(at);
+    const space = /^\s+/.exec(rest);
+    if (space) {
+      at += space[0].length;
+      continue;
+    }
+    const name = /^[A-Za-z_][\w-]*/.exec(rest);
+    if (name) {
+      tokens.push({ type: CONDITION_KEYWORDS.includes(name[0]) ? "keyword" : "name", text: name[0], at });
+      at += name[0].length;
+      continue;
+    }
+    if (rest[0] === "(" || rest[0] === ")") {
+      tokens.push({ type: "symbol", text: rest[0], at });
+      at++;
+      continue;
+    }
+    throw new InvalidCondition(`"${text}": unexpected "${rest[0]}" at ${at + 1}.`);
+  }
+  return tokens;
+}
+function parseCondition(text) {
+  const tokens = tokenize(text);
+  let index = 0;
+  const fail = (expected) => {
+    const token = tokens[index];
+    throw new InvalidCondition(`"${text}": expected ${expected} ${token ? `at "${token.text}" (${token.at + 1})` : "at the end"}.`);
+  };
+  const take = (type, word) => tokens[index]?.type === type && tokens[index].text === word ? (index++, true) : false;
+  const parseOr = () => {
+    let left = parseAnd();
+    while (take("keyword", "or")) left = { kind: "or", left, right: parseAnd() };
+    return left;
+  };
+  const parseAnd = () => {
+    let left = parseUnary();
+    while (take("keyword", "and")) left = { kind: "and", left, right: parseUnary() };
+    return left;
+  };
+  const parseUnary = () => {
+    if (take("keyword", "not")) return { kind: "not", operand: parseUnary() };
+    if (take("symbol", "(")) {
+      const inner = parseOr();
+      if (!take("symbol", ")")) fail('")"');
+      return inner;
+    }
+    return tokens[index]?.type === "name" ? { kind: "label", name: tokens[index++].text } : fail("a label");
+  };
+  if (tokens.length === 0) throw new InvalidCondition("A condition is empty.");
+  const condition = parseOr();
+  if (index < tokens.length) fail("and, or or the end");
+  return condition;
+}
+function labelsOf(condition) {
+  switch (condition.kind) {
+    case "label":
+      return [condition.name];
+    case "not":
+      return labelsOf(condition.operand);
+    default:
+      return [.../* @__PURE__ */ new Set([...labelsOf(condition.left), ...labelsOf(condition.right)])];
+  }
+}
+function evaluateCondition(condition, labels) {
+  switch (condition.kind) {
+    case "label": {
+      const value = labels[condition.name];
+      return value === void 0 ? { missing: [condition.name] } : value;
+    }
+    case "not": {
+      const operand = evaluateCondition(condition.operand, labels);
+      return typeof operand === "boolean" ? !operand : operand;
+    }
+    case "and":
+    case "or": {
+      const decisive = condition.kind === "or";
+      const left = evaluateCondition(condition.left, labels);
+      if (left === decisive) return decisive;
+      const right = evaluateCondition(condition.right, labels);
+      if (right === decisive) return decisive;
+      if (typeof left === "boolean" && typeof right === "boolean") return !decisive;
+      return { missing: [.../* @__PURE__ */ new Set([...typeof left === "boolean" ? [] : left.missing, ...typeof right === "boolean" ? [] : right.missing])] };
+    }
+  }
+}
+function conditionText(condition) {
+  switch (condition.kind) {
+    case "label":
+      return condition.name;
+    case "not":
+      return `not ${condition.operand.kind === "and" || condition.operand.kind === "or" ? `(${conditionText(condition.operand)})` : conditionText(condition.operand)}`;
+    case "and":
+    case "or": {
+      const operandText = (operand) => condition.kind === "and" && operand.kind === "or" ? `(${conditionText(operand)})` : conditionText(operand);
+      return `${operandText(condition.left)} ${condition.kind} ${operandText(condition.right)}`;
+    }
+  }
+}
+function conditionInWords(condition) {
+  switch (condition.kind) {
+    case "label":
+      return condition.name.replace(/[_-]+/g, " ");
+    case "not":
+      return `not ${condition.operand.kind === "label" ? conditionInWords(condition.operand) : `(${conditionInWords(condition.operand)})`}`;
+    case "and":
+    case "or": {
+      const operandInWords = (operand) => operand.kind !== condition.kind && (operand.kind === "and" || operand.kind === "or") ? `(${conditionInWords(operand)})` : conditionInWords(operand);
+      return `${operandInWords(condition.left)} ${condition.kind} ${operandInWords(condition.right)}`;
+    }
+  }
+}
+var describeLabelsOf = (condition, labels) => labelsOf(condition).map((name) => `${name} ${labels[name] === void 0 ? "is not reported" : `is reported ${labels[name]}`}`).join(", ");
+function mapLabels(condition, rename3) {
+  switch (condition.kind) {
+    case "label":
+      return { kind: "label", name: rename3(condition.name) };
+    case "not":
+      return { kind: "not", operand: mapLabels(condition.operand, rename3) };
+    default:
+      return { kind: condition.kind, left: mapLabels(condition.left, rename3), right: mapLabels(condition.right, rename3) };
+  }
+}
+var renameLabel = (condition, from, to) => mapLabels(condition, (name) => name === from ? to : name);
+
+// src/core/oldConditions.ts
+var InvalidCondition2 = class extends Error {
+};
+var SYMBOLS = ["==", "!=", "&&", "||", "!", "(", ")", "[", "]", ","];
+function tokenize2(text) {
+  const tokens = [];
+  let at = 0;
+  while (at < text.length) {
+    const rest = text.slice(at);
+    const space = /^\s+/.exec(rest);
+    if (space) {
+      at += space[0].length;
+      continue;
+    }
+    const name = /^[A-Za-z_][\w-]*/.exec(rest);
+    if (name) {
+      tokens.push({ type: "name", text: name[0], at });
+      at += name[0].length;
+      continue;
+    }
+    const quoted = /^'([^']*)'|^"([^"]*)"/.exec(rest);
+    if (quoted) {
+      tokens.push({ type: "string", text: quoted[1] ?? quoted[2], at });
+      at += quoted[0].length;
+      continue;
+    }
+    const symbol2 = SYMBOLS.find((candidate) => rest.startsWith(candidate));
+    if (!symbol2) throw new InvalidCondition2(`"${text}": unexpected "${rest[0]}" at ${at + 1}.`);
+    tokens.push({ type: "symbol", text: symbol2, at });
+    at += symbol2.length;
+  }
+  return tokens;
+}
+function parseCondition2(text) {
+  const tokens = tokenize2(text);
+  let index = 0;
+  const fail = (expected) => {
+    const token = tokens[index];
+    throw new InvalidCondition2(`"${text}": expected ${expected} ${token ? `at "${token.text}" (${token.at + 1})` : "at the end"}.`);
+  };
+  const peekSymbol = (symbol2) => tokens[index]?.type === "symbol" && tokens[index].text === symbol2;
+  const takeSymbol = (symbol2) => peekSymbol(symbol2) ? (index++, true) : false;
+  const takeString = () => tokens[index]?.type === "string" ? tokens[index++].text : fail("a quoted value");
+  const parseOr = () => {
+    let left = parseAnd();
+    while (takeSymbol("||")) left = { kind: "or", left, right: parseAnd() };
+    return left;
+  };
+  const parseAnd = () => {
+    let left = parseUnary();
+    while (takeSymbol("&&")) left = { kind: "and", left, right: parseUnary() };
+    return left;
+  };
+  const parseUnary = () => {
+    if (takeSymbol("!")) return { kind: "not", operand: parseUnary() };
+    if (takeSymbol("(")) {
+      const inner = parseOr();
+      if (!takeSymbol(")")) fail('")"');
+      return inner;
+    }
+    return parseComparison();
+  };
+  const parseComparison = () => {
+    const input2 = tokens[index]?.type === "name" ? tokens[index++].text : fail("an input name");
+    if (takeSymbol("==")) return { kind: "compare", input: input2, op: "==", values: [takeString()] };
+    if (takeSymbol("!=")) return { kind: "compare", input: input2, op: "!=", values: [takeString()] };
+    if (tokens[index]?.type === "name" && tokens[index].text === "in") {
+      index++;
+      if (!takeSymbol("[")) fail('"["');
+      const values = [takeString()];
+      while (takeSymbol(",")) values.push(takeString());
+      if (!takeSymbol("]")) fail('"]"');
+      return { kind: "compare", input: input2, op: "in", values };
+    }
+    return fail("==, != or in");
+  };
+  if (tokens.length === 0) throw new InvalidCondition2("A condition is empty.");
+  const condition = parseOr();
+  if (index < tokens.length) fail("&&, || or the end");
+  return condition;
+}
+
+// src/core/labels.ts
+var isYesNoInput = (input2) => input2.options.length === 2 && input2.options.some((option) => option.value === "yes") && input2.options.some((option) => option.value === "no");
+var optionLabelGuid = (inputGuid, option) => guidFromSeed(`label:${inputGuid}:${option}`);
+var validName = (text) => {
+  const name = text.replace(/[^\w-]+/g, "_").replace(/^[^A-Za-z_]/, "_$&");
+  return LABEL_NAME.test(name) ? name : `_${name}`;
+};
+var asSentence = (text) => /[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
+var optionLabelDescription = (optionDescription, instruction, options) => [asSentence(optionDescription), instruction.trim(), `One of: ${options.join(", ")}.`].filter(Boolean).join(" ");
+function labelsOfInputs(inputs, earlier = [], listed = []) {
+  const taken = /* @__PURE__ */ new Set([...CONDITION_KEYWORDS, ...listed.map((label) => label.name), ...inputs.filter(isYesNoInput).map((input2) => input2.name)]);
+  const optionCounts = /* @__PURE__ */ new Map();
+  for (const input2 of inputs.filter((candidate) => !isYesNoInput(candidate))) for (const option of input2.options) optionCounts.set(option.value, (optionCounts.get(option.value) ?? 0) + 1);
+  const earlierName = (origin) => earlier.find((label) => label.from_input?.guid === origin.guid && label.from_input.option === origin.option)?.name;
+  return inputs.flatMap((input2) => {
+    if (isYesNoInput(input2)) {
+      return [{ guid: input2.guid, name: input2.name, description: input2.instruction, from_input: { guid: input2.guid, name: input2.name } }];
+    }
+    const values = input2.options.map((option) => option.value);
+    return input2.options.map((option) => {
+      const origin = { guid: input2.guid, name: input2.name, option: option.value, option_description: option.description, instruction: input2.instruction };
+      const plain = LABEL_NAME.test(option.value) && !taken.has(option.value) && optionCounts.get(option.value) === 1 ? option.value : validName(`${input2.name}-${option.value}`);
+      const kept = earlierName(origin);
+      const name = kept !== void 0 && !taken.has(kept) ? kept : plain;
+      taken.add(name);
+      return { guid: optionLabelGuid(input2.guid, option.value), name, description: optionLabelDescription(option.description, input2.instruction, values), from_input: origin };
+    });
+  });
+}
+function literalOf(labels, input2, value) {
+  const yesNo = labels.find((label) => (label.from_input?.name ?? label.name) === input2 && label.from_input?.option === void 0);
+  if (yesNo) return value === "yes" ? { kind: "label", name: yesNo.name } : { kind: "not", operand: { kind: "label", name: yesNo.name } };
+  const option = labels.find((label) => label.from_input?.name === input2 && label.from_input.option === value);
+  return { kind: "label", name: option?.name ?? validName(`${input2}-${value}`) };
+}
+var negate = (condition) => condition.kind === "not" ? condition.operand : { kind: "not", operand: condition };
+function convert(old, labels) {
+  switch (old.kind) {
+    case "compare": {
+      const literals = old.values.map((value) => literalOf(labels, old.input, value));
+      const any2 = literals.slice(1).reduce((left, right) => ({ kind: "or", left, right }), literals[0]);
+      return old.op === "!=" ? negate(any2) : any2;
+    }
+    case "not":
+      return negate(convert(old.operand, labels));
+    default:
+      return { kind: old.kind, left: convert(old.left, labels), right: convert(old.right, labels) };
+  }
+}
+var isOldCondition = (text) => {
+  try {
+    parseCondition2(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
+var labelConditionOf = (text, labels) => conditionText(convert(parseCondition2(text), labels));
+function labelsOfInputSet(labels, input2, value) {
+  return labels.flatMap((label) => label.from_input?.name === input2 ? [{ guid: label.guid, name: label.name, value: label.from_input.option === void 0 ? value === "yes" : label.from_input.option === value }] : []);
 }
 
 // node_modules/zod/v4/classic/external.js
@@ -933,10 +1303,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path7) {
-  if (!path7)
+function getElementAtPath(obj, path8) {
+  if (!path8)
     return obj;
-  return path7.reduce((acc, key) => acc?.[key], obj);
+  return path8.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -1276,11 +1646,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path7, issues) {
+function prefixIssues(path8, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path7);
+    iss.path.unshift(path8);
     return iss;
   });
 }
@@ -1742,16 +2112,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path7 = []) => {
+  const processError = (error63, path8 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path7, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path8, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path8, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path8, ...issue2.path]);
       } else {
-        const fullpath = [...path7, ...issue2.path];
+        const fullpath = [...path8, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -1790,17 +2160,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path7 = []) => {
+  const processError = (error63, path8 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path7, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path8, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path8, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path8, ...issue2.path]);
       } else {
-        const fullpath = [...path7, ...issue2.path];
+        const fullpath = [...path8, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -1839,8 +2209,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path7 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path7) {
+  const path8 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path8) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -18978,13 +19348,13 @@ function resolveRef2(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path7 = ref.slice(1).split("/").filter(Boolean);
-  if (path7.length === 0) {
+  const path8 = ref.slice(1).split("/").filter(Boolean);
+  if (path8.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path7[0] === defsKey) {
-    const key = path7[1] === void 0 ? void 0 : decodeJSONPointerSegment(path7[1]);
+  if (path8[0] === defsKey) {
+    const key = path8[1] === void 0 ? void 0 : decodeJSONPointerSegment(path8[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -19833,139 +20203,6 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 
-// src/core/conditions.ts
-var InvalidCondition = class extends Error {
-};
-var SYMBOLS = ["==", "!=", "&&", "||", "!", "(", ")", "[", "]", ","];
-function tokenize(text) {
-  const tokens = [];
-  let at = 0;
-  while (at < text.length) {
-    const rest = text.slice(at);
-    const space = /^\s+/.exec(rest);
-    if (space) {
-      at += space[0].length;
-      continue;
-    }
-    const name = /^[A-Za-z_][\w-]*/.exec(rest);
-    if (name) {
-      tokens.push({ type: "name", text: name[0], at });
-      at += name[0].length;
-      continue;
-    }
-    const quoted = /^'([^']*)'|^"([^"]*)"/.exec(rest);
-    if (quoted) {
-      tokens.push({ type: "string", text: quoted[1] ?? quoted[2], at });
-      at += quoted[0].length;
-      continue;
-    }
-    const symbol2 = SYMBOLS.find((candidate) => rest.startsWith(candidate));
-    if (!symbol2) throw new InvalidCondition(`"${text}": unexpected "${rest[0]}" at ${at + 1}.`);
-    tokens.push({ type: "symbol", text: symbol2, at });
-    at += symbol2.length;
-  }
-  return tokens;
-}
-function parseCondition(text) {
-  const tokens = tokenize(text);
-  let index = 0;
-  const fail = (expected) => {
-    const token = tokens[index];
-    throw new InvalidCondition(`"${text}": expected ${expected} ${token ? `at "${token.text}" (${token.at + 1})` : "at the end"}.`);
-  };
-  const peekSymbol = (symbol2) => tokens[index]?.type === "symbol" && tokens[index].text === symbol2;
-  const takeSymbol = (symbol2) => peekSymbol(symbol2) ? (index++, true) : false;
-  const takeString = () => tokens[index]?.type === "string" ? tokens[index++].text : fail("a quoted value");
-  const parseOr = () => {
-    let left = parseAnd();
-    while (takeSymbol("||")) left = { kind: "or", left, right: parseAnd() };
-    return left;
-  };
-  const parseAnd = () => {
-    let left = parseUnary();
-    while (takeSymbol("&&")) left = { kind: "and", left, right: parseUnary() };
-    return left;
-  };
-  const parseUnary = () => {
-    if (takeSymbol("!")) return { kind: "not", operand: parseUnary() };
-    if (takeSymbol("(")) {
-      const inner = parseOr();
-      if (!takeSymbol(")")) fail('")"');
-      return inner;
-    }
-    return parseComparison();
-  };
-  const parseComparison = () => {
-    const input2 = tokens[index]?.type === "name" ? tokens[index++].text : fail("an input name");
-    if (takeSymbol("==")) return { kind: "compare", input: input2, op: "==", values: [takeString()] };
-    if (takeSymbol("!=")) return { kind: "compare", input: input2, op: "!=", values: [takeString()] };
-    if (tokens[index]?.type === "name" && tokens[index].text === "in") {
-      index++;
-      if (!takeSymbol("[")) fail('"["');
-      const values = [takeString()];
-      while (takeSymbol(",")) values.push(takeString());
-      if (!takeSymbol("]")) fail('"]"');
-      return { kind: "compare", input: input2, op: "in", values };
-    }
-    return fail("==, != or in");
-  };
-  if (tokens.length === 0) throw new InvalidCondition("A condition is empty.");
-  const condition = parseOr();
-  if (index < tokens.length) fail("&&, || or the end");
-  return condition;
-}
-function comparisonsOf(condition) {
-  switch (condition.kind) {
-    case "compare":
-      return [condition];
-    case "not":
-      return comparisonsOf(condition.operand);
-    default:
-      return [...comparisonsOf(condition.left), ...comparisonsOf(condition.right)];
-  }
-}
-function evaluateCondition(condition, inputs) {
-  switch (condition.kind) {
-    case "compare": {
-      const value = inputs[condition.input];
-      if (value === void 0) return { missing: [condition.input] };
-      const matches = condition.values.includes(value);
-      return condition.op === "!=" ? !matches : matches;
-    }
-    case "not": {
-      const operand = evaluateCondition(condition.operand, inputs);
-      return typeof operand === "boolean" ? !operand : operand;
-    }
-    case "and":
-    case "or": {
-      const decisive = condition.kind === "or";
-      const left = evaluateCondition(condition.left, inputs);
-      if (left === decisive) return decisive;
-      const right = evaluateCondition(condition.right, inputs);
-      if (right === decisive) return decisive;
-      if (typeof left === "boolean" && typeof right === "boolean") return !decisive;
-      return { missing: [.../* @__PURE__ */ new Set([...typeof left === "boolean" ? [] : left.missing, ...typeof right === "boolean" ? [] : right.missing])] };
-    }
-  }
-}
-function conditionInWords(condition) {
-  switch (condition.kind) {
-    case "compare": {
-      const inputInWords = condition.input.replace(/[_-]+/g, " ");
-      const valuesInWords = condition.values.join(" or ");
-      return condition.op === "!=" ? `${inputInWords} is not ${valuesInWords}` : `${inputInWords} is ${valuesInWords}`;
-    }
-    case "not":
-      return `not (${conditionInWords(condition.operand)})`;
-    case "and":
-    case "or": {
-      const operandInWords = (operand) => operand.kind !== condition.kind && (operand.kind === "and" || operand.kind === "or") ? `(${conditionInWords(operand)})` : conditionInWords(operand);
-      return `${operandInWords(condition.left)} ${condition.kind} ${operandInWords(condition.right)}`;
-    }
-  }
-}
-var describeInputsOf = (condition, inputs) => [...new Set(comparisonsOf(condition).map((comparison) => comparison.input))].map((input2) => `${input2} is ${inputs[input2] ?? "not set"}`).join(", ");
-
 // src/core/logPipeline.ts
 var InvalidPipeline = class extends Error {
 };
@@ -20076,8 +20313,8 @@ function jsonFields(line, wanted) {
     return all;
   }
   const fields = {};
-  for (const { name, path: path7 } of wanted) {
-    const value = path7.split(/\.|(?=\[)/).reduce((node2, key) => {
+  for (const { name, path: path8 } of wanted) {
+    const value = path8.split(/\.|(?=\[)/).reduce((node2, key) => {
       if (!node2 || typeof node2 !== "object") return void 0;
       const index = /^\[(\d+)\]$/.exec(key);
       return index ? Array.isArray(node2) ? node2[Number(index[1])] : void 0 : node2[key];
@@ -20138,25 +20375,50 @@ function runPipeline(stages, output2) {
   return entries;
 }
 
+// src/core/closing.ts
+function firstClosingOf(events) {
+  const closings = /* @__PURE__ */ new Map();
+  for (const event of events) {
+    if ((event.type === "work_item_delivered" || event.type === "work_item_abandoned") && !closings.has(event.work_item_id)) closings.set(event.work_item_id, event);
+  }
+  return closings;
+}
+var deliveryCounts = (closings, delivery) => closings.get(delivery.work_item_id)?.id === delivery.id;
+var ITEM_MOVES = /* @__PURE__ */ new Set([
+  "work_item_started",
+  "work_item_resumed",
+  "work_reported",
+  "gate_submitted",
+  "step_skip_requested",
+  "labels_reported",
+  "work_item_edited",
+  "input_set"
+]);
+function lastMoveOf(events, workItemId) {
+  return events.findLast((event) => ITEM_MOVES.has(event.type) && "work_item_id" in event && event.work_item_id === workItemId)?.id;
+}
+
 // src/core/ownerInputs.ts
-var TAKE_UP_TOOL = /(?:^|__)(work_start|work_resume)$/;
-var RETROSPECTIVE_TOOL = /(?:^|__)(workflow_retrospective|workflow_stage)$/;
-var ACTING_DRILLMASTER_TOOL = /(?:^|__)(?!workflow_get$|work_status$)(work_\w+|workflow_\w+)$/;
+var TAKE_UP_TOOL = tracedToolPattern(TAKE_UP_TOOLS);
+var RETROSPECTIVE_TOOL = tracedToolPattern(["workflow_setup", "workflow_retrospective", "workflow_stage"]);
+var READ_ONLY_TOOL = tracedToolPattern(READ_ONLY_TOOLS);
+var isActingDrillmasterTool = (tool) => /(?:^|__)(work_\w+|workflow_\w+)$/.test(tool) && !READ_ONLY_TOOL.test(tool);
 var WORK_CHANGING_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell)$/;
 function ownerInputsOf(events) {
   const decisionWords = new Set(events.flatMap((event) => "owner_words" in event && typeof event.owner_words === "string" ? [event.owner_words] : []));
   const inputs = [];
   const openBySession = /* @__PURE__ */ new Map();
   const deliveredItems = /* @__PURE__ */ new Set();
+  const closings = firstClosingOf(events);
   const settle2 = (sessionId) => openBySession.delete(sessionId);
   const latestBySession = /* @__PURE__ */ new Map();
   for (const event of events) {
-    if (event.type === "work_item_delivered") deliveredItems.add(event.work_item_id);
+    if (event.type === "work_item_delivered" && deliveryCounts(closings, event)) deliveredItems.add(event.work_item_id);
     if (event.type === "session_bound") {
-      const open3 = openBySession.get(event.session_id);
-      if (open3?.takesUp) {
-        open3.input.work_item_id = event.work_item_id;
-        open3.input.after_delivery = deliveredItems.has(event.work_item_id);
+      const open4 = openBySession.get(event.session_id);
+      if (open4?.takesUp) {
+        open4.input.work_item_id = event.work_item_id;
+        open4.input.after_delivery = deliveredItems.has(event.work_item_id);
         settle2(event.session_id);
       }
       continue;
@@ -20185,19 +20447,19 @@ function ownerInputsOf(events) {
       const latest = latestBySession.get(event.session_id);
       if (latest) latest.changed_work_after = true;
     }
-    const open2 = openBySession.get(event.session_id);
-    if (!open2 || open2.takesUp || !event.tool || !ACTING_DRILLMASTER_TOOL.test(event.tool)) continue;
+    const open3 = openBySession.get(event.session_id);
+    if (!open3 || open3.takesUp || !event.tool || !isActingDrillmasterTool(event.tool)) continue;
     const takeUp = TAKE_UP_TOOL.exec(event.tool)?.[1];
     if (takeUp) {
-      open2.input.role = takeUp === "work_start" ? "start" : "resume";
-      open2.takesUp = open2.input.role;
+      open3.input.role = currentToolName(takeUp) === "work_item_start" ? "start" : "resume";
+      open3.takesUp = open3.input.role;
       if (event.hook === "PostToolUse" && event.work_item_id) {
-        open2.input.work_item_id = event.work_item_id;
-        open2.input.after_delivery = deliveredItems.has(event.work_item_id);
+        open3.input.work_item_id = event.work_item_id;
+        open3.input.after_delivery = deliveredItems.has(event.work_item_id);
         settle2(event.session_id);
       }
     } else {
-      if (RETROSPECTIVE_TOOL.test(event.tool)) Object.assign(open2.input, { role: "retrospective", work_item_id: null, after_delivery: false });
+      if (RETROSPECTIVE_TOOL.test(event.tool)) Object.assign(open3.input, { role: "retrospective", work_item_id: null, after_delivery: false });
       settle2(event.session_id);
     }
   }
@@ -20219,6 +20481,37 @@ function frictionPlacementsOf(events) {
   for (const event of events) if (event.type === "friction_placed") for (const placement of event.inputs) placementByEventId.set(placement.event, placement);
   return placementByEventId;
 }
+function takeUpsOf(events, workItemId) {
+  const lastOfSession = /* @__PURE__ */ new Map();
+  const takeUps = [];
+  for (const event of events) {
+    if (event.type !== "work_trace" && event.type !== "session_bound") continue;
+    const before = lastOfSession.get(event.session_id);
+    lastOfSession.set(event.session_id, event);
+    if (event.type !== "work_trace" || event.hook !== "PostToolUse" || event.work_item_id !== workItemId || event.error || !TAKE_UP_TOOL.test(event.tool ?? "")) continue;
+    if (before?.type === "session_bound" && before.work_item_id === workItemId) takeUps.push(event);
+  }
+  return takeUps;
+}
+function ownerKeyCandidates(events, takeUp) {
+  const before = events.slice(0, events.indexOf(takeUp)).filter((event) => event.type === "work_trace" && event.session_id === takeUp.session_id);
+  const role = currentToolName(TAKE_UP_TOOL.exec(takeUp.tool ?? "")?.[1] ?? "") === "work_item_start" ? "start" : "resume";
+  const promptIndex = before.findLastIndex((trace) => trace.hook === "UserPromptSubmit");
+  const prompt = before[promptIndex];
+  const candidates = [];
+  const input2 = prompt && ownerInputsOf(events).find((candidate) => candidate.event_id === prompt.id);
+  if (prompt && (input2?.role === "start" || input2?.role === "resume")) {
+    const asked = before.slice(0, promptIndex).findLast((trace) => trace.hook === "Stop" && trace.agent_message);
+    candidates.push({ event: prompt, kind: "chat", asked_in: asked ?? null, take_up: role });
+  }
+  const answered = before.slice(promptIndex + 1).findLast((trace) => trace.hook === "PostToolUse" && /(?:^|__)AskUserQuestion$/.test(trace.tool ?? "") && trace.answers?.length);
+  if (answered) {
+    const asked = before.findLast((trace) => trace.hook === "PreToolUse" && trace.tool_use_id !== void 0 && trace.tool_use_id === answered.tool_use_id);
+    candidates.push({ event: answered, kind: "answer", asked_in: asked ?? null, take_up: role });
+  }
+  return candidates;
+}
+var ownerKeyCandidatesOf = (events, workItemId) => takeUpsOf(events, workItemId).flatMap((takeUp) => ownerKeyCandidates(events, takeUp));
 
 // src/core/versions.ts
 var toSemver = (version2) => typeof version2 === "number" ? `${version2}.0.0` : String(version2);
@@ -20286,9 +20579,10 @@ function judgedMeasuresOf(events) {
 }
 function measureDeliveredItems(events) {
   const items = /* @__PURE__ */ new Map();
+  const closings = firstClosingOf(events);
   for (const event of events) {
     if (event.type === "work_item_started") {
-      items.set(event.work_item_id, { issue: event.issue, workflowVersion: toSemver(event.workflow_version), startedAt: event.at, counts: zeroCounts(), oldFriction: 0, inputs: {}, passedSteps: [], rejectionsByRule: {} });
+      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, counts: zeroCounts(), oldFriction: 0, inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {} });
       continue;
     }
     if (event.type === "work_item_updated") {
@@ -20296,9 +20590,23 @@ function measureDeliveredItems(events) {
       if (updated) updated.workflowVersion = event.to_version;
       continue;
     }
+    if (event.type === "work_item_edited") {
+      const edited = items.get(event.work_item_id);
+      if (edited) {
+        if (event.changes.key) edited.named.key = event.changes.key.to;
+        if (event.changes.title) edited.named.title = event.changes.title.to;
+        edited.issue = nameOf(edited.named);
+      }
+      continue;
+    }
     if (event.type === "input_set") {
       const measured = items.get(event.work_item_id);
       if (measured) measured.inputs[event.name] = event.value;
+      continue;
+    }
+    if (event.type === "labels_reported") {
+      const measured = items.get(event.work_item_id);
+      if (measured) for (const label of event.labels) measured.labels[label.guid] = label.value;
       continue;
     }
     if (!("work_item_id" in event) || !event.work_item_id) continue;
@@ -20319,6 +20627,7 @@ function measureDeliveredItems(events) {
         if (event.by === "owner" && !event.accepted) item.oldFriction++;
         break;
       case "work_item_delivered":
+        if (!deliveryCounts(closings, event)) break;
         item.deliveredAt = event.at;
         item.deliveredBy = event.drillmaster_version;
         item.counts.minutes_per_item = Math.round((Date.parse(event.at) - Date.parse(item.startedAt)) / 6e4 * 10) / 10;
@@ -20342,6 +20651,7 @@ function measureDeliveredItems(events) {
       ...item.counts
     },
     inputs: item.inputs,
+    labels: item.labels,
     passed_step_guids: item.passedSteps,
     rejections_by_rule: item.rejectionsByRule
   })).sort((a, b) => a.delivered_at.localeCompare(b.delivered_at));
@@ -20367,26 +20677,29 @@ function standardDeviation(values) {
   return Math.round(Math.sqrt(variance) * 100) / 100;
 }
 var measureBaselineSd = (items, measure) => standardDeviation(lastItemsWithMeasure(items, measure).map((item) => item.values[measure]));
-function splitMeasureByInput(items, measure, inputName) {
+function labelOfItem(item, label) {
+  if (label.guid in item.labels) return item.labels[label.guid];
+  const value = label.from_input ? item.inputs[label.from_input.name] : void 0;
+  if (value === void 0) return void 0;
+  return label.from_input.option !== void 0 ? value === label.from_input.option : value === "yes";
+}
+function splitMeasureByLabel(items, measure, label) {
   const itemsByOption = /* @__PURE__ */ new Map();
   for (const item of itemsWithMeasure(items, measure)) {
-    const option = item.inputs[inputName] ?? "not set";
+    const value = labelOfItem(item, label);
+    const option = value === void 0 ? "not reported" : String(value);
     itemsByOption.set(option, [...itemsByOption.get(option) ?? [], item]);
   }
   return [...itemsByOption.entries()].map(([option, optionItems]) => ({ option, items: optionItems.length, mean: averageMeasure(optionItems, measure) }));
 }
 
 // src/core/workflow.ts
-var MAX_OWNER_CHOICES = 4;
 var GateKind = external_exports.enum(["self", "drillmaster", "owner"]);
 var SkipDecider = external_exports.enum(["self", "drillmaster", "owner"]);
 var UpdateLevel = external_exports.enum(["patch", "minor", "major", "none"]);
-var InputSetter = external_exports.enum(["agent", "drillmaster", "owner"]);
 var SEMVER = /^\d+\.\d+\.\d+$/;
 var WorkflowVersion = external_exports.string().regex(SEMVER, "a workflow version is major.minor.patch");
 var Guid = external_exports.string().min(1);
-var StepName = external_exports.string().regex(/^\d+\.\d+$/, 'a work step is written <stage>.<step>, e.g. "1.2"');
-var AT_START = "start";
 var WorkStep = external_exports.object({
   guid: Guid,
   n: external_exports.number().int().positive(),
@@ -20418,14 +20731,15 @@ var WorkPolicy = external_exports.object({
   name: external_exports.string().regex(/^\S+$/, "a work policy name has no spaces"),
   rules: external_exports.array(PolicyRule)
 });
-var InputOption = external_exports.object({ value: external_exports.string().min(1), description: external_exports.string().min(1) });
-var WorkItemInput = external_exports.object({
+var WorkItemLabel = external_exports.object({
   guid: Guid,
-  name: external_exports.string().regex(/^[A-Za-z_][\w-]*$/, "a work item input is named with letters, digits, _ and -, starting with a letter or _"),
-  options: external_exports.array(InputOption).min(2),
-  set_at: external_exports.union([external_exports.literal(AT_START), StepName]),
-  by: InputSetter,
-  instruction: external_exports.string().min(1)
+  name: external_exports.string().regex(LABEL_NAME, "a label is named with letters, digits, _ and -, starting with a letter or _").refine((name) => !CONDITION_KEYWORDS.includes(name), "and, or and not are not label names"),
+  description: external_exports.string().min(1),
+  /**
+   * For a label made from an input of an earlier Drillmaster: that input, and for an option's label
+   * its option, the option's description and the input's instruction, which its description is made of.
+   */
+  from_input: external_exports.object({ guid: Guid, name: external_exports.string().min(1), option: external_exports.string().optional(), option_description: external_exports.string().optional(), instruction: external_exports.string().optional() }).optional()
 });
 var ToolCapture = external_exports.object({
   guid: Guid,
@@ -20478,12 +20792,18 @@ var WorkflowDocument = external_exports.object({
   objective: Objective,
   stages: external_exports.array(WorkStage),
   policies: external_exports.array(WorkPolicy),
-  inputs: external_exports.array(WorkItemInput),
+  labels: external_exports.array(WorkItemLabel),
   tool_captures: external_exports.array(ToolCapture),
   measures: external_exports.array(JudgedMeasure).default([]),
-  experiments: external_exports.array(WorkflowExperiment)
+  experiments: external_exports.array(WorkflowExperiment),
+  /**
+   * The project's own key format (issue #39): a new work item's key must match it whole, instead
+   * of the built-in formats. Keys of items already started are never checked again.
+   */
+  key_pattern: external_exports.string().min(1).optional()
 }).superRefine((workflow, refinement) => {
   const issue2 = (message) => refinement.addIssue({ code: "custom", message });
+  if (workflow.key_pattern !== void 0 && !compiles(workflow.key_pattern)) issue2(`the key pattern ${workflow.key_pattern} is not a regular expression`);
   workflow.stages.forEach((stage, stageIndex) => {
     if (stage.n !== stageIndex + 1) issue2(`work stage ${stageIndex + 1} is numbered ${stage.n}`);
     stage.steps.forEach((step, stepIndex) => {
@@ -20493,22 +20813,15 @@ var WorkflowDocument = external_exports.object({
       }
     });
   });
-  const inputNames = /* @__PURE__ */ new Set();
-  for (const input2 of workflow.inputs) {
-    if (inputNames.has(input2.name)) issue2(`input "${input2.name}" is defined twice`);
-    inputNames.add(input2.name);
-    if (input2.set_at !== AT_START) {
-      const at = stepPosition(input2.set_at);
-      if (!at || !workflow.stages[at.stage - 1]?.steps[at.step - 1]) issue2(`input "${input2.name}" is set at work step ${input2.set_at}, which does not exist`);
-    }
-    const values = input2.options.map((option) => option.value);
-    if (new Set(values).size !== values.length) issue2(`input "${input2.name}" repeats an option`);
-    if (input2.by === "owner" && values.length > MAX_OWNER_CHOICES) issue2(`input "${input2.name}" is Owner's to set, so it has at most ${MAX_OWNER_CHOICES} options`);
+  const labelNames = /* @__PURE__ */ new Set();
+  for (const label of workflow.labels) {
+    if (labelNames.has(label.name)) issue2(`label "${label.name}" is defined twice`);
+    labelNames.add(label.name);
   }
   for (const stage of workflow.stages) {
-    if (stage.if) for (const problem of conditionProblems(workflow, stage.if, { stage: stage.n, step: 0 })) issue2(`the if of work stage ${stage.n}: ${problem}`);
+    if (stage.if) for (const problem of conditionProblems(workflow, stage.if)) issue2(`the if of work stage ${stage.n}: ${problem}`);
     for (const step of stage.steps) {
-      if (step.if) for (const problem of conditionProblems(workflow, step.if, { stage: stage.n, step: step.n })) issue2(`the if of work step ${stage.n}.${step.n}: ${problem}`);
+      if (step.if) for (const problem of conditionProblems(workflow, step.if)) issue2(`the if of work step ${stage.n}.${step.n}: ${problem}`);
     }
   }
   const captureNames = /* @__PURE__ */ new Set();
@@ -20539,7 +20852,16 @@ var WorkflowDocument = external_exports.object({
   const repeated = guids.find((guid3, index) => guids.indexOf(guid3) !== index);
   if (repeated) issue2(`GUID ${repeated} is used twice`);
 });
-function conditionProblems(workflow, text, at) {
+function compiles(pattern) {
+  try {
+    new RegExp(pattern);
+    keyPatternRegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function conditionProblems(workflow, text) {
   let condition;
   try {
     condition = parseCondition(text);
@@ -20547,27 +20869,19 @@ function conditionProblems(workflow, text, at) {
     if (error62 instanceof InvalidCondition) return [error62.message];
     throw error62;
   }
-  return comparisonsOf(condition).flatMap((comparison) => {
-    const input2 = workflow.inputs.find((candidate) => candidate.name === comparison.input);
-    if (!input2) return [`it reads input "${comparison.input}", which does not exist`];
-    const options = input2.options.map((option) => option.value);
-    const problems = comparison.values.filter((value) => !options.includes(value)).map((value) => `input "${input2.name}" has no option "${value}"; its options are ${options.join(", ")}`);
-    if (input2.set_at !== AT_START && !isSetBefore(stepPosition(input2.set_at), at)) problems.push(`it reads input "${input2.name}", which is set at work step ${input2.set_at}, not before`);
-    return problems;
-  });
+  return labelsOf(condition).flatMap((name) => workflow.labels.some((label) => label.name === name) ? [] : [`it names label "${name}", which the workflow doesn't list`]);
 }
-var isSetBefore = (setAt, at) => setAt !== void 0 && (setAt.stage < at.stage || setAt.stage === at.stage && setAt.step < at.step);
 var guidsOf = (workflow) => [
   ...workflow.stages.flatMap((stage) => [stage.guid, ...stage.steps.map((step) => step.guid)]),
   ...workflow.policies.flatMap((policy) => [policy.guid, ...policy.rules.map((rule) => rule.guid)]),
-  ...workflow.inputs.map((input2) => input2.guid),
+  ...workflow.labels.map((label) => label.guid),
   ...workflow.tool_captures.map((capture) => capture.guid)
 ];
 var FIRST_VERSION = "0.0.0";
-var emptyWorkflow = (objective, measures) => ({ version: FIRST_VERSION, objective, stages: [], policies: [], inputs: [], tool_captures: [], measures, experiments: [] });
+var emptyWorkflow = (objective, measures) => ({ version: FIRST_VERSION, objective, stages: [], policies: [], labels: [], tool_captures: [], measures, experiments: [] });
 var parseWorkflowZero = (objective, measures) => WorkflowDocument.safeParse(emptyWorkflow(objective, measures));
 var isMeasureOf = (workflow, name) => isCountedMeasure(name) || workflow.measures.some((measure) => measure.name === name);
-var workflowForReading = (workflow) => JSON.stringify(workflow, (key, value) => key === "guid" ? void 0 : value, 2);
+var workflowForReading = (workflow) => JSON.stringify(workflow, (key, value) => key === "guid" || key === "from_input" ? void 0 : value, 2);
 function findRule(workflow, ruleRef) {
   const [policyName, ruleId] = ruleRef.split(" ");
   const policy = workflow.policies.find((candidate) => candidate.name === policyName);
@@ -20576,7 +20890,7 @@ function findRule(workflow, ruleRef) {
 }
 var shortNameOf = (name) => name.split(/[\s_]+/).filter((word) => word && word !== "per").map((word) => word[0].toUpperCase()).join("").replace(/[^A-Z0-9]/g, "").slice(0, 3) || "M";
 function migrateWorkflow(raw, previous) {
-  const { storage: _storage, metrics: oldMetrics, ...document } = structuredClone(raw);
+  const { storage: _storage, metrics: oldMetrics, inputs: oldInputs, ...document } = structuredClone(raw);
   const version2 = toSemver(document.version);
   const used = /* @__PURE__ */ new Set();
   const guidFor = (existing, earlier, seed) => {
@@ -20590,6 +20904,8 @@ function migrateWorkflow(raw, previous) {
   const earlierPolicy = (name) => previous?.policies.find((policy) => policy.name === name);
   const objectiveMeasures = (document.objective?.measures ?? []).map(currentMeasureName);
   const measures = document.measures ?? [];
+  const labels = labelsOf_(document, oldInputs ?? oldMetrics, previous, guidFor);
+  const labelCondition = (text) => typeof text === "string" && isOldCondition(text) ? labelConditionOf(text, labels.converted) : text;
   const namesOwnerFriction = [...objectiveMeasures, ...(document.experiments ?? []).map((experiment) => currentMeasureName(experiment.measure))].includes(OWNER_FRICTION.name);
   return {
     ...document,
@@ -20602,10 +20918,12 @@ function migrateWorkflow(raw, previous) {
     })),
     stages: (document.stages ?? []).map((stage) => ({
       ...stage,
+      ...stage.if ? { if: labelCondition(stage.if) } : {},
       guid: guidFor(stage.guid, earlierStage(stage.name)?.guid, `stage:${stage.name}`),
       purpose: stage.purpose ?? "",
       steps: (stage.steps ?? []).map((step) => ({
         ...step,
+        ...step.if ? { if: labelCondition(step.if) } : {},
         guid: guidFor(step.guid, earlierStep(stage.name, step.name)?.guid, `step:${stage.name}/${step.name}`),
         instruction: step.instruction ?? "",
         rules: (step.rules ?? []).map((ruleRef) => ruleRef.replace(/^rule\s+/, ""))
@@ -20619,13 +20937,7 @@ function migrateWorkflow(raw, previous) {
         guid: guidFor(rule.guid, earlierPolicy(policy.name)?.rules.find((candidate) => candidate.id === rule.id)?.guid, `rule:${policy.name} ${rule.id}`)
       }))
     })),
-    inputs: (document.inputs ?? oldMetrics ?? []).map(({ at, at_step: atStep, categories, ...input2 }) => ({
-      ...input2,
-      // Seeded as a metric, so an input keeps the GUID it had as one.
-      guid: guidFor(input2.guid, previous?.inputs.find((candidate) => candidate.name === input2.name)?.guid, `metric:${input2.name}`),
-      options: input2.options ?? categories,
-      set_at: input2.set_at ?? atStep ?? (at ? `${at.stage}.${at.step}` : "")
-    })),
+    labels: labels.all,
     tool_captures: (document.tool_captures ?? []).map((capture) => ({
       ...capture,
       guid: guidFor(capture.guid, previous?.tool_captures.find((candidate) => candidate.name === capture.name)?.guid, `capture:${capture.name}`)
@@ -20643,9 +20955,41 @@ function migrateWorkflow(raw, previous) {
     }))
   };
 }
+function labelsOf_(document, oldInputs, previous, guidFor) {
+  if (Array.isArray(document.labels)) {
+    const all = document.labels.map(({ set_at: _setAt, by: _by, ...label }) => {
+      const guid3 = guidFor(label.guid, previous?.labels.find((candidate) => candidate.name === label.name)?.guid, `label:${label.name}`);
+      return { ...label, guid: guid3, ...label.from_input ? { from_input: optionOriginOf(label, previous?.labels.find((candidate) => candidate.guid === guid3)) } : {} };
+    });
+    return { all, converted: all.flatMap((label) => label.from_input ? [{ ...label, from_input: label.from_input }] : []) };
+  }
+  const inputs = (oldInputs ?? []).map(({ at: _at, at_step: _atStep, set_at: _setAt, by: _by, categories, ...input2 }) => ({
+    ...input2,
+    guid: guidFor(input2.guid, previous?.labels.find((label) => label.from_input?.name === input2.name)?.from_input?.guid, `metric:${input2.name}`),
+    options: input2.options ?? categories,
+    instruction: input2.instruction ?? ""
+  }));
+  const converted = labelsOfInputs(inputs, previous?.labels).map((label) => label.guid === label.from_input.guid ? label : { ...label, guid: guidFor(label.guid, void 0, label.guid) });
+  return { all: converted, converted };
+}
+function optionOriginOf(label, earlier) {
+  const origin = label.from_input;
+  if (origin.option === void 0 || origin.option_description !== void 0 && origin.instruction !== void 0) return origin;
+  const kept = earlier?.from_input;
+  if (kept?.guid === origin.guid && kept.option === origin.option && kept.option_description !== void 0 && kept.instruction !== void 0) {
+    return { ...origin, option_description: origin.option_description ?? kept.option_description, instruction: origin.instruction ?? kept.instruction };
+  }
+  const told = label.description.replace(/\s*One of: [^]*$/, "");
+  const end = told.search(/[.!?](\s|$)/);
+  const [optionDescription, instruction] = end < 0 ? [told, ""] : [told.slice(0, told[end] === "." ? end : end + 1), told.slice(end + 1).trim()];
+  return { ...origin, option_description: origin.option_description ?? optionDescription.trim(), instruction: origin.instruction ?? instruction };
+}
 
 // src/core/state.ts
-var questionKeyOf = (question) => question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : question.kind === "staged_change" ? `staged_change hand-in ${question.hand_in}` : question.kind === "staged_drop" ? `staged_drop ${question.edit}` : question.kind === "staged_edit" ? `staged_edit ${question.edit}` : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`;
+var questionKeyOf = (question) => (
+  // An abandon's words are read again once the work item moved (issue #44).
+  question.kind === "item_abandon" ? `item_abandon ${question.work_item_id} ${question.last_move}` : question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : question.kind === "staged_change" ? `staged_change hand-in ${question.hand_in}` : question.kind === "staged_drop" ? `staged_drop ${question.edit}` : question.kind === "staged_edit" ? `staged_edit ${question.edit}` : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`
+);
 function inStagingOrder(events) {
   const ids = new Set(events.map((event) => event.id));
   const waitingFor = /* @__PURE__ */ new Map();
@@ -20793,10 +21137,12 @@ function foldState(events) {
       case "session_registered":
         state.sessions[event.session_id] ??= { session_id: event.session_id, work_item_id: null };
         break;
-      case "work_item_started":
+      case "work_item_started": {
+        const named = namedOf(event);
         state.workItems[event.work_item_id] = {
           work_item_id: event.work_item_id,
-          issue: event.issue,
+          ...named,
+          issue: nameOf(named),
           description: event.description ?? "",
           workflow_version: toSemver(event.workflow_version),
           token_hash: event.token_hash,
@@ -20805,10 +21151,11 @@ function foldState(events) {
           pending_gate: null,
           gates_done: event.stage === null,
           status: "active",
+          abandoned: null,
           pr: null,
           summary: null,
           artifacts: [],
-          inputs: {},
+          labels: {},
           sessions: [],
           started_at: event.at,
           traces: 0,
@@ -20819,6 +21166,7 @@ function foldState(events) {
           skipped_step_guids: [],
           condition_skipped_step_guids: [],
           pending_skip: null,
+          target_stage_guid: event.target_stage_guid ?? null,
           stage_guids: event.stage_guids ?? null,
           resumed: 0,
           last_update: null,
@@ -20827,10 +21175,22 @@ function foldState(events) {
           post_mortems: []
         };
         break;
+      }
+      case "work_item_edited": {
+        const item = state.workItems[event.work_item_id];
+        if (item) {
+          if (event.changes.key) item.key = event.changes.key.to;
+          if (event.changes.title) item.title = event.changes.title.to;
+          if (event.changes.description) item.description = event.changes.description.to;
+          item.issue = nameOf(item);
+        }
+        break;
+      }
       case "work_reported": {
         const item = state.workItems[event.work_item_id];
         if (item) {
           item.reports++;
+          item.artifacts.push(...event.artifacts ?? []);
           if (event.kind === "assumption") item.assumptions.push({ text: event.text, stage: event.stage, step: event.step });
         }
         break;
@@ -20839,6 +21199,7 @@ function foldState(events) {
         const item = state.workItems[event.work_item_id];
         if (item) {
           item.reports++;
+          item.artifacts.push(...event.artifacts ?? []);
           if (event.gate !== "self") item.pending_gate = { stage: event.stage, step: event.step, gate: event.gate, text: event.text };
         }
         break;
@@ -20866,17 +21227,27 @@ function foldState(events) {
       }
       case "work_item_delivered": {
         const item = state.workItems[event.work_item_id];
-        if (item) {
+        if (item && item.status === "active") {
           item.status = "delivered";
-          item.pr = event.pr;
+          item.pr = event.pr ?? null;
           item.summary = event.summary ?? null;
-          item.artifacts = event.artifacts ?? [];
+          item.artifacts.push(...event.artifacts ?? []);
+        }
+        break;
+      }
+      case "work_item_abandoned": {
+        const item = state.workItems[event.work_item_id];
+        if (item && item.status === "active") {
+          item.status = "abandoned";
+          item.abandoned = { at: event.at, why: event.why, quote: event.quote, owner_words: event.owner_words, stage: event.stage, step: event.step };
+          item.pending_gate = null;
+          item.pending_skip = null;
         }
         break;
       }
       case "work_item_resumed": {
         const item = state.workItems[event.work_item_id];
-        if (item) Object.assign(item, { token_hash: event.token_hash, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1 });
+        if (item) Object.assign(item, { token_hash: event.token_hash, target_stage_guid: event.target_stage_guid ?? null, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1 });
         break;
       }
       case "work_item_updated": {
@@ -20913,6 +21284,7 @@ function foldState(events) {
           if (event.accepted) {
             if (guid3) item.skipped_step_guids.push(guid3);
             if (guid3 && event.by === "condition") item.condition_skipped_step_guids.push(guid3);
+            if (event.by === "condition" && item.pending_gate?.stage === event.stage && item.pending_gate.step === event.step) item.pending_gate = null;
             item.stage = event.next.stage;
             item.step = event.next.step;
             item.gates_done = event.done;
@@ -20920,10 +21292,15 @@ function foldState(events) {
         }
         break;
       }
+      case "labels_reported": {
+        const item = state.workItems[event.work_item_id];
+        if (item) for (const label of event.labels) item.labels[label.guid] = { name: label.name, value: label.value };
+        break;
+      }
       case "input_set": {
         const item = state.workItems[event.work_item_id];
         if (!item) break;
-        item.inputs[event.name] = { value: event.value, by: event.by, ...event.explanation ? { explanation: event.explanation } : {} };
+        for (const label of labelsOfInputSet(findVersion(state, item.workflow_version)?.labels ?? [], event.name, event.value)) item.labels[label.guid] = { name: label.name, value: label.value };
         if (event.goes_back) {
           const kept = new Set(event.goes_back.kept);
           Object.assign(item, {
@@ -21053,11 +21430,33 @@ function workTracesOf(events, workItemId, atStep) {
   );
 }
 var findVersion = (state, version2) => state.versions.find((candidate) => candidate.version === version2);
+function resolveLabelName(state, item, guid3, stored) {
+  const own2 = item ? state.versions.find((version2) => version2.version === item.workflow_version)?.labels.find((label) => label.guid === guid3) : void 0;
+  if (own2) return { name: own2.name, source: "item" };
+  const latest = state.workflow?.labels.find((label) => label.guid === guid3);
+  if (latest) return { name: latest.name, source: "latest" };
+  return { name: item?.labels[guid3]?.name ?? stored ?? guid3, source: "stored" };
+}
+var labelNameOf = (state, item, guid3, stored) => resolveLabelName(state, item, guid3, stored).name;
+function namedLabelsOf(state, item) {
+  const resolved = Object.entries(item.labels).map(([guid3, label]) => ({ guid: guid3, value: label.value, ...resolveLabelName(state, item, guid3) }));
+  const shownNames = /* @__PURE__ */ new Map();
+  for (const source of ["item", "latest", "stored"]) {
+    for (const label of resolved.filter((candidate) => candidate.source === source)) {
+      const where = source === "latest" ? `in workflow ${state.workflow.version}` : "as reported";
+      const taken = new Set(shownNames.values());
+      let name = taken.has(label.name) ? `${label.name} (${where})` : label.name;
+      for (let n = 2; taken.has(name); n++) name = `${label.name} (${where}, ${n})`;
+      shownNames.set(label.guid, name);
+    }
+  }
+  return resolved.map((label) => ({ guid: label.guid, name: shownNames.get(label.guid), value: label.value }));
+}
 var WorkflowQueryError = class extends Error {
 };
 function viewWorkflow(state, query) {
   if (!state.workflow) {
-    throw new WorkflowQueryError("This project has no workflow yet. Owner sets the objective first (setup).");
+    throw new WorkflowQueryError("This project has no workflow yet. Owner sets the objective first (/drillmaster:setup, which calls workflow_setup).");
   }
   const workflow = query.version === void 0 ? state.workflow : findVersion(state, query.version);
   if (!workflow) {
@@ -21094,9 +21493,11 @@ function viewWorkflow(state, query) {
     version: workflow.version,
     objective: workflow.objective,
     stages: workflow.stages.map((stage) => ({ n: stage.n, name: stage.name, purpose: stage.purpose, ...stage.if ? { if: stage.if } : {}, steps: stage.steps.length })),
-    inputs: workflow.inputs,
+    // Where a label came from (an input before 0.15) is left out, as workflowForReading leaves it out.
+    labels: workflow.labels.map(({ from_input: _origin, ...label }) => label),
     tool_captures: workflow.tool_captures,
-    experiments: workflow.experiments
+    experiments: workflow.experiments,
+    ...workflow.key_pattern !== void 0 ? { key_pattern: workflow.key_pattern } : {}
   };
 }
 
@@ -21141,7 +21542,7 @@ function eventFolder(event) {
   return "drillmaster";
 }
 var eventFile = (folder, writer, event) => `${folder}/${eventFolder(event)}/${writer}.jsonl`;
-var isComplete = (item) => item.status === "delivered" && item.post_mortems.includes("agent") && item.post_mortems.includes("drillmaster");
+var isComplete = (item) => item.status !== "active" && item.post_mortems.includes("agent") && item.post_mortems.includes("drillmaster");
 var toJsonl = (lines) => lines.map((line) => JSON.stringify(line)).join("\n") + (lines.length ? "\n" : "");
 var holdsWorkflow = (event) => (event.type === "project_initialized" || event.type === "workflow_changed") && Boolean(event.workflow);
 function versionFilesOf(events, folder, versionBlobs) {
@@ -21176,7 +21577,7 @@ function filesOfWriter(events, state, folder, writer, versionBlobs = /* @__PURE_
     branch: itemBranch(item.work_item_id),
     folder: itemFolder(folder, item.work_item_id),
     files: filesUnder(`${itemFolder(folder, item.work_item_id)}/`),
-    artifacts: ours.some((event) => event.type === "work_item_delivered" && event.work_item_id === item.work_item_id) ? item.artifacts : [],
+    artifacts: artifactsOf(ours, item.work_item_id),
     complete: isComplete(item)
   }));
   return { project, versions, items: items.filter((entry) => Object.keys(entry.files).length > 0) };
@@ -21198,8 +21599,10 @@ function isPublishMoment(event) {
     case "retrospective_ran":
     case "owner_decided":
     case "work_item_delivered":
+    case "work_item_abandoned":
     case "post_mortem_written":
     case "work_item_updated":
+    case "work_item_edited":
     case "change_staged":
     case "stage_rebased":
     case "stage_handed_in":
@@ -21210,7 +21613,11 @@ function isPublishMoment(event) {
       return false;
   }
 }
-var mergeMessage = (item) => `${item.work_item_id} (${item.issue}): delivered as ${item.pr ?? "no PR"} on workflow ${item.workflow_version}, ${item.rejections} gate rejection${item.rejections === 1 ? "" : "s"}`;
+var mergeMessage = (item) => item.status === "abandoned" ? `${item.work_item_id} (${item.issue}): abandoned ${abandonedWhere(item)} on workflow ${item.workflow_version}: ${(item.abandoned?.why ?? "").trim().split("\n")[0].trim()}` : `${item.work_item_id} (${item.issue}): delivered ${item.pr ? `as ${item.pr} ` : ""}on workflow ${item.workflow_version}, ${item.rejections} gate rejection${item.rejections === 1 ? "" : "s"}`;
+var abandonedWhere = (item) => item.abandoned?.stage == null ? "past its last step" : `at step ${item.abandoned.stage}.${item.abandoned.step}`;
+var artifactsOf = (events, workItemId) => events.flatMap(
+  (event) => (event.type === "work_reported" || event.type === "gate_submitted" || event.type === "work_item_delivered") && event.work_item_id === workItemId ? event.artifacts ?? [] : []
+);
 
 // src/adapters/gitRepository.ts
 import { execFile } from "node:child_process";
@@ -21517,19 +21924,19 @@ var RepositoryPublisher = class _RepositoryPublisher {
     await this.mainAsTheRemoteHasIt();
     const folder = this.place.folder;
     const files = await this.remoteFiles();
-    const ownFile = versionFile(folder, workflow.version);
+    const ownFile2 = versionFile(folder, workflow.version);
     const versionFiles = files.filter((file2) => this.isVersionFile(file2.path));
     const layoutOne = files.find((file2) => file2.path === layoutOneWorkflowFile(folder));
     if (versionFiles.length || layoutOne) {
       const noHistory = !files.some((file2) => file2.path.endsWith(".jsonl"));
       const thisWorkflow = gitBlobId(workflowJson(workflow));
-      const unfinished = layoutOne ? layoutOne.blob === thisWorkflow && !versionFiles.length : versionFiles.length === 1 && versionFiles[0].path === ownFile && versionFiles[0].blob === thisWorkflow;
+      const unfinished = layoutOne ? layoutOne.blob === thisWorkflow && !versionFiles.length : versionFiles.length === 1 && versionFiles[0].path === ownFile2 && versionFiles[0].blob === thisWorkflow;
       if (unfinished && noHistory) return;
       throw new RepositoryConflict(`Folder "${folder}" of ${this.place.url} already holds a Drillmaster project. Pick another folder.`);
     }
     await this.git.writeFiles(
       MAIN2,
-      { [pinFile(folder)]: pinJson({ drillmaster_version: drillmasterVersion, layout: LAYOUT }), [ownFile]: workflowJson(workflow) },
+      { [pinFile(folder)]: pinJson({ drillmaster_version: drillmasterVersion, layout: LAYOUT }), [ownFile2]: workflowJson(workflow) },
       `${folder}: set up, workflow ${workflow.version}`
     );
     await this.git.push(MAIN2, (filePath) => this.ownsEventFile(filePath) || filePath === pinFile(folder), { addOnly: this.isVersionFile });
@@ -21684,10 +22091,321 @@ var RepositoryPublisher = class _RepositoryPublisher {
   waitingFor = [];
 };
 
+// src/daemon/claim.ts
+import path3 from "node:path";
+var CLAIM_OPTIONS = {
+  emptyWaitMs: 2e3,
+  emptyPollMs: 50,
+  busyWaitMs: 5e3,
+  busyPollMs: 500,
+  maxRounds: 10,
+  transientTries: 5,
+  transientDelayMs: 50,
+  leftoverAgeMs: 6e4
+};
+var parseInfo = (content) => {
+  try {
+    const info = JSON.parse(content);
+    return typeof info?.pid === "number" ? info : void 0;
+  } catch {
+    return void 0;
+  }
+};
+var codeOf = (error62) => error62?.code;
+var TRANSIENT = /* @__PURE__ */ new Set(["EBUSY", "EACCES", "EPERM"]);
+var sameFile = (a, b) => a.content === b.content && a.identity.ino === b.identity.ino && a.identity.size === b.identity.size && a.identity.mtimeNs === b.identity.mtimeNs;
+var ownFile = (infoFile, pid, kind) => `${infoFile}.${pid}.${kind}`;
+var Claim = class {
+  constructor(infoFile, pid, ports, options) {
+    this.infoFile = infoFile;
+    this.pid = pid;
+    this.ports = ports;
+    this.options = options;
+    this.note = options.note ?? (() => {
+    });
+  }
+  infoFile;
+  pid;
+  ports;
+  options;
+  note;
+  async retrying(call) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await call();
+      } catch (error62) {
+        if (!TRANSIENT.has(codeOf(error62) ?? "") || attempt >= this.options.transientTries) throw error62;
+        await this.ports.sleep(this.options.transientDelayMs);
+      }
+    }
+  }
+  async remove(file2) {
+    try {
+      await this.retrying(() => this.ports.unlink(file2));
+    } catch (error62) {
+      if (codeOf(error62) !== "ENOENT") throw error62;
+    }
+  }
+  /** Creates the file with this content, failing with EEXIST when it exists: by a link, or where links don't work, by create-then-write. */
+  async place(from, content) {
+    if (from !== void 0) return this.retrying(() => this.ports.link(from, this.infoFile));
+    const handle = await this.retrying(() => this.ports.openExclusive(this.infoFile));
+    try {
+      await this.ports.writeHandle(handle, content);
+    } finally {
+      await this.ports.closeHandle(handle);
+    }
+  }
+  /**
+   * Whether hard links work in this folder (not on FAT, exFAT, some network or synced folders). Their
+   * errors there can't be told from a moment's refusal on Windows, so a probe decides, not the claim.
+   */
+  async linksWork() {
+    const probe = ownFile(this.infoFile, this.pid, "probe");
+    const probeLink = ownFile(this.infoFile, this.pid, "probe-link");
+    await this.ports.writeFile(probe, "");
+    try {
+      await this.retrying(() => this.ports.link(probe, probeLink));
+      return true;
+    } catch (error62) {
+      return codeOf(error62) === "EEXIST";
+    } finally {
+      await this.remove(probeLink);
+      await this.remove(probe);
+    }
+  }
+  /** Removes what processes that are gone left beside daemon.json, once it is a minute old. */
+  async removeLeftovers() {
+    const dir = path3.dirname(this.infoFile);
+    const pattern = new RegExp(`^${path3.basename(this.infoFile).replace(/[.]/g, "\\.")}\\.(\\d+)\\.(tmp|stale|probe|probe-link)$`);
+    for (const name of await this.ports.list(dir)) {
+      const pid = Number(pattern.exec(name)?.[1]);
+      if (!pid || pid === this.pid) continue;
+      const file2 = path3.join(dir, name);
+      const read = await this.ports.read(file2);
+      if (!read || this.ports.now() - Number(read.identity.mtimeNs / 1000000n) < this.options.leftoverAgeMs) continue;
+      if (await this.ports.isProcess(pid)) continue;
+      await this.remove(file2).catch(() => {
+      });
+    }
+  }
+  /** What the daemon.json there now is: gone, a server that answers, or dead (with what was read, to take it over). */
+  async judge() {
+    let judged;
+    let since = 0;
+    for (; ; ) {
+      const file2 = await this.retrying(() => this.ports.read(this.infoFile));
+      if (!file2) return { kind: "gone" };
+      if (!judged || !sameFile(judged, file2)) {
+        judged = file2;
+        since = this.ports.now();
+      }
+      const waited = this.ports.now() - since;
+      const info = parseInfo(file2.content);
+      if (!info) {
+        if (waited >= this.options.emptyWaitMs) return { kind: "dead", file: file2 };
+        await this.ports.sleep(this.options.emptyPollMs);
+        continue;
+      }
+      if (info.pid === this.pid) return { kind: "dead", file: file2 };
+      if (await this.ports.answers(info)) return { kind: "alive" };
+      if (!await this.ports.isProcess(info.pid)) return { kind: "dead", file: file2 };
+      if (waited >= this.options.busyWaitMs) return { kind: "dead", file: file2 };
+      await this.ports.sleep(this.options.busyPollMs);
+    }
+  }
+  /**
+   * Moves daemon.json to this process's .stale name and removes it, when it is still `expected`. Only
+   * one rename gets each file; one that got another file (a claim made meanwhile) puts it back.
+   */
+  async removeIfStill(expected) {
+    const stale = ownFile(this.infoFile, this.pid, "stale");
+    try {
+      await this.retrying(() => this.ports.rename(this.infoFile, stale));
+    } catch (error62) {
+      if (codeOf(error62) === "ENOENT") return false;
+      throw error62;
+    }
+    const moved = await this.retrying(() => this.ports.read(stale));
+    const removed = moved !== void 0 && sameFile(moved, expected);
+    if (moved && !removed) {
+      this.note("moved another");
+      await this.putBack(stale, moved);
+    }
+    await this.remove(stale);
+    return removed;
+  }
+  /** Puts back a file moved by mistake, by a link (the same file), or where links don't work, as a copy. */
+  async putBack(stale, moved) {
+    try {
+      try {
+        await this.place(stale, moved.content);
+      } catch (error62) {
+        if (codeOf(error62) === "EEXIST") throw error62;
+        await this.place(void 0, moved.content);
+      }
+    } catch (error62) {
+      if (codeOf(error62) !== "EEXIST") throw error62;
+      this.note("put-back lost");
+    }
+  }
+  async claim(ownInfo) {
+    const links = await this.linksWork();
+    if (!links) this.note("no links");
+    await this.removeLeftovers();
+    const content = JSON.stringify(ownInfo);
+    const tmp = ownFile(this.infoFile, this.pid, "tmp");
+    if (links) {
+      await this.remove(tmp);
+      await this.ports.writeFile(tmp, content);
+    }
+    try {
+      for (let round = 0; round < this.options.maxRounds; round++) {
+        try {
+          await this.place(links ? tmp : void 0, content);
+          return "won";
+        } catch (error62) {
+          if (codeOf(error62) !== "EEXIST") throw error62;
+        }
+        const judged = await this.judge();
+        if (judged.kind === "alive") return "lost";
+        if (judged.kind === "dead" && await this.removeIfStill(judged.file)) this.note("took over");
+      }
+      return { failed: `${this.infoFile} was still taken after ${this.options.maxRounds} tries` };
+    } finally {
+      if (links) await this.remove(tmp);
+    }
+  }
+};
+function claimInfoFile(infoFile, ownInfo, ports, options = CLAIM_OPTIONS) {
+  return new Claim(infoFile, ownInfo.pid, ports, options).claim(ownInfo);
+}
+async function removeInfoFileOf(infoFile, pid, ports, removerPid, options = CLAIM_OPTIONS) {
+  const claim2 = new Claim(infoFile, removerPid, ports, options);
+  const file2 = await claim2.retrying(() => ports.read(infoFile));
+  if (!file2 || parseInfo(file2.content)?.pid !== pid) return false;
+  return claim2.removeIfStill(file2);
+}
+async function checkClaim(infoFile, ownPid, ports) {
+  try {
+    const read = await ports.read(infoFile);
+    const info = read && parseInfo(read.content);
+    return info && info.pid !== ownPid ? "lost" : "kept";
+  } catch {
+    return "kept";
+  }
+}
+var CLAIM_READ_EVERY_MS = 3e4;
+function watchClaim(infoFile, ownPid, ports, watchPorts, onLost) {
+  let stopped = false;
+  let reading = false;
+  let again = false;
+  let watcher;
+  const stop = () => {
+    stopped = true;
+    watcher?.close();
+    watcher = void 0;
+    timer.clear();
+  };
+  const check2 = async () => {
+    if (stopped) return;
+    if (reading) {
+      again = true;
+      return;
+    }
+    reading = true;
+    try {
+      do {
+        again = false;
+        if (await checkClaim(infoFile, ownPid, ports) === "lost" && !stopped) {
+          stop();
+          onLost();
+          return;
+        }
+      } while (again && !stopped);
+    } finally {
+      reading = false;
+    }
+  };
+  const timer = watchPorts.every(CLAIM_READ_EVERY_MS, () => void check2());
+  try {
+    watcher = watchPorts.watch(
+      path3.dirname(infoFile),
+      () => void check2(),
+      () => {
+        watcher?.close();
+        watcher = void 0;
+      }
+    );
+  } catch {
+  }
+  return stop;
+}
+
+// src/daemon/claimPorts.ts
+import { watch } from "node:fs";
+import { link, open as open2, readdir, rename as rename2, unlink, writeFile as writeFile2 } from "node:fs/promises";
+function nodeClaimPorts(projectKeyOfServer) {
+  return {
+    openExclusive: (file2) => open2(file2, "wx"),
+    writeHandle: async (handle, content) => {
+      await handle.writeFile(content);
+    },
+    closeHandle: (handle) => handle.close(),
+    writeFile: (file2, content) => writeFile2(file2, content),
+    link: (existing, newPath) => link(existing, newPath),
+    rename: (from, to) => rename2(from, to),
+    unlink: (file2) => unlink(file2),
+    read: async (file2) => {
+      let handle;
+      try {
+        handle = await open2(file2, "r");
+      } catch (error62) {
+        if (error62.code === "ENOENT") return void 0;
+        throw error62;
+      }
+      try {
+        const stats = await handle.stat({ bigint: true });
+        const content = await handle.readFile("utf8");
+        return { identity: { ino: stats.ino, size: stats.size, mtimeNs: stats.mtimeNs }, content };
+      } finally {
+        await handle.close();
+      }
+    },
+    list: (dir) => readdir(dir),
+    answers: async (info) => {
+      const health = await drillmasterServerAt(info.url);
+      return health?.project === projectKeyOfServer && health.pid === info.pid;
+    },
+    isProcess: async (pid) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (error62) {
+        return error62.code === "EPERM";
+      }
+    },
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  };
+}
+var nodeWatchPorts = {
+  watch: (dir, onEvent, onError) => {
+    const watcher = watch(dir, { persistent: false }, () => onEvent());
+    watcher.on("error", onError);
+    return { close: () => watcher.close() };
+  },
+  every: (ms, fire) => {
+    const timer = setInterval(fire, ms);
+    timer.unref();
+    return { clear: () => clearInterval(timer) };
+  }
+};
+
 // src/env.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { mkdirSync, readFileSync as readFileSync2, writeFileSync } from "node:fs";
-import path5 from "node:path";
+import path6 from "node:path";
 
 // src/adapters/claudeReviewer.ts
 import { spawn } from "node:child_process";
@@ -21809,8 +22527,8 @@ var UnavailableReviewer = class {
 
 // src/adapters/artifacts.ts
 import { execFile as execFile2 } from "node:child_process";
-import { mkdir as mkdir2, readFile, realpath, stat, writeFile as writeFile2 } from "node:fs/promises";
-import path3 from "node:path";
+import { mkdir as mkdir2, readFile, realpath, stat, writeFile as writeFile3 } from "node:fs/promises";
+import path4 from "node:path";
 var MAX_ARTIFACT_BYTES = 5 * 1024 * 1024;
 var IMAGE_TYPES = {
   ".png": "image/png",
@@ -21840,17 +22558,17 @@ var isGitIgnored = (projectDir, file2) => new Promise((resolve) => {
 });
 async function readArtifactFromWorkFolder(projectDir, requestedPath) {
   const workFolder = await realpath(projectDir);
-  const file2 = await realpath(path3.resolve(workFolder, requestedPath)).catch(() => {
+  const file2 = await realpath(path4.resolve(workFolder, requestedPath)).catch(() => {
     throw new InvalidArtifact(`Artifact ${requestedPath} does not exist.`);
   });
-  const relative = path3.relative(workFolder, file2);
-  if (relative.startsWith("..") || path3.isAbsolute(relative)) throw new InvalidArtifact(`Artifact ${requestedPath} is outside the work folder.`);
-  const mediaType = MEDIA_TYPES[path3.extname(file2).toLowerCase()];
-  if (!mediaType) throw new InvalidArtifact(`Artifact ${requestedPath} is none of the files Drillmaster keeps: ${ACCEPTED_ARTIFACTS}. Deliver without it, or as one of those.`);
+  const relative = path4.relative(workFolder, file2);
+  if (relative.startsWith("..") || path4.isAbsolute(relative)) throw new InvalidArtifact(`Artifact ${requestedPath} is outside the work folder.`);
+  const mediaType = MEDIA_TYPES[path4.extname(file2).toLowerCase()];
+  if (!mediaType) throw new InvalidArtifact(`Artifact ${requestedPath} is none of the files Drillmaster keeps: ${ACCEPTED_ARTIFACTS}. Leave it out, or hand it in as one of those.`);
   const { size } = await stat(file2);
   if (size > MAX_ARTIFACT_BYTES) throw new InvalidArtifact(`Artifact ${requestedPath} is ${size} bytes; the limit is ${MAX_ARTIFACT_BYTES}.`);
   if (await isGitIgnored(workFolder, relative)) throw new InvalidArtifact(`Artifact ${requestedPath} is ignored by git, so it may hold secrets.`);
-  return { relativePath: relative.split(path3.sep).join("/"), mediaType, bytes: await readFile(file2) };
+  return { relativePath: relative.split(path4.sep).join("/"), mediaType, bytes: await readFile(file2) };
 }
 var artifactName = (relativePath) => relativePath.replace(/[^a-zA-Z0-9._-]/g, "_");
 var FileArtifactStore = class {
@@ -21859,13 +22577,13 @@ var FileArtifactStore = class {
   }
   projectsRoot;
   file(projectId, workItemId, name) {
-    return path3.join(this.projectsRoot, projectId, "artifacts", workItemId, name);
+    return path4.join(this.projectsRoot, projectId, "artifacts", workItemId, name);
   }
-  async save(projectId, workItemId, artifact) {
-    const name = artifactName(artifact.relativePath);
+  async save(projectId, workItemId, artifact, eventId) {
+    const name = artifactName(`${eventId}-${artifact.relativePath}`);
     const file2 = this.file(projectId, workItemId, name);
-    await mkdir2(path3.dirname(file2), { recursive: true });
-    await writeFile2(file2, artifact.bytes);
+    await mkdir2(path4.dirname(file2), { recursive: true });
+    await writeFile3(file2, artifact.bytes);
     return { name, path: artifact.relativePath, media_type: artifact.mediaType, bytes: artifact.bytes.length };
   }
   async read(projectId, workItemId, name) {
@@ -21875,8 +22593,8 @@ var FileArtifactStore = class {
 };
 
 // src/adapters/stores.ts
-import { appendFile, mkdir as mkdir3, readdir, readFile as readFile2 } from "node:fs/promises";
-import path4 from "node:path";
+import { appendFile, mkdir as mkdir3, readdir as readdir2, readFile as readFile2 } from "node:fs/promises";
+import path5 from "node:path";
 var inTimeOrder = (events) => events.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
 var JsonlStore = class {
   constructor(projectsRoot) {
@@ -21885,12 +22603,12 @@ var JsonlStore = class {
   projectsRoot;
   appendQueueByProject = /* @__PURE__ */ new Map();
   eventsFile(projectId) {
-    return path4.join(this.projectsRoot, projectId, "events.jsonl");
+    return path5.join(this.projectsRoot, projectId, "events.jsonl");
   }
   append(projectId, event) {
     const previousAppend = this.appendQueueByProject.get(projectId) ?? Promise.resolve();
     const thisAppend = previousAppend.then(async () => {
-      await mkdir3(path4.dirname(this.eventsFile(projectId)), { recursive: true });
+      await mkdir3(path5.dirname(this.eventsFile(projectId)), { recursive: true });
       await appendFile(this.eventsFile(projectId), JSON.stringify(event) + "\n", "utf8");
     });
     this.appendQueueByProject.set(projectId, thisAppend.catch(() => {
@@ -21912,7 +22630,7 @@ var JsonlStore = class {
   }
   async projectIds() {
     try {
-      return await readdir(this.projectsRoot);
+      return await readdir2(this.projectsRoot);
     } catch {
       return [];
     }
@@ -21922,7 +22640,7 @@ var JsonlStore = class {
 // src/env.ts
 function repositoryOptionsFromEnv(env = process.env) {
   const home = drillmasterHome(env);
-  const writerFile = path5.join(home, "writer.json");
+  const writerFile = path6.join(home, "writer.json");
   let writer;
   try {
     writer = JSON.parse(readFileSync2(writerFile, "utf8")).writer;
@@ -21931,15 +22649,15 @@ function repositoryOptionsFromEnv(env = process.env) {
     mkdirSync(home, { recursive: true });
     writeFileSync(writerFile, JSON.stringify({ writer }) + "\n");
   }
-  return { writer, projectsRoot: path5.join(home, "projects") };
+  return { writer, projectsRoot: path6.join(home, "projects") };
 }
 var secondsToMs = (seconds) => seconds ? Number(seconds) * 1e3 : void 0;
 function portsFromEnv(env = process.env) {
   const clockSetting = env.DRILLMASTER_CLOCK ?? "system";
   const reviewerSetting = env.DRILLMASTER_REVIEWER ?? "claude";
   return {
-    store: new JsonlStore(path5.join(drillmasterHome(env), "projects")),
-    artifacts: new FileArtifactStore(path5.join(drillmasterHome(env), "projects")),
+    store: new JsonlStore(path6.join(drillmasterHome(env), "projects")),
+    artifacts: new FileArtifactStore(path6.join(drillmasterHome(env), "projects")),
     clock: clockSetting.startsWith("fixed:") ? steppingClock(clockSetting.slice("fixed:".length)) : systemClock,
     ids: randomIds,
     reviewer: reviewerSetting.startsWith("scripted:") ? ScriptedReviewer.fromFile(reviewerSetting.slice("scripted:".length)) : reviewerSetting === "claude" ? new ClaudeReviewer({
@@ -21953,7 +22671,7 @@ function portsFromEnv(env = process.env) {
 }
 
 // src/pins.ts
-var UPGRADE_SKILL = "/devops-drillmaster:upgrade";
+var UPGRADE_SKILL = "/drillmaster:upgrade";
 var majorOf = (version2) => version2.split(".")[0];
 function pinStanding(pinnedVersion2) {
   const order = compareVersions(pinnedVersion2, VERSION);
@@ -21974,7 +22692,7 @@ function heldBecause(pinnedVersion2) {
   if (standing === "newer") return `the project is pinned to Drillmaster ${pinnedVersion2}, newer than this ${VERSION}: update the plugin as the Drillmaster README says ("Upgrading")`;
   return `the project is pinned to Drillmaster ${pinnedVersion2}, and this server is ${VERSION}: Owner moves the pin by typing ${UPGRADE_SKILL}`;
 }
-var isUpgradeCommand = (words) => /^\/devops-drillmaster:upgrade(\s|$)/.test(words.trim());
+var isUpgradeCommand = (words) => /^\/drillmaster:upgrade(\s|$)/.test(words.trim());
 
 // src/projectServer.ts
 var CannotServeProject = class extends Error {
@@ -21988,7 +22706,7 @@ var majorOf2 = (version2) => version2.split(".")[0];
 var ownBuildServes = (pinnedVersion2) => SEMVER.test(pinnedVersion2) && majorOf2(pinnedVersion2) === majorOf2(VERSION) && compareVersions(pinnedVersion2, VERSION) <= 0;
 function ownCliCommand() {
   const thisModule = fileURLToPath(import.meta.url);
-  return path6.join(path6.dirname(thisModule), `cli${path6.extname(thisModule)}`);
+  return path7.join(path7.dirname(thisModule), `cli${path7.extname(thisModule)}`);
 }
 function cannotServeReason(version2) {
   if (!SEMVER.test(version2)) return `The pinned Drillmaster version "${version2}" is not a version (major.minor.patch).`;
@@ -22024,18 +22742,30 @@ async function findOrStartProjectServer(project, env = process.env, startCommand
   server.on("error", (error62) => ended = error62.message);
   server.on("exit", (code, signal) => ended = `it exited (${signal ?? `code ${code}`})`);
   server.unref();
+  const stopOwnServer = () => {
+    if (server.pid === void 0 || server.exitCode !== null || server.signalCode !== null) return;
+    try {
+      process.kill(server.pid);
+    } catch (error62) {
+      if (error62.code !== "ESRCH") throw error62;
+    }
+  };
   let deadline = Date.now() + START_TIMEOUT_MS;
   let endedAt;
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
-    const started = await runningProjectServer(project.key, env);
-    if (started) return started;
+    const started = await runningProjectServerOf(project.key, env);
+    if (started) {
+      if (started.pid !== server.pid) stopOwnServer();
+      return started.url;
+    }
     if (ended && endedAt === void 0) {
       endedAt = Date.now();
       deadline = Math.min(deadline, endedAt + AFTER_EXIT_GRACE_MS);
     }
   }
   if (ended) throw new CannotServeProject(`Drillmaster ${VERSION} could not start as the server of this project (${[command, ...args].join(" ")}): ${ended}.`);
+  stopOwnServer();
   throw new CannotServeProject(`Drillmaster ${VERSION} did not start as the server of this project within ${START_TIMEOUT_MS / 1e3}s (${[command, ...args].join(" ")}).`);
 }
 async function stopProjectServer(projectKeyOfServer, env = process.env, onlyPid) {
@@ -22051,7 +22781,7 @@ async function stopProjectServer(projectKeyOfServer, env = process.env, onlyPid)
     const deadline = Date.now() + STOP_TIMEOUT_MS;
     while (Date.now() < deadline && await runningProjectServer(projectKeyOfServer, env)) await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
   }
-  await rm2(projectServerInfoFile(projectKeyOfServer, env), { force: true });
+  await removeInfoFileOf(projectServerInfoFile(projectKeyOfServer, env), info.pid, nodeClaimPorts(projectKeyOfServer), process.pid);
   return running !== void 0;
 }
 async function upgradeProject(projectDir, env = process.env) {
@@ -22093,6 +22823,13 @@ export {
   ACCEPTED_ARTIFACTS,
   InvalidArtifact,
   readArtifactFromWorkFolder,
+  OLD_TOOL_NAMES,
+  isOldToolName,
+  currentToolName,
+  namesOfTool,
+  tracedToolPattern,
+  TAKE_UP_TOOLS,
+  GATE_TOOL,
   InvalidReference,
   stepName,
   parseRef,
@@ -22102,16 +22839,34 @@ export {
   stepGuidAt,
   newGuid,
   guidFromSeed,
+  WORK_ITEM_ID_PATTERN,
+  withoutWorkItemId,
+  InvalidKey,
+  parseKey,
+  sameKey,
+  parseTitle,
+  nameOf,
+  startKeyOf,
   parseCondition,
+  labelsOf,
   evaluateCondition,
+  conditionText,
   conditionInWords,
-  describeInputsOf,
+  describeLabelsOf,
+  mapLabels,
+  renameLabel,
+  labelsOfInputs,
+  isOldCondition,
+  labelConditionOf,
   parsePipeline,
   runPipeline,
+  ITEM_MOVES,
+  lastMoveOf,
   ownerInputsOf,
   isFriction,
   frictionJudgementsOf,
   frictionPlacementsOf,
+  ownerKeyCandidatesOf,
   toSemver,
   bumpVersion,
   compareVersions,
@@ -22131,15 +22886,12 @@ export {
   lastItemsWithMeasure,
   measureBaseline,
   measureBaselineSd,
-  splitMeasureByInput,
+  splitMeasureByLabel,
   GateKind,
   SkipDecider,
   UpdateLevel,
-  InputSetter,
-  AT_START,
   PolicyRule,
-  InputOption,
-  WorkItemInput,
+  WorkItemLabel,
   ToolCapture,
   MEASURE_COLORS,
   JudgedMeasure,
@@ -22154,11 +22906,14 @@ export {
   workReportsOf,
   workTracesOf,
   findVersion,
+  labelNameOf,
+  namedLabelsOf,
   WorkflowQueryError,
   viewWorkflow,
   isPublishMoment,
   RepositoryConflict,
   RepositoryPublisher,
+  UnavailableReviewer,
   UPGRADE_SKILL,
   pinStanding,
   pinNotice,
@@ -22166,6 +22921,11 @@ export {
   isUpgradeCommand,
   repositoryOptionsFromEnv,
   portsFromEnv,
+  claimInfoFile,
+  removeInfoFileOf,
+  watchClaim,
+  nodeClaimPorts,
+  nodeWatchPorts,
   CannotServeProject,
   FIRST_PROJECT_SERVER_VERSION,
   ownBuildServes,

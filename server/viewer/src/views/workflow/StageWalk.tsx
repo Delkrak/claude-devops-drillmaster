@@ -54,14 +54,18 @@ export function conditionTokensOf(
         idx === 0 ? [{ kind: 'pill', label: negated ? `≠ ${v}` : v, negated }] : [{ kind: 'join', label: 'or' }, { kind: 'pill', label: negated ? `≠ ${v}` : v, negated }],
       )
     }
-    return [{ kind: 'pill', label: clean }]
+    const notMatch = /^not\s+([A-Za-z0-9_]+)$/.exec(clean)
+    if (notMatch) {
+      return [{ kind: 'pill', label: `≠ ${notMatch[1]!.replace(/_/g, ' ')}`, negated: true }]
+    }
+    return [{ kind: 'pill', label: clean.replace(/_/g, ' ') }]
   }
 
-  const orParts = raw.split(/\s*\|\|\s*/)
+  const orParts = raw.split(/\s*(?:\|\||\bor\b)\s*/)
   const tokens: ConditionToken[] = []
   orParts.forEach((orPart, orIdx) => {
     if (orIdx > 0) tokens.push({ kind: 'join', label: 'or' })
-    const andParts = orPart.split(/\s*&&\s*/)
+    const andParts = orPart.split(/\s*(?:&&|\band\b)\s*/)
     andParts.forEach((andPart, andIdx) => {
       if (andIdx > 0) tokens.push({ kind: 'join', label: '&' })
       tokens.push(...formatAtom(andPart))

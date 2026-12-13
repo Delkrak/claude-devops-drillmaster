@@ -7,22 +7,22 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { projectKey } from '../../src/adapters/projects.js'
 import { VERSION } from '../../src/version.js'
-import { OBJECTIVE, tempDir } from '../helpers.js'
+import { OBJECTIVE, tempDir, withoutClaudeConfig } from '../helpers.js'
 
 // The plugin as a marketplace install gets it: only the files git ships, no npm install, no build.
 // Everything it runs (the MCP command, the hooks, the project server, the viewer) must come from them.
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dirname, '../../..')
-const PLUGIN_TOOLS = ['workflow_get', 'work_start', 'work_resume', 'work_skip', 'work_input', 'work_report', 'work_gate', 'work_deliver', 'work_post_mortem', 'workflow_retrospective', 'workflow_stage', 'work_status', 'viewer_open', 'drillmaster_upgrade']
+const PLUGIN_TOOLS = ['workflow_get', 'workflow_find', 'workflow_setup', 'workflow_retrospective', 'workflow_stage', 'work_item_start', 'work_item_resume', 'work_item_update', 'work_item_skip', 'work_item_report', 'work_item_gate', 'work_item_deliver', 'work_item_abandon', 'work_item_status', 'work_item_find', 'viewer_open', 'drillmaster_upgrade']
 
 let installed: Awaited<ReturnType<typeof tempDir>>
 let home: Awaited<ReturnType<typeof tempDir>>
 let project: Awaited<ReturnType<typeof tempDir>>
 let drillmasterRepository: string
 let client: Client
-const pluginRoot = () => path.join(installed.dir, 'devops-drillmaster')
+const pluginRoot = () => path.join(installed.dir, 'drillmaster')
 const serverInfoFile = () => path.join(home.dir, 'projects', projectKey({ url: drillmasterRepository, folder: 'installed' }), 'daemon.json')
-const environment = () => ({ ...(process.env as Record<string, string>), DRILLMASTER_HOME: home.dir, CLAUDE_PROJECT_DIR: project.dir, CLAUDE_PLUGIN_ROOT: pluginRoot(), DRILLMASTER_REVIEWER: 'none' })
+const environment = () => ({ ...(withoutClaudeConfig(process.env, path.join(home.dir, 'claude-config')) as Record<string, string>), DRILLMASTER_HOME: home.dir, CLAUDE_PROJECT_DIR: project.dir, CLAUDE_PLUGIN_ROOT: pluginRoot(), DRILLMASTER_REVIEWER: 'none' })
 
 /** Copies the files git would ship (tracked, or new and not ignored) to where a marketplace install puts the plugin. */
 async function installAsTheMarketplaceDoes() {
@@ -79,8 +79,8 @@ describe('the plugin installed from the marketplace', () => {
 
   it("sets a project up, which starts the project's server from the plugin's files, with its viewer", async () => {
     const setup = await client.callTool({
-      name: 'workflow_retrospective',
-      arguments: { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'installed' },
+      name: 'workflow_setup',
+      arguments: { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: 'installed' },
     })
     expect(setup.isError).toBeFalsy()
     const { url, version } = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string; version: string }

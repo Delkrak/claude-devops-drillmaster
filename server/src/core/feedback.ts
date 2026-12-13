@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { DrillmasterEvent } from './events.js'
 import { InvalidReference, resolveRef } from './refs.js'
+import { currentToolName } from './toolNames.js'
 import type { WorkflowDocument } from './workflow.js'
 
 /** A reference as feedback stores it: as it was written, and the GUID behind it (none for a tool). */
@@ -25,7 +26,7 @@ export const ReflectionInput = z.object({ experiment: z.number().int().positive(
 export type FeedbackInput = z.infer<typeof FeedbackInput>
 
 export const FEEDBACK_REFS_HELP =
-  'refs name what it is about: "step 1.2", "stage 1", "rule pr 1.1", "policy pr", "input kind", "capture tests", or "tool work_deliver" for Drillmaster itself. Leave refs empty for the workflow as a whole.'
+  'refs name what it is about: "step 1.2", "stage 1", "rule pr 1.1", "policy pr", "label bug", "capture tests", or "tool work_item_deliver" for Drillmaster itself. Leave refs empty for the workflow as a whole.'
 
 /**
  * Resolves each entry's references in `workflow`. With `unknownRefs: 'refuse'` a reference to
@@ -99,7 +100,7 @@ export function feedbackOnDrillmaster(events: readonly DrillmasterEvent[]): Dril
           ? [...event.findings.keep, ...event.findings.improve].map((entry) => ({ entry, from: `retrospective ${event.retro_id}`, workItemId: null }))
           : []
     return entries.flatMap(({ entry, from, workItemId }) =>
-      entry.refs.filter((mention) => mention.ref.startsWith('tool ')).map((mention) => ({ at: event.at, tool: mention.ref.slice('tool '.length), text: entry.text, from, work_item_id: workItemId })),
+      entry.refs.filter((mention) => mention.ref.startsWith('tool ')).map((mention) => ({ at: event.at, tool: currentToolName(mention.ref.slice('tool '.length)), text: entry.text, from, work_item_id: workItemId })),
     )
   })
 }

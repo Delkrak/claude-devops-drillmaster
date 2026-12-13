@@ -6,6 +6,7 @@ import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { StepProcess, WorkflowPageStage } from '../../types'
 import { Loading } from '../../ui/Loading'
 import { Markdown } from '../../ui/Markdown'
+import { ItemLabels } from '../item/Labels'
 import { Route, type OpenedDepths } from '../item/Route'
 import type { DetailDepth } from '../item/StepDetail'
 import { ItemState } from '../WorkItemPage'
@@ -202,7 +203,11 @@ export function WorkItemModal({
         <header {...stylex.props(styles.head)}>
           <div {...stylex.props(styles.headTop)}>
             <h2 {...stylex.props(styles.issue)}>{page ? page.issue : 'Work item'}</h2>
-            {page?.kind && <span {...stylex.props(styles.kind)}>{page.kind}</span>}
+            {page && Object.keys(page.labels).length > 0 ? (
+              <ItemLabels labels={page.labels} records={page.label_records} />
+            ) : (
+              page?.kind && <span {...stylex.props(styles.kind)}>{page.kind}</span>
+            )}
             {page && (
               <span data-testid="item-state" {...stylex.props(styles.state)}>
                 <ItemState page={page} />

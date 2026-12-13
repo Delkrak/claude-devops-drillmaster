@@ -6,11 +6,12 @@ import { ScriptedReviewer } from '../src/adapters/reviewers.js'
 import { MemoryArtifactStore } from '../src/adapters/artifacts.js'
 import { MemoryStore } from '../src/adapters/stores.js'
 import { pendingOwnerQuestions, wordsKeyOf, type OwnerQuestion } from '../src/core/questions.js'
-import { OWNER_WORDS_REVIEW_KIND } from '../src/core/review.js'
+import { LABELS_REVIEW_KIND, OWNER_WORDS_REVIEW_KIND } from '../src/core/review.js'
 import type { ProjectState } from '../src/core/state.js'
 import { migrateWorkflow, type WorkflowDocument } from '../src/core/workflow.js'
 import { FolderResolver, folderKey } from '../src/adapters/projects.js'
 import type { Ports } from '../src/ports.js'
+import { serverCommandFor, type StartCommand } from '../src/projectServer.js'
 
 /** Deterministic ports: memory store, fixed clock, sequential ids, scripted reviewer. */
 export function testPorts(script: Record<string, unknown[]> = {}): Ports & { reviewer: ScriptedReviewer } {
@@ -46,11 +47,17 @@ export function withOwnerWordsJudge<Reviewer extends Pick<ScriptedReviewer, "rev
     try {
       return await review(request)
     } catch (failure) {
+      if (request.kind === LABELS_REVIEW_KIND) return { answer: agreeWithEveryLabel(request.prompt) }
       if (request.kind !== OWNER_WORDS_REVIEW_KIND) throw failure
       return { answer: judgeOwnerWordsInTests(request.prompt) }
     }
   }
   return reviewer
+}
+
+/** Drillmaster's label check in a test where none is scripted: it agrees with every label it checks. */
+function agreeWithEveryLabel(_prompt: string) {
+  return { accepted: true, why: '' }
 }
 
 function judgeOwnerWordsInTests(prompt: string) {
@@ -80,14 +87,18 @@ export async function tempDir(prefix: string) {
   return { dir, remove: () => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {}) }
 }
 
-const WORK_TOOLS: Record<string, string> = { start: 'work_start', report: 'work_report', gate: 'work_gate', deliver: 'work_deliver', post_mortem: 'work_post_mortem' }
+/** A post mortem with nothing in it, for a delivery under test. */
+export const EMPTY_POST_MORTEM = { keep: [], change: [], experiment_reflections: [] }
 
-/** Test shorthand: { action, ...fields } becomes the work tool for that action, with the fields every call of it needs. */
+/**
+ * Test shorthand: { action, ...fields } becomes the work tool for that action (work_item_<action>),
+ * with the fields every call of it needs: a start's title and description, a delivery's post mortem.
+ */
 export function workToolCall(name: string, args: Record<string, unknown>): { name: string; arguments: Record<string, unknown> } {
-  if (name !== 'work_report' || typeof args.action !== 'string') return { name, arguments: args }
+  if (name !== 'work_item_report' || typeof args.action !== 'string') return { name, arguments: args }
   const { action, ...fields } = args
-  const required = action === 'start' ? { description: 'the work item under test' } : action === 'deliver' ? { summary: 'delivered under test' } : {}
-  return { name: WORK_TOOLS[action] ?? `work_${action}`, arguments: { ...required, ...fields } }
+  const required = action === 'start' ? { title: 'the work item under test', description: 'the work item under test' } : action === 'deliver' ? { post_mortem: EMPTY_POST_MORTEM } : {}
+  return { name: `work_item_${action}`, arguments: { ...required, ...fields } }
 }
 
 export const OBJECTIVE = { text: 'ship features without Owner stepping in', measures: ['gate_rejections_per_item'] }
@@ -168,7 +179,7 @@ export async function stageAndApply(
 /** Seeds a project's events directly, as if earlier workflow retrospectives had happened. */
 export async function seedWorkflow(ports: Ports, dir: string, workflow: WorkflowDocument) {
   const project = folderKey(dir)
-  const v0 = { version: '0.0.0', objective: workflow.objective, stages: [], policies: [], inputs: [], tool_captures: [], measures: workflow.measures, experiments: [] }
+  const v0 = { version: '0.0.0', objective: workflow.objective, stages: [], policies: [], labels: [], tool_captures: [], measures: workflow.measures, experiments: [] }
   await ports.store.append(project, { id: 'seed_0', at: '2026-11-01T00:00:00Z', type: 'project_initialized', dir, workflow: v0 })
   const major = Number(workflow.version.split('.')[0])
   for (let v = 1; v <= major; v++) {
@@ -226,7 +237,7 @@ export async function ownerDecides(
 ) {
   const asked = pendingOwnerQuestions(await app.state(dir)).filter((question) => answerFor(question.question) !== undefined)
   for (const workItemId of new Set(asked.flatMap((question) => ('work_item_id' in question ? [question.work_item_id] : [])))) {
-    await app.hook(dir, 'PostToolUse', { session_id: sessionId, tool_name: 'mcp__drillmaster__work_resume', tool_input: {}, tool_response: { work_item_id: workItemId } })
+    await app.hook(dir, 'PostToolUse', { session_id: sessionId, tool_name: 'mcp__drillmaster__work_item_resume', tool_input: {}, tool_response: { work_item_id: workItemId } })
   }
   const prompt = asked.map((question) => ownerWordsFor(question, answerFor(question.question)!)).join('\n')
   await app.hook(dir, 'UserPromptSubmit', { session_id: sessionId, prompt })
@@ -241,7 +252,6 @@ function ownerWordsFor(question: OwnerQuestion, answer: string | { answer: strin
   const because = notes ? `, because ${notes}` : ''
   if (chosen === 'Approve') return `decide ${key}: accepted${because}`
   if (chosen === 'Reject' || chosen === 'Decline') return `decide ${key}: rejected${because}`
-  if (question.kind === 'owner_input' && question.options.some((option) => option.label === chosen)) return `decide ${key}: accepted value=${chosen}${because}`
   return chosen
 }
 
@@ -263,4 +273,20 @@ export async function pinByHand(repository: string, folder: string, version: str
   await writeFile(path.join(clone, folder, 'drillmaster.json'), JSON.stringify({ drillmaster_version: version, ...layout }, null, 2) + '\n')
   git(clone, 'commit', '--quiet', '--allow-empty', '-am', `pin ${version}`)
   git(clone, 'push', '--quiet', 'origin', 'main')
+}
+
+/**
+ * A hook's environment without the developer's Claude Code config: CLAUDE_CONFIG_DIR is a folder of
+ * the test's and CLAUDE_CODE_PLUGIN_CACHE_DIR is gone, since session start reads both to warn about
+ * the plugin of before round 19 (issue #43).
+ */
+export function withoutClaudeConfig(env: NodeJS.ProcessEnv, configDir: string): NodeJS.ProcessEnv {
+  const { CLAUDE_CODE_PLUGIN_CACHE_DIR: _cache, ...rest } = env
+  return { ...rest, CLAUDE_CONFIG_DIR: configDir }
+}
+
+/** This build's real project server, run from the sources (vitest's own process has no tsx loader). */
+export const fromSources: StartCommand = (version, projectKeyOfServer) => {
+  const { args } = serverCommandFor(version, projectKeyOfServer)
+  return { command: process.execPath, args: ['--import', 'tsx', path.join(import.meta.dirname, '..', 'src', 'cli.ts'), ...args.slice(args.indexOf('daemon'))] }
 }

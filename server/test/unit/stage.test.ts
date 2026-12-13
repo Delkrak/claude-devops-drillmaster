@@ -139,3 +139,18 @@ describe('checking a rebase', () => {
     expect(() => checkRebase(WORKFLOW_3, [report], more, [{ ...report, ops: [{ op: 'change_step', step: '1.1', report: [...WORKFLOW_3.stages[0]!.steps[0]!.report, 'flaky tests'] }] }])).toThrow(/would do something else/)
   })
 })
+
+describe("the project's own key pattern in a staged change (issue #39)", () => {
+  const kee = change('ev_k', [{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }])
+
+  it('counts as what the change touched', () => {
+    expect(applyStagedChanges(WORKFLOW_3, [kee]).effects[0]).toEqual({ touched: ['key_pattern'], steps: [] })
+  })
+
+  it('is compared at a rebase: setting a pattern the new version already has does something else', () => {
+    const moved = { ...applyWorkflowOps(WORKFLOW_3, [WorkflowOp.parse(addStep('plan', '0'))]), version: '4.0.0' }
+    expect(checkRebase(WORKFLOW_3, [kee], moved, [kee]).workflow.key_pattern).toBe('KEE-\\d+')
+    const alreadySet = { ...WORKFLOW_3, key_pattern: 'KEE-\\d+', version: '3.0.1' }
+    expect(() => checkRebase(WORKFLOW_3, [kee], alreadySet, [kee])).toThrow(/would do something else/)
+  })
+})

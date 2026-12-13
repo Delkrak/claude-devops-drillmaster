@@ -33,7 +33,7 @@ describe('handling hooks', () => {
     expect(outcome.events.map((e) => e.type)).toEqual(['session_registered', 'work_trace'])
     const context = (outcome.output as any).hookSpecificOutput.additionalContext as string
     expect(context).toMatch(/workflow version 0.0.0/)
-    expect(context).toMatch(/work_start tool/)
+    expect(context).toMatch(/work_item_start tool, with its ticket's key/)
     expect(context).toMatch(/no work stages yet/)
   })
 
@@ -67,7 +67,7 @@ describe('handling hooks', () => {
     const outcome = handleHook(
       state,
       'PostToolUse',
-      { session_id: 's1', tool_name: 'mcp__plugin_devops-drillmaster_drillmaster__work_start', tool_input: { issue: '#12', description: 'd' }, tool_response: markdownStartResponse },
+      { session_id: 's1', tool_name: 'mcp__plugin_drillmaster_drillmaster__work_start', tool_input: { issue: '#12', description: 'd' }, tool_response: markdownStartResponse },
       false,
     )
     expect(outcome.events).toEqual([
@@ -81,7 +81,7 @@ describe('handling hooks', () => {
     const brief = (events: DrillmasterEvent[]) => (handleHook(foldState(events), 'SessionStart', { session_id: 's1', source: 'resume' }, false).output as any).hookSpecificOutput.additionalContext as string
     expect(brief(bound)).toMatch(/You are on work item wi_1/)
     const delivered = brief([...bound, { id: 'ev_d', at, type: 'work_item_delivered', work_item_id: 'wi_1', pr: 'local' } as DrillmasterEvent])
-    expect(delivered).toMatch(/Your last work item, wi_1 \(#12\), is delivered\..*start new work with work_start/)
+    expect(delivered).toMatch(/Your last work item, wi_1 \(#12\), is delivered\..*start new work with work_item_start/)
     expect(delivered).not.toMatch(/You are on work item/)
   })
 
@@ -145,14 +145,25 @@ describe('recorded payloads from a real Claude Code session', () => {
 })
 
 describe('hook helpers', () => {
-  it('finds the work item only in a work_start or work_resume response', () => {
-    const base = { hook_event_name: 'PostToolUse', tool_name: 'work_start', tool_input: { issue: '#1' } }
+  it('finds the work item only in a work_item_start or work_item_resume response, or one of their names before 0.15', () => {
+    const base = { hook_event_name: 'PostToolUse', tool_name: 'work_item_start', tool_input: { key: '#1', title: 'the work item under test' } }
     expect(takenUpWorkItemId({ ...base, tool_response: startResponse })).toBe('wi_1')
     expect(takenUpWorkItemId({ ...base, tool_response: markdownStartResponse })).toBe('wi_1')
     expect(takenUpWorkItemId({ ...base, tool_response: { work_item_id: 'wi_7' } })).toBe('wi_7')
-    expect(takenUpWorkItemId({ ...base, tool_name: 'work_report', tool_response: startResponse })).toBeUndefined()
+    expect(takenUpWorkItemId({ ...base, tool_name: 'work_item_report', tool_response: startResponse })).toBeUndefined()
     expect(takenUpWorkItemId({ ...base, tool_name: 'Bash', tool_response: startResponse })).toBeUndefined()
-    expect(takenUpWorkItemId({ ...base, tool_name: 'mcp__plugin_devops-drillmaster_drillmaster__work_resume', tool_response: { work_item_id: 'wi_3' } })).toBe('wi_3')
+    expect(takenUpWorkItemId({ ...base, tool_name: 'mcp__plugin_drillmaster_drillmaster__work_resume', tool_response: { work_item_id: 'wi_3' } })).toBe('wi_3')
+    expect(takenUpWorkItemId({ ...base, tool_name: 'mcp__plugin_drillmaster_drillmaster__work_item_resume', tool_response: { work_item_id: 'wi_3' } })).toBe('wi_3')
+    expect(takenUpWorkItemId({ ...base, tool_name: 'work_start', tool_response: { work_item_id: 'wi_4' } })).toBe('wi_4')
+  })
+
+  it('binds no session on a take-up that was refused', () => {
+    const base = { hook_event_name: 'PostToolUse', tool_name: 'mcp__drillmaster__work_item_resume', tool_input: { key: '#1' } }
+    expect(takenUpWorkItemId({ ...base, tool_response: { isError: true, content: [{ type: 'text', text: 'work_item_id: wi_9' }] } })).toBeUndefined()
+    expect(takenUpWorkItemId({ ...base, tool_response: { is_error: true, work_item_id: 'wi_9' } })).toBeUndefined()
+    // A refusal lists work items by their ids, never as "work_item_id: ...", so even a refusal passed on as plain text binds nothing.
+    const refusal = [{ type: 'text', text: 'Several open work items have key #1, so it doesn\'t tell which to resume:\n- wi_1 #1 "a", at step 1.1\n- wi_2 #1 "b", at step 1.1' }]
+    expect(takenUpWorkItemId({ ...base, tool_response: refusal })).toBeUndefined()
   })
 
   it('redacts tokens in objects and in JSON text', () => {

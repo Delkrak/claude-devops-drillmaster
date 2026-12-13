@@ -25,11 +25,12 @@ export function WorkItemsPage({ projectId, at }: { projectId: string; at: string
             all: items.length,
             active: items.filter((item) => item.status === 'active').length,
             delivered: items.filter((item) => item.status === 'delivered').length,
+            abandoned: items.filter((item) => item.status === 'abandoned').length,
           }
           const visible = items.filter((item) => {
             if (filter !== 'all' && item.status !== filter) return false
             if (!needle) return true
-            return [item.issue, item.kind ?? '', item.summary, item.at_step ?? ''].some((field) => field.toLowerCase().includes(needle))
+            return [item.issue, item.key ?? '', item.title, item.work_item_id, item.kind ?? '', item.summary, item.at_step ?? ''].some((field) => field.toLowerCase().includes(needle))
           })
           return (
             <ItemList
@@ -45,11 +46,13 @@ export function WorkItemsPage({ projectId, at }: { projectId: string; at: string
                 <ItemRow
                   key={item.work_item_id}
                   itemHref={href.workItem(projectId, item.work_item_id, at)}
-                  issue={item.issue}
-                  kind={item.kind}
+                  itemKey={item.key}
+                  title={item.title}
+                  labels={item.kind}
                   summary={item.summary}
-                  where={item.status === 'delivered' ? 'delivered' : item.at_step ? `at ${item.at_step}` : `started ${dayAndTime(item.started_at)}`}
+                  where={item.status === 'delivered' ? 'delivered' : item.status === 'abandoned' ? (item.at_step ? `abandoned at ${item.at_step}` : 'abandoned') : item.at_step ? `at ${item.at_step}` : `started ${dayAndTime(item.started_at)}`}
                   delivered={item.status === 'delivered'}
+                  abandoned={item.status === 'abandoned'}
                   pills={item.marks.map((mark) => ({
                     measure: mark.measure,
                     short: shortOfMeasure(measures, mark.measure),

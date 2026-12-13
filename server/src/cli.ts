@@ -20,13 +20,14 @@ Usage:
                                         the folder of the Drillmaster repository, named in .drillmaster.
   drillmaster inspect [--project <dir>] [--json]
                                         Show the project's events and folded state.
-  drillmaster open [--project <dir>]    Open the project's read-only viewer in the browser, and give its address
+  drillmaster open-viewer [--project <dir>]
+                                        Open the project's read-only viewer in the browser, and give its address
                                         (starts the project's server when it isn't running).
   drillmaster upgrade [--project <dir>]
                                         Pin the project to this Drillmaster, ${VERSION}, never back: the
                                         running server stops, the pin is pushed to the Drillmaster
                                         repository's main, and the next session or tool call starts
-                                        ${VERSION}. In a session, Owner types /devops-drillmaster:upgrade.
+                                        ${VERSION}. In a session, Owner types /drillmaster:upgrade.
 
 Environment:
   DRILLMASTER_HOME      Where the server keeps its port file, events and repository clones (default ~/.drillmaster).
@@ -82,7 +83,10 @@ async function runCommand(argv: string[]) {
       else console.log(`${inspection.events.length} events\n\n${JSON.stringify(inspection.state, null, 2)}`)
       return
     }
-    case 'open': {
+    case 'open':
+      // Renamed with the slash command (issue #42): the old name points at the new one, whatever follows it.
+      throw new Error(`drillmaster open is now drillmaster open-viewer.\n\n${USAGE}`)
+    case 'open-viewer': {
       const { values } = parseArgs({ args: commandArgs, options: { project: { type: 'string' } } })
       const projectDir = values.project ?? process.cwd()
       requireProject(projectDir)
@@ -110,7 +114,7 @@ async function runCommand(argv: string[]) {
 
 function requireProject(projectDir: string) {
   const project = projectToServe(projectDir)
-  if (!project) throw new Error(`${projectDir} is not a Drillmaster project: it has no .drillmaster file. Set it up with /devops-drillmaster:setup, or drillmaster init.`)
+  if (!project) throw new Error(`${projectDir} is not a Drillmaster project: it has no .drillmaster file. Set it up with /drillmaster:setup, or drillmaster init.`)
   return project
 }
 

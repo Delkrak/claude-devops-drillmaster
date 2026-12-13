@@ -5,8 +5,9 @@ import { ACCEPTED_ARTIFACTS, InvalidArtifact, MAX_ARTIFACT_BYTES, readArtifactFr
 import { defaultFolderOf, projectKey } from './adapters/projects.js'
 import { RepositoryConflict, RepositoryPublisher } from './adapters/repositoryPublisher.js'
 import { isPublishMoment } from './core/repositoryLayout.js'
-import { REPORT_KINDS, type DrillmasterEvent, type GateSubmitted, type InputAnswer, type MeasureJudgement, type NewEvent, type StepSkipRequested } from './core/events.js'
+import { REPORT_KINDS, type DrillmasterEvent, type GateSubmitted, type MeasureJudgement, type ReportedLabel, type NewEvent, type StepSkipRequested } from './core/events.js'
 import { judgeExperiments } from './core/experiments.js'
+import { findWorkflowParts, findWorkItems, ITEM_STATES, MAX_LIMIT, WAITING_FOR } from './core/find.js'
 import { FEEDBACK_REFS_HELP, FeedbackInput, migrateEvent, ReflectionInput, resolveFeedback } from './core/feedback.js'
 import { handleHook, HOOK_EVENTS, type HookPayload } from './core/hooks.js'
 import { buildLateMeasuresPrompt, itemsToJudgeLate, LATE_MEASURES_REVIEW_KIND, readLateMeasuresAnswer } from './core/judgedMeasures.js'
@@ -32,14 +33,14 @@ import {
   WorkflowOp,
 } from './core/retro.js'
 import { applyStagedChanges, checkEdit, checkRebase, goThroughSteps, stagedAskEffect } from './core/stage.js'
-import { ownerWordsIn, wordsOfTrace } from './core/ownerWords.js'
+import { ownerWordsIn, wordsOfTrace, type OwnerWords } from './core/ownerWords.js'
 import { placeOfQuote } from './core/stagingWords.js'
-import { decideOwnerQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
+import { callOfEdit, decideOwnerQuestion, itemAbandonQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditOf, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
 import { InvalidReference, parseRef, refOfGuid, resolveRef, stepPosition } from './core/refs.js'
 import * as render from './core/render.js'
 import {
   buildGatePrompt,
-  buildInputPrompt,
+  buildLabelsPrompt,
   buildOwnerWordsPrompt,
   buildSkipPrompt,
   OWNER_WORDS_REVIEW_KIND,
@@ -50,14 +51,24 @@ import {
   SKIP_REVIEW_KIND,
   GATE_REVIEW_KIND,
   InvalidAnswer,
-  INPUT_REVIEW_KIND,
+  LABELS_REVIEW_KIND,
   readGateAnswer,
-  readInputAnswers,
+  readLabelsAnswer,
+  labelRecordsOf,
+  startRecordsOf,
+  type LabelsAnswer,
+  type LabelsToCheck,
 } from './core/review.js'
+import { InvalidKey, nameOf, parseTitle, sameKey, withoutWorkItemId } from './core/issueKey.js'
+import { isOldToolName, OLD_TOOL_NAMES } from './core/toolNames.js'
+import { ownerKeyCandidatesOf } from './core/ownerInputs.js'
+import { UnavailableReviewer } from './adapters/reviewers.js'
 import {
   findVersion,
   findWorkItemByTokenHash,
   foldState,
+  namedLabelsOf,
+  type WorkItemState,
   viewWorkflow,
   WorkflowQueryError,
   workReportsOf,
@@ -71,7 +82,7 @@ import { buildComplaintGroupingPrompt, COMPLAINT_GROUPING_REVIEW_KIND, complaint
 import { workItemPageView, workItemsListView } from './core/workItemPage.js'
 import { workflowPageView } from './core/workflowPage.js'
 import * as work from './core/work.js'
-import { AT_START, MEASURE_COLORS, parseWorkflowZero, toSemver, type WorkflowDocument } from './core/workflow.js'
+import { MEASURE_COLORS, parseWorkflowZero, toSemver, type WorkflowDocument } from './core/workflow.js'
 import { heldBecause, isUpgradeCommand, pinNotice, UPGRADE_SKILL } from './pins.js'
 import type { Ports, ProjectRef } from './ports.js'
 import { VERSION } from './version.js'
@@ -80,9 +91,9 @@ const POST_MORTEM_TIMEOUT_MS = 180_000
 const RETROSPECTIVE_TIMEOUT_MS = 300_000
 const MAX_LAST_REPORTS = 200
 const MAX_ARTIFACTS = 10
-const NO_WORKFLOW_YET = 'This project has no workflow yet. Owner sets the objective first (setup).'
-export const NOT_A_PROJECT = 'This folder is not a Drillmaster project: it has no .drillmaster file. Owner sets it up with /devops-drillmaster:setup, which is the only thing Drillmaster does here until then.'
-const UNKNOWN_TOKEN = 'Unknown token. Use the agent_token that work_start returned.'
+const NO_WORKFLOW_YET = 'This project has no workflow yet. Owner sets the objective first (/drillmaster:setup, which calls workflow_setup).'
+export const NOT_A_PROJECT = 'This folder is not a Drillmaster project: it has no .drillmaster file. Owner sets it up with /drillmaster:setup, which is the only thing Drillmaster does here until then.'
+const UNKNOWN_TOKEN = 'Unknown token. Use the agent_token that work_item_start or work_item_resume returned last.'
 
 export class UserError extends Error {
   constructor(
@@ -131,57 +142,52 @@ const WorkflowGetArgs = z
 
 const tokenField = z.string().min(1)
 const textField = z.string().min(1)
-const InputAnswerArgs = z.object({ name: textField, value: textField, explanation: z.string().optional() }).strict()
+/** Labels a call reports: a patch of the work item's labels, `{name: true|false}` (issue #39). */
+const LabelsArg = z.record(z.string().min(1), z.boolean())
+const ArtifactsArg = z.array(textField).max(MAX_ARTIFACTS)
 
-const WorkStartArgs = z.object({ issue: textField, description: textField, stages: z.array(StageRefArg).optional(), inputs: z.array(InputAnswerArgs).optional() }).strict()
-const WorkInputArgs = z.object({ token: tokenField, name: textField, value: textField, why: textField }).strict()
-const WorkResumeArgs = z.object({ issue: textField, stages: z.array(StageRefArg).optional() }).strict()
-const WorkSkipArgs = z.object({ token: tokenField, step: StepRefArg, why: textField }).strict()
-const WorkReportArgs = z
-  .object({
-    token: tokenField,
-    kind: z.enum(REPORT_KINDS),
-    text: textField,
-    step: StepRefArg.optional(),
-    chosen: z.string().optional(),
-    by: z.string().optional(),
-    why: z.string().optional(),
-    asked: z.string().optional(),
-    answer: z.string().optional(),
-  })
-  .strict()
-const WorkGateArgs = z
+const WorkItemStartArgs = z.object({ key: z.string(), title: z.string(), description: textField, labels: LabelsArg.optional(), target_stage: StageRefArg.optional() }).strict()
+const WorkItemResumeArgs = z.object({ key: z.string().optional(), work_item_id: z.string().min(1).optional(), target_stage: StageRefArg.optional() }).strict()
+const WorkItemUpdateArgs = z.object({ token: tokenField, patch: z.object({ key: z.string().optional(), title: z.string().optional(), description: textField.optional() }).strict(), why: z.string().optional() }).strict()
+const WorkItemSkipArgs = z.object({ token: tokenField, step: StepRefArg, why: textField, labels: LabelsArg.optional() }).strict()
+const WorkItemReportArgs = z.object({ token: tokenField, kind: z.enum(REPORT_KINDS), text: textField, step: StepRefArg.optional(), why: z.string().optional(), artifacts: ArtifactsArg.optional() }).strict()
+const WorkItemGateArgs = z
   .object({
     token: tokenField,
     step: StepRefArg,
-    self_check: z.array(z.object({ rule: z.string().min(1), accepted: z.boolean(), evidence: textField }).strict()).default([]),
     text: textField,
-    inputs: z.array(InputAnswerArgs).optional(),
+    self_check_report: z.array(z.object({ rule: z.string().min(1), accepted: z.boolean(), evidence: textField }).strict()).default([]),
+    labels: LabelsArg.optional(),
+    artifacts: ArtifactsArg.optional(),
   })
   .strict()
-const WorkDeliverArgs = z.object({ token: tokenField, pr: textField, summary: textField, artifacts: z.array(textField).max(MAX_ARTIFACTS).optional() }).strict()
-const WorkPostMortemArgs = z.object({ token: tokenField, keep: z.array(FeedbackInput), change: z.array(FeedbackInput), experiment_reflections: z.array(ReflectionInput) }).strict()
+const PostMortemArg = z.object({ keep: z.array(FeedbackInput), change: z.array(FeedbackInput), experiment_reflections: z.array(ReflectionInput) }).strict()
+const WorkItemDeliverArgs = z.object({ token: tokenField, post_mortem: PostMortemArg }).strict()
+const WorkItemAbandonArgs = z.object({ key: z.string().optional(), work_item_id: z.string().min(1).optional(), why: z.string(), post_mortem: PostMortemArg }).strict()
 
-const RetroArgs = z.discriminatedUnion('action', [
-  z
-    .object({
-      action: z.literal('setup'),
-      objective: z.string().min(1),
-      measures: z.array(z.string()).min(1),
-      define_measures: z.array(z.unknown()).optional(),
-      drillmaster_repository: z.string().min(1),
-      folder: z.string().regex(/^[A-Za-z0-9_-]+$/, 'a folder name has letters, digits, _ and - only').optional(),
-    })
-    .strict(),
-  z.object({ action: z.literal('run') }).strict(),
-])
+const SetupArgs = z
+  .object({
+    objective: z.string().min(1),
+    measures: z.array(z.string()).min(1),
+    define_measures: z.array(z.unknown()).optional(),
+    drillmaster_repository: z.string().min(1),
+    folder: z.string().regex(/^[A-Za-z0-9_-]+$/, 'a folder name has letters, digits, _ and - only').optional(),
+  })
+  .strict()
+const RetroArgs = z.object({}).strict()
 
 const OpenItemsArg = z.enum(['redo', 'go_through'])
 const ChangeNumber = z.number().int().positive()
 const OpsArg = z.array(z.unknown()).min(1)
+const PATCHED_FIELDS = ['change', 'purpose', 'ops', 'open_items'] as const
+/** What a patch of one staged change changes: only the fields it gives. */
+const PatchArg = z
+  .object({ change: z.string().min(1).optional(), purpose: z.string().min(1).optional(), ops: OpsArg.optional(), open_items: OpenItemsArg.optional() })
+  .strict()
+  .refine((patch) => Object.keys(patch).length > 0, `A patch changes at least one of ${PATCHED_FIELDS.slice(0, -1).join(', ')} and ${PATCHED_FIELDS.at(-1)}.`)
 const StageArgs = z.discriminatedUnion('action', [
   z.object({ action: z.literal('add'), change: z.string().min(1), purpose: z.string().min(1), ops: OpsArg, open_items: OpenItemsArg }).strict(),
-  z.object({ action: z.literal('amend'), n: ChangeNumber, change: z.string().min(1).optional(), purpose: z.string().min(1).optional(), ops: OpsArg.optional(), open_items: OpenItemsArg.optional() }).strict(),
+  z.object({ action: z.literal('patch'), n: ChangeNumber, patch: PatchArg }).strict(),
   z.object({ action: z.literal('remove'), n: ChangeNumber }).strict(),
   z.object({ action: z.literal('show') }).strict(),
   z.object({ action: z.literal('hand_in') }).strict(),
@@ -191,34 +197,130 @@ const StageArgs = z.discriminatedUnion('action', [
 ])
 type StageArgs = z.infer<typeof StageArgs>
 
-const WorkStatusArgs = z
+const PATCH_CALL = 'workflow_stage({action: "patch", n, patch: {change?, purpose?, ops?, open_items?}})'
+
+/**
+ * Why a call the tools took before 0.15 is refused, giving the call to make now (issue #39): no
+ * old action stays as an alias, as the plugin ships the server and the skills together. Undefined
+ * for any other call.
+ */
+export function refusalOfOldCall(toolName: string, toolArgs: unknown): string | undefined {
+  const args = (typeof toolArgs === 'object' && toolArgs !== null ? toolArgs : {}) as Record<string, unknown>
+  if (isOldToolName(toolName)) return refusalOfOldTool(toolName)
+  const oldFields = Object.keys(OLD_FIELDS[toolName] ?? {}).filter((field) => field in args)
+  if (oldFields.length) {
+    return `${toolName} takes no ${oldFields.join(', ')} now: ${oldFields.map((field) => OLD_FIELDS[toolName]![field]).join('; ')}. Call ${WORK_CALLS[toolName]}.`
+  }
+  if (toolName === 'workflow_retrospective' && 'action' in args) {
+    return args.action === 'setup'
+      ? 'workflow_retrospective has no setup action now: call workflow_setup({objective, measures, define_measures?, drillmaster_repository, folder?}). The retrospective itself is workflow_retrospective({}).'
+      : 'workflow_retrospective takes no action now: call workflow_retrospective({}) to run it.'
+  }
+  if (toolName !== 'workflow_stage') return undefined
+  if (args.action === 'amend') return `workflow_stage has no amend action now: call ${PATCH_CALL}, giving only what changes.`
+  const outside = PATCHED_FIELDS.filter((field) => field in args)
+  if (args.action === 'patch' && outside.length) return `A patch takes what changes in \`patch\`: ${PATCH_CALL}, not ${outside.join(', ')} beside it.`
+  return undefined
+}
+
+/** The work tools' calls, as a refusal of an old call shows them. */
+const WORK_CALLS: Record<string, string> = {
+  work_item_start: 'work_item_start({key, title, description, labels?, target_stage?})',
+  work_item_resume: 'work_item_resume({key} or {work_item_id}, with target_stage? beside it)',
+  work_item_update: 'work_item_update({token, patch: {key?, title?, description?}, why?})',
+  work_item_skip: 'work_item_skip({token, step, why, labels?})',
+  work_item_report: 'work_item_report({token, kind, text, step?, why?, artifacts?})',
+  work_item_gate: 'work_item_gate({token, step, text, self_check_report?, labels?, artifacts?})',
+  work_item_deliver: 'work_item_deliver({token, post_mortem: {keep, change, experiment_reflections}})',
+  work_item_abandon: 'work_item_abandon({key} or {work_item_id}, with why and post_mortem beside it)',
+  work_item_status: 'work_item_status({token} or {key} or {work_item_id}, with stage? or step? beside it)',
+}
+
+const KEY_AND_TITLE = "the work item's key goes in `key` (its ticket's, such as KEE-12 or #12) and what it is in `title`"
+const TARGET_STAGE = '`target_stage` names the last stage this session works on (left out, the whole work item)'
+const LABELS = 'labels are `labels: {"<name>": true}` or false'
+const IN_TEXT = "the report's `text` says it: a decision's what was chosen and by whom, a question's what was asked and answered"
+const NO_DELIVERY_FIELDS = 'the summary is your last accepted gate hand-in, and artifacts go with work_item_report and work_item_gate'
+
+/** The fields the work tools took before 0.15 (issue #39), with where each went. */
+const OLD_FIELDS: Record<string, Record<string, string>> = {
+  work_item_start: { issue: KEY_AND_TITLE, stages: TARGET_STAGE, inputs: LABELS },
+  work_item_resume: { issue: 'a work item resumes by its `key`, or by its `work_item_id`', stages: TARGET_STAGE },
+  work_item_report: { chosen: IN_TEXT, by: IN_TEXT, asked: IN_TEXT, answer: IN_TEXT },
+  work_item_gate: { self_check: 'the self checks are `self_check_report`', inputs: LABELS },
+  work_item_deliver: { pr: NO_DELIVERY_FIELDS, summary: NO_DELIVERY_FIELDS, artifacts: NO_DELIVERY_FIELDS, keep: 'the post mortem goes in `post_mortem`', change: 'the post mortem goes in `post_mortem`', experiment_reflections: 'the post mortem goes in `post_mortem`' },
+  work_item_status: { last: 'work_item_status gives the reports at a step or stage with `step` or `stage`' },
+}
+
+/** Why a work tool of before 0.15 is refused, with the call to make now. No old name stays as an alias. */
+function refusalOfOldTool(toolName: string) {
+  const now = OLD_TOOL_NAMES[toolName]!
+  if (!WORK_CALLS[now]) {
+    return `${toolName} is gone: labels come with the call that moves the work item, as \`labels: {"<name>": true}\` or false on ${WORK_CALLS.work_item_start}, ${WORK_CALLS.work_item_gate} or ${WORK_CALLS.work_item_skip}. Argue them in a decision report (work_item_report) before the call.`
+  }
+  const why = now === 'work_item_deliver' ? ' Delivery and your post mortem are one call now.' : ''
+  return `${toolName} is now ${now}: the work tools are work_item_* (issue #39).${why} Call ${WORK_CALLS[now]}.`
+}
+
+const WorkItemStatusArgs = z
+  .object({ token: tokenField.optional(), key: z.string().min(1).optional(), work_item_id: z.string().min(1).optional(), stage: StageRefArg.optional(), step: StepRefArg.optional() })
+  .strict()
+const WorkItemFindArgs = z
   .object({
-    token: tokenField,
-    last: z.number().int().positive().max(MAX_LAST_REPORTS).optional(),
-    stage: StageRefArg.optional(),
-    step: StepRefArg.optional(),
+    text: z.string().optional(),
+    keys: z.array(z.string().min(1)).optional(),
+    states: z.array(z.enum(ITEM_STATES)).optional(),
+    at: z.array(z.string().min(1)).optional(),
+    waiting: z.array(z.enum(WAITING_FOR)).optional(),
+    labels: z.record(z.string().min(1), z.boolean().nullable()).optional(),
+    limit: z.number().int().min(1).max(MAX_LIMIT).optional(),
   })
   .strict()
+const WorkflowFindArgs = z
+  .object({ refs: z.array(z.string().min(1)).optional(), text: z.string().optional(), version: z.union([z.string(), z.number().int().nonnegative()]).optional() })
+  .strict()
+
+/** Said where a refusal lists work items: finding one takes no token. */
+const FIND_POINTER = 'work_item_find finds work items by words, in any state.'
 
 /** Said in each tool that takes text: every Drillmaster text field is markdown. */
 const MARKDOWN_FIELDS = 'Text fields are markdown: paragraphs, lists, `code` for paths, commands and names, **bold** for what matters.'
 const MARKDOWN = 'Markdown.'
-const tokenProperty = { token: { type: 'string', description: 'Your agent_token from work_start.' } }
-const sessionStagesProperty = {
+const tokenProperty = { token: { type: 'string', description: 'Your agent_token from work_item_start or work_item_resume.' } }
+const targetStageProperty = {
+  type: 'string',
+  description: 'The last work stage this session works on, by number or by a name that matches one stage (workflow_get lists them): the session works from where the work item is through the end of that stage. Leave it out to work on the whole work item.',
+}
+const labelsProperty = (where: string) => ({
+  type: 'object',
+  additionalProperties: { type: 'boolean' },
+  description: `Labels of the work item you report ${where}, by name (workflow_get lists them), each true or false: a patch of what you reported before. A stage or step whose if needs a label not reported waits for it. Drillmaster checks the labels a call adds or changes; argue them in a decision report (work_item_report) before the call.`,
+})
+const artifactsProperty = {
   type: 'array',
   items: { type: 'string' },
-  description: 'The work stages this session works on, by number (workflow_get lists them by name).',
+  maxItems: MAX_ARTIFACTS,
+  description: `Paths of files in the work folder that show the result, such as screenshots, the changed source and tests, or a diff: ${ACCEPTED_ARTIFACTS}, at most ${MAX_ARTIFACT_BYTES / 1024 / 1024} MB each, not ignored by git.`,
 }
-const inputAnswersProperty = (where: string) => ({
-  type: 'array',
-  description: `The work item inputs that are yours to set ${where}, one option each (workflow_get lists the inputs). Work can't go on without them.`,
-  items: { type: 'object', properties: { name: { type: 'string' }, value: { type: 'string' }, explanation: { type: 'string', description: `Why this option. ${MARKDOWN}` } }, required: ['name', 'value'] },
-})
 const feedbackItemSchema = {
   type: 'object',
-  properties: { refs: { type: 'array', items: { type: 'string' }, description: 'What it is about, e.g. "step 1.2", "rule pr 1.1", "tool work_deliver".' }, text: { type: 'string', description: MARKDOWN } },
+  properties: { refs: { type: 'array', items: { type: 'string' }, description: 'What it is about, e.g. "step 1.2", "rule pr 1.1", "tool work_item_deliver".' }, text: { type: 'string', description: MARKDOWN } },
   required: ['refs', 'text'],
 }
+/** A workflow post mortem, as delivery and an abandon take it. */
+const postMortemProperty = (description: string) => ({
+  type: 'object',
+  description,
+  properties: {
+    keep: { type: 'array', items: feedbackItemSchema },
+    change: { type: 'array', items: feedbackItemSchema },
+    experiment_reflections: {
+      type: 'array',
+      items: { type: 'object', properties: { experiment: { type: 'integer', minimum: 1 }, text: { type: 'string', description: MARKDOWN } }, required: ['experiment', 'text'] },
+    },
+  },
+  required: ['keep', 'change', 'experiment_reflections'],
+})
 const selfCheckProperty = {
   type: 'array',
   description: 'Exactly one entry per rule the gate checks.',
@@ -233,7 +335,7 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'workflow_get',
     description:
-      "Describes the workflow, which is the same for everyone in the project. With no arguments: Owner's objective and measures, the work stages with their purpose and when they apply (if), the work item inputs, and the running workflow experiments. With `stage`: that work stage's work steps, each with its instruction, its work gate, the full text of the rules it checks, and what to report. With `full`: the whole workflow. With `version`: an earlier workflow version, e.g. \"1.0.0\".",
+      "Describes the workflow, which is the same for everyone in the project. With no arguments: Owner's objective and measures, the work stages with their purpose and when they apply (if), the work item labels, the running workflow experiments, and the project's key pattern when it sets one (key_pattern: a new work item's key matches it whole). With `stage`: that work stage's work steps, each with its instruction, its work gate, the full text of the rules it checks, and what to report. With `full`: the whole workflow. With `version`: an earlier workflow version, e.g. \"1.0.0\".",
     inputSchema: {
       type: 'object',
       properties: {
@@ -244,152 +346,36 @@ export const TOOLS: ToolDefinition[] = [
     },
   },
   {
-    name: 'work_start',
-    description:
-      'Starts a work item at the first work step that applies to it. Returns its id, your agent_token for every later work tool, and that work step in full: what to do, the gate, its rules, and what to report. stages: the work stages this session works on, as Owner asked (e.g. ["1"]); the session stops when the last of them is done. Leave it out to work every stage. inputs: the work item inputs set at start that are yours to set. ' + MARKDOWN_FIELDS,
-    inputSchema: {
-      type: 'object',
-      properties: {
-        issue: { type: 'string', description: 'The issue the work item delivers, e.g. "#12".' },
-        description: { type: 'string', description: `What the work item is about: the problem and the expected result. ${MARKDOWN}` },
-        stages: sessionStagesProperty,
-        inputs: inputAnswersProperty('at start'),
-      },
-      required: ['issue', 'description'],
-    },
-  },
-  {
-    name: 'work_resume',
-    description:
-      "Takes up an open work item in a later session, where it was left: the work stages Owner asked this session to do (e.g. [\"2\", \"3\"]). Returns a new agent_token, which voids the earlier one, and the step to do in full. If the step allows an update and the workflow changed since, the work item moves to the latest version first.",
-    inputSchema: {
-      type: 'object',
-      properties: {
-        issue: { type: 'string', description: 'The issue of the work item, as it was started, e.g. "#12".' },
-        stages: sessionStagesProperty,
-      },
-      required: ['issue'],
-    },
-  },
-  {
-    name: 'work_skip',
-    description:
-      "Skips the work step you are at, when the workflow marks it as skippable and this work item doesn't need it. The step says who decides: you (skipped at once), Drillmaster (judged from your reason and the work traces), or Owner (in Owner's own words, read by Drillmaster). Returns the decision and the step to do next. " + MARKDOWN_FIELDS,
-    inputSchema: {
-      type: 'object',
-      properties: {
-        ...tokenProperty,
-        step: { type: 'string', description: 'The step you are at, e.g. "2.3".' },
-        why: { type: 'string', description: `Why this work item doesn't need the step. ${MARKDOWN}` },
-      },
-      required: ['token', 'step', 'why'],
-    },
-  },
-  {
-    name: 'work_input',
-    description:
-      "Sets or changes a work item input that is yours to set, once its place has passed: for example when the work shows that a 'feature' is a bug. why: what showed it. When the change makes a step that was skipped by its if apply, the work item goes back to the first such step, keeping the steps before it that were done. Returns where the work item is. " + MARKDOWN_FIELDS,
-    inputSchema: {
-      type: 'object',
-      properties: {
-        ...tokenProperty,
-        name: { type: 'string', description: 'The input, e.g. "kind".' },
-        value: { type: 'string', description: 'One of its options.' },
-        why: { type: 'string', description: `What showed it. ${MARKDOWN}` },
-      },
-      required: ['token', 'name', 'value', 'why'],
-    },
-  },
-  {
-    name: 'work_report',
+    name: 'workflow_find',
     description: [
-      'Report to Drillmaster in real time, while you work.',
-      'kind: impediment | better_way | decision (+ chosen, by, why) | question (+ asked, answer) | assumption | required | added_step (+ why).',
-      'step: the work step it is about, e.g. "1.2"; it defaults to where the work item is.',
-      "added_step is the only report after delivery: a fix Owner asked for and chose to have done right away. text: what you did; why: Owner's correction.",
+      'Returns the parts of the workflow that refs name or words find, each with its full text and its links both ways: the steps that check a rule, the stages and steps whose if reads a label, a step\'s stage, its rules with their text and the experiments touching it, a stage\'s steps, a policy\'s rules. It changes nothing.',
+      'Use it to read the part a ref names (in a retrospective finding, a refusal or Owner\'s feedback), to check a ref before you put it in feedback, and to see what checks a rule or reads a label before a staged change.',
+      '`refs`: parts by reference, e.g. "rule pr 1.1", "step 2.1", "stage 2", "policy pr", "label ui", "capture tests". `text`: words that must each appear, without case, in one part\'s text. `version`: an earlier workflow version, e.g. "1.0.0"; the latest by default.',
+      'Give refs, text or both: the parts the refs name, in their order, then those the words find. workflow_get describes the whole workflow, or one stage.',
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        refs: { type: 'array', items: { type: 'string' }, description: 'References to parts, e.g. ["rule pr 1.1", "step 2.1", "label ui"].' },
+        text: { type: 'string', description: 'Words to find, e.g. "npm test": each must appear in one part.' },
+        version: { type: 'string', description: 'An earlier workflow version (major.minor.patch); the latest by default.' },
+      },
+    },
+  },
+  {
+    name: 'workflow_setup',
+    description: [
+      `Once per project, when Owner sets the objective. Creates workflow 0.0.0, which holds only the objective and its measures, in the Drillmaster repository, and writes .drillmaster in the work folder. A measure is one Drillmaster counts (${Object.keys(COUNTED_MEASURES).join(', ')}) or one in define_measures, which Drillmaster judges for each delivered work item from its definition.`,
       MARKDOWN_FIELDS,
     ].join('\n'),
     inputSchema: {
       type: 'object',
       properties: {
-        ...tokenProperty,
-        kind: { type: 'string', enum: [...REPORT_KINDS] },
-        text: { type: 'string', description: MARKDOWN },
-        step: { type: 'string', description: 'The work step, e.g. "1.2".' },
-        chosen: { type: 'string', description: `decision: what was chosen. ${MARKDOWN}` },
-        by: { type: 'string', description: 'decision: who decided.' },
-        why: { type: 'string', description: MARKDOWN },
-        asked: { type: 'string', description: `question: what was asked. ${MARKDOWN}` },
-        answer: { type: 'string', description: `question: the answer. ${MARKDOWN}` },
-      },
-      required: ['token', 'kind', 'text'],
-    },
-  },
-  {
-    name: 'work_gate',
-    description:
-      "Hands in the work gate of the current work step (step, e.g. \"1.2\"), once its work is done. self_check holds exactly one {rule, accepted, evidence} per rule the gate checks, and is left out at an Owner gate, which Owner judges; text is what the step requires reporting, and at an Owner gate what Owner should look at; inputs sets the work item inputs that are yours to set at this step. Returns the verdict and the next work step in full. " + MARKDOWN_FIELDS,
-    inputSchema: {
-      type: 'object',
-      properties: {
-        ...tokenProperty,
-        step: { type: 'string', description: 'The work step, e.g. "1.2".' },
-        self_check: selfCheckProperty,
-        text: { type: 'string', description: `What the step requires reporting; at an Owner gate, what Owner should look at. ${MARKDOWN}` },
-        inputs: inputAnswersProperty('at this step'),
-      },
-      required: ['token', 'step', 'text'],
-    },
-  },
-  {
-    name: 'work_deliver',
-    description:
-      `Delivers the work item, once every work gate has passed (or the workflow has none). summary: what was delivered and how it was verified. artifacts: paths of files in the work folder that show the result, such as screenshots, the changed source and tests, or a diff: ${ACCEPTED_ARTIFACTS}, at most ${MAX_ARTIFACT_BYTES / 1024 / 1024} MB each, not ignored by git. ${MARKDOWN_FIELDS}`,
-    inputSchema: {
-      type: 'object',
-      properties: {
-        ...tokenProperty,
-        pr: { type: 'string', description: 'The pull request or branch that holds the work.' },
-        summary: { type: 'string', description: `What was delivered and how it was verified. ${MARKDOWN}` },
-        artifacts: { type: 'array', items: { type: 'string' }, maxItems: MAX_ARTIFACTS },
-      },
-      required: ['token', 'pr', 'summary'],
-    },
-  },
-  {
-    name: 'work_post_mortem',
-    description: `Your workflow post mortem, after delivery: lists of what in the workflow helped (keep), what got in the way and how to change it (change), and how each running experiment did (experiment_reflections). In each keep and change entry, ${FEEDBACK_REFS_HELP} ${MARKDOWN_FIELDS}`,
-    inputSchema: {
-      type: 'object',
-      properties: {
-        ...tokenProperty,
-        keep: { type: 'array', items: feedbackItemSchema },
-        change: { type: 'array', items: feedbackItemSchema },
-        experiment_reflections: {
-          type: 'array',
-          items: { type: 'object', properties: { experiment: { type: 'integer', minimum: 1 }, text: { type: 'string', description: MARKDOWN } }, required: ['experiment', 'text'] },
-        },
-      },
-      required: ['token', 'keep', 'change', 'experiment_reflections'],
-    },
-  },
-  {
-    name: 'workflow_retrospective',
-    description: [
-      "Owner calls for it, and Drillmaster carries it out. A retrospective opens the dialogue in which Owner and Agent agree what to change; Agent stages each change with workflow_stage, which is where the workflow changes.",
-      `- setup {objective, measures, define_measures, drillmaster_repository, folder}: once per project, when Owner sets the objective. Creates workflow 0.0.0, which holds only the objective and its measures, in the Drillmaster repository, and writes .drillmaster in the work folder. A measure is one Drillmaster counts (${Object.keys(COUNTED_MEASURES).join(', ')}) or one in define_measures, which Drillmaster judges for each delivered work item from its definition.`,
-      "- run: Drillmaster's findings (should, did, why, and keep and improve as lists that name what each is about), from the post mortems, work reports, Owner's inputs, the measures and the experiments' verdicts. No changes: show them to Owner as they are, and discuss them with Owner. Stage what Owner agrees, change by change, with workflow_stage. It can run at any time; a staged change stays, and the new findings join the dialogue.",
-      MARKDOWN_FIELDS,
-    ].join('\n'),
-    inputSchema: {
-      type: 'object',
-      properties: {
-        action: { type: 'string', enum: ['setup', 'run'] },
-        objective: { type: 'string', description: `setup: what Owner wants Drillmaster to achieve with the workflow. ${MARKDOWN}` },
-        measures: { type: 'array', items: { type: 'string' }, description: 'setup: the names of the measures of the objective: counted ones, and ones in define_measures.' },
+        objective: { type: 'string', description: `What Owner wants Drillmaster to achieve with the workflow. ${MARKDOWN}` },
+        measures: { type: 'array', items: { type: 'string' }, description: 'The names of the measures of the objective: counted ones, and ones in define_measures.' },
         define_measures: {
           type: 'array',
-          description: 'setup: the measures Drillmaster judges, each counting something that should not happen (lower is better).',
+          description: 'The measures Drillmaster judges, each counting something that should not happen (lower is better).',
           items: {
             type: 'object',
             properties: {
@@ -402,20 +388,26 @@ export const TOOLS: ToolDefinition[] = [
             required: ['name', 'short', 'color', 'definition', 'show'],
           },
         },
-        drillmaster_repository: { type: 'string', description: "setup: the private git repository (URL or path) that keeps the project's workflow and history: the Drillmaster repository." },
-        folder: { type: 'string', description: "setup: the project's folder in the Drillmaster repository (default: the work folder's name). One repository can hold several projects." },
+        drillmaster_repository: { type: 'string', description: "The private git repository (URL or path) that keeps the project's workflow and history: the Drillmaster repository." },
+        folder: { type: 'string', description: "The project's folder in the Drillmaster repository (default: the work folder's name). One repository can hold several projects." },
       },
-      required: ['action'],
+      required: ['objective', 'measures', 'drillmaster_repository'],
     },
+  },
+  {
+    name: 'workflow_retrospective',
+    description:
+      "Owner calls for it, and Drillmaster carries it out: Drillmaster's findings (should, did, why, and keep and improve as lists that name what each is about), from the post mortems, work reports, Owner's inputs, the measures and the experiments' verdicts. A retrospective opens the dialogue in which Owner and Agent agree what to change. No changes: show the findings to Owner as they are, and discuss them with Owner. Stage what Owner agrees, change by change, with workflow_stage, which is where the workflow changes. It can run at any time; a staged change stays, and the new findings join the dialogue. It takes no arguments.",
+    inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'workflow_stage',
     description: [
-      "Only for changes to the Drillmaster workflow (its stages, steps, gates, policies, rules, inputs). When Owner says \"stage\" about files, code or a commit, Owner means git: use git, not this tool. When it is unclear which Owner means, ask.",
+      "Only for changes to the Drillmaster workflow (its stages, steps, gates, policies, rules, labels). When Owner says \"stage\" about files, code or a commit, Owner means git: use git, not this tool. When it is unclear which Owner means, ask.",
       "The staged change: the changes to the Drillmaster workflow that Owner asked for or said yes to, staged one by one in a dialogue (usually after a retrospective's findings, but at any time), then applied together as one workflow version measured as one workflow experiment. One staged change per project, kept between sessions and machines; Owner sees the Drillmaster workflow after it, marked, on the viewer's process page.",
       '- add {change, purpose, ops, open_items}: stage one change to the Drillmaster workflow, in Owner\'s words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), its workflow operations, and what it means for open work items: "redo" (they go back through the steps it touched, at a step that allows the update) or "go_through" (they take it at their next step and keep the steps they passed). Ask Owner which, when it is not clear.',
-      "  A change to the Drillmaster workflow is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change, or said yes when you asked (\"Do you want to change the Drillmaster workflow: <change>?\"). A yes stages one change; a line of Owner's that names several changes stages each. Without that, add, amend and remove are refused, and the edit waits as your question: ask it, and Owner's yes stages it at your next workflow_stage call (any action); Owner's no ends it. Never stage a change to the Drillmaster workflow you thought of yourself before Owner said yes to it. Operations over 10000 characters are refused: split the change.",
-      '- amend {n, change?, purpose?, ops?, open_items?}: change staged change n of the Drillmaster workflow; the others stay exactly as they are. remove {n}: take staged change n out. Each needs Owner\'s words, as add does.',
+      "  A change to the Drillmaster workflow is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change, or said yes when you asked (\"Do you want to change the Drillmaster workflow: <change>?\"). A yes stages one change; a line of Owner's that names several changes stages each. Without that, add, patch and remove are refused, and the edit waits as your question: ask it, and Owner's yes stages it at your next workflow_stage call (any action); Owner's no ends it. Never stage a change to the Drillmaster workflow you thought of yourself before Owner said yes to it. Operations over 10000 characters are refused: split the change.",
+      '- patch {n, patch: {change?, purpose?, ops?, open_items?}}: change staged change n of the Drillmaster workflow: only what patch gives changes, and the other changes stay exactly as they are. remove {n}: take staged change n out. Each needs Owner\'s words, as add does.',
       '  Each change\'s operations see the workflow as the changes before it leave it. An edit that makes a later change point at another stage, step or rule than before is refused, naming the changes to fix.',
       '- show: the staged change to the Drillmaster workflow, each change with its level, the hand-in, where Owner\'s approval stands, and your question that waits for Owner. It reads Owner\'s words on them first.',
       "- hand_in: when Owner is happy with it, hand it to Owner as hand-in N. Drillmaster reviews it (what it sees wrong or missing, the open work items it makes wait) and plans the experiment. Show Owner both. Owner approves it in Owner's own words by naming it (\"yes to hand-in 3\"); a no or a change request sends it back. Any edit after it withdraws it.",
@@ -429,12 +421,22 @@ export const TOOLS: ToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['add', 'amend', 'remove', 'show', 'hand_in', 'rebase', 'apply', 'drop'] },
-        n: { type: 'integer', minimum: 1, description: 'amend, remove: the change, counted from 1.' },
-        change: { type: 'string', description: 'add, amend: the change to the Drillmaster workflow in one line, in Owner\'s words where you can. Markdown, one line.' },
-        purpose: { type: 'string', description: `add, amend: the impediment it removes or the better way it delivers. ${MARKDOWN}` },
-        ops: { type: 'array', items: { type: 'object' }, description: 'add, amend: the workflow operations that make the change, in order.' },
-        open_items: { type: 'string', enum: ['redo', 'go_through'], description: 'add, amend: what the change means for open work items.' },
+        action: { type: 'string', enum: ['add', 'patch', 'remove', 'show', 'hand_in', 'rebase', 'apply', 'drop'] },
+        n: { type: 'integer', minimum: 1, description: 'patch, remove: the change, counted from 1.' },
+        change: { type: 'string', description: 'add: the change to the Drillmaster workflow in one line, in Owner\'s words where you can. Markdown, one line.' },
+        purpose: { type: 'string', description: `add: the impediment it removes or the better way it delivers. ${MARKDOWN}` },
+        ops: { type: 'array', items: { type: 'object' }, description: 'add: the workflow operations that make the change, in order.' },
+        open_items: { type: 'string', enum: ['redo', 'go_through'], description: 'add: what the change means for open work items.' },
+        patch: {
+          type: 'object',
+          description: 'patch: what changes in change n, at least one field; the fields it leaves out stay as they are.',
+          properties: {
+            change: { type: 'string', description: 'The change in one line, in Owner\'s words where you can. Markdown, one line.' },
+            purpose: { type: 'string', description: `The impediment it removes or the better way it delivers. ${MARKDOWN}` },
+            ops: { type: 'array', items: { type: 'object' }, description: 'All the workflow operations that make the change, in order: they replace its operations.' },
+            open_items: { type: 'string', enum: ['redo', 'go_through'], description: 'What the change means for open work items.' },
+          },
+        },
         changes: {
           type: 'array',
           description: 'rebase: the changes whose operations you rewrote for the workflow as it is now.',
@@ -445,18 +447,185 @@ export const TOOLS: ToolDefinition[] = [
     },
   },
   {
-    name: 'work_status',
+    name: 'work_item_start',
+    description: [
+      "Starts a work item at the first work step that applies to it. Returns its id, your agent_token for every later work tool, and that work step in full: what to do, the gate, its rules, and what to report.",
+      "key: the ticket's key, such as KEE-2132, #12 or owner/repo#12 (or as the project's key_pattern says). Never make a key up: when there is no ticket, create it first, or ask Owner for its key. A key an open work item already has is refused: resume that one.",
+      'title: what the work item is, in one line of at most 80 characters, without the key. description: what it is about.',
+      'labels: the labels you report at start; a start whose first step cannot be told without one is refused. Argue them in the description. target_stage: the last stage this session works on, as Owner asked; the session stops when it is done.',
+      MARKDOWN_FIELDS,
+    ].join('\n'),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', description: "The ticket's key, e.g. \"KEE-2132\", \"#12\" or \"owner/repo#12\"." },
+        title: { type: 'string', description: 'What the work item is, in one line, without the key, e.g. "CI runner speed switch".' },
+        description: { type: 'string', description: `What the work item is about: the problem and the expected result. ${MARKDOWN}` },
+        labels: labelsProperty('at start'),
+        target_stage: targetStageProperty,
+      },
+      required: ['key', 'title', 'description'],
+    },
+  },
+  {
+    name: 'work_item_resume',
     description:
-      'Where a work item is: its work stage, work step and pending work gate. With `last`: also the last n work reports. With `step` (e.g. "1.2") or `stage` (e.g. "1"): also the work reports and work traces captured there.',
+      'Takes up an open work item in a later session, where it was left: by its key, or by its work item id (exactly one of them). Returns a new agent_token, which voids the earlier one, and the step to do in full. If the step allows an update and the workflow changed since, the work item moves to the latest version first. target_stage: the last stage this session works on, as Owner asked, named in the version the work item is on once resumed: when it moves to the latest version, as workflow_get lists them.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', description: 'The key of the work item, e.g. "KEE-2132".' },
+        work_item_id: { type: 'string', description: 'The id of the work item, e.g. "wi_1a2b3c4d".' },
+        target_stage: targetStageProperty,
+      },
+    },
+  },
+  {
+    name: 'work_item_update',
+    description: `Changes the work item's key, title or description: patch gives only what changes. A new key is checked as at start, and must not be another open work item's. why: what made the change. ${MARKDOWN_FIELDS}`,
     inputSchema: {
       type: 'object',
       properties: {
         ...tokenProperty,
-        last: { type: 'integer', minimum: 1, maximum: MAX_LAST_REPORTS },
+        patch: {
+          type: 'object',
+          description: 'What changes: at least one of key, title and description.',
+          properties: {
+            key: { type: 'string', description: "The ticket's key, e.g. \"KEE-2132\"." },
+            title: { type: 'string', description: 'What the work item is, in one line, without the key.' },
+            description: { type: 'string', description: `What the work item is about. ${MARKDOWN}` },
+          },
+        },
+        why: { type: 'string', description: `What made the change. ${MARKDOWN}` },
+      },
+      required: ['token', 'patch'],
+    },
+  },
+  {
+    name: 'work_item_skip',
+    description:
+      "Skips the work step you are at, when the workflow marks it as skippable and this work item doesn't need it. The step says who decides: you (skipped at once), Drillmaster (judged from your reason and the work traces), or Owner (in Owner's own words, read by Drillmaster). labels: labels you report with it; when they make the step not apply, it is skipped by its condition, skippable or not, and your why is not kept. Returns the decision and the step to do next. " +
+      MARKDOWN_FIELDS,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...tokenProperty,
+        step: { type: 'string', description: 'The step you are at, e.g. "2.3".' },
+        why: { type: 'string', description: `Why this work item doesn't need the step. ${MARKDOWN}` },
+        labels: labelsProperty('with the skip'),
+      },
+      required: ['token', 'step', 'why'],
+    },
+  },
+  {
+    name: 'work_item_report',
+    description: [
+      'Report to Drillmaster in real time, while you work.',
+      'kind: impediment | better_way | decision (+ why; text says what was chosen and by whom) | question (text says what was asked and the answer) | assumption | required | added_step (+ why).',
+      'step: the work step it is about, e.g. "1.2"; it defaults to where the work item is. artifacts: files that show what it is about.',
+      "added_step is the only report after delivery: a fix Owner asked for and chose to have done right away. text: what you did; why: Owner's correction.",
+      MARKDOWN_FIELDS,
+    ].join('\n'),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...tokenProperty,
+        kind: { type: 'string', enum: [...REPORT_KINDS] },
+        text: { type: 'string', description: MARKDOWN },
+        step: { type: 'string', description: 'The work step, e.g. "1.2".' },
+        why: { type: 'string', description: MARKDOWN },
+        artifacts: artifactsProperty,
+      },
+      required: ['token', 'kind', 'text'],
+    },
+  },
+  {
+    name: 'work_item_gate',
+    description:
+      'Hands in the work gate of the current work step (step, e.g. "1.2"), once its work is done. self_check_report holds exactly one {rule, accepted, evidence} per rule the gate checks, and is left out at an Owner gate, which Owner judges; text is what the step requires reporting, and at an Owner gate what Owner should look at; labels reports labels of the work item with the hand-in (when they make this step not apply, it is skipped by its condition and the hand-in is not kept); artifacts are files that show the result. Returns the verdict and the next work step in full. ' +
+      MARKDOWN_FIELDS,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...tokenProperty,
+        step: { type: 'string', description: 'The work step, e.g. "1.2".' },
+        text: { type: 'string', description: `What the step requires reporting; at an Owner gate, what Owner should look at. ${MARKDOWN}` },
+        self_check_report: selfCheckProperty,
+        labels: labelsProperty('at this step'),
+        artifacts: artifactsProperty,
+      },
+      required: ['token', 'step', 'text'],
+    },
+  },
+  {
+    name: 'work_item_deliver',
+    description: `Delivers the work item with your workflow post mortem, once every work gate has passed: the work item is closed. Its summary is your last accepted gate hand-in. post_mortem: lists of what in the workflow helped (keep), what got in the way and how to change it (change), and how each running experiment did (experiment_reflections). In each keep and change entry, ${FEEDBACK_REFS_HELP} ${MARKDOWN_FIELDS}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...tokenProperty,
+        post_mortem: postMortemProperty('Your workflow post mortem.'),
+      },
+      required: ['token', 'post_mortem'],
+    },
+  },
+  {
+    name: 'work_item_abandon',
+    description: [
+      "Abandons a work item Owner said to abandon (issue #44): it ends early, closed, not delivered, at the step it is at. Owner decides it in Owner's own words, which Drillmaster reads; Drillmaster can't dispute an abandon Owner approved, and doesn't weigh your reason. Ask Owner first, naming the work item; Owner's words count since the item's last move, and when said in a session not on the item, only when they show which item they mean.",
+      'Name the work item by exactly one of `key` and `work_item_id`, as work_item_resume does: no token, so any session can abandon old work.',
+      "why: why the work ends here, as Owner gave it (for work that shipped but was never closed out, say so). post_mortem: as work_item_deliver's, about the workflow, including what in it led to the work being abandoned; short for work that ended early.",
+      'An abandoned work item keeps its key, counts in no measure, and can\'t be resumed. Finished work is delivered (work_item_deliver), not abandoned.',
+      `In each keep and change entry, ${FEEDBACK_REFS_HELP} ${MARKDOWN_FIELDS}`,
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', description: "The work item's key, such as KEE-12." },
+        work_item_id: { type: 'string', description: 'The work item id, wi_..., instead of the key.' },
+        why: { type: 'string', description: `Why the work ends here, as Owner gave it. ${MARKDOWN}` },
+        post_mortem: postMortemProperty('Your workflow post mortem on the work item, as at delivery.'),
+      },
+      required: ['why', 'post_mortem'],
+    },
+  },
+  {
+    name: 'work_item_status',
+    description: [
+      'Where a work item is: its key and title, its work stage, work step and pending work gate, its labels and the labels it waits for, and what waits for Owner. Drillmaster first reads Owner\'s words on the work item, and decided_in_chat says what they decided.',
+      'Name the work item by exactly one of `token`, your agent_token, for your own work item; `key` or `work_item_id`, for any work item of the project (another session\'s, or one work_item_find listed), without taking it over: the session working on it keeps its token. By key: the open work item with it, else the abandoned one, else the delivered one.',
+      'With `step` (e.g. "1.2") or `stage` (e.g. "1"): also the work reports and work traces captured there.',
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        token: { type: 'string', description: 'Your agent_token from work_item_start or work_item_resume; or `key` / `work_item_id` instead.' },
+        key: { type: 'string', description: 'The key of a work item, e.g. "KEE-12".' },
+        work_item_id: { type: 'string', description: 'The id of a work item, e.g. "wi_1a2b3c4d", in any state.' },
         stage: { type: 'string', description: 'A work stage, e.g. "1".' },
         step: { type: 'string', description: 'A work step, e.g. "1.2".' },
       },
-      required: ['token'],
+    },
+  },
+  {
+    name: 'work_item_find',
+    description: [
+      'Lists the work items of the project and finds them, in any session, without a token. It changes nothing.',
+      'Use it to find the work item Owner names by words ("the login one") before work_item_resume, to see whether a ticket already has a work item before work_item_start, to see what is open or waits for Owner, and which work items are at a step.',
+      'Every argument narrows the list; within a list, a work item passes when it matches any entry. `text`: words that must each appear, without case, in the key, id, title or description. `keys`: exact keys, in any state unless `states` is given. `states`: left out, the open work items. `at`: where the work item is, by the latest workflow\'s numbers: "2" or a stage\'s exact name for a stage, "2.1" for a step, "0.1" for the built-in step. `waiting`: what it waits for. `labels`: {"<name>": true, false, or null for not reported}. `limit`: at most this many (default 30).',
+      'Each row says where the work item is, what it waits for and when it last moved, most recent first; `more` counts the rows past the limit, and `not_shown` the closed work items that match but `states` left out. waiting "owner" is as Drillmaster last knew it: Owner may have answered in chat since, which work_item_status reads. For one work item\'s details, call work_item_status with its key or work_item_id.',
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'Words to find, e.g. "login page".' },
+        keys: { type: 'array', items: { type: 'string' }, description: 'Keys, e.g. ["KEE-12", "#118"].' },
+        states: { type: 'array', items: { type: 'string', enum: [...ITEM_STATES] }, description: 'The states to list; left out, the open work items (every state with keys).' },
+        at: { type: 'array', items: { type: 'string' }, description: 'Stages and steps, e.g. ["2", "3.1", "Build"].' },
+        waiting: { type: 'array', items: { type: 'string', enum: [...WAITING_FOR] }, description: 'What the work items wait for: owner, drillmaster, agent (a review failed: hand the gate in again), labels, deliver, post_mortem, or none (the agent on it is doing its step).' },
+        labels: { type: 'object', additionalProperties: { type: ['boolean', 'null'] }, description: 'Labels by name, each true, false, or null for not reported.' },
+        limit: { type: 'integer', minimum: 1, maximum: MAX_LIMIT, description: 'At most this many work items; 30 by default.' },
+      },
     },
   },
 ]
@@ -551,12 +720,16 @@ export class Drillmaster {
     for (const listener of this.storedListeners) listener(projectKey)
   }
 
-  private async appendEvent(project: ProjectRef, newEvent: NewEvent): Promise<DrillmasterEvent> {
+  /**
+   * Stores an event. `id`: one allocated before, such as for the artifacts saved under it. `publish`
+   * false: the caller publishes once the whole call is stored, as a start does.
+   */
+  private async appendEvent(project: ProjectRef, newEvent: NewEvent, options: { id?: string; publish?: boolean } = {}): Promise<DrillmasterEvent> {
     const known = await this.versionsOf(project.key)
     const workItemId = 'work_item_id' in newEvent && typeof newEvent.work_item_id === 'string' ? newEvent.work_item_id : undefined
     const madeUnder = (workItemId ? known.items.get(workItemId) : undefined) ?? known.workflow
     const storedEvent = {
-      id: this.ports.ids.next('ev'),
+      id: options.id ?? this.ports.ids.next('ev'),
       at: this.ports.clock.now(),
       ...(madeUnder ? { workflow_version: madeUnder } : {}),
       drillmaster_version: VERSION,
@@ -564,23 +737,12 @@ export class Drillmaster {
       ...newEvent,
     } as DrillmasterEvent
     await this.ports.store.append(project.key, storedEvent)
-    if (isPublishMoment(storedEvent)) this.publishInBackground(project)
+    if (options.publish !== false && isPublishMoment(storedEvent)) this.publishInBackground(project)
     if (storedEvent.type === 'project_initialized' || storedEvent.type === 'workflow_changed') known.workflow = toSemver(storedEvent.workflow.version)
     if (storedEvent.type === 'work_item_started') known.items.set(storedEvent.work_item_id, toSemver(storedEvent.workflow_version))
     if (storedEvent.type === 'work_item_updated') known.items.set(storedEvent.work_item_id, storedEvent.to_version)
-    this.takeDrillmasterInputsAfter(project, storedEvent)
     this.tellStored(project.key)
     return storedEvent
-  }
-
-  /**
-   * Drillmaster's inputs are due once a work item starts, and once it is past a step, by a gate it
-   * didn't judge itself or by a skip: whichever path, tool or hook, got it there.
-   */
-  private takeDrillmasterInputsAfter(project: ProjectRef, storedEvent: DrillmasterEvent) {
-    if (storedEvent.type === 'work_item_started') this.takeDrillmasterInputsInBackground(project, storedEvent.work_item_id, null, storedEvent.workflow_version)
-    const pastStep = (storedEvent.type === 'gate_verdict' && storedEvent.accepted && storedEvent.by !== 'drillmaster') || (storedEvent.type === 'step_skip_decided' && storedEvent.accepted)
-    if (pastStep) this.takeDrillmasterInputsInBackground(project, storedEvent.work_item_id, { stage: storedEvent.stage, step: storedEvent.step }, storedEvent.workflow_version)
   }
 
   /** The project's Drillmaster repository, when the project has one and this server writes to repositories. */
@@ -871,40 +1033,51 @@ export class Drillmaster {
 
   async callTool(projectDir: string, toolName: string, toolArgs: unknown): Promise<ToolResult> {
     try {
+      const oldCall = refusalOfOldCall(toolName, toolArgs)
+      if (oldCall) throw new UserError(oldCall)
       switch (toolName) {
         case 'workflow_get':
           return jsonResult(await this.describeWorkflow(projectDir, parseToolArgs(WorkflowGetArgs, toolArgs)))
-        case 'work_start':
-          return await this.startWorkItem(projectDir, parseToolArgs(WorkStartArgs, toolArgs))
-        case 'work_resume':
-          return await this.resumeWorkItem(projectDir, parseToolArgs(WorkResumeArgs, toolArgs))
-        case 'work_skip':
-          return await this.skipStep(projectDir, parseToolArgs(WorkSkipArgs, toolArgs))
-        case 'work_input':
-          return await this.changeInput(projectDir, parseToolArgs(WorkInputArgs, toolArgs))
-        case 'work_report':
-        case 'work_gate':
-        case 'work_deliver':
-        case 'work_post_mortem':
-          return await this.handleWorkTool(projectDir, toolName, toolArgs)
-        case 'work_status': {
-          const statusArgs = parseToolArgs(WorkStatusArgs, toolArgs)
-          const statusItem = findWorkItemByTokenHash(await this.state(projectDir), hashToken(statusArgs.token))
-          const decidedInChat = statusItem ? await this.decideFromOwnerWords(projectDir, (question) => 'work_item_id' in question && question.work_item_id === statusItem.work_item_id) : []
-          const status = await this.buildWorkStatus(projectDir, statusArgs)
+        case 'work_item_start':
+          return await this.startWorkItem(projectDir, parseToolArgs(WorkItemStartArgs, toolArgs))
+        case 'work_item_resume':
+          return await this.resumeWorkItem(projectDir, parseToolArgs(WorkItemResumeArgs, toolArgs))
+        case 'work_item_update':
+          return await this.updateWorkItem(projectDir, parseToolArgs(WorkItemUpdateArgs, toolArgs))
+        case 'work_item_skip':
+          return await this.skipStep(projectDir, parseToolArgs(WorkItemSkipArgs, toolArgs))
+        case 'work_item_report':
+          return await this.reportWork(projectDir, parseToolArgs(WorkItemReportArgs, toolArgs))
+        case 'work_item_gate':
+          return await this.handInGate(projectDir, parseToolArgs(WorkItemGateArgs, toolArgs))
+        case 'work_item_deliver':
+          return await this.deliver(projectDir, parseToolArgs(WorkItemDeliverArgs, toolArgs))
+        case 'work_item_abandon':
+          return await this.abandon(projectDir, parseToolArgs(WorkItemAbandonArgs, toolArgs))
+        case 'work_item_status': {
+          const statusArgs = parseToolArgs(WorkItemStatusArgs, toolArgs)
+          const statusItem = statusItemOf(await this.state(projectDir), statusArgs)
+          const decidedInChat = await this.decideFromOwnerWords(projectDir, (question) => 'work_item_id' in question && question.work_item_id === statusItem.work_item_id)
+          const status = await this.buildWorkStatus(projectDir, statusItem.work_item_id, statusArgs)
           return jsonResult(decidedInChat.length ? { decided_in_chat: decidedInChat, ...status } : status)
         }
-        case 'workflow_retrospective': {
-          const retroArgs = parseToolArgs(RetroArgs, toolArgs)
-          if (retroArgs.action === 'setup') {
-            const { workflow } = await this.init(projectDir, { text: retroArgs.objective, measures: retroArgs.measures.map(currentMeasureName) }, { url: retroArgs.drillmaster_repository, folder: retroArgs.folder }, retroArgs.define_measures)
-            return jsonResult({
-              workflow,
-              note: 'Workflow 0.0.0 holds only the objective. Agent does its best, Owner steps in where needed, and the workflow grows from that. Commit .drillmaster with the code: it is how Drillmaster knows this folder.',
-            })
-          }
-          return jsonResult(await this.runRetrospective(projectDir))
+        case 'work_item_find':
+          return jsonResult(findWorkItems(await this.events(projectDir), parseToolArgs(WorkItemFindArgs, toolArgs)))
+        case 'workflow_find': {
+          const findArgs = parseToolArgs(WorkflowFindArgs, toolArgs)
+          return jsonResult(findWorkflowParts(foldState(await this.events(projectDir)), findArgs))
         }
+        case 'workflow_setup': {
+          const setupArgs = parseToolArgs(SetupArgs, toolArgs)
+          const { workflow } = await this.init(projectDir, { text: setupArgs.objective, measures: setupArgs.measures.map(currentMeasureName) }, { url: setupArgs.drillmaster_repository, folder: setupArgs.folder }, setupArgs.define_measures)
+          return jsonResult({
+            workflow,
+            note: 'Workflow 0.0.0 holds only the objective. Agent does its best, Owner steps in where needed, and the workflow grows from that. Commit .drillmaster with the code: it is how Drillmaster knows this folder.',
+          })
+        }
+        case 'workflow_retrospective':
+          parseToolArgs(RetroArgs, toolArgs)
+          return jsonResult(await this.runRetrospective(projectDir))
         case 'workflow_stage':
           return jsonResult(await this.stage(projectDir, parseToolArgs(StageArgs, toolArgs)))
         default:
@@ -918,8 +1091,9 @@ export class Drillmaster {
         error instanceof InvalidChange ||
         error instanceof InvalidAnswer ||
         error instanceof InvalidArtifact ||
-        error instanceof InvalidReference
-      if (isCallersMistake) return { content: [{ type: 'text', text: error.message }], isError: true }
+        error instanceof InvalidReference ||
+        error instanceof InvalidKey
+      if (isCallersMistake) return { content: [{ type: 'text', text: withoutWorkItemId(error.message) }], isError: true }
       throw error
     }
   }
@@ -940,78 +1114,86 @@ export class Drillmaster {
     return { ...view, measures, experiment_verdicts: judgeExperiments(workflow, deliveredItems) }
   }
 
-  private async startWorkItem(projectDir: string, args: z.infer<typeof WorkStartArgs>): Promise<ToolResult> {
-    const started = await this.withProjectLock(projectDir, async (projectId, project) => {
-      const workflow = foldState(await this.ports.store.read(projectId)).workflow
-      if (!workflow) throw new UserError(NO_WORKFLOW_YET)
-      const firstStage = workflow.stages[0]
-      const position = firstStage && firstStage.steps.length > 0 ? { stage: firstStage.n, step: 1 } : { stage: null, step: null }
-      work.agentInputEvents(workflow, '', AT_START, args.inputs ?? [], 'in work_start (inputs)')
-      const stageGuids = args.stages && stageGuidsOf(workflow, args.stages)
-      const startsAt = work.startPosition(workflow, Object.fromEntries((args.inputs ?? []).map((input) => [input.name, input.value])))
-      const startStage = workflow.stages.find((stage) => stage.n === startsAt.stage)
-      if (stageGuids && startStage && !stageGuids.includes(startStage.guid)) {
-        throw new UserError(`This work item starts at step ${startsAt.stage}.${startsAt.step}, in stage ${startStage.n} "${startStage.name}", which isn't among the stages you named. To go on with an open work item, use work_resume.`)
+  private async startWorkItem(projectDir: string, args: z.infer<typeof WorkItemStartArgs>): Promise<ToolResult> {
+    const started = await this.runLabelled(projectDir, (state, events) => {
+      if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
+      const workflow = work.withBuiltInStep(state.workflow)
+      const key = work.parseNewKey(state, args.key)
+      const title = parseTitle(args.title, key)
+      refuseKeyOfOpenItem(state, key)
+      const patch = work.patchOfLabels([workflow], args.labels ?? {})
+      const target = args.target_stage === undefined ? undefined : targetStageOf(state.workflow, args.target_stage)
+      // The label test gives the start position: the first step that applies, past those whose if is false.
+      const walked = work.startWalk(workflow, work.labelValuesOf(workflow, work.withLabels({ labels: {} }, patch).labels))
+      if (walked.waitingFor.length) {
+        throw new work.LabelsNeeded(
+          `The work item can't start: it needs label ${work.labelsWaitedFor(walked.waitingFor)}, and they are not reported. Send them with the start, as \`labels: {"<name>": true}\` or false, and argue them in its description. Nothing is stored.`,
+          work.labelsNeededEvent(workflow, { key }, walked.startsAt, walked.waitingFor),
+        )
       }
-      const agentToken = this.ports.ids.secret()
-      const workItemId = this.ports.ids.next('wi')
-      await this.appendEvent(project, {
-        type: 'work_item_started',
-        work_item_id: workItemId,
-        issue: args.issue,
-        description: args.description,
-        workflow_version: workflow.version,
-        token_hash: hashToken(agentToken),
-        ...position,
-        ...(stageGuids ? { stage_guids: stageGuids } : {}),
-      })
-      for (const inputEvent of work.agentInputEvents(workflow, workItemId, AT_START, args.inputs ?? [], 'in work_start (inputs)')) await this.appendEvent(project, inputEvent)
-      const state = foldState(await this.ports.store.read(projectId))
-      const moved = work.moveOn(state, state.workItems[workItemId]!, workflow, { next: position, done: position.stage === null }, { alreadyThere: true })
-      for (const movedEvent of moved.events) await this.appendEvent(project, movedEvent)
-      const move = work.describeMove(moved)
-      const answer = { work_item_id: workItemId, agent_token: agentToken, workflow_version: workflow.version, ...moved.next, ...move }
-      const sessionStages = stageGuids ? namesOfStages(workflow, stageGuids) : undefined
+      const startsAt = walked.startsAt
+      const startStage = workflow.stages.find((stage) => stage.n === startsAt.stage)
+      if (target && startStage && startStage.n > target.n) {
+        throw new UserError(
+          `This work item starts at step ${startsAt.stage}.${startsAt.step}, in stage ${startStage.n} "${startStage.name}", past stage ${target.n} "${target.name}", the last this session works on (target_stage). Name a later target_stage, or leave it out. To go on with an open work item, use work_item_resume.`,
+        )
+      }
+      const name = nameOf({ key, title })
+      // Every stage up to the target, for servers before 0.15, which read the session's stages.
+      const session = target ? { target_stage_guid: target.guid, stage_guids: state.workflow.stages.filter((stage) => stage.n <= target.n).map((stage) => stage.guid) } : {}
       return {
-        markdown: render.renderStarted({ workItemId, agentToken, issue: args.issue, workflow, move, sessionStages, ...(stageGuids ? { stageGuids } : {}) }),
-        answer,
-        workItemId,
+        patch,
+        snapshot: JSON.stringify([workflow.version, startsAt, work.keyHolders(state, key).map((item) => item.work_item_id)]),
+        record: { key },
+        at: work.atStep(workflow, startsAt.stage, startsAt.step),
+        check: { workflows: [workflow], key, name, description: args.description, at: startsAt, itemEvents: [], records: startRecordsOf(events, key) },
+        store: async (project: ProjectRef, projectId: string) => {
+          const agentToken = this.ports.ids.secret()
+          const workItemId = this.ports.ids.next('wi')
+          // Starting is a publish moment once the whole start is stored, not at each of its events.
+          const whole = { publish: false }
+          await this.appendEvent(
+            project,
+            { type: 'work_item_started', work_item_id: workItemId, issue: name, key, title, description: args.description, workflow_version: workflow.version, token_hash: hashToken(agentToken), ...walked.first.next, ...session },
+            whole,
+          )
+          if (patch.length) await this.appendEvent(project, work.labelsReportedEvent(workflow, workItemId, startsAt, patch), whole)
+          const after = foldState(await this.ports.store.read(projectId))
+          const item = after.workItems[workItemId]!
+          const moved = work.moveOn(after, item, workflow, walked.first, { alreadyThere: true })
+          for (const movedEvent of moved.events) await this.appendEvent(project, movedEvent, whole)
+          this.publishInBackground(project)
+          const move = work.describeMove(moved)
+          const answer = { work_item_id: workItemId, key, title, agent_token: agentToken, workflow_version: workflow.version, ...moved.next, ...move }
+          const markdown = render.renderStarted({ workItemId, agentToken, name, key, workflow, move, sessionStages: target ? work.sessionStagesOf(workflow, item) : undefined, inSession: work.inSession(workflow, item) })
+          return { markdown, answer, workItemId }
+        },
       }
     })
     return this.withOwnerQuestions(projectDir, started.workItemId, started.markdown, started.answer)
   }
 
-  private async changeInput(projectDir: string, args: z.infer<typeof WorkInputArgs>): Promise<ToolResult> {
-    const changed = await this.withProjectLock(projectDir, async (projectId, project) => {
-      const state = foldState(await this.ports.store.read(projectId))
-      const item = findWorkItemByTokenHash(state, hashToken(args.token))
-      if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
-      const decision = work.changeInput(state, item, args)
-      for (const newEvent of decision.events) await this.appendEvent(project, newEvent)
-      const after = foldState(await this.ports.store.read(projectId))
-      return { answer: decision.answer, workflow: work.workflowOfWorkItem(after, after.workItems[item.work_item_id]!), workItemId: item.work_item_id }
-    })
-    const markdown = render.renderInputChanged(changed.workflow, changed.answer as unknown as render.InputChange)
-    return this.withOwnerQuestions(projectDir, changed.workItemId, markdown, changed.answer)
-  }
-
-  private async resumeWorkItem(projectDir: string, args: z.infer<typeof WorkResumeArgs>): Promise<ToolResult> {
+  private async resumeWorkItem(projectDir: string, args: z.infer<typeof WorkItemResumeArgs>): Promise<ToolResult> {
+    if ((args.key === undefined) === (args.work_item_id === undefined)) {
+      throw new UserError('Name the work item to resume by exactly one of `key` and `work_item_id`: work_item_resume({key: "KEE-12"}), or with its work item id instead.')
+    }
     const resumed = await this.withProjectLock(projectDir, async (projectId, project) => {
       const state = foldState(await this.ports.store.read(projectId))
-      const item = Object.values(state.workItems)
-        .filter((candidate) => candidate.issue === args.issue && (candidate.status === 'active' || !candidate.post_mortems.includes('agent')))
-        .sort((a, b) => b.started_at.localeCompare(a.started_at))[0]
-      if (!item) throw new UserError(`No open work item has issue "${args.issue}". Start one with work_start.`)
+      const item = openItemOf(state, args)
       const workflow = work.workflowOfWorkItem(state, item)
       const canMoveOn = item.status === 'active' && !item.pending_gate && !item.pending_skip && item.stage !== null
-      const moved = canMoveOn ? work.moveOn(state, { ...item, stage_guids: null }, workflow, { next: { stage: item.stage, step: item.step }, done: item.gates_done }) : undefined
-      const requestedStages = args.stages && stageGuidsOf(workflow, args.stages)
-      // The stage the work item resumes at is always this session's, or the session could not go on.
-      const stagesItIsIn = [stageGuidAt(workflow, item.stage), stageGuidAt(moved?.update?.to ?? workflow, moved?.next.stage ?? null)].filter((guid): guid is string => guid !== undefined)
-      const addedStages = requestedStages ? stagesItIsIn.filter((guid) => !requestedStages.includes(guid)) : []
-      const stageGuids = requestedStages && [...requestedStages, ...new Set(addedStages)]
+      const moved = canMoveOn ? work.moveOn(state, { ...item, target_stage_guid: null, stage_guids: null }, workflow, { next: { stage: item.stage, step: item.step }, done: item.gates_done }) : undefined
+      // The target is named as workflow_get lists the stages: in the version the work item is on once
+      // this resume has moved it, where it then stands.
+      const targetWorkflow = moved?.update?.to ?? findVersion(state, item.workflow_version)!
+      const standsAt = moved ? moved.next.stage : item.stage
+      const target = args.target_stage === undefined ? undefined : targetStageOf(targetWorkflow, args.target_stage)
+      if (target && standsAt !== null && target.n < standsAt) {
+        throw new UserError(`The work item is already at stage ${standsAt}, past stage ${target.n} "${target.name}": name stage ${standsAt} or a later one as target_stage, or leave it out.`)
+      }
+      const session = target ? { target_stage_guid: target.guid, stage_guids: targetWorkflow.stages.filter((stage) => stage.n <= target.n).map((stage) => stage.guid) } : {}
       const agentToken = this.ports.ids.secret()
-      await this.appendEvent(project, { type: 'work_item_resumed', work_item_id: item.work_item_id, token_hash: hashToken(agentToken), ...(stageGuids ? { stage_guids: stageGuids } : {}) })
+      await this.appendEvent(project, { type: 'work_item_resumed', work_item_id: item.work_item_id, token_hash: hashToken(agentToken), ...session })
       for (const movedEvent of moved?.events ?? []) await this.appendEvent(project, movedEvent)
       const update = moved?.update
       const after = foldState(await this.ports.store.read(projectId))
@@ -1019,40 +1201,74 @@ export class Drillmaster {
       const currentWorkflow = work.workflowOfWorkItem(after, current)
       const position = { stage: current.stage, step: current.step }
       const move = {
-        ...(moved ? work.describeMove(moved) : { next: position, done: current.gates_done, ...waitingForInputsOf(currentWorkflow, current) }),
+        ...(moved ? work.describeMove(moved) : { next: position, done: current.gates_done }),
         session_done: work.outsideSessionStages(currentWorkflow, current, position),
       }
-      const addedStageNames = addedStages.length ? namesOfStages(currentWorkflow, addedStages) || namesOfStages(workflow, addedStages) : undefined
-      const answer = { work_item_id: current.work_item_id, agent_token: agentToken, workflow_version: current.workflow_version, stage: current.stage, step: current.step, ...move, ...(addedStageNames ? { added_stages: addedStageNames } : {}) }
+      const answer = { work_item_id: current.work_item_id, key: current.key, title: current.title, agent_token: agentToken, workflow_version: current.workflow_version, stage: current.stage, step: current.step, ...move }
       const markdown = render.renderResumed({
         workItemId: current.work_item_id,
         agentToken,
-        issue: current.issue,
+        name: current.issue,
         workflow: currentWorkflow,
         item: current,
         sessionStages: work.sessionStagesOf(currentWorkflow, current),
+        inSession: work.inSession(currentWorkflow, current),
         outsideSession: work.outsideSessionStages(currentWorkflow, current, current),
         update: update && work.describeUpdate(update),
         move,
-        addedStages: addedStageNames,
       })
       return { markdown, answer, workItemId: current.work_item_id }
     })
     return this.withOwnerQuestions(projectDir, resumed.workItemId, resumed.markdown, resumed.answer)
   }
 
-  private async skipStep(projectDir: string, args: z.infer<typeof WorkSkipArgs>): Promise<ToolResult> {
-    const requested = await this.withProjectLock(projectDir, async (projectId, project) => {
+  /** Changes a work item's key, title or description: a publish moment. */
+  private async updateWorkItem(projectDir: string, args: z.infer<typeof WorkItemUpdateArgs>): Promise<ToolResult> {
+    return this.withProjectLock(projectDir, async (projectId, project) => {
       const state = foldState(await this.ports.store.read(projectId))
       const item = findWorkItemByTokenHash(state, hashToken(args.token))
       if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
-      const decision = work.requestSkip(state, item, { ...stepOfRef(work.workflowOfWorkItem(state, item), args.step), why: args.why })
-      for (const newEvent of decision.events) await this.appendEvent(project, newEvent)
-      return { answer: decision.answer as unknown as render.SkipOutcome, workItemId: item.work_item_id }
+      if (!work.isOpen(item)) throw new UserError(item.status === 'abandoned' ? work.abandonedLine(item) : `Work item ${item.work_item_id} is closed: it was delivered with your post mortem, so it doesn't change any more.`)
+      const { patch } = args
+      if (patch.key === undefined && patch.title === undefined && patch.description === undefined) throw new UserError('A patch changes at least one of key, title and description.')
+      const key = patch.key === undefined ? item.key : work.parseNewKey(state, patch.key)
+      if (patch.key !== undefined) refuseKeyOfOpenItem(state, key!, item.work_item_id)
+      // A new title is checked in full; a title kept is checked only against a new key, as titles folded from old events are never checked.
+      const title = patch.title !== undefined ? parseTitle(patch.title, key ?? undefined) : item.title
+      if (patch.title === undefined && patch.key !== undefined && title) refuseTitleOfKey(title, key!)
+      const changes = {
+        ...(key !== item.key ? { key: { from: item.key, to: key! } } : {}),
+        ...(title !== item.title ? { title: { from: item.title, to: title } } : {}),
+        ...(patch.description !== undefined && patch.description !== item.description ? { description: { from: item.description, to: patch.description } } : {}),
+      }
+      if (Object.keys(changes).length === 0) throw new UserError('Nothing changes: the work item already has what the patch gives.')
+      await this.appendEvent(project, { type: 'work_item_edited', work_item_id: item.work_item_id, changes, ...(args.why?.trim() ? { why: args.why } : {}) })
+      const changed = Object.entries(changes).map(([field, change]) => (field === 'description' ? 'the description' : `${field} "${change.to}"${change.from ? ` (was "${change.from}")` : ''}`))
+      const name = nameOf({ key, title })
+      return workResult(`**Updated** ${item.work_item_id}: ${changed.join(', ')}. It is ${name} now.`, { work_item_id: item.work_item_id, key, title, changed: Object.keys(changes) })
+    })
+  }
+
+  private async skipStep(projectDir: string, args: z.infer<typeof WorkItemSkipArgs>): Promise<ToolResult> {
+    const requested = await this.runLabelled(projectDir, (state, events) => {
+      const item = findWorkItemByTokenHash(state, hashToken(args.token))
+      if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+      const workflow = work.workflowOfWorkItem(state, item)
+      const patch = work.changedLabels(item.labels, work.patchOfLabels([workflow, ...(state.workflow ? [state.workflow] : [])], args.labels ?? {}))
+      const decision = work.requestSkip(state, item, { ...stepOfRef(workflow, args.step), why: args.why }, patch)
+      return {
+        ...this.plannedOfItem(state, events, item, patch, {}),
+        store: async (project: ProjectRef) => {
+          for (const newEvent of decision.events) await this.appendEvent(project, newEvent)
+          return { answer: decision.answer as unknown as render.SkipOutcome, workItemId: item.work_item_id }
+        },
+      }
     })
     const answer = requested.answer.skip === 'pending' && requested.answer.decided_by === 'drillmaster' ? await this.judgeSkip(projectDir, requested.workItemId) : requested.answer
     const state = await this.state(projectDir)
-    const markdown = render.renderSkipOutcome(work.workflowOfWorkItem(state, state.workItems[requested.workItemId]!), answer)
+    const item = state.workItems[requested.workItemId]!
+    const workflow = work.workflowOfWorkItem(state, item)
+    const markdown = 'no_longer_applies' in answer ? render.renderNoLongerApplies(workflow, answer as unknown as render.NoLongerApplies, item) : render.renderSkipOutcome(workflow, answer, item)
     return this.withOwnerQuestions(projectDir, requested.workItemId, markdown, answer as unknown as Record<string, unknown>)
   }
 
@@ -1073,86 +1289,162 @@ export class Drillmaster {
     return this.withProjectLock(projectDir, async (projectId, project) => {
       const current = foldState(await this.ports.store.read(projectId))
       const currentItem = current.workItems[workItemId]!
-      if (currentItem.pending_skip?.decided_by !== 'drillmaster') return { skip: 'pending', stage: request.stage, step: request.step, note: 'The skip was decided while Drillmaster judged it. Check work_status.' }
+      if (currentItem.pending_skip?.decided_by !== 'drillmaster') return { skip: 'pending', stage: request.stage, step: request.step, note: 'The skip was decided while Drillmaster judged it. Check work_item_status.' }
       const decision = work.decideSkip(current, currentItem, { ...verdict, by: 'drillmaster' })
       for (const newEvent of decision.events) await this.appendEvent(project, newEvent)
       return decision.answer as unknown as render.SkipOutcome
     })
   }
 
-  private async handleWorkTool(projectDir: string, toolName: string, toolArgs: unknown): Promise<ToolResult> {
-    const artifactsToRead = toolName === 'work_deliver' ? parseToolArgs(WorkDeliverArgs, toolArgs).artifacts ?? [] : []
-    const readArtifacts = await Promise.all(artifactsToRead.map((artifactPath) => readArtifactFromWorkFolder(projectDir, artifactPath)))
+  /**
+   * Stores a call's events. The files of `artifacts` are saved under the event that carries them (a
+   * report, or a gate hand-in), its id allocated first; a call that stores no such event saves none.
+   */
+  private async storeEvents(project: ProjectRef, projectId: string, workItemId: string, events: readonly NewEvent[], artifacts: readonly WorkFolderFile[]) {
+    const stored: DrillmasterEvent[] = []
+    for (const newEvent of events) {
+      if (artifacts.length && (newEvent.type === 'work_reported' || newEvent.type === 'gate_submitted')) {
+        const id = this.ports.ids.next('ev')
+        const saved = await Promise.all(artifacts.map((artifact) => this.ports.artifacts.save(projectId, workItemId, artifact, id)))
+        stored.push(await this.appendEvent(project, { ...newEvent, artifacts: saved }, { id }))
+      } else stored.push(await this.appendEvent(project, newEvent))
+    }
+    return stored
+  }
 
-    const outcome = await this.withProjectLock(projectDir, async (projectId, project) => {
+  private async reportWork(projectDir: string, args: z.infer<typeof WorkItemReportArgs>): Promise<ToolResult> {
+    const files = await readFromWorkFolder(projectDir, args.artifacts)
+    const reported = await this.withProjectLock(projectDir, async (projectId, project) => {
+      const state = foldState(await this.ports.store.read(projectId))
+      if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
+      const item = findWorkItemByTokenHash(state, hashToken(args.token))
+      if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+      const workflow = work.workflowOfWorkItem(state, item)
+      const decision = work.recordReport(workflow, item, { kind: args.kind, text: args.text, why: args.why, ...(args.step === undefined ? {} : stepOfRef(workflow, args.step)) })
+      const stored = await this.storeEvents(project, projectId, item.work_item_id, decision.events, files)
+      const artifacts = stored.flatMap((event) => (event.type === 'work_reported' ? (event.artifacts ?? []).map((artifact) => artifact.name) : []))
+      return { recorded: decision.answer, answer: { ...decision.answer, ...(artifacts.length ? { artifacts } : {}) }, workItemId: item.work_item_id, artifacts }
+    })
+    const markdown = render.renderReported(String(reported.recorded.recorded), { stage: reported.recorded.stage as number | null, step: reported.recorded.step as number | null }, reported.artifacts)
+    return this.withOwnerQuestions(projectDir, reported.workItemId, markdown, reported.answer, false)
+  }
+
+  private async handInGate(projectDir: string, args: z.infer<typeof WorkItemGateArgs>): Promise<ToolResult> {
+    const files = await readFromWorkFolder(projectDir, args.artifacts)
+    const outcome = await this.runLabelled(projectDir, (state, events) => {
+      if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
+      const item = findWorkItemByTokenHash(state, hashToken(args.token))
+      if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+      const workflow = work.workflowOfWorkItem(state, item)
+      const at = stepOfRef(workflow, args.step)
+      const patch = work.changedLabels(item.labels, work.patchOfLabels([workflow, state.workflow], args.labels ?? {}))
+      const captureTraces = workTracesOf(events, item.work_item_id, at).filter((trace) => trace.captures?.length).map((trace) => trace.id)
+      const decision = work.handInGate(state, item, { ...at, self_check: args.self_check_report, text: args.text }, captureTraces, patch)
+      return {
+        ...this.plannedOfItem(state, events, item, patch, { handIn: args.text }),
+        // The files are saved once the call's refusals and label test ran for the last time, just before its events are stored.
+        store: async (project: ProjectRef, projectId: string) => {
+          const stored = await this.storeEvents(project, projectId, item.work_item_id, decision.events, files)
+          const submitted = stored.find((event) => event.type === 'gate_submitted')
+          return { answer: decision.answer, gateSubmissionToJudge: submitted?.type === 'gate_submitted' && submitted.gate === 'drillmaster' ? submitted.id : undefined, workItemId: item.work_item_id }
+        },
+      }
+    })
+    // A Drillmaster gate is judged outside the project lock, so hooks keep flowing meanwhile.
+    const answer = (outcome.gateSubmissionToJudge ? await this.judgeDrillmasterGate(projectDir, outcome.gateSubmissionToJudge) : outcome.answer) as Record<string, unknown>
+    const state = await this.state(projectDir)
+    const item = state.workItems[outcome.workItemId]!
+    const workflow = work.workflowOfWorkItem(state, item)
+    const markdown = 'no_longer_applies' in answer ? render.renderNoLongerApplies(workflow, answer as unknown as render.NoLongerApplies, item) : render.renderGateOutcome(workflow, answer as unknown as render.GateOutcome, item)
+    return this.withOwnerQuestions(projectDir, outcome.workItemId, markdown, answer, true)
+  }
+
+  /** Delivers the work item with Agent's post mortem, in one call: Drillmaster's post mortem follows. */
+  private async deliver(projectDir: string, args: z.infer<typeof WorkItemDeliverArgs>): Promise<ToolResult> {
+    const delivered = await this.withProjectLock(projectDir, async (projectId, project) => {
       const events = await this.ports.store.read(projectId)
       const state = foldState(events)
       if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
-      const { token } = toolArgs as { token?: unknown }
-      const item = typeof token === 'string' ? findWorkItemByTokenHash(state, hashToken(token)) : undefined
-      let decision: work.Decision
-      switch (toolName) {
-        case 'work_report': {
-          const { token: _token, step: stepRef, ...reportArgs } = parseToolArgs(WorkReportArgs, toolArgs)
-          if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
-          const workflow = work.workflowOfWorkItem(state, item)
-          decision = work.recordReport(workflow, item, { ...reportArgs, ...(stepRef === undefined ? {} : stepOfRef(workflow, stepRef)) })
-          break
-        }
-        case 'work_gate': {
-          const { token: _token, step: stepRef, ...gateArgs } = parseToolArgs(WorkGateArgs, toolArgs)
-          if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
-          const at = stepOfRef(work.workflowOfWorkItem(state, item), stepRef)
-          const captureTraces = workTracesOf(events, item.work_item_id, at).filter((trace) => trace.captures?.length).map((trace) => trace.id)
-          decision = work.handInGate(state, item, { ...gateArgs, ...at }, captureTraces)
-          break
-        }
-        case 'work_deliver': {
-          const { pr, summary } = parseToolArgs(WorkDeliverArgs, toolArgs)
-          if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
-          work.refuseUndeliverable(item)
-          const artifacts = await Promise.all(readArtifacts.map((artifact) => this.ports.artifacts.save(projectId, item.work_item_id, artifact)))
-          decision = work.deliverWorkItem(item, { pr, summary, artifacts })
-          break
-        }
-        default: {
-          const { token: _token, ...postMortem } = parseToolArgs(WorkPostMortemArgs, toolArgs)
-          if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
-          const workflow = work.workflowOfWorkItem(state, item)
-          decision = work.recordPostMortem(item, { ...postMortem, keep: resolveFeedback(workflow, postMortem.keep, TOOL_NAMES, 'refuse'), change: resolveFeedback(workflow, postMortem.change, TOOL_NAMES, 'refuse') })
-        }
-      }
-      let gateSubmissionToJudge: string | undefined
-      for (const newEvent of decision.events) {
-        const storedEvent = await this.appendEvent(project, newEvent)
-        if (storedEvent.type === 'gate_submitted' && storedEvent.gate === 'drillmaster') gateSubmissionToJudge = storedEvent.id
-        if (storedEvent.type === 'work_item_delivered') {
-          this.runInBackground(this.writeDrillmasterPostMortem(projectDir, storedEvent.work_item_id, 'retry at the retrospective'))
-        }
-      }
-      const after = foldState(await this.ports.store.read(projectId))
-      return { answer: decision.answer, gateSubmissionToJudge, workflow: work.workflowOfWorkItem(after, after.workItems[item!.work_item_id]!), workItemId: item!.work_item_id }
+      const item = findWorkItemByTokenHash(state, hashToken(args.token))
+      if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+      const workflow = work.workflowOfWorkItem(state, item)
+      const { keep, change, experiment_reflections: experimentReflections } = args.post_mortem
+      const postMortem = { keep: resolveFeedback(workflow, keep, TOOL_NAMES, 'refuse'), change: resolveFeedback(workflow, change, TOOL_NAMES, 'refuse'), experiment_reflections: experimentReflections }
+      const decision = work.deliverWorkItem(item, { summary: work.summaryOf(events, item.work_item_id), postMortem })
+      for (const newEvent of decision.events) await this.appendEvent(project, newEvent)
+      if (!item.post_mortems.includes('drillmaster')) this.runInBackground(this.writeDrillmasterPostMortem(projectDir, item.work_item_id, 'retry at the retrospective'))
+      return { answer: decision.answer, workItemId: item.work_item_id }
     })
+    let markdown = render.renderDelivered(delivered.answer as Parameters<typeof render.renderDelivered>[0])
+    const events = await this.events(projectDir)
+    const due = retrospectiveDue(foldState(events), events)
+    if (due) markdown += `\n\nA workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retrospective); Owner decides when.`
+    return this.withOwnerQuestions(projectDir, delivered.workItemId, markdown, delivered.answer, false)
+  }
 
-    // A Drillmaster gate is judged outside the project lock, so hooks keep flowing meanwhile.
-    const answer = outcome.gateSubmissionToJudge ? await this.judgeDrillmasterGate(projectDir, outcome.gateSubmissionToJudge) : outcome.answer
-    let rendered = this.renderWorkAnswer(toolName, outcome.workflow, outcome.workItemId, answer as Record<string, unknown>)
-    if (toolName === 'work_deliver') {
-      const events = await this.events(projectDir)
-      const due = retrospectiveDue(foldState(events), events)
-      if (due) rendered += `\n\nA workflow retrospective is due: ${due}. Suggest it to Owner (/devops-drillmaster:retrospective); Owner decides when.`
+  /**
+   * Abandons a work item Owner said to abandon (issue #44): it ends early, closed, with Agent's reason
+   * and post mortem; Drillmaster's post mortem follows, as after a delivery. Drillmaster only reads
+   * whether Owner said it, and can't dispute it. The reason and the post mortem are checked first,
+   * since a reading of Owner's words is recorded: a refusal after it would leave a corrected call with
+   * no new words to read.
+   */
+  private async abandon(projectDir: string, args: z.infer<typeof WorkItemAbandonArgs>): Promise<ToolResult> {
+    if ((args.key === undefined) === (args.work_item_id === undefined)) {
+      throw new UserError('Name the work item to abandon by exactly one of `key` and `work_item_id`: work_item_abandon({key: "KEE-12", why, post_mortem}), or with its work item id instead.')
     }
-    return this.withOwnerQuestions(projectDir, outcome.workItemId, rendered, answer as Record<string, unknown>)
+    const why = args.why.trim()
+    if (!why) throw new UserError('An abandon needs `why`: why the work ends here, as Owner gave it.')
+    const events = await this.events(projectDir)
+    const state = foldState(events)
+    if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
+    const item = openItemOf(state, args, { events, action: 'abandon' })
+    if (item.status !== 'active') throw new UserError(`Work item ${item.work_item_id} was delivered before, without your post mortem: deliver it with your post mortem instead (work_item_deliver), which closes it.`)
+    const workflow = work.workflowOfWorkItem(state, item)
+    const { keep, change, experiment_reflections: experimentReflections } = args.post_mortem
+    const postMortem = { keep: resolveFeedback(workflow, keep, TOOL_NAMES, 'refuse'), change: resolveFeedback(workflow, change, TOOL_NAMES, 'refuse'), experiment_reflections: experimentReflections }
+    const workItemId = item.work_item_id
+    const questionNow = (current: ProjectState, currentEvents: readonly DrillmasterEvent[]) => {
+      const lastMove = work.lastMoveOf(currentEvents, workItemId)
+      return lastMove ? itemAbandonQuestion(current, { work_item_id: workItemId, last_move: lastMove, why, post_mortem: postMortem }) : undefined
+    }
+    const read = await this.readOwnerWords(
+      projectDir,
+      (question) => question.kind === 'item_abandon' && question.work_item_id === workItemId,
+      (current, currentEvents) => [questionNow(current, currentEvents)].filter((question) => question !== undefined),
+    )
+    const afterEvents = await this.events(projectDir)
+    const after = foldState(afterEvents)
+    const now = after.workItems[workItemId]!
+    if (now.status === 'delivered') throw new UserError(`Work item ${now.issue} was delivered while Drillmaster read Owner's words, so it isn't abandoned.`, 409)
+    if (now.status !== 'abandoned') {
+      const question = questionNow(after, afterEvents)
+      const undecidedWhy = question ? after.ownerWordsUndecided[wordsKeyOf(question)] : undefined
+      const reason = this.ports.reviewer instanceof UnavailableReviewer
+        ? "Drillmaster's reviewer is off, so it reads none of Owner's words: turn it on with DRILLMASTER_REVIEWER=claude, or in a sandbox start it with --reviewer claude. Nothing is stored."
+        : read.error
+        ? `Drillmaster could not read Owner's words: ${read.error}${/[.!?]$/.test(read.error) ? '' : '.'} Nothing is stored.`
+        : read.rejected.length
+          ? "Owner's words say not to abandon it."
+          : undecidedWhy
+            ? undecidedWhy
+            : "Drillmaster did not find Owner saying to abandon it since its last move. Words Drillmaster already read without finding it don't count twice: Owner says it again, naming the work item."
+      throw new UserError(`Work item ${now.issue} stays open. ${reason} Owner decides an abandon in Owner's own words.`, 403)
+    }
+    if (!now.post_mortems.includes('drillmaster')) this.runInBackground(this.writeDrillmasterPostMortem(projectDir, workItemId, 'retry at the retrospective'))
+    const answer = { abandoned: workItemId, key: now.key, why: now.abandoned!.why, at: now.abandoned!.stage === null ? null : `${now.abandoned!.stage}.${now.abandoned!.step}`, post_mortem: 'recorded', decided_in_chat: read.lines }
+    const markdown = render.renderAbandoned(now)
+    return this.withOwnerQuestions(projectDir, workItemId, markdown, answer, false)
   }
 
   /**
    * The result, with what waits for Owner on the work item: first Drillmaster reads what Owner already
    * said and decides what Owner accepted or rejected; what still waits is shown as information.
    */
-  private async withOwnerQuestions(projectDir: string, workItemId: string, markdown: string, answer: Record<string, unknown>): Promise<ToolResult> {
+  private async withOwnerQuestions(projectDir: string, workItemId: string, markdown: string, answer: Record<string, unknown>, showsLabels = true): Promise<ToolResult> {
     const ofWorkItem = (question: OwnerQuestion) => 'work_item_id' in question && question.work_item_id === workItemId
     const decidedInChat: string[] = []
-    // A decision can make another question due, such as an input set at the step it passed: read again for it.
+    // Read again while a reading decides something: what it decided can bear on another question of the work item.
     for (let reading = 0; reading < MAX_OWNER_WORDS_READINGS; reading++) {
       const decided = await this.decideFromOwnerWords(projectDir, ofWorkItem)
       decidedInChat.push(...decided)
@@ -1169,8 +1461,13 @@ export class Drillmaster {
     const shownAnswer = settledInChat
       ? { ...answer, ...(answer.verdict ? { verdict: outcome } : { skip: outcome }), by: 'owner', via: 'chat', note: undefined, next: { stage: item.stage, step: item.step }, done: item.status !== 'active' || item.stage === null }
       : answer
-    const text = [...(settledInChat ? [] : [markdown]), ...(decidedInChat.length ? [render.renderDecidedInChat(decidedInChat)] : []), ...(waiting ? [render.renderWaitingForOwner(waiting)] : [])].join('\n\n')
-    return workResult(text, { ...shownAnswer, ...(decidedInChat.length ? { decided_in_chat: decidedInChat } : {}), ...(waiting ? { waiting_for_owner: waiting } : {}) })
+    // The labels the work item waits for, as it is now: the step's own, else those the move past it needs.
+    const waitingForLabels = showsLabels ? work.waitingForLabelsOf(state, item).map(work.describeWait) : []
+    const { waiting_for_labels: _shownBefore, ...withoutLabels } = shownAnswer
+    const labelsAnswer = showsLabels ? { ...withoutLabels, ...(waitingForLabels.length ? { waiting_for_labels: waitingForLabels } : {}) } : shownAnswer
+    const labelsText = waitingForLabels.length && (settledInChat || !answer.waiting_for_labels) ? [render.renderWaitingForLabels(waitingForLabels)] : []
+    const text = [...(settledInChat ? [] : [markdown]), ...(decidedInChat.length ? [render.renderDecidedInChat(decidedInChat)] : []), ...labelsText, ...(waiting ? [render.renderWaitingForOwner(waiting)] : [])].join('\n\n')
+    return workResult(text, { ...labelsAnswer, ...(decidedInChat.length ? { decided_in_chat: decidedInChat } : {}), ...(waiting ? { waiting_for_owner: waiting } : {}) })
   }
 
   /**
@@ -1178,7 +1475,7 @@ export class Drillmaster {
    * said something it hasn't read yet, and decides each question Owner already accepted or rejected,
    * as Owner's decision in chat. If the judge fails, nothing is decided: the question keeps waiting.
    */
-  private async decideFromOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean, extraQuestions: (state: ProjectState) => OwnerQuestion[] = () => []): Promise<string[]> {
+  private async decideFromOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean, extraQuestions: (state: ProjectState, events: readonly DrillmasterEvent[]) => OwnerQuestion[] = () => []): Promise<string[]> {
     return (await this.readOwnerWords(projectDir, isOfInterest, extraQuestions)).lines
   }
 
@@ -1188,11 +1485,11 @@ export class Drillmaster {
    * first did not use up. A staged edit on an Owner line an earlier edit used counts only where its
    * quote names something else in that line (placeOfQuote).
    */
-  private async readOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean, extraQuestions: (state: ProjectState) => OwnerQuestion[] = () => []): Promise<{ lines: string[]; rejected: string[]; error?: string }> {
-    const questionsOf = (state: ProjectState) => [...new Map([...pendingOwnerQuestions(state), ...extraQuestions(state)].map((question) => [wordsKeyOf(question), question])).values()]
+  private async readOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean, extraQuestions: (state: ProjectState, events: readonly DrillmasterEvent[]) => OwnerQuestion[] = () => []): Promise<{ lines: string[]; rejected: string[]; error?: string }> {
+    const questionsOf = (state: ProjectState, events: readonly DrillmasterEvent[]) => [...new Map([...pendingOwnerQuestions(state), ...extraQuestions(state, events)].map((question) => [wordsKeyOf(question), question])).values()]
     const events = await this.events(projectDir)
     const state = foldState(events)
-    const toRead = questionsOf(state)
+    const toRead = questionsOf(state, events)
       .filter(isOfInterest)
       .flatMap((question) => {
         const key = wordsKeyOf(question)
@@ -1217,8 +1514,9 @@ export class Drillmaster {
       const unread = new Set<string>()
       let stagedOne = false
       for (const decision of decisions) {
-        const current = foldState(await this.ports.store.read(projectId))
-        const question = questionsOf(current).find((candidate) => wordsKeyOf(candidate) === decision.key)
+        const currentEvents = await this.ports.store.read(projectId)
+        const current = foldState(currentEvents)
+        const question = questionsOf(current, currentEvents).find((candidate) => wordsKeyOf(candidate) === decision.key)
         if (!question) continue
         // Words from before a skip's step count only to skip it, naming the step in full (issue #15).
         const inAdvance = whyInAdvanceDoesNotCount(toRead.find((read) => read.key === decision.key)!, decision)
@@ -1231,6 +1529,14 @@ export class Drillmaster {
         if (question.kind === 'staged_change' && decision.decision === 'accepted' && !namesHandIn(toRead, decision, question.hand_in)) {
           undecided[decision.key] = `Owner's yes ("${decision.quote}") did not name hand-in ${question.hand_in}; it counts only when it does ("yes to hand-in ${question.hand_in}").`
           continue
+        }
+        // Words said outside the work item's sessions abandon it only when they show they mean it (issue #44): which item, never whether to.
+        if (question.kind === 'item_abandon' && decision.decision === 'accepted') {
+          const item = current.workItems[question.work_item_id]!
+          if (!showsItem(toRead, decision, item)) {
+            undecided[decision.key] = `Owner's words ("${decision.quote}") were said in a session not on work item ${item.issue}, and don't show they mean it: Owner names it (${[item.key, item.work_item_id].filter(Boolean).join(' or ')}), or answers your question that names it.`
+            continue
+          }
         }
         let chat: ChatDecision = decision
         if (question.kind === 'staged_edit' && decision.decision === 'accepted') {
@@ -1257,44 +1563,6 @@ export class Drillmaster {
       const judged = toRead.filter(({ key }) => !unread.has(key))
       if (judged.length) await this.appendEvent(project, { type: 'owner_words_judged', judged: judged.map(({ key, lastOwnerWords }) => ({ question: key, last_words: lastOwnerWords, ...(undecided[key] ? { undecided_why: undecided[key] } : {}) })), ...(error ? { error } : {}) })
       return { lines, rejected, ...(error ? { error } : {}) }
-    })
-  }
-
-  private renderWorkAnswer(toolName: string, workflow: WorkflowDocument, workItemId: string, answer: Record<string, unknown>) {
-    switch (toolName) {
-      case 'work_report':
-        return render.renderReported(String(answer.recorded), { stage: answer.stage as number | null, step: answer.step as number | null })
-      case 'work_gate':
-        return render.renderGateOutcome(workflow, answer as unknown as render.GateOutcome)
-      case 'work_deliver':
-        return render.renderDelivered(workItemId, String(answer.pr), answer.artifacts as string[])
-      default:
-        return render.renderPostMortemRecorded(workItemId)
-    }
-  }
-
-  /** Drillmaster's inputs of a work item that started (`at` null), or is past a step, in the workflow version it was on then. */
-  private takeDrillmasterInputsInBackground(project: ProjectRef, workItemId: string, at: { stage: number; step: number } | null, workflowVersion: string | undefined) {
-    this.runInBackground(
-      (async () => {
-        const events = await this.ports.store.read(project.key)
-        const state = foldState(events)
-        const item = state.workItems[workItemId]!
-        const workflow = (workflowVersion && findVersion(state, workflowVersion)) || work.workflowOfWorkItem(state, item)
-        const due = work.inputsSetAt(workflow, at ? `${at.stage}.${at.step}` : AT_START, 'drillmaster')
-        if (due.length === 0) return
-        const { answer } = await this.ports.reviewer.review({ kind: INPUT_REVIEW_KIND, prompt: buildInputPrompt(workflow, item, at, events) })
-        await this.recordDrillmasterInputs(project, workItemId, at, readInputAnswers(due, answer))
-      })(),
-    )
-  }
-
-  private recordDrillmasterInputs(project: ProjectRef, workItemId: string, at: { stage: number; step: number } | null, answers: readonly InputAnswer[]) {
-    if (answers.length === 0) return Promise.resolve()
-    return this.withLockOn(project, async (projectId) => {
-      const state = foldState(await this.ports.store.read(projectId))
-      const events = work.inputEventsWithMove(state, state.workItems[workItemId]!, at, answers.map((answer) => ({ ...answer, by: 'drillmaster' as const })))
-      for (const newEvent of events) await this.appendEvent(project, newEvent)
     })
   }
 
@@ -1334,8 +1602,12 @@ export class Drillmaster {
         prompt: buildPostMortemPrompt(item, workflow, events),
         minTimeoutMs: POST_MORTEM_TIMEOUT_MS,
       })
-      const read = readPostMortemAnswer(answer, workflow, TOOL_NAMES, new Set(itemEvents.map((event) => event.id)))
-      postMortem = read.measured ? { ...read, judged_through: itemEvents.at(-1)!.id } : read
+      // Owner's words that gave the key, which the prompt quotes, are occurrences of the work item too.
+      const keyCandidates = ownerKeyCandidatesOf(events, workItemId).map((candidate) => candidate.event.id)
+      const read = readPostMortemAnswer(answer, workflow, TOOL_NAMES, new Set([...itemEvents.map((event) => event.id), ...keyCandidates]))
+      // An abandoned work item counts in no measure (issue #44): its post mortem judges none, so nothing judges it late either.
+      const { measured, ...feedback } = read
+      postMortem = item.status === 'abandoned' ? feedback : measured ? { ...read, judged_through: itemEvents.at(-1)!.id } : read
     } catch (error) {
       if (onFailure === 'retry at the retrospective') return
       const reason = error instanceof Error ? error.message : String(error)
@@ -1367,7 +1639,7 @@ export class Drillmaster {
   private async runRetrospective(projectDir: string) {
     // Drillmaster's own post mortems are written in the background; the retrospective needs them, and the measures they judge.
     await this.idle()
-    const withoutPostMortem = Object.values(foldState(await this.events(projectDir)).workItems).filter((item) => item.status === 'delivered' && !item.post_mortems.includes('drillmaster'))
+    const withoutPostMortem = Object.values(foldState(await this.events(projectDir)).workItems).filter((item) => item.status !== 'active' && !item.post_mortems.includes('drillmaster'))
     await Promise.all(withoutPostMortem.map((item) => this.writeDrillmasterPostMortem(projectDir, item.work_item_id, 'record it')))
     await Promise.all(itemsToJudgeLate(await this.events(projectDir)).map(({ workItemId, unjudged }) => this.judgeLateMeasures(projectDir, workItemId, unjudged)))
     this.runInBackground(this.groupComplaints(projectDir))
@@ -1397,7 +1669,7 @@ export class Drillmaster {
   }
 
   private async stage(projectDir: string, args: StageArgs) {
-    if (args.action === 'add' || args.action === 'amend' || args.action === 'remove') return this.editStaged(projectDir, args)
+    if (args.action === 'add' || args.action === 'patch' || args.action === 'remove') return this.editStaged(projectDir, stagedEditOf(args))
     // Agent's waiting question first, whatever Agent calls: Owner's yes to it stages it.
     const asked = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_edit')
     try {
@@ -1409,7 +1681,7 @@ export class Drillmaster {
     }
   }
 
-  private async stageAction(projectDir: string, args: Exclude<StageArgs, { action: 'add' | 'amend' | 'remove' }>) {
+  private async stageAction(projectDir: string, args: Exclude<StageArgs, { action: 'add' | 'patch' | 'remove' }>) {
     switch (args.action) {
       case 'show': {
         const decidedInChat = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_change')
@@ -1473,12 +1745,10 @@ export class Drillmaster {
   private waitingQuestion(state: ProjectState) {
     const ask = state.stageAsk
     if (!ask) return {}
-    const { action, ...edit } = ask.staging
     return {
       waiting_question: {
         ask: ask.ask,
-        edit: action,
-        ...edit,
+        ...callOfEdit(ask.staging),
         does: stagedAskEffect(state),
         asked_at: ask.at,
         note: "Agent asked Owner this, and it waits: Owner's yes stages it at the next workflow_stage call, and Owner's no ends it.",
@@ -1491,8 +1761,8 @@ export class Drillmaster {
    * asked for it, or said yes when Agent asked, and stages it then. Without that it stays unstaged,
    * and Agent gets the question to ask Owner.
    */
-  private async editStaged(projectDir: string, args: Extract<StageArgs, { action: 'add' | 'amend' | 'remove' }>) {
-    const edit = args as StagedEdit
+  private async editStaged(projectDir: string, args: StagedEdit) {
+    const edit = args
     const key = `staged_edit ${stagedEditKey(edit)}`
     if ('ops' in args && args.ops && JSON.stringify(args.ops).length > MAX_EDIT_OPS_LENGTH) {
       throw new UserError(`Not staged: this change's workflow operations are longer than ${MAX_EDIT_OPS_LENGTH} characters, too long for Drillmaster to show Owner whole. Split it into smaller changes, and ask Owner about each.`)
@@ -1679,6 +1949,102 @@ export class Drillmaster {
     })
   }
 
+  /**
+   * Runs a call that reports labels (issue #39), as a Drillmaster gate is judged. `plan` runs the
+   * call's refusals and the label test on the state as it is, and says what to store. When the call
+   * adds or flips a label, Drillmaster checks those labels outside the project lock, so hooks keep
+   * flowing; then, in the lock again, the call is planned again and refused when the work item moved
+   * meanwhile. Every check is recorded. A disagreement, or a check that failed, refuses the call. A
+   * refusal for labels not reported is logged, though nothing of the call is stored.
+   */
+  private async runLabelled<T>(projectDir: string, plan: (state: ProjectState, events: readonly DrillmasterEvent[]) => PlannedCall<T>): Promise<T> {
+    const planIn = async (projectId: string, project: ProjectRef) => {
+      const events = await this.ports.store.read(projectId)
+      try {
+        return plan(foldState(events), events)
+      } catch (refusal) {
+        if (refusal instanceof work.LabelsNeeded) await this.appendEvent(project, refusal.event)
+        throw refusal
+      }
+    }
+    const first = await this.withProjectLock(projectDir, async (projectId, project) => {
+      const planned = await planIn(projectId, project)
+      return planned.patch.length ? { kind: 'check' as const, planned } : { kind: 'stored' as const, stored: await planned.store(project, projectId) }
+    })
+    if (first.kind === 'stored') return first.stored
+    const planned = first.planned
+    const checked = await this.checkLabels({ ...planned.check, labels: planned.patch })
+    return this.withProjectLock(projectDir, async (projectId, project) => {
+      await this.appendEvent(project, {
+        type: 'labels_checked',
+        ...planned.record,
+        ...planned.at,
+        labels: [...planned.patch],
+        ...('error' in checked ? { accepted: false, why: checked.error, error: checked.error } : { accepted: checked.accepted, why: checked.why }),
+      })
+      const atStart = 'key' in planned.record
+      if ('error' in checked) {
+        const reviewerOff = this.ports.reviewer instanceof UnavailableReviewer
+        const what = atStart ? 'tell Owner' : 'report the impediment (work_item_report) and tell Owner'
+        throw new UserError(
+          reviewerOff
+            ? `Drillmaster could not check your labels (${checked.error}), so nothing is stored: no reviewer is on. ${what[0]!.toUpperCase()}${what.slice(1)}.`
+            : `Drillmaster could not check your labels (${checked.error}), so nothing is stored. Call again; if it keeps failing, ${what}.`,
+          503,
+        )
+      }
+      if (!checked.accepted) {
+        throw new UserError(
+          [
+            `Drillmaster disagrees with your labels, so nothing is stored. ${checked.why}`,
+            '',
+            atStart
+              ? 'Correct them and start again, or argue them in the description and send them again.'
+              : 'Correct them and call again, or argue them in a decision report (work_item_report) before the call and send them again.',
+          ].join('\n'),
+          409,
+        )
+      }
+      const again = await planIn(projectId, project)
+      if (again.snapshot !== planned.snapshot || JSON.stringify(again.patch) !== JSON.stringify(planned.patch)) throw new UserError(atStart ? START_CHANGED_WHILE_CHECKED : CHANGED_WHILE_CHECKED, 409)
+      return again.store(project, projectId)
+    })
+  }
+
+  /** Drillmaster's check of the labels a call reports: its answer, or why it could not check. */
+  private async checkLabels(check: LabelsToCheck): Promise<LabelsAnswer | { error: string }> {
+    try {
+      const { answer } = await this.ports.reviewer.review({ kind: LABELS_REVIEW_KIND, prompt: buildLabelsPrompt(check) })
+      return readLabelsAnswer(answer)
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  /** What a call on a work item reports and Drillmaster checks, but what it stores. */
+  private plannedOfItem(state: ProjectState, events: readonly DrillmasterEvent[], item: WorkItemState, patch: readonly ReportedLabel[], extra: Pick<LabelsToCheck, 'handIn'>) {
+    const workflow = work.workflowOfWorkItem(state, item)
+    const at = { stage: item.stage, step: item.step }
+    return {
+      patch,
+      // What must not move while Drillmaster checks: the token, the position, a pending gate or skip, and the labels.
+      snapshot: JSON.stringify([item.token_hash, item.status, item.workflow_version, item.stage, item.step, item.gates_done, item.pending_gate, item.pending_skip, item.labels]),
+      record: { work_item_id: item.work_item_id },
+      at: work.atStep(workflow, at.stage, at.step),
+      check: {
+        workflows: [workflow, ...(state.workflow ? [state.workflow] : [])],
+        workItemId: item.work_item_id,
+        ...(item.key ? { key: item.key } : {}),
+        name: item.issue,
+        description: item.description,
+        at,
+        ...extra,
+        itemEvents: eventsOfWorkItem(events, item.work_item_id),
+        records: labelRecordsOf(events, item.work_item_id),
+      },
+    }
+  }
+
   private async judgeDrillmasterGate(projectDir: string, submissionId: string) {
     const events = await this.events(projectDir)
     const submission = events.find((event): event is GateSubmitted => event.type === 'gate_submitted' && event.id === submissionId)!
@@ -1698,7 +2064,8 @@ export class Drillmaster {
       const currentItem = foldState(await this.ports.store.read(projectId)).workItems[item.work_item_id]
       const stillPending =
         currentItem?.pending_gate?.gate === 'drillmaster' && currentItem.pending_gate.stage === submission.stage && currentItem.pending_gate.step === submission.step
-      if (!stillPending) return { verdict: 'superseded', note: 'This gate was decided while Drillmaster was judging it. Check work_status.' }
+      if (currentItem?.status === 'abandoned') return { verdict: 'superseded', note: 'The work item was abandoned while Drillmaster was judging this gate.' }
+      if (!stillPending) return { verdict: 'superseded', note: 'This gate was decided while Drillmaster was judging it. Check work_item_status.' }
       const gatePosition = { work_item_id: item.work_item_id, ...work.atStep(workflow, submission.stage, submission.step) }
       if ('error' in judgement) {
         await this.appendEvent(project, { type: 'review_failed', ...gatePosition, error: judgement.error })
@@ -1708,9 +2075,6 @@ export class Drillmaster {
           ...gatePosition,
           note: `Drillmaster could not judge this gate (${judgement.error}). Hand the gate in again, or report the impediment.`,
         }
-      }
-      for (const inputAnswer of judgement.inputs) {
-        await this.appendEvent(project, work.inputSetEvent(workflow, item.work_item_id, submission, { ...inputAnswer, by: 'drillmaster' }))
       }
       const { verdict } = judgement
       await this.appendEvent(project, { type: 'gate_verdict', ...gatePosition, by: 'drillmaster', ...verdict })
@@ -1729,29 +2093,35 @@ export class Drillmaster {
     })
   }
 
-  private async buildWorkStatus(projectDir: string, args: z.infer<typeof WorkStatusArgs>) {
+  /** The status of a work item, whichever way the call named it. */
+  private async buildWorkStatus(projectDir: string, workItemId: string, args: z.infer<typeof WorkItemStatusArgs>) {
     const events = await this.events(projectDir)
     const state = foldState(events)
-    const item = findWorkItemByTokenHash(state, hashToken(args.token))
-    if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+    const item = state.workItems[workItemId]!
+    const waitingForLabels = work.waitingForLabelsOf(state, item).map(work.describeWait)
     const status: Record<string, unknown> = {
       work_item_id: item.work_item_id,
-      issue: item.issue,
+      key: item.key,
+      title: item.title,
       workflow_version: item.workflow_version,
       status: item.status,
+      ...(item.abandoned ? { abandoned: item.abandoned } : {}),
       stage: item.stage,
       step: item.step,
       pending_gate: item.pending_gate,
       gates_done: item.gates_done,
-      pr: item.pr,
+      ...(item.pr ? { pr: item.pr } : {}),
+      ...(item.summary !== null ? { summary: item.summary } : {}),
+      ...(item.artifacts.length ? { artifacts: item.artifacts.map((artifact) => artifact.name) } : {}),
       sessions: item.sessions,
       traces: item.traces,
       reports: item.reports,
       rejections: item.rejections,
       post_mortems: item.post_mortems,
       description: item.description,
-      inputs: item.inputs,
-      ...waitingForInputsOf(work.workflowOfWorkItem(state, item), item),
+      // By the name the item's version gives each label, else the latest's: a rename shows, and two labels of one name stay apart.
+      labels: Object.fromEntries(namedLabelsOf(state, item).map((label) => [label.name, label.value])),
+      ...(waitingForLabels.length ? { waiting_for_labels: waitingForLabels } : {}),
       passed_steps: stepNamesOf(work.workflowOfWorkItem(state, item), item.passed_step_guids),
       skipped_steps: stepNamesOf(work.workflowOfWorkItem(state, item), item.skipped_step_guids),
       pending_skip: item.pending_skip,
@@ -1760,10 +2130,9 @@ export class Drillmaster {
     }
     const verdicts = events.filter((event) => event.type === 'gate_verdict' && event.work_item_id === item.work_item_id)
     status.last_verdict = verdicts.at(-1) ?? null
-    // Agent's question to stage an edit is read by workflow_stage: work_status would show it without reading it.
+    // Agent's question to stage an edit is read by workflow_stage: work_item_status would show it without reading it.
     const ownerQuestions = pendingOwnerQuestions(state).filter((question) => question.kind !== 'staged_edit' && (!('work_item_id' in question) || question.work_item_id === item.work_item_id))
     if (ownerQuestions.length) status.waiting_for_owner = waitingForOwner(state, ownerQuestions)
-    if (args.last !== undefined) status.last_reports = workReportsOf(events, item.work_item_id).slice(-args.last)
     if (args.stage !== undefined || args.step !== undefined) {
       const atStep = args.step !== undefined ? stepPosition(parseRef(args.step, 'step').name) ?? {} : { stage: Number(parseRef(args.stage!, 'stage').name) }
       status.captured = {
@@ -1775,18 +2144,134 @@ export class Drillmaster {
   }
 }
 
-const stageGuidsOf = (workflow: WorkflowDocument, stageRefs: readonly string[]) => stageRefs.map((stageRef) => resolveRef(workflow, stageRef, { impliedKind: 'stage' }).guid!)
-const stageGuidAt = (workflow: WorkflowDocument, stage: number | null) => workflow.stages.find((candidate) => candidate.n === stage)?.guid
-const namesOfStages = (workflow: WorkflowDocument, guids: readonly string[]) =>
-  workflow.stages.filter((stage) => guids.includes(stage.guid)).map((stage) => `stage ${stage.n} "${stage.name}"`).join(', ')
+/**
+ * The work item a status call names (issue #46): by exactly one of the caller's token, a key or a
+ * work item id. A key is compared without case and never format-checked: the open work items with
+ * it, else the abandoned ones, which keep it, else the delivered ones, the ticket's earlier work.
+ */
+function statusItemOf(state: ProjectState, args: z.infer<typeof WorkItemStatusArgs>): WorkItemState {
+  const given = (['token', 'key', 'work_item_id'] as const).filter((field) => args[field] !== undefined)
+  if (given.length !== 1) {
+    throw new UserError(
+      `Name the work item by exactly one of \`token\`, \`key\` and \`work_item_id\`: work_item_status({token}) for your own work item, or {key: "KEE-12"} or {work_item_id} for any work item of the project, with stage? or step? beside it${given.length ? `, not ${given.join(' and ')}` : ''}.`,
+    )
+  }
+  if (args.token !== undefined) {
+    const item = findWorkItemByTokenHash(state, hashToken(args.token))
+    if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+    return item
+  }
+  if (args.work_item_id !== undefined) {
+    const item = state.workItems[args.work_item_id.trim()]
+    if (!item) throw new UserError(`There is no work item ${args.work_item_id}. ${FIND_POINTER}`)
+    return item
+  }
+  const key = args.key!.trim()
+  const delivered = Object.values(state.workItems).filter((item) => item.status === 'delivered' && !work.isOpen(item) && item.key !== null && sameKey(item.key, key))
+  const ranks = [work.openItemsWithKey(state, key), work.abandonedItemsWithKey(state, key), delivered]
+  const found = ranks.find((items) => items.length > 0)
+  if (!found) throw new UserError(`No work item has key ${key}. ${FIND_POINTER}`)
+  if (found.length > 1) throw new UserError([`Several work items have key ${key}, so it doesn't tell which to show:`, ...found.map((item) => work.itemLine(item)), 'Name one by its work_item_id instead.'].join('\n'), 409)
+  return found[0]!
+}
+
+/** The session's target stage: by number, or by a name that matches exactly one stage. */
+function targetStageOf(workflow: WorkflowDocument, ref: string) {
+  const text = ref.trim().replace(/^stage\s+/i, '')
+  const byNumber = /^\d+$/.test(text) ? workflow.stages.find((stage) => stage.n === Number(text)) : undefined
+  const byName = workflow.stages.filter((stage) => stage.name === text)
+  const stage = byNumber ?? (byName.length === 1 ? byName[0] : undefined)
+  if (stage) return stage
+  if (workflow.stages.length === 0) throw new UserError(`Workflow ${workflow.version} has no work stages yet, so there is no target_stage to name: leave it out.`)
+  if (byName.length > 1) throw new UserError(`Several stages of workflow ${workflow.version} are named "${text}": name the target_stage by its number.`)
+  throw new UserError(`There is no stage ${text} in workflow ${workflow.version}.`)
+}
+
+/**
+ * Refuses a key another open work item holds (issue #39), as far as this server knows: naming each
+ * such item, and saying to resume it; by its key when it is the only one, else by its work item id,
+ * as a resume by a key several hold is refused. `except`: the work item whose key it is to be.
+ */
+function refuseKeyOfOpenItem(state: ProjectState, key: string, except?: string) {
+  const holders = work.keyHolders(state, key).filter((item) => item.work_item_id !== except)
+  const open = holders.filter(work.isOpen)
+  if (!open.length) {
+    // An abandoned work item keeps its key (issue #44).
+    if (!holders.length) return
+    throw new UserError(
+      [`Key ${key} is held by an abandoned work item, which keeps its key:`, ...holders.map((item) => work.itemLine(item)), "Reopening a closed work item isn't possible yet: ask Owner for the key to use instead.", FIND_POINTER].join('\n'),
+      409,
+    )
+  }
+  const one = open.length === 1
+  const resume = one ? `Resume it with work_item_resume({key: "${key}"}) instead.` : 'Resume one of them by its work item id: work_item_resume({work_item_id}) instead.'
+  const holding = one ? 'An open work item already has' : `${open.length} open work items already have`
+  throw new UserError([`${holding} key ${key}: a key is unique among open work items.`, ...open.map((item) => work.itemLine(item)), resume, FIND_POINTER].join('\n'), 409)
+}
+
+/** Refuses a title kept through a change of key that is now the key, or starts with it (as parseTitle does for a new title). */
+function refuseTitleOfKey(title: string, key: string) {
+  if (sameKey(title, key)) throw new InvalidKey(`The title "${title}" is the new key ${key}: give a title that says what the work item is, in \`patch.title\`.`)
+  if (sameKey(title.split(/[\s:]/)[0] ?? '', key)) throw new InvalidKey(`The title starts with the new key ${key}: give it without the key, in \`patch.title\`.`)
+}
+
+/**
+ * The open work item a resume or an abandon names, by key (compared without case, never
+ * format-checked) or by id. With the events, the list of open items says when each last moved, to
+ * help find old abandoned work (issue #44).
+ */
+function openItemOf(state: ProjectState, args: { key?: string; work_item_id?: string }, options: { events?: readonly DrillmasterEvent[]; action?: 'resume' | 'abandon' } = {}): WorkItemState {
+  const action = options.action ?? 'resume'
+  const open = Object.values(state.workItems).filter(work.isOpen)
+  const lastMovedAt = (item: WorkItemState) => {
+    const id = options.events ? work.lastMoveOf(options.events, item.work_item_id) : undefined
+    return id ? options.events!.find((event) => event.id === id)?.at : undefined
+  }
+  const openList = open.length ? ['The open work items:', ...open.map((item) => work.itemLine(item, lastMovedAt(item)))] : ['There are no open work items.']
+  if (args.work_item_id !== undefined) {
+    const item = state.workItems[args.work_item_id.trim()]
+    if (!item) throw new UserError([`There is no work item ${args.work_item_id}.`, ...openList, FIND_POINTER].join('\n'))
+    if (item.status === 'abandoned') throw new UserError(`${work.abandonedLine(item)} Its key stays with it.`)
+    if (!work.isOpen(item)) throw new UserError(`Work item ${item.work_item_id} is closed: it was delivered, with your post mortem.${action === 'resume' ? ' Start new work with work_item_start.' : ''}`)
+    return item
+  }
+  const key = args.key!
+  const matching = work.openItemsWithKey(state, key)
+  if (matching.length === 1) return matching[0]!
+  if (matching.length > 1) throw new UserError([`Several open work items have key ${key.trim()}, so it doesn't tell which to ${action}:`, ...matching.map((item) => work.itemLine(item)), action === 'resume' ? 'Resume one of them by its work item id instead.' : 'Abandon one of them by its work item id instead.'].join('\n'), 409)
+  const abandoned = work.abandonedItemsWithKey(state, key)
+  if (abandoned.length) {
+    throw new UserError([`No open work item has key ${key.trim()}. It is held by abandoned work, which keeps its key; reopening a closed work item isn't possible yet:`, ...abandoned.map((item) => work.itemLine(item)), FIND_POINTER].join('\n'))
+  }
+  throw new UserError([`No open work item has key ${key.trim()}.`, ...openList, action === 'resume' ? 'Start a new work item with work_item_start, or resume an open one by its key or its work item id.' : 'Abandon an open one by its key or its work item id.', FIND_POINTER].join('\n'))
+}
+
+/** A file read from the work folder, to save as an artifact. */
+type WorkFolderFile = Awaited<ReturnType<typeof readArtifactFromWorkFolder>>
+
+/** Reads the artifacts a call names before anything is stored, so a path that can't be one refuses the call. */
+const readFromWorkFolder = (projectDir: string, paths: readonly string[] | undefined) => Promise.all((paths ?? []).map((artifactPath) => readArtifactFromWorkFolder(projectDir, artifactPath)))
 
 const stepNamesOf = (workflow: WorkflowDocument, guids: readonly string[]) => guids.map((guid) => refOfGuid(workflow, guid)?.name ?? guid)
 
-function waitingForInputsOf(workflow: WorkflowDocument, item: { stage: number | null; step: number | null; status: string; inputs: Record<string, { value: string }> }) {
-  if (item.status !== 'active' || item.stage === null || item.step === null) return {}
-  const applicability = work.applicabilityOf(workflow, item.stage, item.step, Object.fromEntries(Object.entries(item.inputs).map(([name, input]) => [name, input.value])))
-  return applicability.applies === 'unknown' ? { waiting_for_inputs: applicability.missing } : {}
+const CHANGED_WHILE_CHECKED = 'The work item changed while Drillmaster checked the labels, so nothing is stored. Call again.'
+const START_CHANGED_WHILE_CHECKED = 'The project changed while Drillmaster checked the labels of the start, so nothing is stored. Start again.'
+
+/**
+ * A call that reports labels, planned on the project's state: the labels it adds or flips, what
+ * Drillmaster checks and what the check's record names, and how to store the call.
+ */
+interface PlannedCall<T> {
+  patch: readonly ReportedLabel[]
+  /** What must not move while Drillmaster checks. */
+  snapshot: string
+  /** The work item, or a start's key before it exists, and the position the record names. */
+  record: { work_item_id: string } | { key: string }
+  at: { stage: number | null; step: number | null; step_guid?: string }
+  check: Omit<LabelsToCheck, 'labels'>
+  store: (project: ProjectRef, projectId: string) => Promise<T>
 }
+
 
 function stepOfRef(workflow: WorkflowDocument, stepRef: string) {
   return stepPosition(resolveRef(workflow, stepRef, { impliedKind: 'step' }).name)!
@@ -1805,6 +2290,24 @@ function levelOf(ops: unknown[]) {
 }
 
 /** Whether Owner's words that approved a hand-in name its number. */
+/**
+ * Whether Owner's words for an abandon show which work item they mean (issue #44): said in a
+ * session on it; or the item's key, work item id or title is in Owner's line (an AskUserQuestion
+ * answer's line holds Agent's question too), in the judge's quote, or in Agent's line just before
+ * Owner's. It checks only which item Owner meant, never whether to abandon it.
+ */
+function showsItem(read: readonly { key: string; words: readonly OwnerWords[] }[], decision: { key: string; owner_words: string; quote: string }, item: WorkItemState) {
+  const words = read.find((question) => question.key === decision.key)?.words ?? []
+  const index = words.findIndex((line) => line.by === 'owner' && line.event_id === decision.owner_words)
+  const line = words[index]
+  if (!line) return false
+  if (line.on_item) return true
+  const agentBefore = index > 0 && words[index - 1]!.by === 'agent' ? words[index - 1]!.words : ''
+  const plain = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}#_-]+/gu, ' ').trim()} `
+  const said = plain([line.words, decision.quote, agentBefore].join(' '))
+  return [item.key, item.work_item_id, item.title].some((name) => name && plain(name).trim() !== '' && said.includes(plain(name)))
+}
+
 function namesHandIn(read: readonly { key: string; words: readonly { event_id: string; by: string; words: string }[] }[], decision: { key: string; owner_words: string }, handIn: number) {
   const words = read.find((question) => question.key === decision.key)?.words.find((line) => line.by === 'owner' && line.event_id === decision.owner_words)?.words ?? ''
   return new RegExp(`hand[\\s-]?in\\s*(?:#|no\\.?\\s*|number\\s*)?${handIn}(?!\\d|\\.\\d)`, 'i').test(words)

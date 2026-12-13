@@ -1,21 +1,29 @@
 /**
- * The `if` of a work stage or step: a condition on the work item's inputs, in the operators of
- * GitHub's expressions. `kind == 'bug'`, `kind != 'bug'`, `kind in ['bug', 'chore']`, joined with
- * `&&`, `||` and `!`, grouped with parentheses. Inputs are named as they are, without a prefix.
+ * The `if` of a work stage or step: a condition on the work item's labels. A label's name is the
+ * value Agent reported for it, true or false, and unknown while it is not reported; names join with `and`, `or` and `not`, grouped with parentheses:
+ * `ui and not build`. `and` binds tighter than `or`, as in GitHub's expressions.
  */
 
 export type Condition =
-  | { kind: 'compare'; input: string; op: '==' | '!=' | 'in'; values: string[] }
+  | { kind: 'label'; name: string }
   | { kind: 'not'; operand: Condition }
   | { kind: 'and' | 'or'; left: Condition; right: Condition }
 
 export class InvalidCondition extends Error {}
 
-type Token = { type: 'name' | 'string' | 'symbol'; text: string; at: number }
+/** Words a label may not be named. */
+export const CONDITION_KEYWORDS = ['and', 'or', 'not'] as const
+export const LABEL_NAME = /^[A-Za-z_][\w-]*$/
 
-const SYMBOLS = ['==', '!=', '&&', '||', '!', '(', ')', '[', ']', ',']
+type Token = { type: 'name' | 'keyword' | 'symbol'; text: string; at: number }
+
+/** Whether a condition is still written as before labels: `kind == 'bug'`, `a && b`. */
+const OLD_FORM = /==|!=|&&|\|\||'|"|\bin\s*\[|!/
 
 function tokenize(text: string): Token[] {
+  if (OLD_FORM.test(text)) {
+    throw new InvalidCondition(`"${text}": a condition names labels, joined with and, or, not and parentheses, such as "ui and not build"; it compares no values.`)
+  }
   const tokens: Token[] = []
   let at = 0
   while (at < text.length) {
@@ -27,20 +35,16 @@ function tokenize(text: string): Token[] {
     }
     const name = /^[A-Za-z_][\w-]*/.exec(rest)
     if (name) {
-      tokens.push({ type: 'name', text: name[0], at })
+      tokens.push({ type: (CONDITION_KEYWORDS as readonly string[]).includes(name[0]) ? 'keyword' : 'name', text: name[0], at })
       at += name[0].length
       continue
     }
-    const quoted = /^'([^']*)'|^"([^"]*)"/.exec(rest)
-    if (quoted) {
-      tokens.push({ type: 'string', text: quoted[1] ?? quoted[2]!, at })
-      at += quoted[0].length
+    if (rest[0] === '(' || rest[0] === ')') {
+      tokens.push({ type: 'symbol', text: rest[0], at })
+      at++
       continue
     }
-    const symbol = SYMBOLS.find((candidate) => rest.startsWith(candidate))
-    if (!symbol) throw new InvalidCondition(`"${text}": unexpected "${rest[0]}" at ${at + 1}.`)
-    tokens.push({ type: 'symbol', text: symbol, at })
-    at += symbol.length
+    throw new InvalidCondition(`"${text}": unexpected "${rest[0]}" at ${at + 1}.`)
   }
   return tokens
 }
@@ -52,86 +56,69 @@ export function parseCondition(text: string): Condition {
     const token = tokens[index]
     throw new InvalidCondition(`"${text}": expected ${expected} ${token ? `at "${token.text}" (${token.at + 1})` : 'at the end'}.`)
   }
-  const peekSymbol = (symbol: string) => tokens[index]?.type === 'symbol' && tokens[index]!.text === symbol
-  const takeSymbol = (symbol: string) => (peekSymbol(symbol) ? (index++, true) : false)
-  const takeString = () => (tokens[index]?.type === 'string' ? tokens[index++]!.text : fail('a quoted value'))
+  const take = (type: Token['type'], word: string) => (tokens[index]?.type === type && tokens[index]!.text === word ? (index++, true) : false)
 
   const parseOr = (): Condition => {
     let left = parseAnd()
-    while (takeSymbol('||')) left = { kind: 'or', left, right: parseAnd() }
+    while (take('keyword', 'or')) left = { kind: 'or', left, right: parseAnd() }
     return left
   }
   const parseAnd = (): Condition => {
     let left = parseUnary()
-    while (takeSymbol('&&')) left = { kind: 'and', left, right: parseUnary() }
+    while (take('keyword', 'and')) left = { kind: 'and', left, right: parseUnary() }
     return left
   }
   const parseUnary = (): Condition => {
-    if (takeSymbol('!')) return { kind: 'not', operand: parseUnary() }
-    if (takeSymbol('(')) {
+    if (take('keyword', 'not')) return { kind: 'not', operand: parseUnary() }
+    if (take('symbol', '(')) {
       const inner = parseOr()
-      if (!takeSymbol(')')) fail('")"')
+      if (!take('symbol', ')')) fail('")"')
       return inner
     }
-    return parseComparison()
-  }
-  const parseComparison = (): Condition => {
-    const input = tokens[index]?.type === 'name' ? tokens[index++]!.text : fail('an input name')
-    if (takeSymbol('==')) return { kind: 'compare', input, op: '==', values: [takeString()] }
-    if (takeSymbol('!=')) return { kind: 'compare', input, op: '!=', values: [takeString()] }
-    if (tokens[index]?.type === 'name' && tokens[index]!.text === 'in') {
-      index++
-      if (!takeSymbol('[')) fail('"["')
-      const values = [takeString()]
-      while (takeSymbol(',')) values.push(takeString())
-      if (!takeSymbol(']')) fail('"]"')
-      return { kind: 'compare', input, op: 'in', values }
-    }
-    return fail('==, != or in')
+    return tokens[index]?.type === 'name' ? { kind: 'label', name: tokens[index++]!.text } : fail('a label')
   }
 
   if (tokens.length === 0) throw new InvalidCondition('A condition is empty.')
   const condition = parseOr()
-  if (index < tokens.length) fail('&&, || or the end')
+  if (index < tokens.length) fail('and, or or the end')
   return condition
 }
 
-/** Every comparison in a condition, so a workflow can check the inputs and values it names. */
-export function comparisonsOf(condition: Condition): Extract<Condition, { kind: 'compare' }>[] {
+/** Every label a condition names, each once. */
+export function labelsOf(condition: Condition): string[] {
   switch (condition.kind) {
-    case 'compare':
-      return [condition]
+    case 'label':
+      return [condition.name]
     case 'not':
-      return comparisonsOf(condition.operand)
+      return labelsOf(condition.operand)
     default:
-      return [...comparisonsOf(condition.left), ...comparisonsOf(condition.right)]
+      return [...new Set([...labelsOf(condition.left), ...labelsOf(condition.right)])]
   }
 }
 
-export type InputValues = Readonly<Record<string, string | undefined>>
+/** The labels of a work item by name: true or false as Agent reported it, undefined not reported yet. */
+export type LabelValues = Readonly<Record<string, boolean | undefined>>
 
 /**
- * True or false, or the inputs it still needs when an unset input decides it. An input that can't
- * change the outcome doesn't need to be set: `kind == 'bug' || size == 'large'` is true for a bug.
+ * True or false, or the labels it still needs when a label not reported decides it. A label that
+ * can't change the outcome needn't be reported: `bug or large` is true for a bug.
  */
-export function evaluateCondition(condition: Condition, inputs: InputValues): boolean | { missing: string[] } {
+export function evaluateCondition(condition: Condition, labels: LabelValues): boolean | { missing: string[] } {
   switch (condition.kind) {
-    case 'compare': {
-      const value = inputs[condition.input]
-      if (value === undefined) return { missing: [condition.input] }
-      const matches = condition.values.includes(value)
-      return condition.op === '!=' ? !matches : matches
+    case 'label': {
+      const value = labels[condition.name]
+      return value === undefined ? { missing: [condition.name] } : value
     }
     case 'not': {
-      const operand = evaluateCondition(condition.operand, inputs)
+      const operand = evaluateCondition(condition.operand, labels)
       return typeof operand === 'boolean' ? !operand : operand
     }
     case 'and':
     case 'or': {
       const decisive = condition.kind === 'or'
-      const left = evaluateCondition(condition.left, inputs)
+      const left = evaluateCondition(condition.left, labels)
       if (left === decisive) return decisive
-      const right = evaluateCondition(condition.right, inputs)
+      const right = evaluateCondition(condition.right, labels)
       if (right === decisive) return decisive
       if (typeof left === 'boolean' && typeof right === 'boolean') return !decisive
       return { missing: [...new Set([...(typeof left === 'boolean' ? [] : left.missing), ...(typeof right === 'boolean' ? [] : right.missing)])] }
@@ -139,24 +126,53 @@ export function evaluateCondition(condition: Condition, inputs: InputValues): bo
   }
 }
 
-export function conditionInWords(condition: Condition): string {
+/** A condition as text, with brackets only where they are needed: what the workflow stores. */
+export function conditionText(condition: Condition): string {
   switch (condition.kind) {
-    case 'compare': {
-      const inputInWords = condition.input.replace(/[_-]+/g, ' ')
-      const valuesInWords = condition.values.join(' or ')
-      return condition.op === '!=' ? `${inputInWords} is not ${valuesInWords}` : `${inputInWords} is ${valuesInWords}`
-    }
+    case 'label':
+      return condition.name
     case 'not':
-      return `not (${conditionInWords(condition.operand)})`
+      return `not ${condition.operand.kind === 'and' || condition.operand.kind === 'or' ? `(${conditionText(condition.operand)})` : conditionText(condition.operand)}`
     case 'and':
     case 'or': {
-      // An operand that joins the other way keeps its brackets, so "a and (b or c)" reads as it runs.
+      const operandText = (operand: Condition) => (condition.kind === 'and' && operand.kind === 'or' ? `(${conditionText(operand)})` : conditionText(operand))
+      return `${operandText(condition.left)} ${condition.kind} ${operandText(condition.right)}`
+    }
+  }
+}
+
+/** A condition in plain words, with brackets where parts join the other way: "ui and (bug or chore)". */
+export function conditionInWords(condition: Condition): string {
+  switch (condition.kind) {
+    case 'label':
+      return condition.name.replace(/[_-]+/g, ' ')
+    case 'not':
+      return `not ${condition.operand.kind === 'label' ? conditionInWords(condition.operand) : `(${conditionInWords(condition.operand)})`}`
+    case 'and':
+    case 'or': {
       const operandInWords = (operand: Condition) => (operand.kind !== condition.kind && (operand.kind === 'and' || operand.kind === 'or') ? `(${conditionInWords(operand)})` : conditionInWords(operand))
       return `${operandInWords(condition.left)} ${condition.kind} ${operandInWords(condition.right)}`
     }
   }
 }
 
-/** Why a condition isn't met, from the inputs it reads: "kind is feature". */
-export const describeInputsOf = (condition: Condition, inputs: InputValues) =>
-  [...new Set(comparisonsOf(condition).map((comparison) => comparison.input))].map((input) => `${input} is ${inputs[input] ?? 'not set'}`).join(', ')
+/** Why a condition isn't met, from the labels it names: "ui is reported true, build is not reported". */
+export const describeLabelsOf = (condition: Condition, labels: LabelValues) =>
+  labelsOf(condition)
+    .map((name) => `${name} ${labels[name] === undefined ? 'is not reported' : `is reported ${labels[name]}`}`)
+    .join(', ')
+
+/** The condition with each label's name replaced, as `rename` gives it: a label's GUID, to compare conditions across versions. */
+export function mapLabels(condition: Condition, rename: (name: string) => string): Condition {
+  switch (condition.kind) {
+    case 'label':
+      return { kind: 'label', name: rename(condition.name) }
+    case 'not':
+      return { kind: 'not', operand: mapLabels(condition.operand, rename) }
+    default:
+      return { kind: condition.kind, left: mapLabels(condition.left, rename), right: mapLabels(condition.right, rename) }
+  }
+}
+
+/** The condition with a label renamed, as `change_label {name}` rewrites the conditions naming it. */
+export const renameLabel = (condition: Condition, from: string, to: string) => mapLabels(condition, (name) => (name === from ? to : name))

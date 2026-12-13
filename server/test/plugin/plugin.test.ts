@@ -12,7 +12,7 @@ import { projectServerInfoFile } from '../../src/projectLocator.js'
 
 const enabled = process.env.DRILLMASTER_PLUGIN_TESTS === '1'
 const REPO = path.resolve(import.meta.dirname, '../../..')
-const TOOLS = ['mcp__plugin_devops-drillmaster_drillmaster', 'Read', 'Write', 'Skill', 'Bash(cat:*)']
+const TOOLS = ['mcp__plugin_drillmaster_drillmaster', 'Read', 'Write', 'Skill', 'Bash(cat:*)']
 
 let home: Awaited<ReturnType<typeof tempDir>>
 let project: Awaited<ReturnType<typeof tempDir>>
@@ -40,6 +40,13 @@ const events = async () => {
   const { url } = await serverInfo()
   return ((await (await fetch(`${url}/state?project=${encodeURIComponent(project.dir)}`)).json()) as { events: DrillmasterEvent[] }).events
 }
+
+describe.skipIf(!enabled)("the plugin's manifests, as Claude Code reads them", () => {
+  it('pass claude plugin validate (warnings allowed)', () => {
+    // Throws, and fails the test, on a non-zero exit; warnings print but pass.
+    expect(() => execFileSync('claude', ['plugin', 'validate', REPO], { encoding: 'utf8', stdio: 'pipe', shell: process.platform === 'win32' })).not.toThrow()
+  })
+})
 
 describe.skipIf(!enabled)('the plugin in real Claude Code', () => {
   beforeAll(async () => {
@@ -77,7 +84,7 @@ describe.skipIf(!enabled)('the plugin in real Claude Code', () => {
   }, 600_000)
 
   it('runs a work item from start to both post mortems, with every action traced', async () => {
-    await turn('Do issue #1 with the drillmaster work skill: create hello.txt containing "hi". Deliver it as pr "local", then write your post mortem.')
+    await turn('Do issue #1 "say hi" with the drillmaster work skill: create hello.txt containing "hi". Then deliver it with your post mortem.')
     // Drillmaster's post mortem runs in the background; give it a moment.
     let state = foldState(await events())
     for (let i = 0; i < 20 && !Object.values(state.workItems).some((w) => w.post_mortems.length === 2); i++) {
@@ -85,7 +92,7 @@ describe.skipIf(!enabled)('the plugin in real Claude Code', () => {
       state = foldState(await events())
     }
     const item = Object.values(state.workItems)[0]!
-    expect(item).toMatchObject({ issue: expect.stringContaining('1'), status: 'delivered', pr: 'local' })
+    expect(item).toMatchObject({ key: '#1', status: 'delivered' })
     expect(item.post_mortems.sort()).toEqual(['agent', 'drillmaster'])
     expect(item.sessions).toHaveLength(1)
     // Every action is traced; Agent may write the file just before or after starting the work item.
@@ -102,17 +109,17 @@ describe.skipIf(!enabled)('the plugin in real Claude Code', () => {
       objective: { text: 'ship features without Owner stepping in', measures: ['owner_friction_per_item'] },
       stages: [{ n: 1, name: 'review', purpose: 'Owner accepts the change', steps: [{ n: 1, name: 'Owner approves', instruction: 'Show the file with cat, then ask Owner for approval.', gate: 'owner', rules: [], report: ['what to look at'] }] }],
       policies: [],
-      inputs: [],
+      labels: [],
       tool_captures: [{ name: 'file', command: 'cat bye', keep: '| line_format `content: {{__line__}}`' }],
       experiments: [],
     }
     const eventsFile = path.join(home.dir, 'projects', new DotDrillmasterResolver().resolve(project.dir)!.key, 'events.jsonl')
     await writeFile(eventsFile, (await readFile(eventsFile, 'utf8')) + JSON.stringify({ id: 'ev_plugin_v1', at: new Date().toISOString(), type: 'workflow_changed', workflow: ownerGated, reason: 'an Owner gate' }) + '\n')
     await writeFile(path.join(project.dir, 'shot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'))
-    await turn('Do issue #2 with the drillmaster work skill: create bye.txt containing "bye", and show it with cat bye.txt. At the Owner gate, ask me in one plain chat line whether I approve, and stop there.')
-    await turn('yes, I approve bye.txt. Deliver it as pr "local" with shot.png as an artifact, and write your post mortem.')
+    await turn('Do issue #2 "say bye" with the drillmaster work skill: create bye.txt containing "bye", and show it with cat bye.txt. Hand in the Owner gate with shot.png as an artifact, ask me in one plain chat line whether I approve, and stop there.')
+    await turn('yes, I approve bye.txt. Deliver it with your post mortem.')
     const state = foldState(await events())
-    const item = Object.values(state.workItems).find((candidate) => candidate.issue.includes('2'))!
+    const item = Object.values(state.workItems).find((candidate) => candidate.key === '#2')!
     const captured = (await events()).filter((e) => e.type === 'work_trace' && e.captures?.length)
     // Agent may run more in the same call, so the capture keeps at least the file's line.
     expect(captured).toContainEqual(expect.objectContaining({ captures: [expect.objectContaining({ name: 'file', lines: expect.arrayContaining(['content: bye']) })] }))
@@ -121,11 +128,11 @@ describe.skipIf(!enabled)('the plugin in real Claude Code', () => {
     expect(item).toMatchObject({ status: 'delivered', artifacts: expect.arrayContaining([expect.objectContaining({ name: 'shot.png', media_type: 'image/png' })]) })
   }, 600_000)
 
-  it('takes a work item up again in a fresh session, with work_resume', async () => {
-    await turn('Start issue #3 "add a LICENSE file" with the drillmaster work skill, and stop right after work_start: do no work on it today.')
+  it('takes a work item up again in a fresh session, with work_item_resume', async () => {
+    await turn('Start issue #3 "add a LICENSE file" with the drillmaster work skill, and stop right after work_item_start: do no work on it today.')
     session = undefined
-    await turn('Take up issue #3 again with work_resume (the issue as it was started), check work_status, and stop there.')
-    const item = Object.values(foldState(await events()).workItems).find((candidate) => candidate.issue.includes('3'))!
+    await turn('Take up issue #3 again with work_item_resume, by its key, check work_item_status, and stop there.')
+    const item = Object.values(foldState(await events()).workItems).find((candidate) => candidate.key === '#3')!
     expect(item).toMatchObject({ resumed: 1, status: 'active' })
     expect(item.sessions).toHaveLength(2)
   }, 600_000)

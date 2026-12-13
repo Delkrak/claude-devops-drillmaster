@@ -1,4 +1,4 @@
-import { conditionInWords, parseCondition } from './conditions.js'
+import { conditionInWords, labelsOf, parseCondition } from './conditions.js'
 import type { DrillmasterEvent, PlanExperiment } from './events.js'
 import { marksOf, type Mark, type ShownMeasure } from './marks.js'
 import { stepGuidAt } from './refs.js'
@@ -8,8 +8,8 @@ import { levelOfOps, WorkflowOp } from './retro.js'
 import { applyStagedChanges, stagedAskEffect } from './stage.js'
 import { findVersion, foldState, type ProjectState } from './state.js'
 import { stepUnchanged } from './updates.js'
-import { firstApplyingPosition, inputValuesOf, workflowOfWorkItem } from './work.js'
-import { AT_START, findRule, type ToolCapture, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
+import { BUILT_IN_STEP, firstApplyingPosition, labelValuesOf, workflowOfWorkItem } from './work.js'
+import { findRule, type ToolCapture, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
 
 export interface WorkItemRef {
   work_item_id: string
@@ -31,8 +31,8 @@ export interface StepProcess {
   skippable: WorkStep['skippable'] | null
   update: WorkStep['update'] | null
   when: string | null
-  /** The work item inputs set at this step, with their options and who sets them. */
-  inputs: { name: string; by: string; instruction: string; options: { value: string; description: string }[] }[]
+  /** The labels its stage's and its own `if` name, which tell whether it applies. */
+  labels: { name: string; description: string }[]
   /** Its rules in full. */
   rules: { ref: string; policy: string; id: string; rule: string; verified_by: string }[]
 }
@@ -98,7 +98,8 @@ export interface StagedBand {
 /** Agent's question that waits for Owner: an edit Agent wanted to stage, which Owner's yes stages. */
 export interface AskedBand {
   ask: string
-  edit: 'add' | 'amend' | 'remove'
+  /** The call Agent made: a patch of one change is stored as an amend was (issue #39). */
+  edit: 'add' | 'patch' | 'remove'
   change: string | null
   purpose: string | null
   /** What it would do to the workflow, in words; does_not_apply when it doesn't apply. */
@@ -143,21 +144,26 @@ export interface WorkflowPage {
   stages: WorkflowPageStage[]
   policies: WorkflowPagePolicy[]
   delivered: number
+  /** Work items Owner had abandoned (issue #44): closed early, at no step. */
+  abandoned: number
   waiting_to_deliver: WorkItemRef[]
+  /** Open work items at the built-in step 0.1 "do the work", which a workflow with no stages yet gives them. */
+  at_built_in_step: WorkItemRef[]
   measures: ShownMeasure[]
   /** The shown measures that happened where no step covers them. */
   no_step: MarkCount[]
   tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[]
+  /** The project's own key format, which a new work item's key must match (issue #39); null: the built-in formats. */
+  key_pattern: string | null
   /** The staged change, when something is staged. */
   staged: StagedBand | null
   /** Agent's question that waits for Owner, also when nothing is staged. */
   asked: AskedBand | null
   /** The workflow after the staged change, marked; null when nothing is staged or it doesn't apply. */
-  after: { workflow_version: string; stages: AfterStage[]; policies: WorkflowPagePolicy[]; removed_stages: RemovedStage[]; tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[] } | null
+  after: { workflow_version: string; stages: AfterStage[]; policies: WorkflowPagePolicy[]; removed_stages: RemovedStage[]; tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[]; key_pattern: string | null } | null
 }
 
 function processOf(workflow: WorkflowDocument, stage: WorkStage, step: WorkStep): StepProcess {
-  const at = `${stage.n}.${step.n}`
   return {
     instruction: step.instruction,
     gate: step.gate,
@@ -165,7 +171,7 @@ function processOf(workflow: WorkflowDocument, stage: WorkStage, step: WorkStep)
     skippable: step.skippable ?? null,
     update: step.update ?? null,
     when: conditionTextInWords(step.if),
-    inputs: workflow.inputs.filter((input) => input.set_at !== AT_START && input.set_at === at).map((input) => ({ name: input.name, by: input.by, instruction: input.instruction, options: input.options })),
+    labels: [...new Set([stage.if, step.if].flatMap((condition) => (condition ? labelsOf(parseCondition(condition)) : [])))].map((name) => ({ name, description: workflow.labels.find((label) => label.name === name)?.description ?? '' })),
     rules: step.rules.map((ref) => {
       const rule = findRule(workflow, ref)
       return rule ? { ref, policy: rule.policy, id: rule.id, rule: rule.rule, verified_by: rule.verified_by } : { ref, policy: ref.split(' ')[0] ?? ref, id: ref.split(' ')[1] ?? '', rule: '(no such rule)', verified_by: '' }
@@ -216,6 +222,7 @@ function afterView(base: WorkflowDocument, after: WorkflowDocument): NonNullable
     workflow_version: after.version,
     policies: policiesOf(after),
     tool_captures: capturesOf(after),
+    key_pattern: after.key_pattern ?? null,
     removed_stages: base.stages
       .filter((stage) => !after.stages.some((candidate) => candidate.guid === stage.guid))
       .map((stage) => ({ n: stage.n, name: stage.name, steps: stage.steps.map((step) => ({ ref: `${stage.n}.${step.n}`, name: step.name })) })),
@@ -241,7 +248,7 @@ function afterView(base: WorkflowDocument, after: WorkflowDocument): NonNullable
             gate: step.gate,
             if: step.if ?? null,
             when: conditionTextInWords(step.if),
-            alternative: alternativeOf(step.if),
+            alternative: alternativeOf(after, step.if),
             process: processOf(after, stage, step),
             mark: !earlier ? 'new' : changed ? 'changed' : earlier.ref !== ref ? 'moved' : null,
             was_at: earlier && earlier.ref !== ref ? earlier.ref : null,
@@ -294,10 +301,17 @@ function stagedViews(state: ProjectState): Pick<WorkflowPage, 'staged' | 'after'
   }
 }
 
-export function alternativeOf(condition: string | undefined): WorkflowPageStep['alternative'] {
+/**
+ * A step that is one of several alternatives: its condition is one label, or not one. Alternatives
+ * of the same input before labels (`build` and `not build`, `bug` and `feature`) share `input`.
+ */
+export function alternativeOf(workflow: WorkflowDocument, condition: string | undefined): WorkflowPageStep['alternative'] {
   if (!condition) return null
-  const parsedCondition = parseCondition(condition)
-  return parsedCondition.kind === 'compare' && parsedCondition.op === '==' && parsedCondition.values.length === 1 ? { input: parsedCondition.input, value: parsedCondition.values[0]! } : null
+  const parsed = parseCondition(condition)
+  const name = parsed.kind === 'label' ? parsed.name : parsed.kind === 'not' && parsed.operand.kind === 'label' ? parsed.operand.name : undefined
+  if (name === undefined) return null
+  const label = workflow.labels.find((candidate) => candidate.name === name)
+  return { input: label?.from_input?.name ?? name, value: conditionInWords(parsed) }
 }
 
 const conditionTextInWords = (condition: string | undefined) => (condition ? conditionInWords(parseCondition(condition)) : null)
@@ -325,7 +339,7 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
       gate: step.gate,
       if: step.if ?? null,
       when: conditionTextInWords(step.if),
-      alternative: alternativeOf(step.if),
+      alternative: alternativeOf(workflow, step.if),
       here_now: [],
       waiting_here: [],
       marks: [],
@@ -351,18 +365,28 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
   }
 
   const waitingToDeliver: WorkItemRef[] = []
+  const atBuiltInStep: WorkItemRef[] = []
   let deliveredCount = 0
+  let abandonedCount = 0
   for (const item of Object.values(state.workItems)) {
     if (item.status === 'delivered') {
       deliveredCount++
       continue
     }
+    if (item.status === 'abandoned') {
+      abandonedCount++
+      continue
+    }
     const itemRef = { work_item_id: item.work_item_id, issue: item.issue }
     const itemWorkflow = workflowOfWorkItem(state, item)
     // The skip of a step whose condition the item doesn't meet is recorded just after the verdict that leads to it.
-    const currentPosition = item.stage === null ? item : firstApplyingPosition(itemWorkflow, item, inputValuesOf(item))
+    const currentPosition = item.stage === null ? item : firstApplyingPosition(itemWorkflow, item, labelValuesOf(itemWorkflow, item.labels))
     if (currentPosition.stage === null || currentPosition.step === null) {
       waitingToDeliver.push(itemRef)
+      continue
+    }
+    if (currentPosition.stage === BUILT_IN_STEP.stage) {
+      atBuiltInStep.push(itemRef)
       continue
     }
     const stepGuid = stepGuidAt(itemWorkflow, currentPosition.stage, currentPosition.step)
@@ -424,10 +448,13 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
     stages,
     policies: policiesOf(workflow),
     delivered: deliveredCount,
+    abandoned: abandonedCount,
     waiting_to_deliver: waitingToDeliver,
+    at_built_in_step: atBuiltInStep,
     measures,
     no_step: inKeyOrder(noStep),
     tool_captures: capturesOf(workflow),
+    key_pattern: workflow.key_pattern ?? null,
     ...stagedViews(state),
     asked: askedBand(state),
   }
@@ -440,7 +467,7 @@ function askedBand(state: ProjectState): AskedBand | null {
   const named = ask.staging.n ? state.staged?.changes[ask.staging.n - 1]?.change : undefined
   return {
     ask: ask.ask,
-    edit: ask.staging.action,
+    edit: ask.staging.action === 'amend' ? 'patch' : ask.staging.action,
     change: ask.staging.change ?? named ?? null,
     purpose: ask.staging.purpose ?? null,
     does: Array.isArray(does) ? does : [],

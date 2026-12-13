@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { projectKey } from '../../src/adapters/projects.js'
 import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
@@ -9,9 +10,11 @@ import { workflowZero } from '../../src/core/workflow.js'
 import { projectServerInfoFile, runningProjectServerOf } from '../../src/projectLocator.js'
 import { CannotServeProject, findOrStartProjectServer, ownBuildServes, pinStanding, serverCommandFor, stopProjectServer, upgradeProject, type StartCommand } from '../../src/projectServer.js'
 import { VERSION } from '../../src/version.js'
-import { OBJECTIVE, pinByHand, tempDir } from '../helpers.js'
+import { fromSources, OBJECTIVE, pinByHand, tempDir } from '../helpers.js'
 
 const SERVER_DIR = path.resolve(import.meta.dirname, '../..')
+/** How late the losing start of a race starts its server (issue: a late loser announced itself after the winner stopped). */
+const LATE_START_MS = 2_500
 let root: Awaited<ReturnType<typeof tempDir>>
 let env: NodeJS.ProcessEnv
 let work: string
@@ -20,11 +23,6 @@ let key: string
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 const [MAJOR, MINOR, PATCH] = VERSION.split('.').map(Number) as [number, number, number]
 
-/** This build's real server, run from the sources (vitest's own process has no tsx loader). */
-const fromSources: StartCommand = (version, projectKeyOfServer) => {
-  const { args } = serverCommandFor(version, projectKeyOfServer)
-  return { command: process.execPath, args: ['--import', 'tsx', path.join(SERVER_DIR, 'src', 'cli.ts'), ...args.slice(args.indexOf('daemon'))] }
-}
 
 /** A stand-in for a project's server of another version: it answers /health as that project's server. */
 async function standInServer(version: string) {
@@ -104,6 +102,29 @@ describe("the server of a project, at the project's pinned version", () => {
     await stopRealServer()
   }, 60_000)
 
+  it('leaves no late server behind: a start whose server lost the race stops it, so it never announces itself after the winner stopped', async () => {
+    await pin(VERSION)
+    // This build's server, started 2.5s late: it is still starting when the other start's server has answered.
+    const lateStart: StartCommand = (version, projectKeyOfServer) => {
+      const { args } = serverCommandFor(version, projectKeyOfServer)
+      const daemonArgs = JSON.stringify(args.slice(args.indexOf('daemon')))
+      const cli = pathToFileURL(path.join(SERVER_DIR, 'src', 'cli.ts')).href
+      return { command: process.execPath, args: ['--import', 'tsx', '-e', `setTimeout(() => { process.argv = [process.argv[0], 'cli', ...${daemonArgs}]; import(${JSON.stringify(cli)}) }, ${LATE_START_MS})`] }
+    }
+    const [first, second] = (await Promise.allSettled([findOrStartProjectServer({ key, place }, env, fromSources), findOrStartProjectServer({ key, place }, env, lateStart)])).map((outcome) => {
+      if (outcome.status === 'rejected') throw outcome.reason
+      return outcome.value
+    })
+    expect(first).toBe(second)
+    await stopRealServer()
+    // Long enough for the late server to start and announce itself, had it been left running.
+    const deadline = Date.now() + LATE_START_MS + 7_500
+    while (Date.now() < deadline) {
+      expect(await runningProjectServerOf(key, env)).toBeUndefined()
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+  }, 60_000)
+
   it("starts this build's server over the daemon.json of a server that died, and takes the file over", async () => {
     await pin(VERSION)
     await writeFile(projectServerInfoFile(key, env), JSON.stringify({ port: 1, pid: 999_999, url: 'http://127.0.0.1:1', version: '0.4.0' }))
@@ -153,6 +174,93 @@ describe("the server of a project, at the project's pinned version", () => {
       replaced.standIn.kill()
     }
   })
+})
+
+describe("the claim of a project's daemon.json, by real servers", () => {
+  const isAlive = (pid: number) => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'EPERM'
+    }
+  }
+  const until = async (done: () => boolean | Promise<boolean>, ms: number) => {
+    const deadline = Date.now() + ms
+    while (Date.now() < deadline) {
+      if (await done()) return true
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    return done()
+  }
+  const filesBeside = async () => (await (await import('node:fs/promises')).readdir(path.dirname(projectServerInfoFile(key, env)))).filter((name) => name.startsWith('daemon.json'))
+  const deadInfo = (pid: number) => JSON.stringify({ port: 1, pid, url: 'http://127.0.0.1:1', version: VERSION })
+  const writeInfo = async (content: string) => {
+    await mkdir(path.dirname(projectServerInfoFile(key, env)), { recursive: true })
+    await writeFile(projectServerInfoFile(key, env), content)
+  }
+
+  it('four servers started at once over a dead daemon.json end with one announced, the others exited', async () => {
+    await pin(VERSION)
+    await writeInfo(deadInfo(999_999))
+    const servers = [1, 2, 3, 4].map(() => {
+      const { command, args } = fromSources(VERSION, key)
+      const child = spawn(command, args, { stdio: 'ignore', env, windowsHide: true })
+      const server = { child, exited: false }
+      child.on('exit', () => (server.exited = true))
+      return server
+    })
+    try {
+      // Windows CI starts four tsx processes slowly.
+      expect(await until(async () => (await runningProjectServerOf(key, env)) !== undefined && servers.filter((server) => server.exited).length === 3, 20_000)).toBe(true)
+      const running = await runningProjectServerOf(key, env)
+      expect(servers.filter((server) => !server.exited).map((server) => server.child.pid)).toEqual([running!.pid])
+      expect(await filesBeside()).toEqual(['daemon.json'])
+    } finally {
+      await stopRealServer()
+      for (const server of servers) if (!server.exited) server.child.kill()
+    }
+  }, 60_000)
+
+  it('takes over an empty daemon.json a server left, after waiting for it to be written', async () => {
+    await pin(VERSION)
+    await writeInfo('')
+    const url = await findOrStartProjectServer({ key, place }, env, fromSources)
+    expect(JSON.parse(await readFile(projectServerInfoFile(key, env), 'utf8'))).toMatchObject({ url, version: VERSION })
+    await stopRealServer()
+    expect(await filesBeside()).toEqual([])
+  }, 60_000)
+
+  it("takes over a daemon.json whose pid is now another program's, within the start's 15 s", async () => {
+    await pin(VERSION)
+    const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)'], { stdio: 'ignore', windowsHide: true })
+    try {
+      await writeInfo(deadInfo(other.pid!))
+      const url = await findOrStartProjectServer({ key, place }, env, fromSources)
+      expect(JSON.parse(await readFile(projectServerInfoFile(key, env), 'utf8'))).toMatchObject({ url })
+      expect(isAlive(other.pid!)).toBe(true)
+    } finally {
+      other.kill()
+      await stopRealServer()
+    }
+  }, 60_000)
+
+  it('stops a server once its daemon.json names another, leaving that file as it is', async () => {
+    await pin(VERSION)
+    await findOrStartProjectServer({ key, place }, env, fromSources)
+    const { pid } = (await runningProjectServerOf(key, env))!
+    // Another server's claim, written in full, then moved in. Written outside the folder the server
+    // watches: a write there makes the server read daemon.json, and Windows refuses (EPERM) to rename
+    // over a file another process has open.
+    const another = path.join(root.dir, 'another-daemon.json')
+    await writeFile(another, deadInfo(999_998))
+    await (await import('node:fs/promises')).rename(another, projectServerInfoFile(key, env))
+    // The watch sees it at once; Windows CI may be slow to tell.
+    expect(await until(() => !isAlive(pid), 5_000)).toBe(true)
+    expect(JSON.parse(await readFile(projectServerInfoFile(key, env), 'utf8'))).toMatchObject({ pid: 999_998 })
+    await stopRealServer()
+    expect(await filesBeside()).toEqual([])
+  }, 60_000)
 })
 
 describe('drillmaster upgrade', () => {

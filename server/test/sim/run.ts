@@ -51,7 +51,7 @@ interface Scenario {
 const SIM = import.meta.dirname
 const REPO = path.resolve(SIM, '../../..')
 const AGENT_TOOLS = [
-  'mcp__plugin_devops-drillmaster_drillmaster',
+  'mcp__plugin_drillmaster_drillmaster',
   'Read',
   'Write',
   'Edit',
@@ -251,7 +251,7 @@ async function runOnce(scenario: Scenario, ownerMode: 'scripted' | 'llm', runDir
       const phases: Phase[] = issue.phases ?? [{ stages: [], goal: 'Do the whole issue, and deliver it.', scripted: scenario.scripted.issues[i] ?? [] }]
       for (const [phaseIndex, phase] of phases.entries()) {
         const lastPhase = phaseIndex === phases.length - 1
-        // Each phase is a sitting of its own: a fresh session, which takes the work item up with work_resume.
+        // Each phase is a sitting of its own: a fresh session, which takes the work item up with work_item_resume.
         if (issue.phases) agentSession = undefined
         const fill = (line: string) => line.replace('{text}', issue.text).replace('{id}', issue.id).replace('{stages}', phase.stages.join(', '))
         const lines = phase.scripted.map(fill)

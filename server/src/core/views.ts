@@ -2,7 +2,7 @@ import type { DrillmasterEvent } from './events.js'
 import { judgeExperiments } from './experiments.js'
 import { feedbackOnDrillmaster } from './feedback.js'
 import { refOfGuid } from './refs.js'
-import { averageMeasure, lastItemsWithMeasure, measureDeliveredItems, splitMeasureByInput, type ItemMeasures } from './measures.js'
+import { averageMeasure, lastItemsWithMeasure, measureDeliveredItems, splitMeasureByLabel, type ItemMeasures } from './measures.js'
 import { findVersion, foldState, type ProjectState } from './state.js'
 
 export interface ProjectSummary {
@@ -12,6 +12,8 @@ export interface ProjectSummary {
   workflow_version: string
   work_items: number
   active: number
+  /** Work items Owner had abandoned (issue #44): no longer active. */
+  abandoned: number
   last_activity: string | null
 }
 
@@ -31,6 +33,7 @@ export function summarizeProject(projectId: string, events: readonly Drillmaster
     workflow_version: state.workflow!.version,
     work_items: items.length,
     active: items.filter((item) => item.status === 'active').length,
+    abandoned: items.filter((item) => item.status === 'abandoned').length,
     last_activity: lastEventAt(events),
   }
 }
@@ -84,7 +87,7 @@ export function projectView(projectId: string, events: readonly DrillmasterEvent
       last_5: averageMeasure(lastItemsWithMeasure(deliveredItems, measure), measure),
       all: averageMeasure(deliveredItems, measure),
       per_item: deliveredItems.map((item) => ({ work_item_id: item.work_item_id, issue: item.issue, value: item.values[measure] })),
-      by_input: workflow.inputs.map((input) => ({ input: input.name, options: splitMeasureByInput(deliveredItems, measure, input.name) })),
+      by_label: workflow.labels.map((label) => ({ label: label.name, options: splitMeasureByLabel(deliveredItems, measure, label) })),
     })),
     work_items: Object.values(state.workItems)
       .sort((a, b) => b.started_at.localeCompare(a.started_at))

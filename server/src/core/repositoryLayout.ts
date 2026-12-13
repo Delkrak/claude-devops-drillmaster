@@ -76,7 +76,8 @@ export function eventFolder(event: DrillmasterEvent): string {
 
 export const eventFile = (folder: string, writer: string, event: DrillmasterEvent) => `${folder}/${eventFolder(event)}/${writer}.jsonl`
 
-export const isComplete = (item: WorkItemState) => item.status === 'delivered' && item.post_mortems.includes('agent') && item.post_mortems.includes('drillmaster')
+/** Closed, delivered or abandoned (issue #44), with both post mortems: its branch merges to main. */
+export const isComplete = (item: WorkItemState) => item.status !== 'active' && item.post_mortems.includes('agent') && item.post_mortems.includes('drillmaster')
 
 const toJsonl = (lines: readonly unknown[]) => lines.map((line) => JSON.stringify(line)).join('\n') + (lines.length ? '\n' : '')
 
@@ -130,7 +131,7 @@ export function filesOfWriter(events: readonly DrillmasterEvent[], state: Projec
     branch: itemBranch(item.work_item_id),
     folder: itemFolder(folder, item.work_item_id),
     files: filesUnder(`${itemFolder(folder, item.work_item_id)}/`),
-    artifacts: ours.some((event) => event.type === 'work_item_delivered' && event.work_item_id === item.work_item_id) ? item.artifacts : [],
+    artifacts: artifactsOf(ours, item.work_item_id),
     complete: isComplete(item),
   }))
   return { project, versions, items: items.filter((entry) => Object.keys(entry.files).length > 0) }
@@ -165,8 +166,10 @@ export function isPublishMoment(event: DrillmasterEvent) {
     case 'retrospective_ran':
     case 'owner_decided':
     case 'work_item_delivered':
+    case 'work_item_abandoned':
     case 'post_mortem_written':
     case 'work_item_updated':
+    case 'work_item_edited':
     case 'change_staged':
     case 'stage_rebased':
     case 'stage_handed_in':
@@ -179,4 +182,14 @@ export function isPublishMoment(event: DrillmasterEvent) {
 }
 
 export const mergeMessage = (item: WorkItemState) =>
-  `${item.work_item_id} (${item.issue}): delivered as ${item.pr ?? 'no PR'} on workflow ${item.workflow_version}, ${item.rejections} gate rejection${item.rejections === 1 ? '' : 's'}`
+  item.status === 'abandoned'
+    ? `${item.work_item_id} (${item.issue}): abandoned ${abandonedWhere(item)} on workflow ${item.workflow_version}: ${(item.abandoned?.why ?? '').trim().split('\n')[0]!.trim()}`
+    : `${item.work_item_id} (${item.issue}): delivered ${item.pr ? `as ${item.pr} ` : ''}on workflow ${item.workflow_version}, ${item.rejections} gate rejection${item.rejections === 1 ? '' : 's'}`
+
+const abandonedWhere = (item: WorkItemState) => (item.abandoned?.stage == null ? 'past its last step' : `at step ${item.abandoned.stage}.${item.abandoned.step}`)
+
+/** The artifacts of a work item that these events hold: its reports' and gate hand-ins', and an old delivery's. */
+const artifactsOf = (events: readonly DrillmasterEvent[], workItemId: string) =>
+  events.flatMap((event) =>
+    (event.type === 'work_reported' || event.type === 'gate_submitted' || event.type === 'work_item_delivered') && event.work_item_id === workItemId ? (event.artifacts ?? []) : [],
+  )

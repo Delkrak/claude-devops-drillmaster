@@ -11,6 +11,7 @@ import { Tip } from '../ui/workflow/Tip'
 import { keyMeasuresOf } from './measures'
 import { ProjectNav, stagedIndicatorOf } from './ProjectNav'
 import { type OpenItems } from './workflow/describe'
+import { KeyFormat } from './workflow/KeyFormat'
 import { MeasureTrends } from './workflow/MeasureTrends'
 import { Overview } from './workflow/Overview'
 import { StageModal } from './workflow/StageModal'
@@ -80,7 +81,7 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
     <Shell title="Overview" version={version} aside={<ProjectNav projectId={projectId} at={at} version={version} nowHref={href.workflow(projectId)} currentPage="workflow" staged={staged} />}>
       <Loading loaded={loaded}>
         {(page) => {
-          const activeCount = new Set([...page.stages.flatMap((stage) => stage.here_now), ...page.waiting_to_deliver].map((item) => item.work_item_id)).size
+          const activeCount = new Set([...page.stages.flatMap((stage) => stage.here_now), ...page.waiting_to_deliver, ...page.at_built_in_step].map((item) => item.work_item_id)).size
           const waitingCount = new Set(page.stages.flatMap((stage) => stage.waiting_here ?? []).map((item) => item.work_item_id)).size
           const inProgressCount = Math.max(0, activeCount - waitingCount)
           const fmt = (value: number | null) => (value === null ? '—' : String(Math.round(value * 100) / 100))
@@ -115,7 +116,7 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
           const toggleAllStages = () => setOpenStages(allOpen ? new Set() : new Set(page.stages.map((stage) => stage.guid)))
           return (
             <PipelineColumn>
-              <FirstScreen testId="first-screen" objective={projectData?.summary.objective} kpis={kpis}>
+              <FirstScreen testId="first-screen" objective={projectData?.summary.objective} keyFormat={<KeyFormat pattern={page.key_pattern} />} kpis={kpis}>
                 <Overview
                   page={page}
                   openStages={openStages}

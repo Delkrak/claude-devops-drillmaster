@@ -1,4 +1,4 @@
-# claude-devops-drillmaster
+# claude-drillmaster
 
 Drillmaster is a drill sergeant trained in agile, who runs your agentic development workflow like a
 bootcamp: every work item runs through your workflow step by step and gate by gate, and the work
@@ -7,11 +7,13 @@ traces and work reports feed the workflow retrospectives that keep it improving.
 ## Install
 
 ```
-/plugin marketplace add Delkrak/claude-devops-drillmaster
-/plugin install devops-drillmaster@claude-devops-drillmaster
+/plugin marketplace add Delkrak/claude-drillmaster
+/plugin install drillmaster@claude-drillmaster
 ```
 
 ## Upgrading
+
+Installed before 0.16.0? Move first, as the next section says.
 
 An upgrade moves two versions, in this order.
 
@@ -22,22 +24,22 @@ update another folder's install than the one it runs in, and then say the plugin
 session of the project (this works in the Claude desktop app, which has no `/plugin`):
 
 ```
-claude plugin marketplace update claude-devops-drillmaster
-claude plugin uninstall devops-drillmaster@claude-devops-drillmaster --scope project
-claude plugin install devops-drillmaster@claude-devops-drillmaster --scope project
+claude plugin marketplace update claude-drillmaster
+claude plugin uninstall drillmaster@claude-drillmaster --scope project
+claude plugin install drillmaster@claude-drillmaster --scope project
 ```
 
-`claude plugin list --json` shows every install of `devops-drillmaster@claude-devops-drillmaster`
+`claude plugin list --json` shows every install of `drillmaster@claude-drillmaster`
 with its `projectPath`: run the same uninstall and install in each of those worktree folders, and on
 every machine that works on the project. If `git status` then shows `.claude/settings.json`
-changed, read the diff before committing it: `devops-drillmaster@claude-devops-drillmaster` must
+changed, read the diff before committing it: `drillmaster@claude-drillmaster` must
 stay enabled. Then close the sessions still on the older plugin, and start a new one.
 
 **2. The pin**, `drillmaster.json` in the Drillmaster repository: the Drillmaster version that runs
 the project. A plugin serves every older pin of its own major version (0.11.0 serves a project
 pinned to 0.4.0, and replaces a 0.4.0 server still running), but while the pin is behind it writes
 nothing to the Drillmaster repository: older plugins can't read what it writes. Session start says
-so. Once every install is updated, **Owner** types `/devops-drillmaster:upgrade`: the pin moves to
+so. Once every install is updated, **Owner** types `/drillmaster:upgrade`: the pin moves to
 the plugin's version, what was kept on the machine is pushed, and work goes on without a restart.
 Only Owner's typed command moves it; a pin never moves back.
 
@@ -45,15 +47,83 @@ A pin newer than the plugin, or of another major version, isn't served: the tool
 and what to do (update the plugin). From a terminal, `node "<plugin folder>/server/bundle/cli.js"
 upgrade --project <work folder>` also moves the pin, after stopping the project's server.
 
+## Moving from devops-drillmaster
+
+Before 0.16.0 the plugin was `devops-drillmaster`, from the marketplace `claude-devops-drillmaster`
+(the repository `Delkrak/claude-devops-drillmaster`). A marketplace can't be renamed, so every
+install moves by hand, once per project and machine. Until it does, the old install can't update:
+its marketplace no longer holds `devops-drillmaster` (`claude plugin list --json` says "Plugin
+devops-drillmaster not found in marketplace claude-devops-drillmaster"). Never run both: each
+plugin's hooks fire, so every trace is recorded twice, and their two servers replace each other at
+every session start. While the old plugin is still enabled and installed in a folder, the new one
+says so at session start.
+
+Run the steps in a terminal, in the folder each names, with no session of the project open in any
+folder (in the Claude desktop app, a session in an unrelated folder may run them for you).
+
+**First, on the machine that commits, in the project's main checkout:**
+
+1. Close every session of the project, in every folder.
+2. `claude plugin list --json`: note each `devops-drillmaster@...` entry with its `scope` and
+   `projectPath`, in every project on the machine, not only this one. Step 4 uninstalls every
+   install from `claude-devops-drillmaster` on the machine, and this list is the only record of
+   where they were. Another project in it? Do its first step (below) now.
+3. `claude plugin uninstall devops-drillmaster@claude-devops-drillmaster --scope project`. This also
+   takes its key out of `enabledPlugins` in `.claude/settings.json`.
+4. `claude plugin marketplace remove claude-devops-drillmaster`. This takes the marketplace out of
+   `extraKnownMarketplaces` in `.claude/settings.json` and off the machine, and uninstalls every
+   other install from it, in every folder.
+5. `claude plugin marketplace add Delkrak/claude-drillmaster --scope project`
+6. `claude plugin install drillmaster@claude-drillmaster --scope project`
+7. Read the `.claude/settings.json` diff: `extraKnownMarketplaces` names `claude-drillmaster`,
+   `enabledPlugins` holds `"drillmaster@claude-drillmaster": true`, and nothing names
+   `devops-drillmaster` any more. Commit it on the main branch.
+
+**Another project on the same machine** with an install in step 2: its first step, before step 4,
+is step 3 in its root. Run no `marketplace remove` there: wherever it runs, it takes the marketplace
+off the whole machine, and the main checkout's commands then say "not found" and leave its
+settings as they were. After step 4, its `.claude/settings.json` still declares
+`claude-devops-drillmaster` in `extraKnownMarketplaces`, and no command can take that out any more:
+delete that entry by hand. (If step 4 came first, step 3 there says "not found in installed
+plugins" too: delete its `devops-drillmaster@claude-devops-drillmaster` line from `enabledPlugins`
+by hand as well.) Then steps 5 to 7 there.
+
+**Then each worktree of the project, before its next session:** if `git status` shows
+`.claude/settings.json` changed, discard that change; then merge the main branch. A worktree with
+an install of its own in step 2 lost it in step 4 (an uninstall there now says "not found in
+installed plugins", as it should); after the merge, run step 6 in it. An install from another
+marketplace, such as `devops-drillmaster@claude-coach`, which step 4 doesn't touch: in its
+`projectPath`, `claude plugin uninstall <its id> --scope <its scope>`, which works also when that
+marketplace no longer lists the plugin.
+
+**Then every other machine:** close its sessions; pull the main branch; note its installs as in
+step 2; `claude plugin marketplace remove claude-devops-drillmaster` (its installs from there go
+with it); `claude plugin marketplace add Delkrak/claude-drillmaster` (the committed settings
+already declare it; this adds it to the machine); uninstall each `devops-drillmaster@<other
+marketplace>` it noted; step 6 in each folder that had an install from `claude-devops-drillmaster`.
+`git status` should show no change; discard any.
+
+**Then the project:** change `devops-drillmaster` in the project's own files (its CLAUDE.md, docs,
+scripts) and commit. Start a session; **Owner** types `/drillmaster:upgrade` (Upgrading, step 2).
+Only once the pin has moved (while it is behind, workflow changes wait) change the workflow's texts
+that name `/devops-drillmaster:` commands, through a staged workflow change.
+
+Nothing else moves. Drillmaster's data lives in `~/.drillmaster`, which no `claude plugin` command
+touches, so events kept while the pin was behind are still there. The old project server runs until
+the first session of the new plugin replaces it. Work traces from before the move name the tools
+`mcp__plugin_devops-drillmaster_drillmaster__<tool>`; Drillmaster reads them as it reads
+`mcp__plugin_drillmaster_drillmaster__<tool>`. As with every upgrade, every machine moves before the
+pin does.
+
 ## How it is used
 
 The intended workflow, step by step. Who acts is in **bold**; the tool or hook is in `code`.
 
 **Once, to begin**
 
-1. **Owner** runs `/devops-drillmaster:setup`, states the objective and its measures, and names
+1. **Owner** runs `/drillmaster:setup`, states the objective and its measures, and names
    the Drillmaster repository: a private git repository that keeps everything of Drillmaster.
-2. **Agent** calls `workflow_retrospective(setup)`, and the server creates workflow `0.0.0`. It
+2. **Agent** calls `workflow_setup`, and the server creates workflow `0.0.0`. It
    holds only the objective: no work stages, work policies or workflow experiments yet. The server
    pushes the pin and the workflow to the repository's main first, then writes `.drillmaster` into
    the work folder.
@@ -66,23 +136,30 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
 
 **Every work item**
 
-4. **Owner** gives Agent an issue, and says which part of it this sitting is for (for example "only
-   capture it today"). The `UserPromptSubmit` hook records Owner's words as a work trace.
-5. **Agent** calls `work_start` with the issue, what it is about, and the work stages this session
-   works on. It gets its token and the first work step in full: the stage's purpose, the step's
-   instruction, the gate, each rule with how it is verified, what to report, the inputs to set,
-   and the `work_gate` call to fill in. The `PostToolUse` hook binds the session to the work item.
-   - **A later sitting** is a fresh session: `work_resume` takes the work item up for the stages
-     that session works on, with a new token that voids the old one. If the step it resumes at
-     allows an update and the workflow changed in between, the work item updates first.
-   - When the last stage of the sitting is done, the result says so, and Agent stops there.
+4. **Owner** gives Agent an issue by its ticket's key (`KEE-2132`, `#12`, `owner/repo#12`), and
+   says which part of it this sitting is for (for example "only capture it today"). Without a key,
+   Agent creates the ticket or asks Owner for its key: it never makes one up. The
+   `UserPromptSubmit` hook records Owner's words as a work trace.
+5. **Agent** calls `work_item_start` with the key, a title (what the work item is, in one line),
+   what it is about, the labels it can tell at start, and the last work stage this sitting works on
+   (`target_stage`). It gets its token and the first work step in full: the stage's purpose, the
+   step's instruction, the gate, each rule with how it is verified, what to report, the labels it
+   waits for, and the `work_item_gate` call to fill in. The `PostToolUse` hook binds the session to
+   the work item.
+   - **A later sitting** is a fresh session: `work_item_resume` takes the work item up by its key
+     or its work item id, through the stage that session works on, with a new token that voids the
+     old one. If the step it resumes at allows an update and the workflow changed in between, the
+     work item updates first.
+   - When the sitting's last stage is done, the result says so, and Agent stops there.
+   - `work_item_update` changes the work item's key, title or description, saying why.
 6. For each work step, in order:
    1. **Agent** does the work the step's instruction gives. Every tool call is recorded by the
       `PreToolUse` and `PostToolUse` hooks (`PostToolUseFailure` when it failed), with what the
       workflow's tool captures keep of its output, or else its last lines.
-   2. **Agent** reports in real time with `work_report`: impediments, better ways, decisions,
-      questions and assumptions.
-   3. **Agent** hands in the gate with `work_gate`, with one self check per rule, and the work item inputs it sets.
+   2. **Agent** reports in real time with `work_item_report`: impediments, better ways, decisions,
+      questions and assumptions, with files that show them (`artifacts`).
+   3. **Agent** hands in the gate with `work_item_gate`, with one self check per rule, the labels it
+      reports, and files that show the result (`artifacts`).
       - **Self gate:** accepted or rejected at once.
       - **Drillmaster gate:** the reviewer (`claude -p`) judges it from the rules, the work reports
         and the work traces.
@@ -97,9 +174,9 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
         path") sends it back, so Agent can hand in a revised version. Each decision is recorded
         with `via: chat` and the event of Owner's words. When the reviewer reads Owner's words
         and decides nothing, it says why in one sentence: Agent sees it with what waits for
-        Owner, and the retrospective reads it. The same goes for skips Owner decides,
-        Owner's inputs and hand-ins of the staged change. Answers Agent fills in itself are recorded as
-        Agent's, never as Owner's.
+        Owner, and the retrospective reads it. The same goes for skips Owner decides and
+        hand-ins of the staged change. Answers Agent fills in itself are recorded as Agent's, never
+        as Owner's.
       - **A skip Owner asks for in advance:** for a skip Owner decides, the reviewer reads Owner's
         words since the work item started, after Owner last decided at that step. Words said before
         the step count only to skip it, and only when Owner names the step by its number and its
@@ -108,23 +185,28 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
         the step. The prompt that starts or resumes a work item is not read for it yet: say it once
         the work is under way. Hooks only inform and remind: when something waits for Owner,
         the `UserPromptSubmit` hook reminds Agent that Drillmaster reads Owner's words when
-        `work_status` is called.
+        `work_item_status` is called.
    4. The result shows the next step in full, or where a rejection sends the work back to.
    5. At the end of each work stage, the work item's events are committed and pushed to its own
       branch in the Drillmaster repository.
-7. With no work stages yet (workflow `0.0.0`), there are no gates: **Agent** does its best, and
-   **Owner** steps in where needed. Owner's inputs are recorded, and the workflow grows from them.
-8. **Agent** calls `work_deliver` once every gate has passed, with a summary and artifacts such as
-   screenshots. **Drillmaster** writes its post mortem in the background, and in it judges each
-   measure the workflow defines, at the step that should have caught each occurrence.
-9. **Agent** writes its own post mortem with `work_post_mortem`: what to keep, what to change, how
-   the experiments did, and anything else. With both post mortems written, the work item's branch is
+7. With no work stages yet (workflow `0.0.0`), each work item has one built-in step, `0.1` "do the
+   work", a self gate with no rules: **Agent** does its best and hands it in, and **Owner** steps in
+   where needed. Owner's inputs are recorded, and the workflow grows from them.
+8. **Agent** calls `work_item_deliver` once every gate has passed, with its own post mortem: what to
+   keep, what to change, and how the experiments did. The work item is closed, and its summary is
+   Agent's last accepted gate hand-in. **Drillmaster** writes its post mortem in the background, and
+   in it judges each measure the workflow defines, at the step that should have caught each
+   occurrence.
+   **Agent** calls `work_item_abandon` instead when **Owner** says to end the work item early, with
+   a reason and its post mortem: **Drillmaster** reads only whether Owner said it, and the work item
+   is closed where it stopped. It keeps its key and counts in no measure.
+9. With both post mortems written (delivered or abandoned), the work item's branch is
    squash-merged into the Drillmaster repository's main branch as one commit.
 
 **When Owner calls for it**
 
-10. **Owner** runs `/devops-drillmaster:retrospective`.
-11. **Agent** calls `workflow_retrospective(run)`. **Drillmaster** first judges the last
+10. **Owner** runs `/drillmaster:retrospective`.
+11. **Agent** calls `workflow_retrospective`. **Drillmaster** first judges the last
     retrospective's actions, then reads the post mortems, the work reports, Owner's inputs, the
     measures, and where each defined measure happened. It returns its findings only, with the
     server's verdicts on the running experiments: no changes yet.
@@ -133,7 +215,7 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
 13. **Agent** stages each change to the Drillmaster workflow that **Owner** asks for or says yes to
     with `workflow_stage(add)`: one line in Owner's words,
     its purpose, its workflow operations, and what it means for open work items (**redo** the steps
-    it touched, or **go through** it at the next step). `amend`, `remove` and `show` shape it. There is
+    it touched, or **go through** it at the next step). `patch`, `remove` and `show` shape it. There is
     one staged change per project, shared by every machine, and **Owner** watches the workflow after
     it, marked, on the viewer's process page. Staging works outside a retrospective too.
     **Drillmaster** stages a change only when it finds **Owner** asking for that change to the
@@ -160,19 +242,19 @@ sequenceDiagram
     participant Rev as Reviewer (claude -p)
 
     Owner->>Agent: /setup: objective + measures
-    Agent->>DM: workflow_retrospective(setup)
+    Agent->>DM: workflow_setup
     Hooks->>DM: SessionStart: register session
     DM-->>Agent: brief
-    Owner->>Agent: "do issue #12"
+    Owner->>Agent: "do KEE-12"
     Hooks->>DM: UserPromptSubmit (work trace)
-    Agent->>DM: work_start
+    Agent->>DM: work_item_start (key, title, labels)
     DM-->>Agent: token, first work step in full
     Hooks->>DM: PostToolUse: bind session
     loop every work step
         Agent->>Agent: does the work
         Hooks->>DM: Pre/PostToolUse (work traces)
-        Agent->>DM: work_report
-        Agent->>DM: work_gate
+        Agent->>DM: work_item_report
+        Agent->>DM: work_item_gate
         alt Self gate
             DM-->>Agent: accepted / rejected
         else Drillmaster gate
@@ -184,17 +266,16 @@ sequenceDiagram
             Agent->>Owner: the work, asked in Agent's own words
             Owner->>Agent: yes, or no and what to change
             Hooks->>DM: UserPromptSubmit / Stop: Owner's and Agent's words
-            Agent->>DM: work_status
+            Agent->>DM: work_item_status
             DM->>Rev: Owner's words + what Agent said
             Rev-->>DM: accepted or rejected, quoting Owner
             DM-->>Agent: passed, or sent back
         end
     end
-    Agent->>DM: work_deliver (summary, artifacts)
+    Agent->>DM: work_item_deliver (post mortem)
     DM->>Rev: Drillmaster's post mortem
-    Agent->>DM: work_post_mortem
     Owner->>Agent: /retrospective
-    Agent->>DM: workflow_retrospective(run)
+    Agent->>DM: workflow_retrospective
     DM->>Rev: post mortems + work reports + measures
     Rev-->>DM: findings
     Agent->>Owner: the findings
@@ -220,19 +301,19 @@ sequenceDiagram
 
 | Skill | What it does |
 |---|---|
-| `/devops-drillmaster:concept` | Explains the Drillmaster concept: the philosophy, the chain of command and the workflow. |
-| `/devops-drillmaster:setup` | Owner sets the objective, its measures and the Drillmaster repository, and Drillmaster creates workflow `0.0.0`, which holds only that objective. |
-| `/devops-drillmaster:open` | Opens this project's viewer in your browser and gives its address as a link, starting the project's server when it isn't running. Works from the Claude desktop app's Code tab, in the work folder or a worktree of it. |
-| `/devops-drillmaster:work` | How Agent runs a work item with the drillmaster tools: start it, do each step, report, hand in each gate, ask Owner, deliver, then write the post mortem. |
-| `/devops-drillmaster:upgrade` | Owner types it to move the project's pin to the version of the plugin the session runs, after updating the plugin everywhere (see Upgrading). |
-| `/devops-drillmaster:retrospective` | Drillmaster's findings, talked through with Owner; each change Owner agrees is staged, handed in, approved by its hand-in number in Owner's own words, and applied as one workflow version with one workflow experiment. |
+| `/drillmaster:concept` | Explains the Drillmaster concept: the philosophy, the chain of command and the workflow. |
+| `/drillmaster:setup` | Owner sets the objective, its measures and the Drillmaster repository, and Drillmaster creates workflow `0.0.0`, which holds only that objective. |
+| `/drillmaster:open-viewer` | Opens this project's viewer and gives its address as a link, starting the project's server when it isn't running. In the Claude desktop app's Code tab it opens in Claude's own browser pane; elsewhere in your browser. Works in the work folder or a worktree of it. |
+| `/drillmaster:work` | How Agent runs a work item with the drillmaster tools: start it by its ticket's key, do each step, report, report its labels, hand in each gate, ask Owner, and deliver it with the post mortem. |
+| `/drillmaster:upgrade` | Owner types it to move the project's pin to the version of the plugin the session runs, after updating the plugin everywhere (see Upgrading). |
+| `/drillmaster:retrospective` | Drillmaster's findings, talked through with Owner; each change Owner agrees is staged, handed in, approved by its hand-in number in Owner's own words, and applied as one workflow version with one workflow experiment. |
 
 The concept lives in [`skills/concept/SKILL.md`](skills/concept/SKILL.md). Everything else in
 Drillmaster is built on it.
 
 ## The Drillmaster server
 
-`server/` is the npm package `claude-devops-drillmaster`. It is the only thing that stores anything:
+`server/` is the npm package `drillmaster`. It is the only thing that stores anything:
 
 - the plugin's MCP server (`drillmaster mcp`) forwards Agent's tool calls to it;
 - the hooks send their traces to its REST endpoints.
@@ -254,7 +335,7 @@ on different versions run side by side and know nothing of each other.
 - While the pin is behind the server's version, the server serves and records, but writes nothing
   to the Drillmaster repository, and workflow changes wait. It reads the pin when it first needs it
   and again after each sync, so a pin another machine moves past it holds its writes too.
-- `/devops-drillmaster:upgrade` (the `drillmaster_upgrade` tool) moves the pin to the server's
+- `/drillmaster:upgrade` (the `drillmaster_upgrade` tool) moves the pin to the server's
   version when Owner's latest message is that command; the server pushes what it kept and serves
   on. `drillmaster upgrade` does the same from a terminal, stopping the server first.
 - In a folder without `.drillmaster`, setup is all Drillmaster does. It runs on the plugin's own
@@ -267,22 +348,26 @@ on different versions run side by side and know nothing of each other.
 
 | MCP tool | What it does |
 |---|---|
-| `workflow_get` | Describes the workflow: the objective, the work stages and work steps, the rules, the work item inputs and the experiments with their verdicts. |
-| `work_start` | Starts a work item at its first step, for the stages this session works on. Returns the token and the first step in full. |
-| `work_resume` | Takes up an open work item in a later session, for the stages that session works on. Returns a new token and the step to do. |
-| `work_skip` | Skips the current step when the workflow marks it skippable; the step says who decides. |
-| `work_input` | Sets or changes one of Agent's work item inputs after its place; a step that now applies is gone back to. |
-| `work_report` | A work report in real time: impediment, better way, decision, question, assumption, required, or an added step after delivery. |
-| `work_gate` | Hands in the current step's gate, with one self check per rule and Agent's work item inputs. Returns the verdict and the next step in full. |
-| `work_deliver` | Delivers the work item, with a summary and artifacts. |
-| `work_post_mortem` | Agent's workflow post mortem. |
-| `workflow_retrospective` | `setup` creates workflow `0.0.0`. `run` returns Drillmaster's findings, at any time. |
-| `workflow_stage` | The staged change to the Drillmaster workflow: `add`, `amend`, `remove` (each only on Owner's own words asking for that change, one yes per change) and `show` its changes, `hand_in` for Drillmaster's review and Owner's approval, `rebase` onto a workflow that moved, `apply` the approved hand-in, `drop` it once Owner says so. |
-| `work_status` | Shows where a work item is, with its work reports, work traces, and what waits for Owner; reads Owner's words and records Owner's decisions. |
-| `viewer_open` | Opens the project's read-only viewer in Owner's browser and gives its address, starting the project's server when it isn't running. |
-| `drillmaster_upgrade` | Moves the project's pin to the plugin's version when Owner's latest message is `/devops-drillmaster:upgrade`; says what moved or what stands in the way. Answered by the plugin itself. |
+| `workflow_get` | Describes the workflow: the objective, the work stages and work steps, the rules, the work item labels, the project's key pattern and the experiments with their verdicts. |
+| `workflow_find` | Returns the parts of the workflow that refs name (`rule pr 1.1`, `step 2.1`, `label ui`, ...) or words find, each with its full text and its links both ways: the steps that check a rule, what reads a label, a step's rules with their text. Takes `refs`, `text` and `version`. |
+| `workflow_setup` | Creates workflow `0.0.0`, once per project: the objective, its measures and the Drillmaster repository. |
+| `workflow_retrospective` | Returns Drillmaster's findings, at any time. It takes no arguments. |
+| `workflow_stage` | The staged change to the Drillmaster workflow: `add`, `patch`, `remove` (each only on Owner's own words asking for that change, one yes per change) and `show` its changes, `hand_in` for Drillmaster's review and Owner's approval, `rebase` onto a workflow that moved, `apply` the approved hand-in, `drop` it once Owner says so. |
+| `work_item_start` | Starts a work item by its ticket's key, with a title, a description, the labels Agent reports at start and the last stage this session works on (`target_stage`). Returns the token and the first step in full. |
+| `work_item_resume` | Takes up an open work item in a later session, by its key or its work item id, through the stage that session works on. Returns a new token and the step to do. |
+| `work_item_update` | Changes the work item's key, title or description, saying why. |
+| `work_item_skip` | Skips the current step when the workflow marks it skippable; the step says who decides. With labels that make the step not apply, it is skipped by its condition. |
+| `work_item_report` | A work report in real time, with files that show it: impediment, better way, decision, question, assumption, required, or an added step after delivery. |
+| `work_item_gate` | Hands in the current step's gate, with one self check per rule, the labels Agent reports and files that show the result. Returns the verdict and the next step in full. |
+| `work_item_deliver` | Delivers the work item with Agent's workflow post mortem, once every gate has passed. Its summary is the last accepted gate hand-in. |
+| `work_item_abandon` | Closes a work item early, by its key or its work item id, once Owner said in Owner's own words to abandon it, with Agent's reason and workflow post mortem. It keeps its key, counts in no measure and can't be resumed. |
+| `work_item_status` | Shows where a work item is, its labels and the labels it waits for, with its work reports, work traces, and what waits for Owner; reads Owner's words and records Owner's decisions. Names the work item by Agent's token, or by a key or work item id for any work item of the project, without taking it over. |
+| `work_item_find` | Lists the project's work items and finds them by `text`, `keys`, `states`, where they are (`at`), what they wait for (`waiting`) and `labels`, up to `limit`, without a token: the item Owner names by words, a ticket's earlier work, what waits for Owner. |
+| `viewer_open` | Opens the project's read-only viewer in Owner's browser, or with `system_browser: false` leaves that to Agent (Claude's browser pane), and gives its address, starting the project's server when it isn't running. |
+| `drillmaster_upgrade` | Moves the project's pin to the plugin's version when Owner's latest message is `/drillmaster:upgrade`; says what moved or what stands in the way. Answered by the plugin itself. |
 
-Every work tool answers in markdown, for Agent, and with the same data as `structuredContent`.
+Every work tool answers in markdown, for Agent, and with the same data as `structuredContent`. A
+call to a tool or a field the tools had before 0.15 is refused with the call to make now.
 
 **Measures.** Drillmaster counts four measures from the events:
 - `gate_rejections_per_item`;
@@ -306,19 +391,30 @@ experiment's version, the server judges it: the null hypothesis is rejected when
 baseline by more than the standard deviation, and the experiment is kept only if that holds and the
 target is met.
 
-**Work item inputs** are options set at `work_start` or at a work step (for example whether a work
-item is a bug or a feature), by Agent, Drillmaster or Owner. Work can't go on without them, and
-measures can be split by them.
+**Keys.** A work item is found by its ticket's key: a tracker key such as `KEE-2132` (stored in
+capitals), a GitHub issue `#12`, or `owner/repo#12`. A project whose keys look different sets its
+own pattern at a retrospective (`set_key_pattern`); a new key must then match it whole. A key is
+unique among open work items, and its title says what the work item is. Work items started before
+0.15 keep the issue they were started with, read as key and title.
+
+**Work item labels** are what Agent reports about a work item, true or false (for example whether
+it is a bug, or changes a screen), each defined in the workflow with what it means (`add_label`,
+`change_label`, `remove_label`). Agent reports them as a patch with the call that moves the work
+item (`labels: {"bug": true}` on `work_item_start`, `work_item_gate` and `work_item_skip`), and
+argues them in a decision report, or at start in the description. Drillmaster checks every label a
+call adds or changes, as at a Drillmaster gate; when it disagrees, the call is refused with why.
+Owner is never asked. Measures can be split by them.
 
 **Conditions.** A stage or step can apply only to some work items, the way a pipeline step's `if`
-does: `"if": "kind == 'bug'"`, with `==`, `!=`, `in [...]`, `&&`, `||` and `!`. Drillmaster skips
-it for the others, saying why. An `if` reads only inputs set at start or at an earlier step; a step
-whose `if` waits for an input that isn't set yet holds the work item there. When Agent changes an
-input and a skipped step now applies, the work item goes back to it.
+does: `"if": "ui and not build"`, label names joined with `and`, `or`, `not` and parentheses.
+Drillmaster skips it for the others, saying why. A step or stage that can't be told without a label
+not reported yet waits for it: results list it under `waiting_for_labels`, and a call that needs it
+is refused until Agent sends it. A label Agent changes counts for the steps ahead; the steps passed
+stay passed. Conditions written before 0.15 (`kind == 'bug'`) are read as labels.
 
 **Versions** follow semver. A change to the path or its checks (a stage, step, gate or rule
 reference, whether a step can be skipped, or when it applies) is major; a change to what Agent is
-told (an instruction, a rule's text, a work item input, a new experiment, when a work item updates) is minor; anything
+told (an instruction, a rule's text, a work item label, a new experiment, when a work item updates) is minor; anything
 else is a patch. Every event records the workflow and Drillmaster versions it was made under.
 
 **Updates.** A work item runs on the workflow version it started on. A step can allow an update
@@ -340,12 +436,12 @@ item's own makes it wait for a step whose level allows the update, then take eve
 Work items that went through a change count in its experiment, as the rest do.
 
 **Skippable steps.** A step can be skippable (`"skippable": "self" | "drillmaster" | "owner"`), for
-example a production test that not every work item needs. Agent asks with `work_skip` at that
+example a production test that not every work item needs. Agent asks with `work_item_skip` at that
 step, and the step says who decides. Only the current step can be skipped; there is no late start.
 Owner can still decide a skip ahead of time, by naming the step in full: "skip step 2.2 README".
 
 **References.** Every component of a workflow is named the same way everywhere: `step 1.2`,
-`stage 1`, `rule pr 1.1`, `policy pr`, `input kind`, and `tool work_deliver` for Drillmaster's
+`stage 1`, `rule pr 1.1`, `policy pr`, `label bug`, and `tool work_item_deliver` for Drillmaster's
 own tools. Where a field fixes the kind, it is left out (`"step": "1.2"`). Behind each is a GUID
 that stays with the component across versions, so its history can be followed.
 
@@ -362,8 +458,9 @@ review sees them. Agent keeps full agency: nothing is run for it. A retrospectiv
 removes the rules, which start empty.
 
 **Owner inputs.** Owner's chat prompts are Owner inputs. Each belongs to what it leads to: one after
-which Agent calls `work_start` or `work_resume` starts or resumes that work item, one after which
-Agent calls `workflow_retrospective` belongs to the retrospective, and any other to the work item
+which Agent calls `work_item_start` or `work_item_resume` starts or resumes that work item, one
+after which Agent calls `workflow_setup`, `workflow_retrospective` or `workflow_stage` belongs to the
+retrospective, and any other to the work item
 the session is on. One that Drillmaster read as Owner accepting a question is a decision, not
 friction. The measures the workflow defines are judged from them, with the rest of the
 work item's trace.
@@ -404,8 +501,8 @@ claude --plugin-dir <path to this repo>
 The CLI:
 
 ```
-drillmaster open      # this project's viewer in your browser (in Claude: /devops-drillmaster:open)
-drillmaster upgrade   # pin the project to this Drillmaster (in Claude: Owner types /devops-drillmaster:upgrade)
+drillmaster open-viewer   # this project's viewer in your browser (in Claude: /drillmaster:open-viewer)
+drillmaster upgrade   # pin the project to this Drillmaster (in Claude: Owner types /drillmaster:upgrade)
 drillmaster init --objective "<Owner's objective>" --measure gate_rejections_per_item --repository <git url> [--folder <name>]
 drillmaster inspect [--json]
 ```
@@ -413,10 +510,11 @@ drillmaster inspect [--json]
 ## The viewer
 
 Each project's server also serves a read-only web viewer of that project at its own address,
-on a port that changes from run to run. To open it, type `/devops-drillmaster:open` in a Claude
-session in the work folder or a worktree of it, or run `drillmaster open` there. Both start the
-project's server when it isn't running, open your browser and give the address;
-`DRILLMASTER_BROWSER=none` gives only the address. Each page answers one question for Owner:
+on a port that changes from run to run. To open it, type `/drillmaster:open-viewer` in a Claude
+session in the work folder or a worktree of it, or run `drillmaster open-viewer` there. Both start
+the project's server when it isn't running and give the address. In the Claude desktop app's Code
+tab the viewer opens in Claude's own browser pane, beside the chat; anywhere else, and when the
+pane can't open it, in your browser. `DRILLMASTER_BROWSER=none` gives only the address. Each page answers one question for Owner:
 - **Workflow** (it opens here): the pipeline, where the work items are, and where each measure the
   workflow shows happened, as a pill in its colour with its short name and count (`PF 2`). The
   overview comes first; scrolling brings in each stage's steps.
@@ -478,7 +576,7 @@ Under `<folder>/` in the Drillmaster repository:
 | `drillmaster/<writer>.jsonl` | Drillmaster's own judgements with no work item (complaint groupings). |
 | `items/<work_item_id>/events/<writer>.jsonl` | A work item's events. |
 | `items/<work_item_id>/traces/<writer>.jsonl` | A work item's work traces. |
-| `items/<work_item_id>/artifacts/` | What a delivery showed, such as screenshots. |
+| `items/<work_item_id>/artifacts/` | The files Agent handed in with its reports and gates, such as screenshots, each named `<event id>-<name>`. |
 
 An event with a work item always goes to its item. In the repository, a workflow event names its
 version's file (`workflow_file`) instead of holding the workflow; the import puts it back.
@@ -544,7 +642,7 @@ only the reviewer reads Owner's words. Run `npm run bundle` first when the serve
 only a folder `create` made.
 
 `--seed` gives the sandbox project a workflow to change: workflow 1.0.0 from
-`server/scripts/sandbox-seed.json` (plan, build and deliver, with rules, an input and a tool
+`server/scripts/sandbox-seed.json` (plan, build and deliver, with rules, a label and a tool
 capture). It goes through the plugin's own tools and hooks, as a dialogue would: staged, handed in,
 approved by "Sandbox seed: yes to hand-in 1" and applied. The hand-in is reviewed by the real
 reviewer (`claude`, or `--reviewer <value>`), so seeding takes about half a minute.

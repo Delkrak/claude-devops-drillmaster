@@ -5,7 +5,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DotDrillmasterResolver, projectKey } from '../../src/adapters/projects.js'
 import { Drillmaster } from '../../src/app.js'
 import { VERSION } from '../../src/version.js'
+import { OLD_UPGRADE_COMMAND } from '../oldNames.js'
 import { OBJECTIVE, pinByHand, reviewOf, stageAndApply, tempDir, testPorts } from '../helpers.js'
+import { useRepositoryTimeout } from '../repositoryTimeout.js'
+
+useRepositoryTimeout()
 
 // A server whose pin is behind its build (Keeper: pinned 0.4.0, served by a newer plugin) serves
 // and records, but writes nothing to the Drillmaster repository: older builds can't read what it
@@ -38,7 +42,7 @@ async function newProject(name: string) {
   await mkdir(work)
   execFileSync('git', ['init', '--quiet'], { cwd: work })
   const setUp = machine(`w_setup_${name}`)
-  const setup = await setUp.callTool(work, 'workflow_retrospective', { action: 'setup', objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: name })
+  const setup = await setUp.callTool(work, 'workflow_setup', { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: drillmasterRepository, folder: name })
   expect(setup.isError).toBeUndefined()
   await setUp.idle()
 }
@@ -60,7 +64,7 @@ describe('a server whose pin is behind its build', () => {
     const applied = await stageAndApply(behind, scripted, work, timeIt(1), { sessionId: 's_b' })
     await behind.idle()
     expect(applied.isError).toBe(true)
-    expect(textOf(applied)).toMatch(/writes nothing to the Drillmaster repository while the project is pinned to Drillmaster 0\.4\.0.*\/devops-drillmaster:upgrade.*apply again/s)
+    expect(textOf(applied)).toMatch(/writes nothing to the Drillmaster repository while the project is pinned to Drillmaster 0\.4\.0.*\/drillmaster:upgrade.*apply again/s)
     expect(filesOnMain().filter((file) => file.includes('w_b'))).toEqual([])
     expect((await behind.events(work)).some((event) => event.type === 'change_staged')).toBe(true)
     // A hold is no failure of the repository: the next session isn't told it couldn't be updated.
@@ -82,7 +86,7 @@ describe('a server whose pin is behind its build', () => {
     expect(held.isError).toBe(true)
     expect(pinOnMain()).toEqual({ drillmaster_version: '0.4.0' })
     expect(filesOnMain().filter((file) => file.includes('w_l'))).toEqual([])
-    await behind.hook(work, 'UserPromptSubmit', { session_id: 's_l', prompt: '/devops-drillmaster:upgrade' })
+    await behind.hook(work, 'UserPromptSubmit', { session_id: 's_l', prompt: '/drillmaster:upgrade' })
     expect(await behind.movePin(work)).toMatchObject({ from: '0.4.0', to: VERSION, moved: true, published: true })
     expect(pinOnMain()).toEqual({ drillmaster_version: VERSION, layout: 2 })
     expect(filesOnMain().some((file) => file.includes('w_l'))).toBe(true)
@@ -141,11 +145,11 @@ describe("moving the pin on Owner's words", () => {
     const behind = machine('w_f')
     await behind.hook(work, 'SessionStart', { session_id: 's_f', source: 'startup' })
     await behind.idle()
-    await expect(behind.movePin(work)).rejects.toThrow(/only when Owner's latest message is the command \/devops-drillmaster:upgrade\. Nothing moved/)
+    await expect(behind.movePin(work)).rejects.toThrow(/only when Owner's latest message is the command \/drillmaster:upgrade\. Nothing moved/)
     // Claude Code's own /upgrade is about Owner's plan, not Drillmaster.
     await prompt(behind, 's_f', '/upgrade')
     await expect(behind.movePin(work)).rejects.toThrow(/Owner's latest message is "\/upgrade"/)
-    await prompt(behind, 's_f', '/devops-drillmaster:upgrade')
+    await prompt(behind, 's_f', '/drillmaster:upgrade')
     await prompt(behind, 's_f', 'and fix the tests')
     await expect(behind.movePin(work)).rejects.toThrow(/Owner's latest message is "and fix the tests"/)
     expect(JSON.parse(git(drillmasterRepository, 'show', 'main:words/drillmaster.json'))).toEqual({ drillmaster_version: '0.4.0' })
@@ -160,7 +164,7 @@ describe("moving the pin on Owner's words", () => {
     const held = await stageAndApply(behind, scripted, work, timeIt(5), { sessionId: 's_g' })
     expect(held.isError).toBe(true)
     expect(filesOnMain().filter((file) => file.includes('w_g'))).toEqual([])
-    await prompt(behind, 's_g', '/devops-drillmaster:upgrade')
+    await prompt(behind, 's_g', '/drillmaster:upgrade')
     expect(await behind.movePin(work)).toEqual({ from: '0.4.0', to: VERSION, moved: true, published: true })
     expect(JSON.parse(git(drillmasterRepository, 'show', 'main:upgrade/drillmaster.json'))).toMatchObject({ drillmaster_version: VERSION })
     expect(filesOnMain().some((file) => file.includes('w_g'))).toBe(true)
@@ -175,7 +179,21 @@ describe("moving the pin on Owner's words", () => {
     const older = machine('w_h')
     await older.hook(work, 'SessionStart', { session_id: 's_h', source: 'startup' })
     await older.idle()
-    await prompt(older, 's_h', '/devops-drillmaster:upgrade')
+    await prompt(older, 's_h', '/drillmaster:upgrade')
     await expect(older.movePin(work)).rejects.toThrow(/never moves back/)
+  })
+
+  // Keeper is pinned to 0.14.0, the last version before the plugin's rename; round 17 is 0.15.0.
+  it.each(['0.14.0', '0.15.0'])('moves a pin of %s, from before the rename, to its version on /drillmaster:upgrade alone', async (pinned) => {
+    await newProject(`renamed-${pinned.replaceAll('.', '-')}`)
+    await pin(pinned)
+    const behind = machine(`w_r${pinned.split('.')[1]}`)
+    await behind.hook(work, 'SessionStart', { session_id: 's_r', source: 'startup' })
+    await behind.idle()
+    await prompt(behind, 's_r', OLD_UPGRADE_COMMAND)
+    await expect(behind.movePin(work)).rejects.toThrow(/only when Owner's latest message is the command \/drillmaster:upgrade.*Nothing moved/s)
+    await prompt(behind, 's_r', '/drillmaster:upgrade')
+    expect(await behind.movePin(work)).toMatchObject({ from: pinned, to: VERSION, moved: true })
+    expect(JSON.parse(git(drillmasterRepository, 'show', `main:${folder}/drillmaster.json`))).toMatchObject({ drillmaster_version: VERSION })
   })
 })

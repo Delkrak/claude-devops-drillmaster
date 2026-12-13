@@ -225,7 +225,7 @@ export function StepModal({
   stage: { n: number; name: string }
   step: StepModalStep
   process?: StepProcess
-  workItem?: { issue: string; step: WorkItemPageStep; measures: readonly ShownMeasure[] }
+  workItem?: { issue: string; step: WorkItemPageStep; measures: readonly ShownMeasure[]; artifactUrl?: (name: string) => string }
   processHref?: string
   prev?: { label: string; onClick: () => void } | null
   next?: { label: string; onClick: () => void } | null
@@ -301,7 +301,7 @@ export function StepModal({
           {resolvedProcess && <StepSpecBody process={resolvedProcess} framed={false} instructionTestId="step-popup-instruction" />}
           {workItem && (
             <div {...stylex.props(resolvedProcess && styles.runSection)}>
-              <StepRunSection key={workItem.step.guid} step={workItem.step} measures={workItem.measures} />
+              <StepRunSection key={workItem.step.guid} step={workItem.step} measures={workItem.measures} artifactUrl={workItem.artifactUrl} />
             </div>
           )}
         </div>

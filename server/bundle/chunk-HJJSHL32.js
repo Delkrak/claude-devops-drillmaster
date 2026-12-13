@@ -36,7 +36,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 // src/projectLocator.ts
 import { readFile } from "node:fs/promises";
 import os from "node:os";
-import path2 from "node:path";
+import path3 from "node:path";
 
 // src/adapters/projects.ts
 import { createHash } from "node:crypto";
@@ -108,11 +108,104 @@ async function requestJson(url, method, route, body) {
 }
 
 // src/version.ts
-var VERSION = "0.14.0";
+var VERSION = "0.20.0";
+
+// src/oldPlugin.ts
+import { execFileSync } from "node:child_process";
+import { readFileSync as readFileSync2, realpathSync } from "node:fs";
+import path2 from "node:path";
+var OLD_PLUGIN_NAME = "devops-drillmaster";
+var DEFAULT_IO = {
+  readFile: (file) => readFileSync2(file, "utf8"),
+  runGit: (args) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5e3, windowsHide: true })
+};
+var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function enabledPluginsIn(file, io) {
+  try {
+    const settings = JSON.parse(io.readFile(file));
+    return isObject(settings) && isObject(settings.enabledPlugins) ? settings.enabledPlugins : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function realFolder(folder) {
+  const resolved = path2.resolve(folder);
+  try {
+    return realpathSync.native(resolved);
+  } catch {
+    return resolved;
+  }
+}
+function sameFolder(a, b) {
+  const normal = (folder) => process.platform === "win32" ? realFolder(folder).toLowerCase() : realFolder(folder);
+  return normal(a) === normal(b);
+}
+function oldPluginRuns(projectDir, env = process.env, io = DEFAULT_IO) {
+  try {
+    return warningFor(projectDir, env, io);
+  } catch {
+    return void 0;
+  }
+}
+function warningFor(projectDir, env, io) {
+  const home = env.USERPROFILE ?? env.HOME;
+  const config = env.CLAUDE_CONFIG_DIR ?? (home ? path2.join(home, ".claude") : void 0);
+  const settingsFiles = [
+    { scope: "local", file: path2.join(projectDir, ".claude", "settings.local.json") },
+    { scope: "project", file: path2.join(projectDir, ".claude", "settings.json") },
+    ...config ? [{ scope: "user", file: path2.join(config, "settings.json") }] : []
+  ];
+  const enabledPlugins = settingsFiles.map(({ scope, file }) => ({ scope, file, plugins: enabledPluginsIn(file, io) }));
+  const oldKeys = [...new Set(enabledPlugins.flatMap(({ plugins }) => Object.keys(plugins ?? {}).filter((key) => key.startsWith(`${OLD_PLUGIN_NAME}@`))))];
+  const enabled = oldKeys.flatMap((key) => {
+    const deciding = enabledPlugins.find(({ plugins }) => plugins !== void 0 && key in plugins);
+    return deciding && deciding.plugins[key] === true ? [{ key, file: deciding.file }] : [];
+  });
+  if (!enabled.length) return void 0;
+  const records = installRecords(env, config, io);
+  if (!records) return warning(enabled[0], false);
+  let mainCheckout = null;
+  const mainCheckoutOf = () => mainCheckout === null ? mainCheckout = mainCheckoutOfRepository(projectDir, io) : mainCheckout;
+  const installedHere = (record) => {
+    if (record.scope === "user") return true;
+    if (typeof record.projectPath !== "string") return false;
+    if ((record.scope === "project" || record.scope === "local") && sameFolder(record.projectPath, projectDir)) return true;
+    const main = record.scope === "project" ? mainCheckoutOf() : void 0;
+    return main !== void 0 && sameFolder(record.projectPath, main);
+  };
+  const running = enabled.find(({ key }) => (records[key] ?? []).some(installedHere));
+  return running ? warning(running, true) : void 0;
+}
+function installRecords(env, config, io) {
+  const plugins = env.CLAUDE_CODE_PLUGIN_CACHE_DIR ?? (config ? path2.join(config, "plugins") : void 0);
+  if (!plugins) return void 0;
+  try {
+    const file = JSON.parse(io.readFile(path2.join(plugins, "installed_plugins.json")));
+    if (!isObject(file) || file.version !== 2 || !isObject(file.plugins)) return void 0;
+    return Object.fromEntries(Object.entries(file.plugins).map(([id, records]) => [id, Array.isArray(records) ? records.filter(isObject) : []]));
+  } catch {
+    return void 0;
+  }
+}
+function mainCheckoutOfRepository(projectDir, io) {
+  try {
+    const commonDir = io.runGit(["-C", projectDir, "rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
+    return commonDir ? path2.dirname(commonDir) : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function warning({ key, file }, installed) {
+  return [
+    `The Drillmaster plugin of before 0.16.0, ${OLD_PLUGIN_NAME}, still runs in this folder${installed ? "" : ", if it is installed here"}: ${key} is enabled in ${file}.`,
+    "With both it and drillmaster, the session has two sets of Drillmaster skills and tools, every work trace is recorded twice, and the two plugins' servers replace each other.",
+    `Move to drillmaster as the Drillmaster README says ("Moving from ${OLD_PLUGIN_NAME}"), with every session of this project closed.`
+  ].join(" ");
+}
 
 // src/projectLocator.ts
-var drillmasterHome = (env = process.env) => path2.resolve(env.DRILLMASTER_HOME ?? path2.join(os.homedir(), ".drillmaster"));
-var projectServerInfoFile = (projectKeyOfServer, env = process.env) => path2.join(drillmasterHome(env), "projects", projectKeyOfServer, "daemon.json");
+var drillmasterHome = (env = process.env) => path3.resolve(env.DRILLMASTER_HOME ?? path3.join(os.homedir(), ".drillmaster"));
+var projectServerInfoFile = (projectKeyOfServer, env = process.env) => path3.join(drillmasterHome(env), "projects", projectKeyOfServer, "daemon.json");
 async function readProjectServerInfo(projectKeyOfServer, env = process.env) {
   try {
     return JSON.parse(await readFile(projectServerInfoFile(projectKeyOfServer, env), "utf8"));
@@ -140,8 +233,10 @@ export {
   projectKey,
   defaultFolderOf,
   DotDrillmasterResolver,
+  drillmasterServerAt,
   requestJson,
   VERSION,
+  oldPluginRuns,
   drillmasterHome,
   projectServerInfoFile,
   readProjectServerInfo,

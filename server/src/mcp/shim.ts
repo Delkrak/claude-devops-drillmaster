@@ -2,19 +2,19 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { defaultFolderOf } from '../adapters/projects.js'
-import { NOT_A_PROJECT, TOOLS, type ToolDefinition, type ToolResult } from '../app.js'
+import { NOT_A_PROJECT, refusalOfOldCall, TOOLS, type ToolDefinition, type ToolResult } from '../app.js'
 import { requestJson } from '../client.js'
 import { projectToServe } from '../projectLocator.js'
 import { findOrStartProjectServer } from '../projectServer.js'
 import { upgradeInSession, UPGRADE_TOOL } from '../upgrade.js'
 import { VERSION } from '../version.js'
-import { openViewer, VIEWER_OPEN_TOOL } from '../viewer.js'
+import { openViewer, systemBrowserOf, VIEWER_OPEN_ARGUMENTS, VIEWER_OPEN_TOOL } from '../viewer.js'
 
 const errorResult = (text: string): CallToolResult => ({ content: [{ type: 'text', text }], isError: true })
 
 /** The Drillmaster repository a setup call names, so its project can be served before .drillmaster exists. */
 function setupPlaceOf(projectDir: string, toolName: string, toolArgs: Record<string, unknown>) {
-  if (toolName !== 'workflow_retrospective' || toolArgs.action !== 'setup' || typeof toolArgs.drillmaster_repository !== 'string') return undefined
+  if (toolName !== 'workflow_setup' || typeof toolArgs.drillmaster_repository !== 'string') return undefined
   return { url: toolArgs.drillmaster_repository, folder: typeof toolArgs.folder === 'string' ? toolArgs.folder : defaultFolderOf(projectDir) }
 }
 
@@ -36,9 +36,11 @@ export async function runShim(env: NodeJS.ProcessEnv = process.env) {
   const mcp = new Server({ name: 'drillmaster', version: VERSION }, { capabilities: { tools: {} } })
 
   /** Answered here, not by the project's server, so it works whatever version the project pins. */
-  const viewerOpen = async (): Promise<CallToolResult> => {
+  const viewerOpen = async (args: Record<string, unknown>): Promise<CallToolResult> => {
+    const asked = systemBrowserOf(args)
+    if (!asked) return errorResult(VIEWER_OPEN_ARGUMENTS)
     try {
-      const { text } = await openViewer(projectDir, env)
+      const { text } = await openViewer(projectDir, env, asked)
       const project = projectToServe(projectDir)
       // The server may have been started again: find it afresh on the next call.
       if (project) serverUrlByProject.delete(project.key)
@@ -71,11 +73,12 @@ export async function runShim(env: NodeJS.ProcessEnv = process.env) {
   })
 
   mcp.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
-    if (request.params.name === VIEWER_OPEN_TOOL.name) return viewerOpen()
+    if (request.params.name === VIEWER_OPEN_TOOL.name) return viewerOpen(request.params.arguments ?? {})
     if (request.params.name === UPGRADE_TOOL.name) return upgrade()
     const toolArgs = request.params.arguments ?? {}
     const project = projectToServe(projectDir, setupPlaceOf(projectDir, request.params.name, toolArgs))
-    if (!project) return errorResult(NOT_A_PROJECT)
+    // An old setup call names the new one, also where there is no project yet (issue #39).
+    if (!project) return errorResult(refusalOfOldCall(request.params.name, toolArgs) ?? NOT_A_PROJECT)
     try {
       // Claude Code shows the model structuredContent instead of the text when both are there, and
       // the text is the rendering Agent should read.
