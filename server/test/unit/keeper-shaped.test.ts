@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { measureDeliveredItems } from '../../src/core/measures.js'
+import { takeUpsOf } from '../../src/core/ownerInputs.js'
+import { currentToolName } from '../../src/core/toolNames.js'
 import { applyStagedChanges } from '../../src/core/stage.js'
 import { foldState } from '../../src/core/state.js'
 import { KEEPER_EVENTS } from '../fixtures/keeperShaped.js'
@@ -51,5 +53,21 @@ describe("Keeper's staged change from before labels (issue #39)", () => {
     const staged = applyStagedChanges(state.workflow!, state.staged!.changes).workflow
     expect(staged.labels.find((label) => label.name === 'risk')).toEqual({ guid: expect.any(String), name: 'risk', description: 'Is it risky?', from_input: { guid: expect.any(String), name: 'risk' } })
     expect(staged.stages[1]!.steps[3]).toMatchObject({ name: 'review the risk', if: 'risk and not chore' })
+  })
+})
+
+describe("Keeper's traces under the tool names of before 0.15 (issue #39)", () => {
+  const traced = (tool: string, workItemId: string) =>
+    ({ id: `t_${tool}`, at: '2026-12-01T00:00:00Z', type: 'work_trace', session_id: 's_new', work_item_id: workItemId, stage: null, step: null, hook: 'PostToolUse', tool: `mcp__plugin_drillmaster_drillmaster__${tool}` }) as const
+
+  it('reads a take-up under its old name and its new one alike', () => {
+    const events = [...KEEPER_EVENTS, traced('work_item_resume', 'wi_kee12')]
+    expect(takeUpsOf(events, 'wi_kee12').map((trace) => trace.tool!.split('__').pop())).toEqual(['work_start', 'work_item_resume'])
+    expect(takeUpsOf(events, 'wi_nopm')).toEqual([])
+  })
+
+  it('names each old tool by its name now', () => {
+    const tools = KEEPER_EVENTS.flatMap((event) => (event.type === 'work_trace' && event.tool ? [currentToolName(event.tool.split('__').pop()!)] : []))
+    expect(tools).toEqual(['work_item_start', 'work_item_start', 'work_item_deliver', 'work_item_deliver'])
   })
 })

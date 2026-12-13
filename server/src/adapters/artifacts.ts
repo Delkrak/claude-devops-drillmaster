@@ -61,8 +61,8 @@ export class FileArtifactStore implements ArtifactStore {
     return path.join(this.projectsRoot, projectId, 'artifacts', workItemId, name)
   }
 
-  async save(projectId: string, workItemId: string, artifact: { relativePath: string; mediaType: string; bytes: Buffer }): Promise<Artifact> {
-    const name = artifactName(artifact.relativePath)
+  async save(projectId: string, workItemId: string, artifact: { relativePath: string; mediaType: string; bytes: Buffer }, eventId: string): Promise<Artifact> {
+    const name = artifactName(`${eventId}-${artifact.relativePath}`)
     const file = this.file(projectId, workItemId, name)
     await mkdir(path.dirname(file), { recursive: true })
     await writeFile(file, artifact.bytes)
@@ -78,8 +78,8 @@ export class FileArtifactStore implements ArtifactStore {
 export class MemoryArtifactStore implements ArtifactStore {
   private readonly bytesByKey = new Map<string, Buffer>()
 
-  async save(projectId: string, workItemId: string, artifact: { relativePath: string; mediaType: string; bytes: Buffer }): Promise<Artifact> {
-    const name = artifactName(artifact.relativePath)
+  async save(projectId: string, workItemId: string, artifact: { relativePath: string; mediaType: string; bytes: Buffer }, eventId: string): Promise<Artifact> {
+    const name = artifactName(`${eventId}-${artifact.relativePath}`)
     this.bytesByKey.set(`${projectId}/${workItemId}/${name}`, artifact.bytes)
     return { name, path: artifact.relativePath, media_type: artifact.mediaType, bytes: artifact.bytes.length }
   }

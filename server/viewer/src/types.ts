@@ -158,8 +158,9 @@ export interface WorkItemPageStep {
   happened: {
     skip: { by: string; why: string } | null
     verdicts: { at: string; by: string; accepted: boolean; why: string }[]
-    reports: { kind: string; text: string }[]
+    reports: { kind: string; text: string; artifacts: WorkItemArtifact[] }[]
     submitted: string | null
+    submitted_artifacts: WorkItemArtifact[]
     waiting_for: 'drillmaster' | 'owner' | null
   }
   evidence: {
@@ -179,12 +180,14 @@ export interface WorkItemPage {
   at: string
   work_item_id: string
   issue: string
+  key: string | null
+  title: string
   kind: string | null
   description: string
   status: 'active' | 'delivered'
   workflow_version: string
   stages: { n: number; guid: string; name: string; steps: WorkItemPageStep[] }[]
-  delivered: { at: string; summary: string | null; added_steps: { at: string; text: string; why: string }[]; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
+  delivered: { at: string; summary: string | null; artifacts: WorkItemArtifact[]; added_steps: { at: string; text: string; why: string }[]; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
   measures: ShownMeasure[]
   marks_no_step: ItemMark[]
   label_records: ItemLabelRecord[]
@@ -198,6 +201,8 @@ export interface WorkItemsList {
 export interface WorkItemsEntry {
   work_item_id: string
   issue: string
+  key: string | null
+  title: string
   kind: string | null
   summary: string
   status: 'active' | 'delivered'

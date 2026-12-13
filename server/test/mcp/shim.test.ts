@@ -50,7 +50,22 @@ afterAll(async () => {
 describe('stdio MCP shim', () => {
   it('lists the tools in a folder that is no project yet, where only setup works', async () => {
     const { tools } = await client.listTools()
-    expect(tools.map((t) => t.name)).toEqual(['workflow_get', 'work_start', 'work_resume', 'work_skip', 'work_input', 'work_report', 'work_gate', 'work_deliver', 'work_post_mortem', 'workflow_setup', 'workflow_retrospective', 'workflow_stage', 'work_status', 'viewer_open', 'drillmaster_upgrade'])
+    expect(tools.map((t) => t.name)).toEqual([
+      'workflow_get',
+      'workflow_setup',
+      'workflow_retrospective',
+      'workflow_stage',
+      'work_item_start',
+      'work_item_resume',
+      'work_item_update',
+      'work_item_skip',
+      'work_item_report',
+      'work_item_gate',
+      'work_item_deliver',
+      'work_item_status',
+      'viewer_open',
+      'drillmaster_upgrade',
+    ])
     const before = await client.callTool({ name: 'workflow_get', arguments: {} })
     expect(before.isError).toBe(true)
     expect(text(before)).toMatch(/not a Drillmaster project/)
@@ -87,7 +102,7 @@ describe('stdio MCP shim', () => {
   })
 
   it('gives Claude Code the markdown rendering, without structuredContent to show instead', async () => {
-    const started = await client.callTool({ name: 'work_start', arguments: { issue: '#1', description: 'through the shim' } })
+    const started = await client.callTool({ name: 'work_item_start', arguments: { key: '#1', title: 'the work item under test', description: 'through the shim' } })
     expect(started.structuredContent).toBeUndefined()
     expect(text(started)).toContain('# Work item ')
     expect(text(started)).toContain('work_item_id: wi_')

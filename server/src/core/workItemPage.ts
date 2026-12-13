@@ -1,8 +1,9 @@
 import { conditionInWords, describeLabelsOf, parseCondition } from './conditions.js'
-import type { DrillmasterEvent, GateSubmitted, GateVerdict, StepSkipDecided, WorkItemDelivered, WorkReported, WorkTrace } from './events.js'
+import type { Artifact, DrillmasterEvent, GateSubmitted, GateVerdict, StepSkipDecided, WorkItemDelivered, WorkReported, WorkTrace } from './events.js'
 import { countsByMeasure, marksOf, type Mark, type ShownMeasure } from './marks.js'
 import { labelRecordsOf } from './review.js'
 import { foldState, labelNameOf, namedLabelsOf, type ProjectState, type WorkItemState } from './state.js'
+import { GATE_TOOL, tracedToolPattern } from './toolNames.js'
 import { firstApplyingPosition, labelValuesOf, workflowOfWorkItem } from './work.js'
 import type { WorkStep } from './workflow.js'
 import { alternativeOf } from './workflowPage.js'
@@ -22,8 +23,10 @@ export interface WorkItemPageStep {
   happened: {
     skip: { by: string; why: string } | null
     verdicts: { at: string; by: string; accepted: boolean; why: string }[]
-    reports: { kind: string; text: string }[]
+    reports: { kind: string; text: string; artifacts: Artifact[] }[]
     submitted: string | null
+    /** The files handed in with the last hand-in. */
+    submitted_artifacts: Artifact[]
     waiting_for: 'drillmaster' | 'owner' | null
   }
   evidence: {
@@ -46,13 +49,17 @@ export type ItemLabelRecord =
 export interface WorkItemPage {
   at: string
   work_item_id: string
+  /** How the work item is named: `KEY: title`. */
   issue: string
+  key: string | null
+  title: string
   kind: string | null
   description: string
   status: 'active' | 'delivered'
   workflow_version: string
   stages: { n: number; guid: string; name: string; steps: WorkItemPageStep[] }[]
-  delivered: { at: string; summary: string | null; added_steps: { at: string; text: string; why: string }[]; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
+  /** `artifacts`: an old delivery's (before 0.15); new ones go with reports and hand-ins. */
+  delivered: { at: string; summary: string | null; artifacts: Artifact[]; added_steps: { at: string; text: string; why: string }[]; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
   measures: ShownMeasure[]
   /** What the shown measures counted that no step of the workflow covers. */
   marks_no_step: ItemMark[]
@@ -62,8 +69,10 @@ export interface WorkItemPage {
 
 const MAX_CALL_TEXT_LENGTH = 110
 const shortened = (text: string, max = MAX_CALL_TEXT_LENGTH) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+/** A traced tool's name as the page shows it: without its MCP prefix, as it was called (history stays as it was). */
 const unprefixedToolName = (tool: string) => tool.replace(/^mcp__.*?__/, '')
-const GATE_TOOL_NAME = /(?:^|__)work_gate$/
+/** The gate tool, by its name now or before 0.15. */
+const GATE_TOOL_NAME = tracedToolPattern([GATE_TOOL])
 const FINISHED_CALL_HOOKS = new Set(['PostToolUse', 'PostToolUseFailure'])
 
 function whatCallDid(input: string | undefined, projectDir: string) {
@@ -80,6 +89,10 @@ function whatCallDid(input: string | undefined, projectDir: string) {
   if (typeof callArguments.file_path === 'string') return relativeToProject(callArguments.file_path).replace(/\\/g, '/')
   if (typeof callArguments.kind === 'string' && typeof callArguments.text === 'string') return shortened(`${callArguments.kind}: ${callArguments.text}`)
   if (typeof callArguments.step === 'string') return `step ${callArguments.step.replace(/^step\s+/, '')}`
+  // A take-up by its key and title, or by its id; before 0.15, by its issue.
+  if (typeof callArguments.key === 'string') return typeof callArguments.title === 'string' ? `${callArguments.key}: ${callArguments.title}` : callArguments.key
+  if (typeof callArguments.title === 'string') return callArguments.title
+  if (typeof callArguments.work_item_id === 'string') return callArguments.work_item_id
   if (typeof callArguments.issue === 'string') return callArguments.issue
   return shortened(input)
 }
@@ -148,8 +161,9 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
         happened: {
           skip: skipped && skipDecision ? { by: skipDecision.by, why: skipDecision.by === 'condition' ? conditionSkipWhy : skipDecision.why } : skipped || passedOver ? { by: 'condition', why: conditionSkipWhy } : null,
           verdicts: verdicts.map((verdict) => ({ at: verdict.at, by: verdict.by, accepted: verdict.accepted, why: verdict.why })),
-          reports: itemEvents.filter((event): event is WorkReported => event.type === 'work_reported' && isAtStep(event)).map((report) => ({ kind: report.kind, text: report.text })),
+          reports: itemEvents.filter((event): event is WorkReported => event.type === 'work_reported' && isAtStep(event)).map((report) => ({ kind: report.kind, text: report.text, artifacts: report.artifacts ?? [] })),
           submitted: lastSubmission?.text ?? null,
+          submitted_artifacts: lastSubmission?.artifacts ?? [],
           waiting_for: isHere && item.pending_gate && item.pending_gate.stage === stage.n && item.pending_gate.step === step.n ? item.pending_gate.gate : null,
         },
         evidence: {
@@ -170,6 +184,8 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
     at: at ?? eventsUntilAt.at(-1)?.at ?? '',
     work_item_id: workItemId,
     issue: item.issue,
+    key: item.key,
+    title: item.title,
     kind: labelsOfItem(state, item),
     description: item.description,
     status: item.status,
@@ -179,6 +195,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
       ? {
           at: delivery.at,
           summary: delivery.summary ?? null,
+          artifacts: delivery.artifacts ?? [],
           added_steps: itemEvents.flatMap((event) => (event.type === 'work_reported' && event.kind === 'added_step' ? [{ at: event.at, text: event.text, why: event.why ?? '' }] : [])),
           post_mortems: itemEvents.flatMap((event) => (event.type === 'post_mortem_written' ? [{ author: event.author, keep: event.keep.map((feedback) => feedback.text), change: event.change.map((feedback) => feedback.text) }] : [])),
         }
@@ -220,6 +237,8 @@ export function workItemsListView(events: readonly DrillmasterEvent[], at?: stri
       return {
         work_item_id: item.work_item_id,
         issue: item.issue,
+        key: item.key,
+        title: item.title,
         kind: labelsOfItem(state, item),
         summary: oneLineSummaryOf(item.description),
         status: item.status,

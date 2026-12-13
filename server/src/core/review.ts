@@ -314,8 +314,6 @@ export interface LabelsToCheck {
   /** The item's position, or a start's. */
   at: Position
   labels: readonly ReportedLabel[]
-  /** Phase 2 of round 17: the explanations of the inputs the labels were given as, or work_input's why. */
-  explanation?: string
   /** The hand-in the labels come with, at a gate. */
   handIn?: string
   /** The work item's events so far: its reports and traces. Empty at start. */
@@ -358,12 +356,16 @@ export function recordsOfNoItem(events: readonly DrillmasterEvent[]): (LabelsChe
   })
 }
 
-const labelLine = (label: ReportedLabel) => `${label.name} ${label.value}`
+/** A label's name in the first of the workflows that defines it (the item's own version, then the latest), else the name stored with it. */
+const nameIn = (workflows: readonly WorkflowDocument[], label: { guid: string; name: string }) =>
+  workflows.map((workflow) => workflow.labels.find((candidate) => candidate.guid === label.guid)?.name).find((name) => name !== undefined) ?? label.name
 
 /** Drillmaster checks the labels Agent reports as it judges a gate: on the work item's evidence. */
 export function buildLabelsPrompt(check: LabelsToCheck) {
   const reports = check.itemEvents.filter((event) => event.type === 'work_reported').map((event) => `- ${JSON.stringify(event)}`)
-  const disagreements = check.records.flatMap((event) => (event.type === 'labels_checked' && !event.accepted && !event.error ? [`- ${event.at}: ${event.labels.map(labelLine).join(', ')}; Drillmaster disagreed: ${event.why}`] : []))
+  const disagreements = check.records.flatMap((event) =>
+    event.type === 'labels_checked' && !event.accepted && !event.error ? [`- ${event.at}: ${event.labels.map((label) => `${nameIn(check.workflows, label)} ${label.value}`).join(', ')}; Drillmaster disagreed: ${event.why}`] : [],
+  )
   const traces = check.itemEvents.filter((event): event is WorkTrace => event.type === 'work_trace').slice(-MAX_TRACES_IN_PROMPT)
   const definition = (guid: string) => check.workflows.map((workflow) => workflow.labels.find((label) => label.guid === guid)).find((label) => label !== undefined)
   const position = check.at.stage === null ? 'past its last work step' : `at work step ${check.at.stage}.${check.at.step}`
@@ -372,7 +374,6 @@ export function buildLabelsPrompt(check: LabelsToCheck) {
     'Check each label against what the work item is and the evidence below: a label is true when its description holds for the work item, false when it does not.',
     ...(check.description ? ['', 'What the work item is about:', check.description] : []),
     ...(check.handIn ? ['', 'The gate hand-in the labels come with:', check.handIn] : []),
-    ...(check.explanation ? ['', "Agent's why:", check.explanation] : []),
     '',
     ...check.labels.flatMap((label) => [`## Label ${label.name}`, `Agent reports: ${label.value}.`, `What it means: ${definition(label.guid)?.description ?? '(no description)'}`, '']),
     "Agent's work reports, decision reports among them:",
@@ -398,7 +399,7 @@ export interface LabelsAnswer {
 /** An agreement needs no why; a disagreement with an empty why is unreadable. */
 export function readLabelsAnswer(answer: unknown): LabelsAnswer {
   const parsed = (typeof answer === 'string' ? extractFirstJsonObject(answer) : answer) as { accepted?: unknown; why?: unknown } | undefined
-  const why = parsed?.why === undefined && parsed?.accepted === true ? '' : parsed?.why
+  const why = (parsed?.why === undefined || parsed?.why === null) && parsed?.accepted === true ? '' : parsed?.why
   if (!parsed || typeof parsed.accepted !== 'boolean' || typeof why !== 'string' || (!parsed.accepted && !why.trim())) {
     throw new InvalidAnswer(`Drillmaster's check of the labels is unreadable: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR)}`)
   }

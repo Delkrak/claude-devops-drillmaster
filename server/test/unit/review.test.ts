@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent, GateSubmitted } from '../../src/core/events.js'
 import { pendingOwnerQuestions, type OwnerQuestion } from '../../src/core/questions.js'
-import { buildGatePrompt, buildOwnerWordsPrompt, extractFirstJsonObject, InvalidAnswer, readGateAnswer, readLabelsAnswer, readOwnerWordsAnswer, readUndecidedReasons, whyInAdvanceDoesNotCount } from '../../src/core/review.js'
+import { buildGatePrompt, buildLabelsPrompt, buildOwnerWordsPrompt, extractFirstJsonObject, InvalidAnswer, readGateAnswer, readLabelsAnswer, readOwnerWordsAnswer, readUndecidedReasons, whyInAdvanceDoesNotCount } from '../../src/core/review.js'
 import { foldState } from '../../src/core/state.js'
 import { WORKFLOW_DM } from '../helpers.js'
 
@@ -76,6 +76,24 @@ describe("reading Drillmaster's check of the labels", () => {
     expect(readLabelsAnswer({ accepted: true })).toEqual({ accepted: true, why: '' })
     expect(readLabelsAnswer('{"accepted": true}')).toEqual({ accepted: true, why: '' })
     expect(readLabelsAnswer({ accepted: true, why: 'they hold' })).toEqual({ accepted: true, why: 'they hold' })
+    expect(readLabelsAnswer({ accepted: true, why: null })).toEqual({ accepted: true, why: '' })
+    expect(() => readLabelsAnswer({ accepted: false, why: null })).toThrow(InvalidAnswer)
+  })
+
+  it("names the labels of earlier disagreements as the workflow names them now, not as they were stored", () => {
+    const workflow = { ...WORKFLOW_DM, labels: [{ guid: 'guid-bug', name: 'bug', description: 'Something is wrong.' }] }
+    const prompt = buildLabelsPrompt({
+      workflows: [workflow],
+      workItemId: 'wi_1',
+      name: 'KEE-1: thing',
+      description: 'd',
+      at: { stage: 1, step: 1 },
+      labels: [{ guid: 'guid-bug', name: 'bug', value: true }],
+      itemEvents: [],
+      records: [{ id: 'c', at: '2026-12-13T10:00:00Z', type: 'labels_checked', work_item_id: 'wi_1', labels: [{ guid: 'guid-bug', name: 'kind-bug', value: true }], accepted: false, why: 'no' } as never],
+    })
+    expect(prompt).toContain('bug true; Drillmaster disagreed: no')
+    expect(prompt).not.toContain('kind-bug')
   })
 
   it('needs a why for a disagreement', () => {

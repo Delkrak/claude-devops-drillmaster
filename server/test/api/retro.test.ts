@@ -78,16 +78,18 @@ describe('the improvement loop', () => {
   it('runs a work item that Owner has to correct', async () => {
     await hook('SessionStart', { source: 'startup' })
     await hook('UserPromptSubmit', { prompt: 'add CSV export (issue #1)' })
-    const started = await tool('work_report', { action: 'start', issue: '#1' })
+    const started = await tool('work_item_report', { action: 'start', key: '#1', title: 'the work item under test' })
     token = started.value.agent_token
-    await hook('PostToolUse', { tool_name: 'mcp__x__work_start', tool_input: { issue: '#1' }, tool_response: { work_item_id: started.value.work_item_id } })
+    await hook('PostToolUse', { tool_name: 'mcp__x__work_item_start', tool_input: { key: '#1', title: 'the work item under test' }, tool_response: { work_item_id: started.value.work_item_id } })
     await hook('UserPromptSubmit', { prompt: 'you never ran the tests' })
     await hook('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout: 'ok' } })
-    expect((await tool('work_report', { token, action: 'deliver', pr: '#2' })).value).toMatchObject({ pr: '#2' })
-    const unknownRef = await tool('work_report', { token, action: 'post_mortem', keep: [{ refs: ['step 1.1'], text: 'x' }], change: [], experiment_reflections: [] })
+    // Workflow 0.0.0 has no stages: its built-in step 0.1 is the gate to pass before delivery.
+    expect((await tool('work_item_report', { token, action: 'deliver' })).value).toMatch(/Every work gate must pass/)
+    expect((await tool('work_item_gate', { token, step: '0.1', text: 'CSV export, tests green' })).value).toMatchObject({ verdict: 'accepted', done: true })
+    const unknownRef = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [{ refs: ['step 1.1'], text: 'x' }], change: [], experiment_reflections: [] } })
     expect(unknownRef.value).toBe('There is no step 1.1 in workflow 0.0.0.')
-    const pm = await tool('work_report', { token, action: 'post_mortem', keep: [{ refs: [], text: 'small PR' }], change: [{ refs: ['tool work_report'], text: 'a step for tests' }], experiment_reflections: [] })
-    expect(pm.value).toMatchObject({ recorded: 'post_mortem' })
+    const delivered = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [{ refs: [], text: 'small PR' }], change: [{ refs: ['tool work_item_report'], text: 'a step for tests' }], experiment_reflections: [] } })
+    expect(delivered.value).toMatchObject({ key: '#1', post_mortem: 'recorded', summary: 'CSV export, tests green' })
     await app.idle()
     const pms = (await state()).events.filter((e: any) => e.type === 'post_mortem_written').map((e: any) => e.author)
     expect(pms.sort()).toEqual(['agent', 'drillmaster'])
@@ -158,7 +160,7 @@ describe('the improvement loop', () => {
   })
 
   it('starts the next work item on the new workflow', async () => {
-    const next = await tool('work_report', { action: 'start', issue: '#3' })
+    const next = await tool('work_item_report', { action: 'start', key: '#3', title: 'the work item under test' })
     expect(next.value).toMatchObject({ stage: 1, step: 1, workflow_version: '1.0.0' })
     expect(next.text).toContain('## Work step 1.1: run the tests')
     expect(next.text).toContain('Run npm test and fix what is red.')

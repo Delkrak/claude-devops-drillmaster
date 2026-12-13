@@ -6,7 +6,7 @@ import { FEEDBACK_REFS_HELP, FeedbackInput, ReflectionInput, resolveFeedback } f
 import { itemsCountedFor, judgeExperiments } from './experiments.js'
 import { stepUnchanged } from './updates.js'
 import { averageMeasure, BASELINE_WINDOW, currentMeasureName, isCountedMeasure, itemsWithMeasure, judgedMeasuresOf, lastItemsWithMeasure, measureBaseline, measureBaselineSd, measureDeliveredItems, rejectionsByRule, type ItemMeasures } from './measures.js'
-import { frictionJudgementsOf, ownerInputsOf, type OwnerInput } from './ownerInputs.js'
+import { frictionJudgementsOf, ownerInputsOf, ownerKeyCandidatesOf, type OwnerInput, type OwnerKeyCandidate } from './ownerInputs.js'
 import { extractFirstJsonObject, InvalidAnswer, labelRecordsOf, recordsOfNoItem } from './review.js'
 import { InvalidReference, newGuid, parseRef, refOfGuid, resolveRef, stepGuidAt, stepPosition, type RefKind } from './refs.js'
 import { namedLabelsOf, type ProjectState, type StagedState, type WorkItemState } from './state.js'
@@ -443,7 +443,7 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
       }
       case 'set_key_pattern':
         if (op.pattern.trim() === '') delete workflow.key_pattern
-        else workflow.key_pattern = op.pattern
+        else workflow.key_pattern = op.pattern.trim()
         break
       case 'end_experiment':
         if (!workflow.experiments.some((experiment) => experiment.id === op.id)) throw new InvalidChange(`There is no running workflow experiment ${op.id}.`)
@@ -816,6 +816,7 @@ export function buildPostMortemPrompt(item: WorkItemState, workflow: WorkflowDoc
     '',
     'Everything recorded for the work item, oldest first:',
     ...eventLines.slice(-MAX_EVENTS_IN_POST_MORTEM_PROMPT),
+    ...ownerKeyLines(ownerKeyCandidatesOf(events, item.work_item_id)),
     '',
     `The workflow it ran on (version ${workflow.version}):`,
     workflowForReading(workflow),
@@ -829,6 +830,33 @@ export function buildPostMortemPrompt(item: WorkItemState, workflow: WorkflowDoc
     'Answer with JSON only:',
     `{"keep":[{"refs":["step 1.1"],"text":"what in the workflow helped"}],"change":[{"refs":["rule pr 1.1"],"text":"what got in the way, and how to change it"}],"experiment_reflections":[{"experiment":1,"text":"how this running workflow experiment did"}],${MEASURED_ANSWER_EXAMPLE}}`,
   ].join('\n')
+}
+
+const MAX_QUOTED_KEY_WORDS = 1000
+const quoted = (text: string) => JSON.stringify(text.length > MAX_QUOTED_KEY_WORDS ? `${text.slice(0, MAX_QUOTED_KEY_WORDS)}...` : text)
+
+/**
+ * Where Owner may have supplied the work item's key (issue #39), with what Agent asked: a key Owner
+ * supplies when Agent had to ask for it is Owner's friction, at start and at resume alike.
+ */
+function ownerKeyLines(candidates: readonly OwnerKeyCandidate[]) {
+  if (!candidates.length) return []
+  return [
+    '',
+    "Where Owner may have supplied the work item's key: a work item starts and resumes only by its ticket's key, and when Agent has none it creates the ticket or asks Owner for the key. A key Owner supplies in chat counts toward a measure that counts Owner's friction when Agent had asked Owner for the key, at start and at resume alike; whether Agent asked, you decide from Agent's own words below. Owner naming the key unasked, as part of the request, is no friction.",
+    ...candidates.map((candidate) => {
+      const said = candidate.kind === 'chat' ? `Owner said in chat: ${quoted(candidate.event.prompt ?? '')}` : `Owner answered in AskUserQuestion: ${quoted((candidate.event.answers ?? []).map((answer) => `${answer.question} ${answer.answer}${answer.notes ? ` (${answer.notes})` : ''}`).join('; '))}`
+      // The questions are on the AskUserQuestion's PreToolUse trace, where Agent asked them.
+      const questions = (candidate.asked_in?.asked ?? candidate.event.asked ?? []).map((question) => question.question).join('; ')
+      const asked =
+        candidate.kind === 'answer'
+          ? `Agent's question: ${quoted(questions || candidate.asked_in?.input || '')}`
+          : candidate.asked_in
+            ? `Agent's message before it: ${quoted(candidate.asked_in.agent_message ?? '')}`
+            : 'No message of Agent before it was traced.'
+      return `- ${candidate.event.id}, right before the work item's ${candidate.take_up}: ${said}. ${asked}`
+    }),
+  ]
 }
 
 const withMeasured = (measured: MeasureJudgement[] | undefined) => (measured ? { measured } : {})

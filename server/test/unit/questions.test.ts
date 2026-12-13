@@ -109,7 +109,7 @@ describe("Owner decides in Owner's own words; the hooks only record and remind",
     expect(outcome.events.map((event) => event.type)).toEqual(['work_trace'])
     expect((outcome.output as any).hookSpecificOutput).toEqual({
       hookEventName: 'UserPromptSubmit',
-      additionalContext: "Drillmaster: 1 decision waits for Owner (owner gate). Drillmaster reads Owner's words, and records what Owner accepted or rejected, when work_status is called.",
+      additionalContext: "Drillmaster: 1 decision waits for Owner (owner gate). Drillmaster reads Owner's words, and records what Owner accepted or rejected, when work_item_status is called.",
     })
   })
 

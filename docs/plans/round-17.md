@@ -453,7 +453,7 @@ Tests first in each phase; each phase leaves the suite green.
    inputs are updated.
 3. 🟩 Workflow: `key_pattern` and `set_key_pattern`; `workflow_setup` with the shim and the trace
    readers' retrospective tools; `workflow_retrospective({})`; `workflow_stage`'s `patch`.
-4. 🟧 Work tools in one go: the `work_item_*` tools, `target_stage`, artifacts on reports and
+4. 🟩 Work tools in one go: the `work_item_*` tools, `target_stage`, artifacts on reports and
    gates, delivery with the post mortem and the summary, the built-in step, status; refusals for
    old names and fields; hooks and trace readers with old and new names; publish moments;
    friction of a start- or resume-role Owner input, or an AskUserQuestion answer.

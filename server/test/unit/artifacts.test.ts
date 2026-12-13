@@ -41,11 +41,11 @@ describe('artifacts from the work folder', () => {
     await expect(readArtifactFromWorkFolder(work.dir, 'nope.png')).rejects.toThrow(InvalidArtifact)
   })
 
-  it('keeps a copy per work item, readable by name', async () => {
+  it('keeps a copy per work item, named by the event that carries it, readable by name', async () => {
     const store = new FileArtifactStore(path.join(outside.dir, 'projects'))
-    const saved = await store.save('p1', 'wi_1', await readArtifactFromWorkFolder(work.dir, 'shots/after.png'))
-    expect(saved).toEqual({ name: 'shots_after.png', path: 'shots/after.png', media_type: 'image/png', bytes: 4 })
-    expect(await store.read('p1', 'wi_1', 'shots_after.png')).toHaveLength(4)
+    const saved = await store.save('p1', 'wi_1', await readArtifactFromWorkFolder(work.dir, 'shots/after.png'), 'ev_7')
+    expect(saved).toEqual({ name: 'ev_7-shots_after.png', path: 'shots/after.png', media_type: 'image/png', bytes: 4 })
+    expect(await store.read('p1', 'wi_1', 'ev_7-shots_after.png')).toHaveLength(4)
     expect(await store.read('p1', 'wi_1', '../../escape')).toBeUndefined()
   })
 })

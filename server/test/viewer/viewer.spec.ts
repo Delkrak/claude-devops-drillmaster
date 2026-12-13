@@ -57,7 +57,7 @@ test('explains a symbol when the pointer rests on it', async ({ page }) => {
 test("shows the demo's work sent back by Drillmaster, the item at Owner's gate, and the measure Drillmaster judged", async ({ page }) => {
   await page.goto('/')
   await expect(walkStep(page, 'describe the PR').getByTestId('reviews-sent-back')).toHaveText('↩ 1')
-  await expect(walkStep(page, 'Owner approves').getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item here now: #2 JSON export')
+  await expect(walkStep(page, 'Owner approves').getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item here now: #2: JSON export')
   await expect(page.getByTestId('workflow-overview').getByTestId('measure-pill')).toHaveAttribute('data-tip', /^missed docs once in this stage\. missed docs: /)
 })
 
@@ -65,8 +65,8 @@ test('follows a live session: a new work item appears without reloading', async 
   await page.goto('/')
   const firstStage = page.getByTestId('stage-row').first()
   await expect(firstStage.getByTestId('item-box')).toHaveCount(0)
-  await request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'work_start', arguments: { issue: '#3 live', description: 'started while the viewer is open' } } })
-  await expect(firstStage.getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item here now: #3 live', { timeout: 10_000 })
+  await request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'work_item_start', arguments: { key: '#3', title: 'live', description: 'started while the viewer is open' } } })
+  await expect(firstStage.getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item here now: #3: live', { timeout: 10_000 })
 })
 
 test('jumps from a stage in the overview to where that stage is drawn in full', async ({ page }) => {

@@ -130,7 +130,7 @@ export function filesOfWriter(events: readonly DrillmasterEvent[], state: Projec
     branch: itemBranch(item.work_item_id),
     folder: itemFolder(folder, item.work_item_id),
     files: filesUnder(`${itemFolder(folder, item.work_item_id)}/`),
-    artifacts: ours.some((event) => event.type === 'work_item_delivered' && event.work_item_id === item.work_item_id) ? item.artifacts : [],
+    artifacts: artifactsOf(ours, item.work_item_id),
     complete: isComplete(item),
   }))
   return { project, versions, items: items.filter((entry) => Object.keys(entry.files).length > 0) }
@@ -167,6 +167,7 @@ export function isPublishMoment(event: DrillmasterEvent) {
     case 'work_item_delivered':
     case 'post_mortem_written':
     case 'work_item_updated':
+    case 'work_item_edited':
     case 'change_staged':
     case 'stage_rebased':
     case 'stage_handed_in':
@@ -179,4 +180,10 @@ export function isPublishMoment(event: DrillmasterEvent) {
 }
 
 export const mergeMessage = (item: WorkItemState) =>
-  `${item.work_item_id} (${item.issue}): delivered as ${item.pr ?? 'no PR'} on workflow ${item.workflow_version}, ${item.rejections} gate rejection${item.rejections === 1 ? '' : 's'}`
+  `${item.work_item_id} (${item.issue}): delivered ${item.pr ? `as ${item.pr} ` : ''}on workflow ${item.workflow_version}, ${item.rejections} gate rejection${item.rejections === 1 ? '' : 's'}`
+
+/** The artifacts of a work item that these events hold: its reports' and gate hand-ins', and an old delivery's. */
+const artifactsOf = (events: readonly DrillmasterEvent[], workItemId: string) =>
+  events.flatMap((event) =>
+    (event.type === 'work_reported' || event.type === 'gate_submitted' || event.type === 'work_item_delivered') && event.work_item_id === workItemId ? (event.artifacts ?? []) : [],
+  )

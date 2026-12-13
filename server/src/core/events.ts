@@ -275,7 +275,7 @@ export interface WorkItemStarted extends EventEnvelope {
   token_hash: string
   stage: number | null
   step: number | null
-  /** GUIDs of the stages this session works on; absent for every stage. */
+  /** GUIDs of the stages this session works on; absent for every stage. From 0.15, every stage up to the target, for servers before it. */
   stage_guids?: string[]
 }
 
@@ -298,7 +298,7 @@ export interface ReportedLabel {
 /**
  * Agent reported labels of a work item (issue #39): a patch of the item's labels, a dictionary of
  * what Agent reported, by label GUID. Written with the start, gate or skip that carries it (and in
- * phase 2 of round 17 by work_input), at the item's position when the call was made.
+ * phase 2 of round 17 by the input tool of then), at the item's position when the call was made.
  */
 export interface LabelsReported extends EventEnvelope {
   type: 'labels_reported'
@@ -441,11 +441,14 @@ export interface WorkReported extends EventEnvelope {
   step_guid?: string
   kind: ReportKind
   text: string
+  /** Before 0.15: a decision's choice and who made it, a question's question and answer. */
   chosen?: string
   by?: string
   why?: string
   asked?: string
   answer?: string
+  /** From 0.15: files that show what the report is about, stored under the event. */
+  artifacts?: Artifact[]
 }
 
 export interface SelfCheck {
@@ -465,6 +468,8 @@ export interface GateSubmitted extends EventEnvelope {
   text: string
   /** The traces at this step whose tool captures kept output, as evidence for the gate. */
   capture_traces?: string[]
+  /** From 0.15: files that show the result, stored under the event. */
+  artifacts?: Artifact[]
 }
 
 export interface InputAnswer {
@@ -473,7 +478,7 @@ export interface InputAnswer {
   explanation?: string
 }
 
-/** A work item input set, at work_start (no step) or at a step; a later one changes it. */
+/** A work item input set before labels, at the start (no step) or at a step; a later one changes it. */
 export interface InputSet extends EventEnvelope {
   type: 'input_set'
   work_item_id: string
@@ -527,7 +532,9 @@ export interface ReviewFailed extends EventEnvelope {
 export interface WorkItemDelivered extends EventEnvelope {
   type: 'work_item_delivered'
   work_item_id: string
-  pr: string
+  /** Before 0.15: the pull request, and the artifacts of the delivery. */
+  pr?: string
+  /** From 0.15: the text of the last accepted gate hand-in; what Drillmaster says when every step was skipped. */
   summary?: string
   artifacts?: Artifact[]
 }

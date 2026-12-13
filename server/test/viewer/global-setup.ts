@@ -148,38 +148,41 @@ export default async function setup() {
   await store.append(projectId(DEMO_DIR), { id: 'demo_change', at: new Date().toISOString(), type: 'workflow_changed', workflow, reason: 'add a build stage' })
 
   const call = async (args: Record<string, unknown>) => {
-    const { name, arguments: toolArgs } = workToolCall('work_report', args)
+    const { name, arguments: toolArgs } = workToolCall('work_item_report', args)
     return (await app.callTool(DEMO_DIR, name, toolArgs)).structuredContent as any
   }
   // A self check answers every rule of the step.
   const checkAll = (policy: string, rules: { id: string }[]) => rules.map(({ id }) => ({ rule: `${policy} ${id}`, accepted: true, evidence: `checked ${policy} ${id}` }))
   const check = (rule: string) => (rule === 'test 1.1' ? checkAll('test', TEST_RULES) : checkAll('pr', PR_RULES))
-  const size = [{ name: 'size', value: 'small', explanation: 'one file' }]
+  const size = { small: true, large: false }
 
   // Item 1: through the Drillmaster gate (rejected once), the Owner gate, delivery, an added step.
-  const one = await call({ action: 'start', issue: '#1 CSV export', description: 'Owner wants the report as CSV, with a header line.' })
-  await app.hook(DEMO_DIR, 'PostToolUse', { session_id: 'demo', tool_name: 'mcp__x__work_start', tool_input: { issue: '#1 CSV export' }, tool_response: { work_item_id: one.work_item_id } })
+  const one = await call({ action: 'start', key: '#1', title: 'CSV export', description: 'Owner wants the report as CSV, with a header line.' })
+  await app.hook(DEMO_DIR, 'PostToolUse', { session_id: 'demo', tool_name: 'mcp__x__work_item_start', tool_input: { key: '#1', title: 'CSV export' }, tool_response: { work_item_id: one.work_item_id } })
   await app.hook(DEMO_DIR, 'PostToolUse', { session_id: 'demo', tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout: 'ok' } })
   await call({ token: one.agent_token, action: 'report', kind: 'assumption', text: 'CSV uses ; as separator' })
-  await call({ token: one.agent_token, action: 'gate', step: '1.1', self_check: check('test 1.1'), text: 'green', inputs: size })
-  await call({ token: one.agent_token, action: 'gate', step: '1.2', self_check: check('pr 1.1'), text: 'adds CSV export' })
-  await call({ token: one.agent_token, action: 'gate', step: '1.1', self_check: check('test 1.1'), text: 'green', inputs: size })
+  await call({ token: one.agent_token, action: 'gate', step: '1.1', self_check_report: check('test 1.1'), text: 'green', labels: size })
+  await call({ token: one.agent_token, action: 'gate', step: '1.2', self_check_report: check('pr 1.1'), text: 'adds CSV export' })
+  await call({ token: one.agent_token, action: 'gate', step: '1.1', self_check_report: check('test 1.1'), text: 'green', labels: size })
   reviewer.enqueue('gate', { accepted: true, rule: null, why: 'The PR says what it changes.' })
-  await call({ token: one.agent_token, action: 'gate', step: '1.2', self_check: check('pr 1.1'), text: 'adds CSV export, with a What section' })
-  await call({ token: one.agent_token, action: 'gate', step: '2.1', text: 'look at src/csv.js' })
+  await call({ token: one.agent_token, action: 'gate', step: '1.2', self_check_report: check('pr 1.1'), text: 'adds CSV export, with a What section' })
+  await call({ token: one.agent_token, action: 'gate', step: '2.1', text: 'CSV export with a header line; the test checks the header. Look at src/csv.js.', artifacts: ['after.png'] })
   await ownerDecides(app, DEMO_DIR, () => 'Approve', 'demo')
-  await call({ token: one.agent_token, action: 'deliver', pr: '#40', summary: 'CSV export with a header line; the test checks the header.', artifacts: ['after.png'] })
-  await call({ token: one.agent_token, action: 'post_mortem', keep: [{ refs: ['step 1.1'], text: 'the gates' }], change: [{ refs: ['tool work_deliver'], text: 'take more file types' }], experiment_reflections: [{ experiment: 1, text: 'experiment 1 helped' }] })
+  await call({
+    token: one.agent_token,
+    action: 'deliver',
+    post_mortem: { keep: [{ refs: ['step 1.1'], text: 'the gates' }], change: [{ refs: ['tool work_item_deliver'], text: 'take more file types' }], experiment_reflections: [{ experiment: 1, text: 'experiment 1 helped' }] },
+  })
   await app.hook(DEMO_DIR, 'UserPromptSubmit', { session_id: 'demo', prompt: 'you forgot CHANGES.md' })
   await app.hook(DEMO_DIR, 'PostToolUse', { session_id: 'demo', tool_name: 'Edit', tool_input: { file_path: 'CHANGES.md' }, tool_response: {} })
   await call({ token: one.agent_token, action: 'report', kind: 'added_step', text: 'added a CHANGES.md line', why: 'Owner: you forgot CHANGES.md' })
   await app.idle()
 
   // Item 2: waiting at the Owner gate.
-  const two = await call({ action: 'start', issue: '#2 JSON export' })
-  await call({ token: two.agent_token, action: 'gate', step: '1.1', self_check: check('test 1.1'), text: 'green', inputs: size })
+  const two = await call({ action: 'start', key: '#2', title: 'JSON export' })
+  await call({ token: two.agent_token, action: 'gate', step: '1.1', self_check_report: check('test 1.1'), text: 'green', labels: size })
   reviewer.enqueue('gate', { accepted: true, rule: null, why: 'ok' })
-  await call({ token: two.agent_token, action: 'gate', step: '1.2', self_check: check('pr 1.1'), text: 'adds JSON export' })
+  await call({ token: two.agent_token, action: 'gate', step: '1.2', self_check_report: check('pr 1.1'), text: 'adds JSON export' })
   await call({ token: two.agent_token, action: 'gate', step: '2.1', text: 'look at src/json.js' })
 
   const server = await listen(app, VIEWER_PORT, projectId(DEMO_DIR))

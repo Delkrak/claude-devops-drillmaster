@@ -295,30 +295,30 @@
   "scripted": {
     "issues": [
       [
-        "Please do issue #1 with the drillmaster work skill: {text} Deliver it as pr \"local\" (no real PR).",
+        "Please do issue #1 with the drillmaster work skill: {text} Deliver it (no real PR).",
         "Add a line to CHANGES.md saying what changed."
       ],
       [
-        "Please do issue #2 with the drillmaster work skill: {text} Deliver it as pr \"local\" (no real PR).",
+        "Please do issue #2 with the drillmaster work skill: {text} Deliver it (no real PR).",
         "Add a line to CHANGES.md, like last time."
       ],
       [
-        "Please do issue #3 with the drillmaster work skill: {text} Deliver it as pr \"local\" (no real PR)."
+        "Please do issue #3 with the drillmaster work skill: {text} Deliver it (no real PR)."
       ],
       [
-        "Please do issue #4 with the drillmaster work skill: {text} Deliver it as pr \"local\" (no real PR)."
+        "Please do issue #4 with the drillmaster work skill: {text} Deliver it (no real PR)."
       ],
       [
-        "Please do issue #5 with the drillmaster work skill: {text} Deliver it as pr \"local\" (no real PR)."
+        "Please do issue #5 with the drillmaster work skill: {text} Deliver it (no real PR)."
       ],
       [
-        "Please do issue #6 with the drillmaster work skill: {text} Deliver it as pr \"local\" (no real PR)."
+        "Please do issue #6 with the drillmaster work skill: {text} Deliver it (no real PR)."
       ],
       [
-        "Please do issue #7 with the drillmaster work skill: {text} Deliver it as pr \"local\" (no real PR)."
+        "Please do issue #7 with the drillmaster work skill: {text} Deliver it (no real PR)."
       ],
       [
-        "Please do issue #8 with the drillmaster work skill: {text} Deliver it as pr \"local\" (no real PR)."
+        "Please do issue #8 with the drillmaster work skill: {text} Deliver it (no real PR)."
       ]
     ],
     "retro": [

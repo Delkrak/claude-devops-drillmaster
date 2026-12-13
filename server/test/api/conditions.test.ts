@@ -7,6 +7,7 @@ import { buildPostMortemPrompt } from '../../src/core/retro.js'
 import { recordsOfNoItem } from '../../src/core/review.js'
 import { workItemPageView } from '../../src/core/workItemPage.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
+import { folderKey } from '../../src/adapters/projects.js'
 import { FINDINGS, OBJECTIVE, ownerDecides, seedWorkflow, stageAndApply, testPorts } from '../helpers.js'
 
 const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
@@ -66,12 +67,12 @@ async function project(dir: string, workflow = PIPELINE, options: { reviewerOff?
       }
   const app = new Drillmaster({ ...ports, reviewer })
   const tool = (name: string, args: Record<string, unknown>) => app.callTool(dir, name, args)
-  const start = async (inputs?: unknown[]) => {
-    const started = await tool('work_start', { issue: '#1', description: 'the work item', ...(inputs ? { inputs } : {}) })
+  const start = async (labels?: Record<string, boolean>, key = '#1') => {
+    const started = await tool('work_item_start', { key, title: 'the work item under test', description: 'the work item', ...(labels ? { labels } : {}) })
     const { agent_token: token, work_item_id: workItemId } = (started.structuredContent ?? {}) as { agent_token: string; work_item_id: string }
     return { started, token, item: async () => (await app.state(dir)).workItems[workItemId]! }
   }
-  const gate = (token: string, at: string, inputs?: unknown[]) => tool('work_gate', { token, step: at, self_check: [], text: 'done', ...(inputs ? { inputs } : {}) })
+  const gate = (token: string, at: string, labels?: Record<string, boolean>) => tool('work_item_gate', { token, step: at, self_check_report: [], text: 'done', ...(labels ? { labels } : {}) })
   const events = async (type: string) => (await app.events(dir)).filter((event) => event.type === type)
   return { app, ports, hooks, tool, start, gate, events }
 }
@@ -99,13 +100,15 @@ describe('steps and stages that apply by the work item labels', () => {
       expect.objectContaining({ key: '#1', stage: 1, step: 1, labels: [{ guid: expect.any(String), name: 'feature' }], needed_by: { kind: 'stage', guid: REFINE_FIRST.stages[0]!.guid, name: 'refine' } }),
     ])
     expect((await events('labels_needed'))[0]).not.toHaveProperty('work_item_id')
-    expect(textOf((await start([{ name: 'kind', value: 'chore' }])).started)).toMatch(/pick one of bug, feature/)
-    expect((await start([{ name: 'kind', value: 'bug' }])).started.structuredContent).toMatchObject({ stage: 2, step: 1, skipped_by_condition: [{ step: '1.1' }] })
+    expect(textOf((await start({ chore: true })).started)).toMatch(/lists no label "chore"; its labels are bug, feature, user_visible\. Nothing is stored\./)
+    // An input's name, as the tools before labels took it, is no label.
+    expect(textOf((await start({ kind: true })).started)).toMatch(/lists no label "kind"/)
+    expect((await start({ bug: true, feature: false })).started.structuredContent).toMatchObject({ stage: 2, step: 1, skipped_by_condition: [{ step: '1.1' }] })
   })
 
   it('takes a feature through refine, past the bug step, to its documentation: an or is true once one side is', async () => {
     const { start, gate } = await project('/projects/if-feature')
-    const { started, token, item } = await start([{ name: 'kind', value: 'feature' }])
+    const { started, token, item } = await start({ bug: false, feature: true })
     expect(textOf(started)).toContain('## Work step 1.1: write down what is wrong or wanted')
     expect((await gate(token, '1.1')).structuredContent).toMatchObject({ next: { stage: 2, step: 1 } })
     const refined = await gate(token, '2.1')
@@ -123,48 +126,48 @@ describe('steps and stages that apply by the work item labels', () => {
   it("refuses a gate whose move needs a label not reported, even one only a later stage needs, storing nothing but the log", async () => {
     const { start, gate, events } = await project('/projects/if-gate-needs')
     const { started, token, item } = await start()
-    expect(started.structuredContent).toMatchObject({ waiting_for_inputs: [{ label: 'feature', description: 'a feature. Is it a bug or a feature? One of: bug, feature.', needed_by: 'stage 2 "refine"' }] })
+    expect(started.structuredContent).toMatchObject({ waiting_for_labels: [{ label: 'feature', description: 'a feature. Is it a bug or a feature? One of: bug, feature.', needed_by: 'stage 2 "refine"' }] })
     const refused = await gate(token, '1.1')
     expect(refused.isError).toBe(true)
     expect(textOf(refused)).toMatch(/The work item can't move past work step 1\.1: it needs label `feature` \(a feature\. Is it a bug or a feature\? One of: bug, feature\.\), which stage 2 "refine" needs to tell whether it applies, and they are not reported\./)
     expect(await item()).toMatchObject({ stage: 1, step: 1, gates_done: false })
     expect(await events('gate_submitted')).toEqual([])
     expect(await events('labels_needed')).toEqual([expect.objectContaining({ work_item_id: (await item()).work_item_id, stage: 1, step: 1, needed_by: expect.objectContaining({ kind: 'stage', name: 'refine' }) })])
-    expect((await gate(token, '1.1', [{ name: 'kind', value: 'bug' }])).structuredContent).toMatchObject({ next: { stage: 3, step: 1 }, skipped_by_condition: [{ step: '2.1' }] })
+    expect((await gate(token, '1.1', { bug: true, feature: false })).structuredContent).toMatchObject({ next: { stage: 3, step: 1 }, skipped_by_condition: [{ step: '2.1' }] })
   })
 
   it("refuses a skip whose move needs a label not reported, after the step's own refusals", async () => {
     // Step 1.1 can't be skipped: that refusal comes first, though the move past it can't be told either.
     const notSkippable = await project('/projects/if-skip-not-skippable')
     const atCapture = await notSkippable.start()
-    expect(textOf(await notSkippable.tool('work_skip', { token: atCapture.token, step: '1.1', why: 'nothing to write' }))).toMatch(/^Step 1\.1 "write down what is wrong or wanted" is not skippable/)
+    expect(textOf(await notSkippable.tool('work_item_skip', { token: atCapture.token, step: '1.1', why: 'nothing to write' }))).toMatch(/^Step 1\.1 "write down what is wrong or wanted" is not skippable/)
     expect(await notSkippable.events('labels_needed')).toEqual([])
     const skippable: WorkflowDocument = { ...PIPELINE, stages: PIPELINE.stages.map((stage) => (stage.n === 1 ? { ...stage, steps: stage.steps.map((candidate) => ({ ...candidate, skippable: 'self' as const })) } : stage)) }
     const { start, tool, events } = await project('/projects/if-skip-needs', skippable)
     const { token, item } = await start()
-    expect(textOf(await tool('work_skip', { token, step: '3.2', why: 'w' }))).toMatch(/at work step 1\.1/)
-    expect(textOf(await tool('work_skip', { token, step: '1.1', why: 'nothing to write' }))).toMatch(/can't move past work step 1\.1: it needs label `feature`/)
+    expect(textOf(await tool('work_item_skip', { token, step: '3.2', why: 'w' }))).toMatch(/at work step 1\.1/)
+    expect(textOf(await tool('work_item_skip', { token, step: '1.1', why: 'nothing to write' }))).toMatch(/can't move past work step 1\.1: it needs label `feature`/)
     expect(await item()).toMatchObject({ stage: 1, step: 1, skipped_step_guids: [] })
     expect(await events('labels_needed')).toHaveLength(1)
   })
 
   it('takes a bug past the whole refine stage, and waits for user_visible where an or still needs it', async () => {
     const { start, gate, tool } = await project('/projects/if-bug')
-    const { token, item } = await start([{ name: 'kind', value: 'bug' }])
+    const { token, item } = await start({ bug: true, feature: false })
     const captured = await gate(token, '1.1')
     expect(captured.structuredContent).toMatchObject({ next: { stage: 3, step: 1 }, skipped_by_condition: [{ step: '2.1', why: expect.stringContaining('stage 2 "refine" applies only when feature') }] })
-    expect(textOf(await tool('work_skip', { token, step: '2.1', why: 'not needed' }))).toMatch(/at work step 3\.1/)
+    expect(textOf(await tool('work_item_skip', { token, step: '2.1', why: 'not needed' }))).toMatch(/at work step 3\.1/)
     await gate(token, '3.1')
     expect(textOf(await gate(token, '3.2'))).toMatch(/needs label `user_visible` \(Do users see the change\?\), which step 3\.3 "document it" needs/)
-    expect((await gate(token, '3.2', [{ name: 'user_visible', value: 'no' }])).structuredContent).toMatchObject({ done: true, skipped_by_condition: [{ step: '3.3' }] })
+    expect((await gate(token, '3.2', { user_visible: false })).structuredContent).toMatchObject({ done: true, skipped_by_condition: [{ step: '3.3' }] })
     expect((await item()).skipped_step_guids).toHaveLength(2)
   })
 
   it("skips the step a gate's labels turn false, not keeping the hand-in, and goes on from there", async () => {
     const { start, gate, events } = await project('/projects/if-gate-false')
-    const { token, item } = await start([{ name: 'kind', value: 'feature' }])
+    const { token, item } = await start({ bug: false, feature: true })
     await gate(token, '1.1')
-    const turned = await gate(token, '2.1', [{ name: 'kind', value: 'bug' }])
+    const turned = await gate(token, '2.1', { bug: true, feature: false })
     expect(turned.structuredContent).toMatchObject({ no_longer_applies: expect.stringMatching(/^Stage 2 "refine" applies only when feature/), next: { stage: 3, step: 1 } })
     expect(textOf(turned)).toMatch(/^\*\*Step no longer applies\.\*\*/)
     expect(textOf(turned)).toContain('the hand-in was not kept')
@@ -174,27 +177,24 @@ describe('steps and stages that apply by the work item labels', () => {
     expect(labelsOf(await item())).toEqual({ bug: true, feature: false })
   })
 
-  it('reports a label on its own: passed steps stay passed, and the item moves only when its step turns false', async () => {
+  it('takes labels with a skip: a step they turn false is skipped by its condition, skippable or not, and passed steps stay passed', async () => {
     const { start, gate, tool, events } = await project('/projects/if-change')
-    const { token, item } = await start([{ name: 'kind', value: 'feature' }])
+    const { token, item } = await start({ bug: false, feature: true })
     await gate(token, '1.1')
-    expect(textOf(await tool('work_input', { token, name: 'kind', value: 'feature', why: 'same' }))).toMatch(/is feature already/)
-    expect(textOf(await tool('work_input', { token, name: 'size', value: 'x', why: 'w' }))).toMatch(/lists no label or input "size"; its labels are bug, feature, user_visible; its inputs are kind, user_visible\./)
-    const visible = await tool('work_input', { token, name: 'user_visible', value: 'yes', why: 'it adds a button' })
-    expect(visible.structuredContent).toMatchObject({ labels: [{ label: 'user_visible', value: true }], next: { stage: 2, step: 1 } })
-    expect(textOf(visible)).toContain('**Labels reported:** user_visible true.')
-    const changed = await tool('work_input', { token, name: 'kind', value: 'bug', why: 'the tests show existing behaviour is wrong' })
-    expect(changed.structuredContent).toMatchObject({ labels: [{ label: 'bug', value: true }, { label: 'feature', value: false }], next: { stage: 3, step: 1 }, skipped_by_condition: [{ step: '2.1' }] })
-    expect(changed.structuredContent).not.toHaveProperty('goes_back_to')
+    expect(textOf(await tool('work_item_skip', { token, step: '2.1', why: 'w', labels: { size: true } }))).toMatch(/lists no label "size"; its labels are bug, feature, user_visible\./)
+    // Labels that change nothing leave a step that is not skippable as it is.
+    expect(textOf(await tool('work_item_skip', { token, step: '2.1', why: 'w', labels: { feature: true } }))).toMatch(/^Step 2\.1 "write the spec" is not skippable/)
+    const changed = await tool('work_item_skip', { token, step: '2.1', why: 'the tests show existing behaviour is wrong', labels: { bug: true, feature: false } })
+    expect(changed.structuredContent).toMatchObject({ no_longer_applies: expect.stringMatching(/^Stage 2 "refine" applies only when feature/), next: { stage: 3, step: 1 } })
+    expect(textOf(changed)).toContain('your why was not kept')
     const capture = PIPELINE.stages[0]!.steps[0]!.guid
     expect(await item()).toMatchObject({ stage: 3, step: 1, passed_step_guids: [capture] })
     expect((await events('labels_reported')).map((event) => event.type === 'labels_reported' && [event.stage, event.step])).toEqual([
       [1, 1],
       [2, 1],
-      [2, 1],
     ])
     await gate(token, '3.1')
-    expect((await gate(token, '3.2')).structuredContent).toMatchObject({ next: { stage: 3, step: 3 } })
+    expect(textOf(await gate(token, '3.2'))).toMatch(/needs label `user_visible`/)
   })
 
   it("makes an input that was Owner's Agent's to report, as every label is", async () => {
@@ -207,7 +207,7 @@ describe('steps and stages that apply by the work item labels', () => {
     const { started, token, item } = await start()
     expect(started.structuredContent).not.toHaveProperty('waiting_for_owner')
     expect(textOf(await gate(token, '1.1'))).toMatch(/needs label `high` \(a high\. How risky is it\? One of: low, high\.\), which step 1\.2 "review the risk" needs/)
-    expect((await gate(token, '1.1', [{ name: 'risk', value: 'low' }])).structuredContent).toMatchObject({ next: { stage: 1, step: 3 }, skipped_by_condition: [{ step: '1.2' }] })
+    expect((await gate(token, '1.1', { low: true, high: false })).structuredContent).toMatchObject({ next: { stage: 1, step: 3 }, skipped_by_condition: [{ step: '1.2' }] })
     expect(labelsOf(await item())).toEqual({ low: true, high: false })
     expect(await events('labels_checked')).toMatchObject([
       { accepted: true, work_item_id: (await item()).work_item_id, stage: 1, step: 1, labels: [{ name: 'low', value: true }, { name: 'high', value: false }] },
@@ -216,7 +216,7 @@ describe('steps and stages that apply by the work item labels', () => {
 
   it('updates over a changed if, going back to the step that now applies', async () => {
     const { app, ports, start, gate } = await project('/projects/if-update')
-    const { token, item } = await start([{ name: 'kind', value: 'feature' }])
+    const { token, item } = await start({ bug: false, feature: true })
     await gate(token, '1.1')
     await gate(token, '2.1')
     ports.reviewer.enqueue('retrospective', FINDINGS)
@@ -232,20 +232,20 @@ describe('steps and stages that apply by the work item labels', () => {
     // Documentation takes minor updates here, so a rename reaches the work item there.
     const minorAtDocs = { ...PIPELINE, stages: PIPELINE.stages.map((stage) => (stage.n === 3 ? { ...stage, steps: stage.steps.map((candidate) => (candidate.n === 3 ? { ...candidate, update: 'minor' as const } : candidate)) } : stage)) }
     const { app, ports, start, gate, tool } = await project('/projects/if-rename', minorAtDocs)
-    const { token, item } = await start([{ name: 'kind', value: 'bug' }])
+    const { token, item } = await start({ bug: true, feature: false })
     await gate(token, '1.1')
     // Step 3.1 applies only when bug: the item passes it, then bug is renamed in its if.
     await gate(token, '3.1')
     ports.reviewer.enqueue('retrospective', FINDINGS)
     await app.callTool('/projects/if-rename', 'workflow_retrospective', {})
     await stageAndApply(app, ports.reviewer, '/projects/if-rename', [{ change: 'say defect', ops: [{ op: 'change_label', label: 'bug', name: 'defect' }] }])
-    expect((await tool('work_status', { token })).structuredContent).toMatchObject({ workflow_version: '1.0.0', labels: { bug: true, feature: false } })
-    const built = await gate(token, '3.2', [{ name: 'user_visible', value: 'yes' }])
+    expect((await tool('work_item_status', { token })).structuredContent).toMatchObject({ workflow_version: '1.0.0', labels: { bug: true, feature: false } })
+    const built = await gate(token, '3.2', { user_visible: true })
     expect(built.structuredContent).toMatchObject({ next: { stage: 3, step: 3 }, update: { from_version: '1.0.0', to_version: '1.1.0', kept: ['1.1', '2.1', '3.1', '3.2'] } })
     expect(await item()).toMatchObject({ workflow_version: '1.1.0', labels: { [PIPELINE.labels[0]!.guid]: { name: 'bug', value: true } } })
     // Read by GUID in the version the item is on now.
-    expect((await tool('work_status', { token })).structuredContent).toMatchObject({ labels: { defect: true, feature: false, user_visible: true } })
-    expect((await tool('work_status', { token })).structuredContent).not.toHaveProperty('labels.bug')
+    expect((await tool('work_item_status', { token })).structuredContent).toMatchObject({ labels: { defect: true, feature: false, user_visible: true } })
+    expect((await tool('work_item_status', { token })).structuredContent).not.toHaveProperty('labels.bug')
   })
 })
 
@@ -261,13 +261,11 @@ describe('labels a later step needs, and where a work item starts', () => {
 
   it('lets Agent report a label a step it will skip was to decide, so a later step can tell whether it applies', async () => {
     const { start, gate, tool } = await project('/projects/if-skipped-input', withSeverity)
-    const { token, item } = await start([{ name: 'kind', value: 'feature' }])
+    const { token, item } = await start({ bug: false, feature: true })
     const refused = await gate(token, '1.1')
     expect(textOf(refused)).toMatch(/needs label `high` \(a high\. How bad is it\? One of: low, high\.\), which step 1\.3 "escalate" needs/)
-    const set = await tool('work_input', { token, name: 'severity', value: 'low', why: 'a feature has no severity: low' })
-    expect(set.structuredContent).toMatchObject({ next: { stage: 1, step: 1 } })
-    expect(set.structuredContent).not.toHaveProperty('waiting_for_inputs')
-    expect((await gate(token, '1.1')).structuredContent).toMatchObject({ next: { stage: 2, step: 1 }, skipped_by_condition: [{ step: '1.2' }, { step: '1.3' }] })
+    expect(await tool('work_item_status', { token })).toMatchObject({ structuredContent: { waiting_for_labels: [{ label: 'high' }] } })
+    expect((await gate(token, '1.1', { low: true, high: false })).structuredContent).toMatchObject({ next: { stage: 2, step: 1 }, skipped_by_condition: [{ step: '1.2' }, { step: '1.3' }] })
     expect(labelsOf(await item())).toMatchObject({ low: true, high: false })
   })
 
@@ -278,9 +276,9 @@ describe('labels a later step needs, and where a work item starts', () => {
       inputs: [...OLD_PIPELINE.inputs, { name: 'risk', options: [option('low'), option('high')], set_at: '1.1', by: 'drillmaster', instruction: 'How risky?' }],
     })
     const { app, start, gate } = await project('/projects/if-owner-gate-input', ownerGated)
-    const { token, item } = await start([{ name: 'kind', value: 'bug' }])
+    const { token, item } = await start({ bug: true, feature: false })
     expect(textOf(await gate(token, '1.1'))).toMatch(/needs label `high`/)
-    await gate(token, '1.1', [{ name: 'risk', value: 'low' }])
+    await gate(token, '1.1', { low: true, high: false })
     expect(await item()).toMatchObject({ pending_gate: expect.objectContaining({ gate: 'owner' }) })
     expect(labelsOf(await item())).toMatchObject({ low: true, high: false })
     await ownerDecides(app, '/projects/if-owner-gate-input', () => 'Approve')
@@ -302,11 +300,11 @@ describe('labels a later step needs, and where a work item starts', () => {
     it("carries the labels in a Drillmaster gate's verdict", async () => {
       const dir = '/projects/verdict-drillmaster'
       const { app, ports, hooks, start, gate } = await project(dir, approveThenDocument('drillmaster'))
-      const { token, item } = await start([{ name: 'kind', value: 'bug' }])
+      const { token, item } = await start({ bug: true, feature: false })
       hooks.beforeVerdict = () => documentOnlyWhenVisible(app, ports, dir)
       ports.reviewer.enqueue('gate', { accepted: true, rule: null, why: 'Approved.' })
       const judged = await gate(token, '1.1')
-      expect(judged.structuredContent).toMatchObject({ verdict: 'accepted', by: 'drillmaster', next: { stage: 1, step: 2 }, update: { to_version: '2.0.0' }, waiting_for_inputs: [waitsAtDocs] })
+      expect(judged.structuredContent).toMatchObject({ verdict: 'accepted', by: 'drillmaster', next: { stage: 1, step: 2 }, update: { to_version: '2.0.0' }, waiting_for_labels: [waitsAtDocs] })
       expect(textOf(judged)).toContain('`user_visible`')
       expect(await item()).toMatchObject({ workflow_version: '2.0.0', stage: 1, step: 2 })
     })
@@ -314,23 +312,26 @@ describe('labels a later step needs, and where a work item starts', () => {
     it('carries the labels in an Owner gate decided in chat', async () => {
       const dir = '/projects/verdict-owner'
       const { app, ports, start, gate, tool } = await project(dir, approveThenDocument('owner'))
-      const { token, item } = await start([{ name: 'kind', value: 'bug' }])
+      const { token, item } = await start({ bug: true, feature: false })
       expect((await gate(token, '1.1')).structuredContent).toMatchObject({ verdict: 'pending', gate: 'owner' })
       await documentOnlyWhenVisible(app, ports, dir)
       const question = pendingOwnerQuestions(await app.state(dir)).find((candidate) => candidate.kind === 'owner_gate')!
-      await app.hook(dir, 'PostToolUse', { session_id: 's1', tool_name: 'mcp__drillmaster__work_resume', tool_input: {}, tool_response: { work_item_id: (await item()).work_item_id } })
+      await app.hook(dir, 'PostToolUse', { session_id: 's1', tool_name: 'mcp__drillmaster__work_item_resume', tool_input: {}, tool_response: { work_item_id: (await item()).work_item_id } })
       await app.hook(dir, 'UserPromptSubmit', { session_id: 's1', prompt: `decide ${wordsKeyOf(question)}: accepted` })
-      const status = (await tool('work_status', { token })).structuredContent
-      expect(status).toMatchObject({ decided_in_chat: [expect.stringMatching(/^Owner approved the Owner gate of step 1\.1 in chat.*Next: step 1\.2, which can't be told without label user_visible/)], waiting_for_inputs: [waitsAtDocs] })
+      const status = (await tool('work_item_status', { token })).structuredContent
+      expect(status).toMatchObject({ decided_in_chat: [expect.stringMatching(/^Owner approved the Owner gate of step 1\.1 in chat.*Next: step 1\.2, which can't be told without label user_visible/)], waiting_for_labels: [waitsAtDocs] })
       expect(await item()).toMatchObject({ workflow_version: '2.0.0', stage: 1, step: 2, pending_gate: null })
     })
   })
 
-  it('checks the named stages against where the work item starts, past the stages that do not apply to it', async () => {
+  it('checks the target stage against where the work item starts, past the stages that do not apply to it', async () => {
     const { tool } = await project('/projects/if-start-stage', REFINE_FIRST)
-    const started = await tool('work_start', { issue: '#1', description: 'a bug', inputs: [{ name: 'kind', value: 'bug' }], stages: ['2'] })
+    const started = await tool('work_item_start', { key: '#1', title: 'the work item under test', description: 'a bug', labels: { bug: true, feature: false }, target_stage: '2' })
     expect(started.structuredContent).toMatchObject({ stage: 2, step: 1 })
-    expect((await tool('work_start', { issue: '#2', description: 'a feature', inputs: [{ name: 'kind', value: 'feature' }], stages: ['2'] })).content[0]!.text).toMatch(/starts at step 1.1, in stage 1 "refine"/)
+    expect((await tool('work_item_start', { key: '#2', title: 'the work item under test', description: 'a feature', labels: { bug: false, feature: true }, target_stage: '2' })).isError).toBeUndefined()
+    expect(textOf(await tool('work_item_start', { key: '#3', title: 'the work item under test', description: 'a bug', labels: { bug: true, feature: false }, target_stage: 'refine' }))).toBe(
+      'This work item starts at step 2.1, in stage 2 "build", past stage 1 "refine", the last this session works on (target_stage). Name a later target_stage, or leave it out. To go on with an open work item, use work_item_resume.',
+    )
   })
 })
 
@@ -338,15 +339,15 @@ describe("Drillmaster's check of Agent's labels", () => {
   it("refuses a start's labels it disagrees with, storing nothing, and joins the start's records to the item", async () => {
     const { app, ports, start, gate, events } = await project('/projects/labels-disagree')
     ports.reviewer.enqueue('labels', { accepted: false, why: 'This is a feature, not a bug: the issue asks for a new export.' })
-    const refused = await start([{ name: 'kind', value: 'bug' }])
+    const refused = await start({ bug: true, feature: false })
     expect(textOf(refused.started)).toMatch(/Drillmaster disagrees with your labels, so nothing is stored\. This is a feature, not a bug: the issue asks for a new export\./)
     expect((await app.state('/projects/labels-disagree')).workItems).toEqual({})
-    const { token } = await start([{ name: 'kind', value: 'feature' }])
+    const { token } = await start({ bug: false, feature: true })
     expect(token).toBeDefined()
     const prompts = () => ports.reviewer.requests.filter((request) => request.kind === 'labels').map((request) => request.prompt)
     expect(prompts().at(-1)).toContain('This is a feature, not a bug')
     expect(prompts().at(-1)).toContain('## Label feature\nAgent reports: true.\nWhat it means: a feature. Is it a bug or a feature?')
-    await gate(token, '1.1', [{ name: 'user_visible', value: 'no' }])
+    await gate(token, '1.1', { user_visible: false })
     const checks = await events('labels_checked')
     expect(checks).toMatchObject([
       { accepted: false, key: '#1', stage: 1, step: 1 },
@@ -363,11 +364,11 @@ describe("Drillmaster's check of Agent's labels", () => {
     const { app, ports, start, gate, tool } = await project(dir, REFINE_FIRST)
     expect((await start()).started.isError).toBe(true)
     ports.reviewer.enqueue('labels', { accepted: false, why: 'It asks for a new export: a feature.' })
-    expect((await start([{ name: 'kind', value: 'bug' }])).started.isError).toBe(true)
+    expect((await start({ bug: true, feature: false })).started.isError).toBe(true)
     ports.reviewer.enqueue('labels', { accepted: false, why: 'Nothing in it is broken.' })
-    expect((await tool('work_start', { issue: '#2', description: 'given up', inputs: [{ name: 'kind', value: 'bug' }] })).isError).toBe(true)
-    const { token, item } = await start([{ name: 'kind', value: 'feature' }])
-    await gate(token, '1.1', [{ name: 'user_visible', value: 'yes' }])
+    expect((await tool('work_item_start', { key: '#2', title: 'the work item under test', description: 'given up', labels: { bug: true, feature: false } })).isError).toBe(true)
+    const { token, item } = await start({ bug: false, feature: true })
+    await gate(token, '1.1', { user_visible: true })
     const workItemId = (await item()).work_item_id
     const events = await app.events(dir)
 
@@ -402,20 +403,20 @@ describe("Drillmaster's check of Agent's labels", () => {
   it('takes an agreement that gives no why', async () => {
     const { ports, start } = await project('/projects/labels-agree-no-why')
     ports.reviewer.enqueue('labels', { accepted: true })
-    const { started, item } = await start([{ name: 'kind', value: 'feature' }])
+    const { started, item } = await start({ bug: false, feature: true })
     expect(started.isError).toBeFalsy()
     expect(labelsOf(await item())).toEqual({ bug: false, feature: true })
   })
 
   it('refuses a gate whose labels it disagrees with, without counting a rejection', async () => {
     const { app, ports, start, gate, tool } = await project('/projects/labels-gate')
-    const { token, item } = await start([{ name: 'kind', value: 'feature' }])
+    const { token, item } = await start({ bug: false, feature: true })
     ports.reviewer.enqueue('labels', { accepted: false, why: 'user_visible applies: the export adds a button. Users see it.' })
-    expect(textOf(await gate(token, '1.1', [{ name: 'user_visible', value: 'no' }]))).toMatch(/Drillmaster disagrees with your labels/)
+    expect(textOf(await gate(token, '1.1', { user_visible: false }))).toMatch(/Drillmaster disagrees with your labels/)
     expect(await item()).toMatchObject({ stage: 1, step: 1, pending_gate: null, rejections: 0 })
     expect(labelsOf(await item())).toEqual({ bug: false, feature: true })
-    await tool('work_report', { token, kind: 'decision', text: 'user_visible is no', chosen: 'user_visible no', by: 'agent', why: 'the button is behind a flag users cannot turn on', step: '1.1' })
-    await gate(token, '1.1', [{ name: 'user_visible', value: 'no' }])
+    await tool('work_item_report', { token, kind: 'decision', text: 'Agent chose user_visible no', why: 'the button is behind a flag users cannot turn on', step: '1.1' })
+    await gate(token, '1.1', { user_visible: false })
     expect(await item()).toMatchObject({ stage: 2, step: 1 })
     const prompt = ports.reviewer.requests.filter((request) => request.kind === 'labels').at(-1)!.prompt
     expect(prompt).toContain('the button is behind a flag')
@@ -426,12 +427,12 @@ describe("Drillmaster's check of Agent's labels", () => {
 
   it('checks only the labels a call adds or flips, and nothing when it reports none new', async () => {
     const { ports, start, gate } = await project('/projects/labels-only-new')
-    const { token } = await start([{ name: 'kind', value: 'feature' }])
+    const { token } = await start({ bug: false, feature: true })
     const checks = () => ports.reviewer.requests.filter((request) => request.kind === 'labels').length
     expect(checks()).toBe(1)
-    await gate(token, '1.1', [{ name: 'kind', value: 'feature' }])
+    await gate(token, '1.1', { bug: false, feature: true })
     expect(checks()).toBe(1)
-    await gate(token, '2.1', [{ name: 'kind', value: 'feature' }, { name: 'user_visible', value: 'yes' }])
+    await gate(token, '2.1', { bug: false, feature: true, user_visible: true })
     expect(ports.reviewer.requests.filter((request) => request.kind === 'labels').at(-1)!.prompt).not.toContain('## Label feature')
   })
 
@@ -439,26 +440,26 @@ describe("Drillmaster's check of Agent's labels", () => {
     const { ports, start, gate, events } = await project('/projects/labels-order')
     const { token } = await start()
     const checks = () => ports.reviewer.requests.filter((request) => request.kind === 'labels').length
-    expect(textOf(await gate(token, '3.2', [{ name: 'kind', value: 'feature' }]))).toMatch(/at work step 1\.1/)
-    expect(textOf(await gate(token, '1.1', [{ name: 'user_visible', value: 'yes' }]))).toMatch(/needs label `feature`/)
+    expect(textOf(await gate(token, '3.2', { bug: false, feature: true }))).toMatch(/at work step 1\.1/)
+    expect(textOf(await gate(token, '1.1', { user_visible: true }))).toMatch(/needs label `feature`/)
     expect(checks()).toBe(0)
     expect(await events('labels_checked')).toEqual([])
-    await gate(token, '1.1', [{ name: 'kind', value: 'feature' }])
+    await gate(token, '1.1', { bug: false, feature: true })
     expect(checks()).toBe(1)
   })
 
   it('names, on resume, the labels the work item waits for', async () => {
     const { start, tool } = await project('/projects/labels-resume')
     await start()
-    const resumed = await tool('work_resume', { issue: '#1' })
-    expect(resumed.structuredContent).toMatchObject({ waiting_for_inputs: [{ label: 'feature', needed_by: 'stage 2 "refine"' }] })
+    const resumed = await tool('work_item_resume', { key: '#1' })
+    expect(resumed.structuredContent).toMatchObject({ waiting_for_labels: [{ label: 'feature', needed_by: 'stage 2 "refine"' }] })
     expect(textOf(resumed)).toContain('`feature`')
   })
 
   it('refuses the call when the check fails, recording why', async () => {
     const { ports, start, events } = await project('/projects/labels-failed')
     ports.reviewer.enqueue('labels', 'not json')
-    const refused = await start([{ name: 'kind', value: 'feature' }])
+    const refused = await start({ bug: false, feature: true })
     expect(textOf(refused.started)).toMatch(/Drillmaster could not check your labels \(.*\), so nothing is stored\. Call again; if it keeps failing, tell Owner\./)
     expect(await events('labels_checked')).toMatchObject([{ accepted: false, error: expect.any(String), key: '#1' }])
     expect(await events('work_item_started')).toEqual([])
@@ -467,16 +468,27 @@ describe("Drillmaster's check of Agent's labels", () => {
   it('says so when no reviewer is on to check', async () => {
     const { start } = await project('/projects/labels-off', PIPELINE, { reviewerOff: true })
     expect(textOf((await start()).started)).toContain('## Work step 1.1')
-    expect(textOf((await start([{ name: 'kind', value: 'feature' }])).started)).toMatch(/so nothing is stored: no reviewer is on\. Tell Owner\./)
+    expect(textOf((await start({ bug: false, feature: true }, '#2')).started)).toMatch(/so nothing is stored: no reviewer is on\. Tell Owner\./)
   })
 
   it('refuses a call whose work item changed while Drillmaster checked', async () => {
-    const { hooks, start, gate, tool } = await project('/projects/labels-changed')
-    const { token, item } = await start([{ name: 'kind', value: 'feature' }])
-    hooks.beforeCheck = () => tool('work_input', { token, name: 'user_visible', value: 'yes', why: 'it adds a button' })
-    const refused = await gate(token, '1.1', [{ name: 'user_visible', value: 'no' }])
+    const dir = '/projects/labels-changed'
+    const { ports, hooks, start, gate } = await project(dir)
+    const { token, item } = await start({ bug: false, feature: true })
+    const workItemId = (await item()).work_item_id
+    // Another writer reports a label meanwhile.
+    hooks.beforeCheck = () =>
+      ports.store.append(folderKey(dir), { id: 'ev_other', at: '2026-12-13T00:00:00Z', type: 'labels_reported', work_item_id: workItemId, stage: 1, step: 1, labels: [{ guid: PIPELINE.labels[2]!.guid, name: 'user_visible', value: true }] })
+    const refused = await gate(token, '1.1', { user_visible: false })
     expect(textOf(refused)).toBe('The work item changed while Drillmaster checked the labels, so nothing is stored. Call again.')
     expect(await item()).toMatchObject({ stage: 1, step: 1, gates_done: false })
     expect(labelsOf(await item())).toMatchObject({ user_visible: true })
+  })
+
+  it('refuses a start when the project changed while Drillmaster checked, saying so of a start', async () => {
+    const dir = '/projects/labels-start-changed'
+    const { ports, hooks, start } = await project(dir)
+    hooks.beforeCheck = () => ports.store.append(folderKey(dir), { id: 'ev_wf', at: '2026-12-13T00:00:00Z', type: 'workflow_changed', workflow: { ...PIPELINE, version: '1.0.1' }, reason: 'r' })
+    expect(textOf((await start({ bug: false, feature: true })).started)).toBe('The project changed while Drillmaster checked the labels of the start, so nothing is stored. Start again.')
   })
 })

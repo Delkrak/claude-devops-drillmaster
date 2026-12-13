@@ -35,8 +35,10 @@ export interface WorkItemState {
   pending_gate: { stage: number; step: number; gate: 'drillmaster' | 'owner'; text: string; review_failed?: string } | null
   gates_done: boolean
   status: 'active' | 'delivered'
+  /** Before 0.15: the pull request the work item was delivered as. */
   pr: string | null
   summary: string | null
+  /** The files Agent handed in with reports and gates, and an old delivery's. */
   artifacts: Artifact[]
   /**
    * What Agent reported of the work item's labels, by label GUID, so a renamed label keeps its
@@ -57,7 +59,9 @@ export interface WorkItemState {
   /** Of the skipped steps, those skipped because their `if` wasn't met. */
   condition_skipped_step_guids: string[]
   pending_skip: { stage: number; step: number; decided_by: 'drillmaster' | 'owner'; why: string } | null
-  /** The stages the current session works on, by GUID; null for every stage. */
+  /** The last stage the current session works on, by GUID; null for every stage, or a session before 0.15. */
+  target_stage_guid: string | null
+  /** Before 0.15: the stages the current session works on, by GUID; null for every stage. */
   stage_guids: string[] | null
   resumed: number
   last_update: { from_version: string; to_version: string } | null
@@ -351,6 +355,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
           skipped_step_guids: [],
           condition_skipped_step_guids: [],
           pending_skip: null,
+          target_stage_guid: event.target_stage_guid ?? null,
           stage_guids: event.stage_guids ?? null,
           resumed: 0,
           last_update: null,
@@ -374,6 +379,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         const item = state.workItems[event.work_item_id]
         if (item) {
           item.reports++
+          item.artifacts.push(...(event.artifacts ?? []))
           if (event.kind === 'assumption') item.assumptions.push({ text: event.text, stage: event.stage, step: event.step })
         }
         break
@@ -382,6 +388,7 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         const item = state.workItems[event.work_item_id]
         if (item) {
           item.reports++
+          item.artifacts.push(...(event.artifacts ?? []))
           if (event.gate !== 'self') item.pending_gate = { stage: event.stage, step: event.step, gate: event.gate, text: event.text }
         }
         break
@@ -412,15 +419,15 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
         const item = state.workItems[event.work_item_id]
         if (item) {
           item.status = 'delivered'
-          item.pr = event.pr
+          item.pr = event.pr ?? null
           item.summary = event.summary ?? null
-          item.artifacts = event.artifacts ?? []
+          item.artifacts.push(...(event.artifacts ?? []))
         }
         break
       }
       case 'work_item_resumed': {
         const item = state.workItems[event.work_item_id]
-        if (item) Object.assign(item, { token_hash: event.token_hash, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1 })
+        if (item) Object.assign(item, { token_hash: event.token_hash, target_stage_guid: event.target_stage_guid ?? null, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1 })
         break
       }
       case 'work_item_updated': {
@@ -744,7 +751,8 @@ export function viewWorkflow(state: ProjectState, query: WorkflowQuery): Workflo
     version: workflow.version,
     objective: workflow.objective,
     stages: workflow.stages.map((stage) => ({ n: stage.n, name: stage.name, purpose: stage.purpose, ...(stage.if ? { if: stage.if } : {}), steps: stage.steps.length })),
-    labels: workflow.labels,
+    // Where a label came from (an input before 0.15) is left out, as workflowForReading leaves it out.
+    labels: workflow.labels.map(({ from_input: _origin, ...label }) => label),
     tool_captures: workflow.tool_captures,
     experiments: workflow.experiments,
     ...(workflow.key_pattern !== undefined ? { key_pattern: workflow.key_pattern } : {}),

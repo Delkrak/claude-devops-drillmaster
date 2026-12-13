@@ -21,17 +21,17 @@ async function project(dir: string, workflow: WorkflowDocument, script: Record<s
   const ports = testPorts(script)
   await seedWorkflow(ports, dir, workflow)
   const app = new Drillmaster(ports)
-  const started = await app.callTool(dir, 'work_start', { issue: '#1', description: 'CSV export' })
+  const started = await app.callTool(dir, 'work_item_start', { key: '#1', title: 'the work item under test', description: 'CSV export' })
   const { agent_token: token, work_item_id: workItemId } = started.structuredContent as { agent_token: string; work_item_id: string }
-  await app.hook(dir, 'PostToolUse', { session_id: 's1', tool_name: 'work_start', tool_response: started.content })
+  await app.hook(dir, 'PostToolUse', { session_id: 's1', tool_name: 'work_item_start', tool_response: started.content })
   const item = async () => (await app.state(dir)).workItems[workItemId]!
-  const gate = (step: string, rules: string[]) => app.callTool(dir, 'work_gate', { token, step, self_check: rules.flatMap(check), text: 'done' })
+  const gate = (step: string, rules: string[]) => app.callTool(dir, 'work_item_gate', { token, step, self_check_report: rules.flatMap(check), text: 'done' })
   const changeWorkflow = async (ops: unknown[], openItems: 'redo' | 'go_through' = 'redo') => {
     ports.reviewer.enqueue('retrospective', FINDINGS)
     await app.callTool(dir, 'workflow_retrospective', {})
     return (await stageAndApply(app, ports.reviewer, dir, [{ change: 'the change', ops, open_items: openItems }])).structuredContent as { workflow_version: string; note?: string }
   }
-  const status = async () => (await app.callTool(dir, 'work_status', { token })).structuredContent as Record<string, unknown>
+  const status = async () => (await app.callTool(dir, 'work_item_status', { token })).structuredContent as Record<string, unknown>
   return { app, ports, token, item, gate, changeWorkflow, status }
 }
 
@@ -97,7 +97,7 @@ describe('updating a work item at a step that allows it', () => {
     const { app, token, gate, changeWorkflow, item } = await project('/projects/skipped', workflow)
     await gate('1.1', ['test 1.1'])
     await changeWorkflow([{ op: 'add_step', stage: '1', step: emailStep }])
-    const skipped = await app.callTool('/projects/skipped', 'work_skip', { token, step: '1.2', why: 'a docs-only change has no PR description to write' })
+    const skipped = await app.callTool('/projects/skipped', 'work_item_skip', { token, step: '1.2', why: 'a docs-only change has no PR description to write' })
     expect(skipped.structuredContent).toMatchObject({ skip: 'accepted', by: 'agent', next: { stage: 1, step: 3 }, update: { kept: ['1.1', '1.2'] } })
     expect(await item()).toMatchObject({ workflow_version: '4.0.0', stage: 1, step: 3 })
   })
@@ -116,7 +116,7 @@ describe('an Owner gate after a workflow update', () => {
     const { app, ports, token, gate, changeWorkflow, item } = await project(dir, withStage3(), { gate: [{ accepted: true, rule: null, why: 'The PR still says what it changes, as Owner approved.' }] })
     await gate('1.1', ['test 1.1'])
     await gate('1.2', ['pr 1.1'])
-    await app.callTool(dir, 'work_gate', { token, step: '2.1', text: 'PR #7' })
+    await app.callTool(dir, 'work_item_gate', { token, step: '2.1', text: 'PR #7' })
     await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test, and paste the summary line.' }])
     expect(await askedOwner(app, dir)).toEqual([expect.stringMatching(/^Owner gate of .* step 2\.1/)])
     await ownerDecides(app, dir, () => 'Approve')
@@ -143,7 +143,7 @@ describe('an Owner gate after a workflow update', () => {
     await changeWorkflow([{ op: 'add_step', stage: '1', step: emailStep }])
     await gate('1.2', ['pr 1.1'])
     await gate('1.3', [])
-    expect((await app.callTool(dir, 'work_gate', { token, step: '2.1', text: 'PR #7' })).structuredContent).toMatchObject({ verdict: 'pending', gate: 'owner' })
+    expect((await app.callTool(dir, 'work_item_gate', { token, step: '2.1', text: 'PR #7' })).structuredContent).toMatchObject({ verdict: 'pending', gate: 'owner' })
     expect(await askedOwner(app, dir)).toEqual([expect.stringMatching(/step 2\.1/)])
     expect(await item()).toMatchObject({ owner_gates_for_drillmaster: [] })
   })
@@ -157,12 +157,12 @@ describe('skipping a skippable step', () => {
 
   it("skips at once when it is Agent's to decide, and refuses a step that isn't skippable or isn't the current one", async () => {
     const { app, token, gate, item, status } = await project('/projects/skip-self', skippable('self'))
-    expect(textOf(await app.callTool('/projects/skip-self', 'work_skip', { token, step: '1.1', why: 'x' }))).toMatch(/Step 1.1 "run the tests" is not skippable/)
-    expect(textOf(await app.callTool('/projects/skip-self', 'work_skip', { token, step: '1.2', why: 'x' }))).toMatch(/Only the step you are at can be skipped/)
+    expect(textOf(await app.callTool('/projects/skip-self', 'work_item_skip', { token, step: '1.1', why: 'x' }))).toMatch(/Step 1.1 "run the tests" is not skippable/)
+    expect(textOf(await app.callTool('/projects/skip-self', 'work_item_skip', { token, step: '1.2', why: 'x' }))).toMatch(/Only the step you are at can be skipped/)
     await gate('1.1', ['test 1.1'])
-    const first = (await app.callTool('/projects/skip-self', 'work_gate', { token, step: '1.1', self_check: check('test 1.1'), text: 'done' })).content[0]!.text
+    const first = (await app.callTool('/projects/skip-self', 'work_item_gate', { token, step: '1.1', self_check_report: check('test 1.1'), text: 'done' })).content[0]!.text
     expect(first).toMatch(/at work step 1.2, not 1.1/)
-    const skipped = await app.callTool('/projects/skip-self', 'work_skip', { token, step: '1.2', why: 'no PR for a config change' })
+    const skipped = await app.callTool('/projects/skip-self', 'work_item_skip', { token, step: '1.2', why: 'no PR for a config change' })
     expect(textOf(skipped)).toContain('**Skipped** step 1.2 (agent): no PR for a config change')
     expect(textOf(skipped)).toContain('## Work step 2.1: Owner approves')
     expect(await item()).toMatchObject({ stage: 2, step: 1 })
@@ -172,7 +172,7 @@ describe('skipping a skippable step', () => {
   it("asks Drillmaster when the step says so, and does the step when it's rejected", async () => {
     const { app, token, gate, item, ports } = await project('/projects/skip-dm', skippable('drillmaster'), { skip: [{ accepted: false, why: 'This change touches the export, so the PR needs a description.' }] })
     await gate('1.1', ['test 1.1'])
-    const rejected = await app.callTool('/projects/skip-dm', 'work_skip', { token, step: '1.2', why: 'small change' })
+    const rejected = await app.callTool('/projects/skip-dm', 'work_item_skip', { token, step: '1.2', why: 'small change' })
     expect(rejected.structuredContent).toMatchObject({ skip: 'rejected', by: 'drillmaster' })
     expect(textOf(rejected)).toContain('Do the step.')
     expect(ports.reviewer.requests.find((request) => request.kind === 'skip')!.prompt).toContain("Agent's reason: small change")
@@ -182,7 +182,7 @@ describe('skipping a skippable step', () => {
   it('asks Owner when the step says so, and moves on once Owner approves', async () => {
     const { app, token, gate, item } = await project('/projects/skip-owner', skippable('owner'))
     await gate('1.1', ['test 1.1'])
-    const pending = await app.callTool('/projects/skip-owner', 'work_skip', { token, step: '1.2', why: 'Owner writes the PR text' })
+    const pending = await app.callTool('/projects/skip-owner', 'work_item_skip', { token, step: '1.2', why: 'Owner writes the PR text' })
     expect(pending.structuredContent).toMatchObject({ skip: 'pending', decided_by: 'owner', waiting_for_owner: [expect.objectContaining({ header: 'Skip step' })] })
     expect(textOf(await gate('1.2', ['pr 1.1']))).toMatch(/waits for Owner's decision/)
     expect(await ownerDecides(app, '/projects/skip-owner', () => 'Approve')).toMatch(/Owner approved skipping step 1\.2 in chat \(".*"\)\. Next: step 2\.1/)

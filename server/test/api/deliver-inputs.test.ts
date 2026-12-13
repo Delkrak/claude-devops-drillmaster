@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
 import { folderKey as projectId } from '../../src/adapters/projects.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
-import { ownerDecides, seedWorkflow, tempDir, testPorts, WORKFLOW_3 } from '../helpers.js'
+import { EMPTY_POST_MORTEM, ownerDecides, seedWorkflow, tempDir, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 const option = (value: string) => ({ value, description: `a ${value} one` })
 /** WORKFLOW_3 with Agent's size input at 1.1 and Drillmaster's risk input at 1.2, written before labels. */
@@ -35,16 +35,16 @@ beforeAll(async () => {
 })
 afterAll(() => work.remove())
 
-describe('work item labels and delivery', () => {
+describe('work item labels, artifacts and delivery', () => {
   let token: string
 
-  it("takes Agent's labels with each gate, the input Drillmaster set before labels too", async () => {
-    const started = await app.callTool(work.dir, 'work_start', { issue: '#5', description: 'Add a PNG export.' })
+  it("takes Agent's labels with each gate by their names, those of an input Drillmaster set before labels too", async () => {
+    const started = await app.callTool(work.dir, 'work_item_start', { key: '#5', title: 'the work item under test', description: 'Add a PNG export.' })
     token = (started.structuredContent as { agent_token: string; work_item_id: string }).agent_token
-    await app.hook(work.dir, 'PostToolUse', { session_id: 's1', tool_name: 'work_start', tool_response: started.content })
+    await app.hook(work.dir, 'PostToolUse', { session_id: 's1', tool_name: 'work_item_start', tool_response: started.content })
     // No if names them, so nothing waits for them: a gate without them goes on.
-    expect(await app.callTool(work.dir, 'work_gate', { token, step: '1.1', self_check: check('test 1.1'), text: 'green', inputs: [{ name: 'size', value: 'small' }] })).not.toHaveProperty('isError')
-    await app.callTool(work.dir, 'work_gate', { token, step: '1.2', self_check: check('pr 1.1'), text: 'adds PNG export', inputs: [{ name: 'risk', value: 'high', explanation: 'touches exports' }] })
+    expect(await app.callTool(work.dir, 'work_item_gate', { token, step: '1.1', self_check_report: check('test 1.1'), text: 'green', labels: { small: true, large: false } })).not.toHaveProperty('isError')
+    await app.callTool(work.dir, 'work_item_gate', { token, step: '1.2', self_check_report: check('pr 1.1'), text: 'adds PNG export', labels: { low: false, high: true } })
     const item = Object.values((await app.state(work.dir)).workItems)[0]!
     expect(Object.fromEntries(Object.values(item.labels).map((label) => [label.name, label.value]))).toEqual({ small: true, large: false, low: false, high: true })
     const checked = (await app.events(work.dir)).filter((event) => event.type === 'labels_checked')
@@ -55,19 +55,37 @@ describe('work item labels and delivery', () => {
     expect(item.description).toBe('Add a PNG export.')
   })
 
-  it('delivers with a summary and an image artifact, and refuses a git-ignored file', async () => {
-    await app.callTool(work.dir, 'work_gate', { token, step: '2.1', text: 'PR #41' })
-    await ownerDecides(app, work.dir, () => 'Approve')
-    const ignored = await app.callTool(work.dir, 'work_deliver', { token, pr: '#41', summary: 's', artifacts: ['private.txt'] })
-    expect(ignored).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/ignored by git/) }] })
+  it('refuses a git-ignored artifact on a report or a gate, storing nothing', async () => {
+    const before = (await app.events(work.dir)).length
+    const onReport = await app.callTool(work.dir, 'work_item_report', { token, kind: 'better_way', text: 's', artifacts: ['private.txt'] })
+    expect(onReport).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/ignored by git/) }] })
+    const onGate = await app.callTool(work.dir, 'work_item_gate', { token, step: '2.1', text: 'PR #41', artifacts: ['private.txt'] })
+    expect(onGate).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/ignored by git/) }] })
+    expect((await app.events(work.dir)).length).toBe(before)
   })
 
-  it('stores the artifact copy and records it on the work item', async () => {
-    const delivered = await app.callTool(work.dir, 'work_deliver', { token, pr: '#41', summary: 'PNG export, checked by eye', artifacts: ['after.png'] })
+  it('stores the artifacts of a report and of a gate hand-in, each under its event', async () => {
+    const reported = await app.callTool(work.dir, 'work_item_report', { token, kind: 'better_way', text: 'a screenshot says more', artifacts: ['after.png'] })
+    expect(reported.content[0]!.text).toMatch(/Recorded your better_way report at work step 2\.1, with ev_\w+-after\.png\. Carry on\./)
+    await app.callTool(work.dir, 'work_item_gate', { token, step: '2.1', text: 'PR #41: PNG export, checked by eye', artifacts: ['after.png'] })
+    const events = await app.events(work.dir)
+    const report = events.find((event) => event.type === 'work_reported' && event.artifacts)!
+    const handIn = events.find((event) => event.type === 'gate_submitted' && event.artifacts)!
+    expect(report.type === 'work_reported' && report.artifacts).toEqual([{ name: `${report.id}-after.png`, path: 'after.png', media_type: 'image/png', bytes: 4 }])
+    expect(handIn.type === 'gate_submitted' && handIn.artifacts).toEqual([{ name: `${handIn.id}-after.png`, path: 'after.png', media_type: 'image/png', bytes: 4 }])
+    const item = Object.values((await app.state(work.dir)).workItems)[0]!
+    expect(item.artifacts.map((artifact) => artifact.name)).toEqual([`${report.id}-after.png`, `${handIn.id}-after.png`])
+    expect(await ports.artifacts.read(projectId(work.dir), item.work_item_id, `${handIn.id}-after.png`)).toHaveLength(4)
+  })
+
+  it('delivers with the post mortem, its summary the last accepted hand-in', async () => {
+    expect(await app.callTool(work.dir, 'work_item_deliver', { token, pr: '#41', summary: 's' })).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/work_item_deliver takes no pr, summary now/) }] })
+    await ownerDecides(app, work.dir, () => 'Approve')
+    const delivered = await app.callTool(work.dir, 'work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM })
     expect(delivered.isError).toBeUndefined()
-    expect(delivered.content[0]!.text).toContain('Artifacts: after.png')
+    expect(delivered.structuredContent).toMatchObject({ key: '#5', post_mortem: 'recorded', summary: 'PR #41: PNG export, checked by eye' })
     const after = Object.values((await app.state(work.dir)).workItems)[0]!
-    expect(after).toMatchObject({ status: 'delivered', summary: 'PNG export, checked by eye', artifacts: [{ name: 'after.png', media_type: 'image/png', bytes: 4 }] })
-    expect(await ports.artifacts.read(projectId(work.dir), after.work_item_id, 'after.png')).toHaveLength(4)
+    expect(after).toMatchObject({ status: 'delivered', summary: 'PR #41: PNG export, checked by eye', post_mortems: expect.arrayContaining(['agent']) })
+    expect(await app.callTool(work.dir, 'work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM })).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/is delivered, with your post mortem: it is closed/) }] })
   })
 })

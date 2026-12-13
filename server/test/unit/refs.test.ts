@@ -14,15 +14,15 @@ describe('references', () => {
     expect(() => parseRef('experiment 1')).toThrow(/the kinds are step, stage, rule, policy, label, capture, tool/)
   })
 
-  it('resolves every kind to its GUID, and back', () => {
-    const tools = { toolNames: ['work_gate'] }
+  it('resolves every kind to its GUID, and back; a tool named as before 0.15 to the tool now', () => {
+    const tools = { toolNames: ['work_item_gate'] }
     const resolved = ['step 1.2', 'stage 2', 'rule pr 1.1', 'policy test', 'tool work_gate'].map((text) => resolveRef(WORKFLOW_3, text, tools))
     expect(resolved.map((ref) => [ref.ref, ref.title])).toEqual([
       ['step 1.2', 'say what the pull request changes'],
       ['stage 2', 'review'],
       ['rule pr 1.1', 'the PR says what it changes'],
       ['policy test', 'test'],
-      ['tool work_gate', 'work_gate'],
+      ['tool work_item_gate', 'work_item_gate'],
     ])
     expect(resolved[0]!.guid).toBe(WORKFLOW_3.stages[0]!.steps[1]!.guid)
     expect(resolved.at(-1)!.guid).toBeNull()
@@ -33,7 +33,7 @@ describe('references', () => {
     expect(() => resolveRef(WORKFLOW_3, 'step 1.9')).toThrow('There is no step 1.9 in workflow 3.0.0.')
     expect(() => resolveRef(WORKFLOW_3, 'step one')).toThrow(/write it as <stage>.<step>/)
     expect(() => resolveRef(WORKFLOW_3, 'rule pr 9.9')).toThrow(/no rule "pr 9.9"/)
-    expect(() => resolveRef(WORKFLOW_3, 'tool rm_rf', { toolNames: ['work_gate'] })).toThrow(/the tools are work_gate/)
+    expect(() => resolveRef(WORKFLOW_3, 'tool rm_rf', { toolNames: ['work_item_gate'] })).toThrow(/the tools are work_item_gate/)
   })
 
   it('follows a step across versions: the same GUID under a new number', () => {

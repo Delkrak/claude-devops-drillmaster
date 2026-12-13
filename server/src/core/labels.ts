@@ -80,7 +80,9 @@ export function labelsOfInputs(inputs: readonly OldInput[], earlier: readonly { 
     return input.options.map((option) => {
       const origin = { guid: input.guid, name: input.name, option: option.value, option_description: option.description, instruction: input.instruction }
       const plain = LABEL_NAME.test(option.value) && !taken.has(option.value) && optionCounts.get(option.value) === 1 ? option.value : validName(`${input.name}-${option.value}`)
-      const name = earlierName(origin) ?? plain
+      // The earlier name stays unless something else has taken it since, such as a yes/no input of that name.
+      const kept = earlierName(origin)
+      const name = kept !== undefined && !taken.has(kept) ? kept : plain
       taken.add(name)
       return { guid: optionLabelGuid(input.guid, option.value), name, description: optionLabelDescription(option.description, input.instruction, values), from_input: origin }
     })

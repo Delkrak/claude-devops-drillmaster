@@ -86,14 +86,18 @@ export async function tempDir(prefix: string) {
   return { dir, remove: () => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {}) }
 }
 
-const WORK_TOOLS: Record<string, string> = { start: 'work_start', report: 'work_report', gate: 'work_gate', deliver: 'work_deliver', post_mortem: 'work_post_mortem' }
+/** A post mortem with nothing in it, for a delivery under test. */
+export const EMPTY_POST_MORTEM = { keep: [], change: [], experiment_reflections: [] }
 
-/** Test shorthand: { action, ...fields } becomes the work tool for that action, with the fields every call of it needs. */
+/**
+ * Test shorthand: { action, ...fields } becomes the work tool for that action (work_item_<action>),
+ * with the fields every call of it needs: a start's title and description, a delivery's post mortem.
+ */
 export function workToolCall(name: string, args: Record<string, unknown>): { name: string; arguments: Record<string, unknown> } {
-  if (name !== 'work_report' || typeof args.action !== 'string') return { name, arguments: args }
+  if (name !== 'work_item_report' || typeof args.action !== 'string') return { name, arguments: args }
   const { action, ...fields } = args
-  const required = action === 'start' ? { description: 'the work item under test' } : action === 'deliver' ? { summary: 'delivered under test' } : {}
-  return { name: WORK_TOOLS[action] ?? `work_${action}`, arguments: { ...required, ...fields } }
+  const required = action === 'start' ? { title: 'the work item under test', description: 'the work item under test' } : action === 'deliver' ? { post_mortem: EMPTY_POST_MORTEM } : {}
+  return { name: `work_item_${action}`, arguments: { ...required, ...fields } }
 }
 
 export const OBJECTIVE = { text: 'ship features without Owner stepping in', measures: ['gate_rejections_per_item'] }
@@ -232,7 +236,7 @@ export async function ownerDecides(
 ) {
   const asked = pendingOwnerQuestions(await app.state(dir)).filter((question) => answerFor(question.question) !== undefined)
   for (const workItemId of new Set(asked.flatMap((question) => ('work_item_id' in question ? [question.work_item_id] : [])))) {
-    await app.hook(dir, 'PostToolUse', { session_id: sessionId, tool_name: 'mcp__drillmaster__work_resume', tool_input: {}, tool_response: { work_item_id: workItemId } })
+    await app.hook(dir, 'PostToolUse', { session_id: sessionId, tool_name: 'mcp__drillmaster__work_item_resume', tool_input: {}, tool_response: { work_item_id: workItemId } })
   }
   const prompt = asked.map((question) => ownerWordsFor(question, answerFor(question.question)!)).join('\n')
   await app.hook(dir, 'UserPromptSubmit', { session_id: sessionId, prompt })

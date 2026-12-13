@@ -206,3 +206,24 @@ describe("a work item's labels by name (issue #39)", () => {
     ])
   })
 })
+
+describe('labels made from inputs across versions (review of round 17, phases 2 and 3)', () => {
+  const kind = { guid: 'guid-kind', name: 'kind', options: [{ value: 'bug', description: 'wrong' }, { value: 'feature', description: 'new' }], set_at: 'start', by: 'owner', instruction: 'Bug or feature?' }
+  const bugInput = { guid: 'guid-bug', name: 'bug', options: [{ value: 'yes', description: 'it is' }, { value: 'no', description: 'it is not' }], set_at: 'start', by: 'agent', instruction: 'Is it a bug?' }
+  const history = (): DrillmasterEvent[] => [
+    { id: 'ev_1', at: '2026-11-09T10:00:00Z', type: 'project_initialized', dir: '/p', workflow: { ...WORKFLOW_2, version: '1.0.0', labels: undefined, inputs: [kind] } as never },
+    { id: 'ev_2', at: '2026-11-09T11:00:00Z', type: 'workflow_changed', workflow: { ...WORKFLOW_2, version: '1.1.0', labels: undefined, inputs: [kind, bugInput] } as never, reason: 'a yes/no input bug' },
+  ]
+
+  it("gives an option's label a new name when a later input takes its earlier name", () => {
+    const names = foldState(history()).workflow!.labels.map((label) => label.name)
+    expect(names).toEqual(['kind-bug', 'feature', 'bug'])
+    expect(new Set(names).size).toBe(names.length)
+  })
+
+  it('shows the labels in the overview without where they came from, as the workflow is read elsewhere', () => {
+    const overview = viewWorkflow(foldState(history()), {}) as { labels: object[] }
+    expect(overview.labels.length).toBe(3)
+    for (const label of overview.labels) expect(label).not.toHaveProperty('from_input')
+  })
+})

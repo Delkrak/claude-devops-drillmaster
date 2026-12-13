@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { currentToolName } from './toolNames.js'
 import type { WorkflowDocument } from './workflow.js'
 
 /**
  * One reference framework for every component of a workflow: `<kind> <name>`, such as
- * `step 1.2`, `stage 1`, `rule pr 1.1`, `policy pr`, `label bug`, `capture tests` or `tool work_gate`. Where a
- * field fixes the kind (a step's `rules`, work_gate's `step`), the kind may be left out.
+ * `step 1.2`, `stage 1`, `rule pr 1.1`, `policy pr`, `label bug`, `capture tests` or `tool work_item_gate`. Where a
+ * field fixes the kind (a step's `rules`, work_item_gate's `step`), the kind may be left out.
  * Behind each reference is a GUID that stays with the component across workflow versions.
  */
 export const REF_KINDS = ['step', 'stage', 'rule', 'policy', 'label', 'capture', 'tool'] as const
@@ -100,8 +101,10 @@ export function resolveRef(workflow: WorkflowDocument, text: string, options: Re
       return { kind, name, ref: `capture ${name}`, guid: capture.guid, title: capture.keep }
     }
     case 'tool': {
-      if (!options.toolNames?.includes(name)) throw new InvalidReference(`There is no Drillmaster tool "${name}"${options.toolNames ? `; the tools are ${options.toolNames.join(', ')}` : ''}.`)
-      return { kind, name, ref: `tool ${name}`, guid: null, title: name }
+      // A tool named as it was before 0.15 is the tool it is now (issue #39).
+      const tool = currentToolName(name)
+      if (!options.toolNames?.includes(tool)) throw new InvalidReference(`There is no Drillmaster tool "${name}"${options.toolNames ? `; the tools are ${options.toolNames.join(', ')}` : ''}.`)
+      return { kind, name: tool, ref: `tool ${tool}`, guid: null, title: tool }
     }
   }
 }

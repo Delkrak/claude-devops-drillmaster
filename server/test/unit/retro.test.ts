@@ -243,10 +243,10 @@ describe("reading Drillmaster's answers", () => {
     })
   })
 
-  it('resolves the references in the findings, and keeps feedback on a tool', () => {
-    const read = readRetroAnswer(WORKFLOW_3, { findings: { ...findings, keep: [{ refs: ['step 1.1'], text: 'tests first' }], improve: [{ refs: ['tool work_deliver', 'policy nowhere'], text: 'take .js files' }] }, proposals: [] }, ['work_deliver'])
+  it('resolves the references in the findings, and keeps feedback on a tool, named as the tool is called now', () => {
+    const read = readRetroAnswer(WORKFLOW_3, { findings: { ...findings, keep: [{ refs: ['step 1.1'], text: 'tests first' }], improve: [{ refs: ['tool work_deliver', 'policy nowhere'], text: 'take .js files' }] }, proposals: [] }, ['work_item_deliver'])
     expect(read.findings.keep).toEqual([{ refs: [{ ref: 'step 1.1', guid: WORKFLOW_3.stages[0]!.steps[0]!.guid }], text: 'tests first' }])
-    expect(read.findings.improve).toEqual([{ refs: [{ ref: 'tool work_deliver', guid: null }], text: 'take .js files' }])
+    expect(read.findings.improve).toEqual([{ refs: [{ ref: 'tool work_item_deliver', guid: null }], text: 'take .js files' }])
   })
 
 
@@ -340,5 +340,9 @@ describe("a project's own key pattern (issue #39)", () => {
 
   it('is in the operations Agent is told about', () => {
     expect(WORKFLOW_OP_REFERENCE).toContain('{"op":"set_key_pattern","pattern":"KEE-\\\\d+"}')
+  })
+
+  it('stores the pattern without the spaces around it, so it still matches keys', () => {
+    expect(applyWorkflowOps(WORKFLOW_3, [{ op: 'set_key_pattern', pattern: ' KEE-\\d+ ' }]).key_pattern).toBe('KEE-\\d+')
   })
 })
