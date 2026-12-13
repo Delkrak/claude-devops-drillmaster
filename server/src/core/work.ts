@@ -481,6 +481,12 @@ const firstLine = (text: string) => text.trim().split('\n')[0]!.trim()
 function refuseIfClosed(item: WorkItemState) {
   if (item.status === 'abandoned') throw new Refused(abandonedLine(item))
   if (item.status === 'delivered') throw new Refused(`Work item ${item.work_item_id} is delivered: only an added_step report, a fix Owner asked for, goes on it now.`)
+  refuseIfStopped(item)
+}
+
+/** Work on an open item that was stopped takes nothing until it is resumed (issue #54); a closed one gets the closed message. */
+function refuseIfStopped(item: WorkItemState) {
+  if (item.status === 'active' && item.stopped) throw new Refused(`You stopped work item ${heldNameOf(item)} (${firstLine(item.stopped.why)}). Resume it (work_item_resume) to go on.`)
 }
 
 export function recordReport(workflow: WorkflowDocument, item: WorkItemState, args: ReportArgs): Decision {

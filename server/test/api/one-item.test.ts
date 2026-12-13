@@ -2,9 +2,11 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { FolderResolver, folderKey } from '../../src/adapters/projects.js'
 import { Drillmaster } from '../../src/app.js'
 import { takeUpsOf } from '../../src/core/ownerInputs.js'
+import { pendingOwnerQuestions, wordsKeyOf } from '../../src/core/questions.js'
+import { lastMoveOf } from '../../src/core/work.js'
 import { foldState } from '../../src/core/state.js'
 import type { WorkflowDocument } from '../../src/core/workflow.js'
-import { OBJECTIVE, seedWorkflow, testPorts, TEST_REPOSITORY, WORKFLOW_3 } from '../helpers.js'
+import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, testPorts, TEST_REPOSITORY, WORKFLOW_3 } from '../helpers.js'
 
 // Issue #54: one session works on one work item at a time. A Drillmaster call finds its session by
 // Claude Code's tool use id, from the PreToolUse trace its hook stored.
@@ -207,5 +209,117 @@ describe('the session brief (issue #54)', () => {
     await resume('s2', 'KEE-1')
     expect(await brief('s1')).toContain('KEE-1 was taken up in another session; this session holds no work item.')
     expect(await brief('s3', 'startup')).toContain('One session works on one work item at a time.')
+  })
+})
+
+/** Takes KEE-1 in `session` to its Owner gate, review's step 2.1. */
+async function toOwnerGate(session: string) {
+  const item = await start(session, 'KEE-1')
+  const token = item.value.agent_token as string
+  await call(session, 'work_item_gate', { token, step: '1.1', text: 'green', self_check_report: [] })
+  await call(session, 'work_item_gate', { token, step: '1.2', text: 'PR text', self_check_report: [] })
+  await call(session, 'work_item_gate', { token, step: '2.1', text: 'PR 12' })
+  return { id: item.value.work_item_id as string, token }
+}
+const ownerSays = (session: string, prompt: string) => hook(session, 'UserPromptSubmit', { prompt })
+const gateQuestion = async () => wordsKeyOf(pendingOwnerQuestions(await state()).find((question) => question.kind === 'owner_gate')!)
+const stop = (session: string, token: string, why = 'waiting on the API team') => call(session, 'work_item_stop', { token, why })
+
+describe('work_item_stop (issue #54)', () => {
+  it('stops work on the item, which stays open, and another session resumes it', async () => {
+    const item = await start('s1', 'KEE-1')
+    const stopped = await stop('s1', item.value.agent_token)
+    expect(stopped.error).toBe(false)
+    expect(stopped.text).toContain('Work item KEE-1 is stopped at step 1.1. This session holds no work item now: start or resume one.')
+    expect(stopped.text).toContain('KEE-1 stays open; any session resumes it with work_item_resume({key: "KEE-1"}).')
+    expect(stopped.text).not.toContain("Owner's words on it count only")
+    const now = await state()
+    expect(now.workItems[item.value.work_item_id]).toMatchObject({ status: 'active', held_by: null, stopped: expect.objectContaining({ why: 'waiting on the API team' }) })
+    expect((await events()).find((event) => event.type === 'work_item_stopped')).toMatchObject({ session_id: 's1', stage: 1, step: 1 })
+    // s1 is free; s2 resumes KEE-1, which is no take-over.
+    expect((await start('s1', 'KEE-2')).error).toBe(false)
+    const resumed = await resume('s2', 'KEE-1')
+    expect(resumed.error).toBe(false)
+    expect(resumed.text).not.toContain('was held by another session')
+    expect((await state()).workItems[item.value.work_item_id]).toMatchObject({ held_by: 's2', stopped: null })
+  })
+
+  it('refuses the token calls that do work on a stopped item, but not status and update', async () => {
+    const item = await start('s1', 'KEE-1')
+    const token = item.value.agent_token
+    await stop('s1', token)
+    const refused = 'You stopped work item KEE-1 (waiting on the API team). Resume it (work_item_resume) to go on.'
+    expect((await call('s1', 'work_item_report', { token, kind: 'assumption', text: 'x' })).text).toBe(refused)
+    expect((await call('s1', 'work_item_gate', { token, step: '1.1', text: 'green', self_check_report: [] })).text).toBe(refused)
+    expect((await call('s1', 'work_item_skip', { token, step: '1.1', why: 'w' })).text).toBe(refused)
+    expect((await call('s1', 'work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM })).text).toBe(refused)
+    expect((await call('s1', 'work_item_status', { token })).error).toBe(false)
+    expect((await call('s1', 'work_item_update', { token, patch: { title: 'new title' } })).error).toBe(false)
+  })
+
+  it('refuses an empty why, an unknown token, a closed item and one already stopped', async () => {
+    const item = await start('s1', 'KEE-1')
+    const token = item.value.agent_token
+    expect((await stop('s1', token, '  ')).error).toBe(true)
+    expect((await stop('s1', 'secret_nope')).error).toBe(true)
+    await stop('s1', token)
+    const again = await stop('s1', token)
+    expect(again.error).toBe(true)
+    expect(again.text).toMatch(/^Work on KEE-1 is already stopped, at .*: waiting on the API team/)
+    const abandoned = await start('s3', 'KEE-3')
+    await ownerSays('s3', 'abandon KEE-3')
+    // An abandon needs Owner's words; a refused one leaves nothing closed to test, so seed the close.
+    await ports.store.append(folderKey(project), { id: 'ab', at: '2026-11-09T12:00:00Z', type: 'work_item_abandoned', work_item_id: abandoned.value.work_item_id, why: 'w', quote: 'q', owner_words: 'x', stage: 1, step: 1 } as never)
+    const closed = await stop('s3', abandoned.value.agent_token)
+    expect(closed.error).toBe(true)
+    expect(closed.text).toContain('abandoned')
+  })
+
+  it("an Owner gate waits through a stop: Owner's yes in the stopped session decides nothing, and decides it after a resume", async () => {
+    const item = await toOwnerGate('s1')
+    const stopped = await stop('s1', item.token)
+    expect(stopped.text).toContain("Owner's words on it count only in a session on KEE-1: Owner decides it after KEE-1 is resumed.")
+    await ownerSays('s1', `decide ${await gateQuestion()}: accepted`)
+    expect((await call('s1', 'work_item_status', { work_item_id: item.id })).value.decided_in_chat).toBeUndefined()
+    expect((await state()).workItems[item.id]!.pending_gate).not.toBeNull()
+    const resumed = await resume('s2', 'KEE-1')
+    await ownerSays('s2', `decide ${await gateQuestion()}: accepted`)
+    const status = await call('s2', 'work_item_status', { token: resumed.value.agent_token })
+    expect(status.value.decided_in_chat).toHaveLength(1)
+    expect((await state()).workItems[item.id]!.pending_gate).toBeNull()
+    // The verdict names where Owner said it, and the call that read it.
+    expect((await events()).find((event) => event.type === 'gate_verdict' && event.by === 'owner')).toMatchObject({ owner_session_id: 's2', session_id: 's2' })
+  })
+
+  it("Owner's words before the stop decide the gate in the stop's own reading, and the answer says so", async () => {
+    const item = await toOwnerGate('s1')
+    await ownerSays('s1', `decide ${await gateQuestion()}: accepted`)
+    const stopped = await stop('s1', item.token)
+    expect(stopped.error).toBe(false)
+    expect(stopped.value.decided_in_chat).toHaveLength(1)
+    expect(stopped.text).not.toContain("Owner's words on it count only")
+    expect((await state()).workItems[item.id]!.pending_gate).toBeNull()
+  })
+
+  it('a stopped item is abandoned on Owner words from before the stop, from another session', async () => {
+    const item = await start('s1', 'KEE-1')
+    await ownerSays('s1', `decide item_abandon ${item.value.work_item_id} ${lastMoveOf(await events(), item.value.work_item_id)}: accepted`)
+    await stop('s1', item.value.agent_token)
+    const abandoned = await call('s2', 'work_item_abandon', { key: 'KEE-1', why: 'Owner dropped it', post_mortem: EMPTY_POST_MORTEM })
+    expect(abandoned.error).toBe(false)
+    expect((await state()).workItems[item.value.work_item_id]).toMatchObject({ status: 'abandoned', held_by: null })
+  })
+
+  it("Drillmaster's post mortem, written in the background after a delivery, names no session", async () => {
+    const item = await toOwnerGate('s1')
+    await ownerSays('s1', `decide ${await gateQuestion()}: accepted`)
+    await call('s1', 'work_item_status', { token: item.token })
+    const delivered = await call('s1', 'work_item_deliver', { token: item.token, post_mortem: EMPTY_POST_MORTEM })
+    expect(delivered.error).toBe(false)
+    await app.idle()
+    const all = await events()
+    expect(all.find((event) => event.type === 'work_item_delivered').session_id).toBe('s1')
+    const byDrillmaster = all.filter((event) => event.type === 'post_mortem_written' && event.author === 'drillmaster')
+    for (const event of byDrillmaster) expect(event.session_id).toBeUndefined()
   })
 })

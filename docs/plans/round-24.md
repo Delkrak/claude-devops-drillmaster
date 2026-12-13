@@ -139,7 +139,7 @@ session_id for all commands while we are at it", meaning the Drillmaster tools.
 - 🟩 **`_meta` with the id is Claude Code's behaviour, not documented:** a test pins the shim's
   forwarding, and the sandbox checks it end to end. Should a later Claude Code drop it, calls come
   without a session and fail open (below).
-- 🟥 **Stored on what the calls write:** every event appended while a Drillmaster tool call runs
+- 🟩 **Stored on what the calls write:** every event appended while a Drillmaster tool call runs
   carries the call's `session_id`, when it had one: its own events and those written in the call
   (a condition skip, Drillmaster's self-gate verdict, a resume's `work_item_updated`, label checks,
   decisions read from Owner's words). One mechanism: `callTool` runs the handler inside a per-call
@@ -171,7 +171,7 @@ session_id for all commands while we are at it", meaning the Drillmaster tools.
   bound the session. `takeUpsOf` and `ownerInputsOf` need that order (ownerInputs.ts:65-71,
   160-170), and a session resuming its own item still counts as a take-up there. For a call with
   no session found, this `session_bound` is the binding, as today.
-- 🟥 **`work_item_stop` knows its session,** and the stop event names it.
+- 🟩 **`work_item_stop` knows its session,** and the stop event names it.
 - 🟩 **A call with no session** (no id in `_meta`, no PreToolUse trace with it, an older shim, an MCP
   client without the plugin's hooks, a hook killed by its 10 s limit before it posted, a hook body
   over the server's 5 MiB limit, or a hook that reached another server process) goes ahead as today, bound by the PostToolUse hook, with
@@ -216,10 +216,10 @@ session_id for all commands while we are at it", meaning the Drillmaster tools.
 Owner: "we need feedback to be tied to session_id as well if possible", meaning the records
 Drillmaster makes from Owner's words.
 
-- 🟥 **Today** each of Owner's prompts (`UserPromptSubmit`) and answers (`AskUserQuestion`) is a
+- 🟩 **Today** each of Owner's prompts (`UserPromptSubmit`) and answers (`AskUserQuestion`) is a
   `work_trace` with its `session_id`, and a decision made from them points at that trace
   (`owner_words: <event id>`, events.ts). So the session can be looked up, but no record stores it.
-- 🟥 **Now every record made from Owner's words stores `owner_session_id`,** the `session_id` of the
+- 🟩 **Now every record made from Owner's words stores `owner_session_id`,** the `session_id` of the
   trace the words were said in: every event with `owner_words` (`gate_verdict`,
   `step_skip_decided`, `plan_decided`, `change_staged`, `stage_decided`, `stage_dropped`,
   `stage_ask_answered`, `input_set`, `work_item_abandoned`). It is a field of its own, not
@@ -230,7 +230,7 @@ Drillmaster makes from Owner's words.
 - 🟥 **Shown:** the item page's timeline and the retrospective's report lines name the session
   Owner said it in next to the decision. Events from before this round have none; readers
   look it up from `owner_words` when they need it, and otherwise leave it out.
-- 🟥 **Nothing reads it to decide:** which words count for a gate stays as it is (by the work item
+- 🟩 **Nothing reads it to decide:** which words count for a gate stays as it is (by the work item
   the session was on, ownerWords.ts:148-149).
 
 ## work_item_stop
@@ -239,15 +239,15 @@ Drillmaster makes from Owner's words.
 work_item_stop({token, why})
 ```
 
-- 🟥 **`token`:** the item's agent_token. Only the session that took the item up last has it
+- 🟩 **`token`:** the item's agent_token. Only the session that took the item up last has it
   (resume voids the earlier token). An item held by a session that is gone needs no stop: any
   session resumes it (take-over).
-- 🟥 **`why`** is required, markdown: why work stops here and what is left ("waiting on the API
+- 🟩 **`why`** is required, markdown: why work stops here and what is left ("waiting on the API
   team's answer; the migration is written, not run"). Empty is refused.
-- 🟥 **No Owner words needed (Q2, answered: "Agent alone").** A stop changes nothing in the
+- 🟩 **No Owner words needed (Q2, answered: "Agent alone").** A stop changes nothing in the
   work: the item stays at its step with its pending gate or skip, and nothing passes.
   Agent decides it, as it decides to report.
-- 🟧 **What it stores:** `work_item_stopped {work_item_id, why, stage, step, session_id?, implicit?:
+- 🟩 **What it stores:** `work_item_stopped {work_item_id, why, stage, step, session_id?, implicit?:
   'switched'}`. The tool's event names the session found for the call (see "Where it is
   enforced"), or none when none is found. A token works from any session, so whichever session makes the call, a stop of an
   open item that isn't stopped is always accepted and recorded: the fold releases the session
@@ -256,7 +256,7 @@ work_item_stop({token, why})
   and sets the item's `stopped: {at, why, stage, step, implicit} | null`, which the next
   `work_item_resumed` clears. It is a publish moment
   (`isPublishMoment`), so other machines see it.
-- 🟥 **Not an item move** (`ITEM_MOVES`, closing.ts): a stop doesn't change the work, so Owner's
+- 🟩 **Not an item move** (`ITEM_MOVES`, closing.ts): a stop doesn't change the work, so Owner's
   "abandon it" said before Agent stopped still counts for an abandon (round 20's window).
 - 🟩 **Not an acting call for Owner's inputs:** `work_item_stop` doesn't settle Owner's open prompt
   (ownerInputs.ts:101-115), so in "Owner: stop that and do KEE-2" -> stop -> start, the next
@@ -276,22 +276,22 @@ work_item_stop({token, why})
   marks nothing: a take-up that follows still claims it as its start or
   resume; if none does, it ends with role `stop` and no work item, which is not friction (Q7). So
   "Owner: park this" -> stop -> nothing is no friction on X. All four sequences tested.
-- 🟥 **Its token afterwards:** the token still names the item, but `work_item_report`,
+- 🟩 **Its token afterwards:** the token still names the item, but `work_item_report`,
   `work_item_gate`, `work_item_skip` and `work_item_deliver` on a stopped item are refused: "You
   stopped work item X (why). Resume it (work_item_resume) to go on." `work_item_status` and
   `work_item_update` (title, description, key) still work. A resume issues a new token, as today.
   `refuseIfStopped` runs after `refuseIfClosed` (work.ts:426), and only on an active item, so a
   closed item that was stopped once gets the closed message.
-- 🟥 **Refused:** an unknown token; a closed item ("it is delivered" / "abandoned": it holds no
+- 🟩 **Refused:** an unknown token; a closed item ("it is delivered" / "abandoned": it holds no
   session already); an item already stopped ("already stopped at <when>: <why>").
-- 🟥 **The answer:** "Work item X is stopped at step 2.1. This session holds no work item now: start
+- 🟩 **The answer:** "Work item X is stopped at step 2.1. This session holds no work item now: start
   or resume one. X stays open; any session resumes it with work_item_resume({key: "X"})." It goes
   through `withOwnerQuestions` as deliver's does, and is worded from the state after that reading:
   only when an Owner gate or skip still waits on X does it add "Owner's words on it count only in a
   session on X: Owner decides it after X is resumed." `stopped.stage/step` is where the item was
   when stopped, as history; the answer and every reader show the item's current position, which a
   decision read during the stop's own reading may have moved.
-- 🟥 **The tool description** says what a stop is, that it differs from `work_item_abandon` (which
+- 🟩 **The tool description** says what a stop is, that it differs from `work_item_abandon` (which
   closes the item and needs Owner's words), and that one session works on one item at a time. It
   joins the tool call shapes (app.ts:235), the README's tools table and the skills.
 
@@ -305,12 +305,12 @@ work_item_stop({token, why})
   it for Owner to decide. The refusal says so when the held item waits on Owner: "X waits for
   Owner's gate; Owner can decide it here now, or stop X first to work on something else and decide
   it after X is resumed."
-- 🟥 **Drillmaster's own gate review** in flight: the item still holds the session; a stop doesn't
+- 🟩 **Drillmaster's own gate review** in flight: the item still holds the session; a stop doesn't
   cancel the review, whose verdict lands on the item as usual.
 
 ## A session that ends while it holds an item (Q3, answered)
 
-- 🟥 **Nothing is recorded.** Owner: "this is too much book keeping. i just don't want one session
+- 🟩 **Nothing is recorded.** Owner: "this is too much book keeping. i just don't want one session
   to have more than one work item". No SessionEnd hook: an item whose session ended stays held on
   paper by it, and any session resumes it (take-over).
 
@@ -379,13 +379,13 @@ work_item_stop({token, why})
 
 ## Abandon (round 20) and reopening (#49) (issue question 6)
 
-- 🟥 **Deliver and abandon release the session,** through `held_by`, and keep its traces on the
+- 🟩 **Deliver and abandon release the session,** through `held_by`, and keep its traces on the
   closed item, as today. An abandon can be made from any session by key (a Dispatcher's too): it
   releases whichever session held the item; that session's next token call is refused as
   abandoned, as today.
-- 🟥 **Stop and abandon differ:** stop is Agent's, keeps the item open and resumable; abandon is
+- 🟩 **Stop and abandon differ:** stop is Agent's, keeps the item open and resumable; abandon is
   Owner's, closes it. An item can be stopped and later abandoned; a closed item can't be stopped.
-- 🟥 **Abandoning doesn't need the item held,** and a session that holds one item may still abandon
+- 🟩 **Abandoning doesn't need the item held,** and a session that holds one item may still abandon
   another (it takes nothing up).
 - 🟥 **Reopening (#49, not built):** a reopened item is held by no session until it is resumed;
   reopening must not bind. `held_by` is null on every closed item, so #49 only has to leave it so.
@@ -393,11 +393,11 @@ work_item_stop({token, why})
 
 ## Events
 
-- 🟥 `work_item_stopped` (new): `{work_item_id, why, stage, step, session_id?, implicit?: 'switched'}`.
+- 🟩 `work_item_stopped` (new): `{work_item_id, why, stage, step, session_id?, implicit?: 'switched'}`.
 - 🟩 `take_up_refused` (new): `{session_id, tool, key?, work_item_id?, held: {work_item_id, key}}`.
-- 🟥 `owner_session_id?` on every record made from Owner's words (see "Owner's words carry their
+- 🟩 `owner_session_id?` on every record made from Owner's words (see "Owner's words carry their
   session").
-- 🟥 `session_id?` on every event a Drillmaster tool call writes (see "Where it is enforced").
+- 🟩 `session_id?` on every event a Drillmaster tool call writes (see "Where it is enforced").
 - 🟩 `session_bound`'s shape is unchanged. Its fold changes `held_by`, the session's
   `work_item_id`, `left` and runs the take-over only when the item's latest take-up event carried no
   `session_id`; otherwise it changes nothing (see "The model").
@@ -406,7 +406,7 @@ work_item_stop({token, why})
 
 ## Tests that change
 
-- 🟥 **`ownerDecides`** (test/helpers.ts:231-245; 14 call sites: 12 in test/api,
+- 🟩 **`ownerDecides`** (test/helpers.ts:231-245; 14 call sites: 12 in test/api,
   test/viewer/global-setup.ts:186 and helpers.ts:174) binds one session to each item it asks about by a fake resume
   PostToolUse. With the safety net, rebinding `s1` from one open item to another would stop the
   first. The helper binds, for each item, the session that holds it (`held_by`) when there is one,

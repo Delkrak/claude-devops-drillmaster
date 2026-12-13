@@ -211,8 +211,11 @@ describe("the claim of a project's daemon.json, by real servers", () => {
       return server
     })
     try {
-      // Windows CI starts four tsx processes slowly.
-      expect(await until(async () => (await runningProjectServerOf(key, env)) !== undefined && servers.filter((server) => server.exited).length === 3, 20_000)).toBe(true)
+      // Windows CI starts four tsx processes slowly. The winner answers once it has linked daemon.json,
+      // a moment before its claim ends by removing its own .tmp: wait for that too, or the stop below
+      // can kill it between the two and leave the .tmp to the next tests.
+      const claimDone = async () => JSON.stringify(await filesBeside()) === JSON.stringify(['daemon.json'])
+      expect(await until(async () => (await runningProjectServerOf(key, env)) !== undefined && servers.filter((server) => server.exited).length === 3 && (await claimDone()), 20_000)).toBe(true)
       const running = await runningProjectServerOf(key, env)
       expect(servers.filter((server) => !server.exited).map((server) => server.child.pid)).toEqual([running!.pid])
       expect(await filesBeside()).toEqual(['daemon.json'])

@@ -164,6 +164,7 @@ const WorkItemGateArgs = z
   .strict()
 const PostMortemArg = z.object({ keep: z.array(FeedbackInput), change: z.array(FeedbackInput), experiment_reflections: z.array(ReflectionInput) }).strict()
 const WorkItemDeliverArgs = z.object({ token: tokenField, post_mortem: PostMortemArg }).strict()
+const WorkItemStopArgs = z.object({ token: tokenField, why: z.string() }).strict()
 const WorkItemAbandonArgs = z.object({ key: z.string().optional(), work_item_id: z.string().min(1).optional(), why: z.string(), post_mortem: PostMortemArg }).strict()
 
 const SetupArgs = z
@@ -234,6 +235,7 @@ const WORK_CALLS: Record<string, string> = {
   work_item_gate: 'work_item_gate({token, step, text, self_check_report?, labels?, artifacts?})',
   work_item_deliver: 'work_item_deliver({token, post_mortem: {keep, change, experiment_reflections}})',
   work_item_abandon: 'work_item_abandon({key} or {work_item_id}, with why and post_mortem beside it)',
+  work_item_stop: 'work_item_stop({token, why})',
   work_item_status: 'work_item_status({token} or {key} or {work_item_id}, with stage? or step? beside it)',
 }
 
@@ -568,6 +570,23 @@ export const TOOLS: ToolDefinition[] = [
         post_mortem: postMortemProperty('Your workflow post mortem.'),
       },
       required: ['token', 'post_mortem'],
+    },
+  },
+  {
+    name: 'work_item_stop',
+    description: [
+      'Stops work on your work item (issue #54): this session no longer holds it, and it stays open at its step, with any gate or skip that waits on Owner. One session works on one work item at a time, so stop work on one before you start or resume another, when Owner switches you to other work or you are blocked and Owner agrees to park it.',
+      "You decide it, as you decide a report: no Owner words are needed. It is not work_item_abandon, which closes the work item and needs Owner's words.",
+      "After it, the token takes only work_item_status and work_item_update; any session resumes the work item with work_item_resume, which issues a new token. Owner's words on a waiting Owner gate count only in a session on the work item, so Owner decides it after the work item is resumed.",
+      `why: why work stops here and what is left. ${MARKDOWN_FIELDS}`,
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...tokenProperty,
+        why: { type: 'string', description: `Why work stops here, and what is left (what is done, what isn't). ${MARKDOWN}` },
+      },
+      required: ['token', 'why'],
     },
   },
   {
@@ -1090,6 +1109,8 @@ export class Drillmaster {
           return await this.deliver(projectDir, parseToolArgs(WorkItemDeliverArgs, toolArgs))
         case 'work_item_abandon':
           return await this.abandon(projectDir, parseToolArgs(WorkItemAbandonArgs, toolArgs))
+        case 'work_item_stop':
+          return await this.stopWork(projectDir, parseToolArgs(WorkItemStopArgs, toolArgs))
         case 'work_item_status': {
           const statusArgs = parseToolArgs(WorkItemStatusArgs, toolArgs)
           const statusItem = statusItemOf(await this.state(projectDir), statusArgs)
@@ -1437,6 +1458,35 @@ export class Drillmaster {
   }
 
   /**
+   * Stops work on a work item (issue #54): the session holding it no longer does, and it stays open
+   * at its step. Agent's call, as a report is; Owner's words read in it are read as deliver's are.
+   */
+  private async stopWork(projectDir: string, args: z.infer<typeof WorkItemStopArgs>): Promise<ToolResult> {
+    if (!args.why.trim()) throw new UserError('A stop needs `why`: why work stops here, and what is left.')
+    const workItemId = await this.withProjectLock(projectDir, async (projectId, project) => {
+      const state = foldState(await this.ports.store.read(projectId))
+      const item = findWorkItemByTokenHash(state, hashToken(args.token))
+      if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+      const name = work.heldNameOf(item)
+      if (item.status === 'abandoned') throw new work.Refused(`${work.abandonedLine(item)} It holds no session.`)
+      if (item.status === 'delivered') throw new work.Refused(`Work item ${name} is delivered: it is closed and holds no session.`)
+      if (item.stopped) throw new work.Refused(`Work on ${name} is already stopped, at ${item.stopped.at}: ${item.stopped.why}`)
+      await this.appendEvent(project, { type: 'work_item_stopped', work_item_id: item.work_item_id, why: args.why, stage: item.stage, step: item.step })
+      return item.work_item_id
+    })
+    const answerOf = (item: WorkItemState) => ({ stopped: item.key ?? item.work_item_id, stage: item.stage, step: item.step, why: args.why })
+    const markdownOf = (state: ProjectState) => {
+      const item = state.workItems[workItemId]!
+      const name = work.heldNameOf(item)
+      const at = item.stage === null ? 'past its last work step' : `at step ${item.stage}.${item.step}`
+      const resumeCall = item.key ? `work_item_resume({key: "${item.key}"})` : 'work_item_resume, by its work item id'
+      const waits = item.status === 'active' && work.waitsOnOwner(item) ? ` Owner's words on it count only in a session on ${name}: Owner decides it after ${name} is resumed.` : ''
+      return `Work item ${name} is stopped ${at}. This session holds no work item now: start or resume one. ${name} stays open; any session resumes it with ${resumeCall}.${waits}`
+    }
+    return this.withOwnerQuestions(projectDir, workItemId, markdownOf, answerOf((await this.state(projectDir)).workItems[workItemId]!), false)
+  }
+
+  /**
    * Abandons a work item Owner said to abandon (issue #44): it ends early, closed, with Agent's reason
    * and post mortem; Drillmaster's post mortem follows, as after a delivery. Drillmaster only reads
    * whether Owner said it, and can't dispute it. The reason and the post mortem are checked first,
@@ -1500,7 +1550,8 @@ export class Drillmaster {
     return `${markdown}\n\nThis session now holds ${work.heldNameOf(item)}: stop work on it (work_item_stop) before taking up another. ${work.ONE_ITEM_PER_SESSION}`
   }
 
-  private async withOwnerQuestions(projectDir: string, workItemId: string, markdown: string, answer: Record<string, unknown>, showsLabels = true): Promise<ToolResult> {
+  /** `markdown`: the call's answer, or how to word it from the state after Owner's words were read. */
+  private async withOwnerQuestions(projectDir: string, workItemId: string, markdownOrWording: string | ((state: ProjectState) => string), answer: Record<string, unknown>, showsLabels = true): Promise<ToolResult> {
     const ofWorkItem = (question: OwnerQuestion) => 'work_item_id' in question && question.work_item_id === workItemId
     const decidedInChat: string[] = []
     // Read again while a reading decides something: what it decided can bear on another question of the work item.
@@ -1513,6 +1564,7 @@ export class Drillmaster {
     const questions = pendingOwnerQuestions(state).filter(ofWorkItem)
     const waiting = questions.length ? waitingForOwner(state, questions) : undefined
     const item = state.workItems[workItemId]!
+    const markdown = typeof markdownOrWording === 'string' ? markdownOrWording : markdownOrWording(state)
     // The gate or skip this call left waiting for Owner, which Owner had already decided in chat.
     const settledInChat = decidedInChat.length > 0 && ((answer.verdict === 'pending' && !item.pending_gate) || (answer.skip === 'pending' && !item.pending_skip))
     const settlement = settledInChat ? (await this.events(projectDir)).findLast((event) => (event.type === 'gate_verdict' || event.type === 'step_skip_decided') && event.work_item_id === workItemId) : undefined
@@ -1615,7 +1667,7 @@ export class Drillmaster {
           stagedOne = true
         }
         const decided = decideOwnerQuestion(current, question, chat)
-        for (const newEvent of decided.events) await this.appendEvent(project, newEvent)
+        for (const newEvent of decided.events) await this.appendEvent(project, withOwnerSession(currentEvents, newEvent))
         lines.push(...decided.lines)
         if (decision.decision === 'rejected') rejected.push(decision.key)
       }
@@ -2287,6 +2339,13 @@ function namedItemOf(state: ProjectState, args: { key?: string; work_item_id?: s
   }
   const matching = args.key === undefined ? [] : work.openItemsWithKey(state, args.key)
   return matching.length === 1 ? matching[0] : undefined
+}
+
+/** A record made from Owner's words, with the session Owner said them in (issue #54), when its trace has one. */
+function withOwnerSession(events: readonly DrillmasterEvent[], newEvent: NewEvent): NewEvent {
+  if (!('owner_words' in newEvent) || typeof newEvent.owner_words !== 'string' || newEvent.owner_session_id) return newEvent
+  const trace = events.find((event) => event.id === newEvent.owner_words)
+  return trace?.type === 'work_trace' ? { ...newEvent, owner_session_id: trace.session_id } : newEvent
 }
 
 /** When a session was last active: the time of its latest work trace. */
