@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { ownerInputsOf, isFriction } from '../../src/core/ownerInputs.js'
+import { toolUseIdOf } from '../../src/mcp/shim.js'
 import { foldState, heldItemOf } from '../../src/core/state.js'
 import { workflowZero } from '../../src/core/workflow.js'
 import { OBJECTIVE, WORKFLOW_3 } from '../helpers.js'
@@ -201,5 +202,13 @@ describe("Owner's inputs around a stop (issue #54)", () => {
       call('s1', null, 'work_item_stop', 'PostToolUse'),
     ])
     expect(inputs[0]).toMatchObject({ role: 'stop', work_item_id: null })
+  })
+})
+
+describe("the shim forwards Claude Code's tool use id (issue #54)", () => {
+  it('takes it from _meta, and nothing when it is missing', () => {
+    expect(toolUseIdOf({ 'claudecode/toolUseId': 'toolu_1' })).toEqual({ tool_use_id: 'toolu_1' })
+    expect(toolUseIdOf({ progressToken: 3 })).toEqual({})
+    expect(toolUseIdOf(undefined)).toEqual({})
   })
 })

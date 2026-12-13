@@ -86,7 +86,7 @@ This round builds on round 21 (#46, PR #53, 0.18.0), which adds `work_item_find`
 - 🟩 **`stopped` on the item** (`{at, why, stage, step, implicit} | null`) is cleared by the item's
   next `work_item_resumed`. A delivery or abandon leaves it as it was, as history; readers show `stopped` only on
   an open item.
-- 🟥 **Taking over is allowed, as today (Q4, answered):** a session may resume an item another session holds.
+- 🟩 **Taking over is allowed, as today (Q4, answered):** a session may resume an item another session holds.
   It voids that session's token (as today) and becomes the holder. A session can't be asked whether
   it is still alive, and one closed without a stop must not lock its item for good. When the
   resume carries a `session_id` and `held_by` is set to another session, the fold runs the
@@ -94,7 +94,7 @@ This round builds on round 21 (#46, PR #53, 0.18.0), which adds `work_item_find`
   session, last active <when>; its token is now void", where "last active" is the time of that
   session's latest `work_trace`, and the item page's timeline shows the take-over. A resume without
   a session found can't tell, and says nothing.
-- 🟥 **Subagents (Q5, answered: one session):** a subagent's calls carry the parent's
+- 🟩 **Subagents (Q5, answered: one session):** a subagent's calls carry the parent's
   `session_id` (and their own `agent_id`, which Drillmaster ignores), so the parent and its
   subagents count as one session: a subagent can't take up an item while the session holds one,
   and an item a subagent takes up holds the whole session. Owner talks only to the main agent, so
@@ -106,14 +106,14 @@ Owner, on how the session reaches the server: Agent calls `work_item_start(paylo
 server receives `work_item_start(hook(payload, environment))`; then "we might as well log
 session_id for all commands while we are at it", meaning the Drillmaster tools.
 
-- 🟧 **Changed while building (build step 1):** the hook can't add the session to the call's
+- 🟩 **Changed while building (build step 1):** the hook can't add the session to the call's
   arguments. Checked in Claude Code 2.1.346: a PreToolUse `updatedInput` (no `permissionDecision`)
   does reach an MCP tool, and Owner is still asked as before in default mode; but in auto mode,
   Owner's default (`defaultMode: "auto"`), a call whose input a hook changed is refused outright
   unless an allow rule covers the tool ("Auto mode could not check some actions"), and no rule
   covers Drillmaster's tools. So every Drillmaster call would have been refused. Owner chose the
   way below: "fair, i think we should do that then".
-- 🟧 **Every Drillmaster tool call is matched to its session by Claude Code's tool use id.** Claude
+- 🟩 **Every Drillmaster tool call is matched to its session by Claude Code's tool use id.** Claude
   Code gives each tool call an id (`toolu_...`). The PreToolUse hook gets it with the `session_id`,
   and Drillmaster already stores both in the call's PreToolUse trace (hooks.ts:200). Claude Code
   then sends the same id with the MCP call, in `_meta["claudecode/toolUseId"]` (checked in 2.1.346:
@@ -124,7 +124,7 @@ session_id for all commands while we are at it", meaning the Drillmaster tools.
   server finds the session of that PreToolUse trace. Agent's arguments are not changed; the
   schemas and tool descriptions stay as they are. So the server receives what Owner described as
   `work_item_start(hook(payload, environment))`: the call, with the session the hook saw.
-- 🟧 **The lookup:** when the call carries a `tool_use_id` and its folder is a project
+- 🟩 **The lookup:** when the call carries a `tool_use_id` and its folder is a project
   (`ports.projects.resolve`; `workflow_setup` in a folder that is no project yet goes ahead with no
   session, tested), `callTool` first takes one turn of the project lock, reads the events and
   searches them from the end for the PreToolUse `work_trace` with that `tool_use_id` (it is
@@ -136,7 +136,7 @@ session_id for all commands while we are at it", meaning the Drillmaster tools.
   it without awaiting anything first for PreToolUse, app.ts:1015-1016), so per server process, by
   arrival, the trace is there, also when `hook.mjs` gave up after 4 s while the server was still
   storing it. `viewer_open` and `drillmaster_upgrade`, which the shim answers itself, are left out.
-- 🟧 **`_meta` with the id is Claude Code's behaviour, not documented:** a test pins the shim's
+- 🟩 **`_meta` with the id is Claude Code's behaviour, not documented:** a test pins the shim's
   forwarding, and the sandbox checks it end to end. Should a later Claude Code drop it, calls come
   without a session and fail open (below).
 - 🟥 **Stored on what the calls write:** every event appended while a Drillmaster tool call runs
@@ -156,7 +156,7 @@ session_id for all commands while we are at it", meaning the Drillmaster tools.
   delivery has no `session_id`. An event decided from Owner's words carries both: `session_id`
   (the call that read them) and `owner_session_id` (where Owner said them). Readers ignore
   `session_id` unless named below; the item page's timeline shows which session made each call.
-- 🟥 **The take-ups check and bind in the call:** `work_item_start` and `work_item_resume` check, in
+- 🟩 **The take-ups check and bind in the call:** `work_item_start` and `work_item_resume` check, in
   the project lock, whether that session holds another item, and refuse if so. Their own event
   (`work_item_started`, `work_item_resumed`) carries `session_id`, and that is what makes the
   session hold the item, in the same lock. The fold of such an event also creates
@@ -166,26 +166,26 @@ session_id for all commands while we are at it", meaning the Drillmaster tools.
   and also when that hook is lost. For a start the check is part of `runLabelled`'s
   `plan()`, so it runs again when the call is planned again in the lock at the store
   (app.ts:2008).
-- 🟥 **The PostToolUse binding stays exactly as today:** every successful take-up gets its
+- 🟩 **The PostToolUse binding stays exactly as today:** every successful take-up gets its
   `session_bound` from the hook right before its PostToolUse trace, also when the call already
   bound the session. `takeUpsOf` and `ownerInputsOf` need that order (ownerInputs.ts:65-71,
   160-170), and a session resuming its own item still counts as a take-up there. For a call with
   no session found, this `session_bound` is the binding, as today.
 - 🟥 **`work_item_stop` knows its session,** and the stop event names it.
-- 🟧 **A call with no session** (no id in `_meta`, no PreToolUse trace with it, an older shim, an MCP
+- 🟩 **A call with no session** (no id in `_meta`, no PreToolUse trace with it, an older shim, an MCP
   client without the plugin's hooks, a hook killed by its 10 s limit before it posted, a hook body
   over the server's 5 MiB limit, or a hook that reached another server process) goes ahead as today, bound by the PostToolUse hook, with
   the safety net below.
-- 🟥 **The decision is made in the project's server,** so a project's pinned server version decides
+- 🟩 **The decision is made in the project's server,** so a project's pinned server version decides
   it, whatever plugin version runs the hook.
-- 🟥 **Resuming the item the session holds** goes through (its `key`, by `sameKey`, or its
+- 🟩 **Resuming the item the session holds** goes through (its `key`, by `sameKey`, or its
   `work_item_id` names it); a resume naming it by neither or both is refused as today. The refusal
   names the held item, its step and what waits on it, and says: "One session works on one work item
   at a time. Deliver it (work_item_deliver), ask Owner whether to abandon it (work_item_abandon), or
   stop it (work_item_stop, with why) first. Then start or resume." It names the held item by its
   key and title only, never as `work_item_id: wi_...`, which the PostToolUse binding of a take-up
   reads as the item taken up (`NAMED_WORK_ITEM`, hooks.ts:107-108).
-- 🟥 **The refusal's path:** `SessionHoldsItem` extends `work.Refused`, so `callTool` answers it as a
+- 🟩 **The refusal's path:** `SessionHoldsItem` extends `work.Refused`, so `callTool` answers it as a
   refusal (app.ts:1087-1096), and carries its `take_up_refused` event. In start, the session check
   comes first in `runLabelled`'s `plan()`, before the key, label and target checks, so a refused
   take-up records no `labels_needed`; `planIn` (app.ts:1961-1968) appends the event of any refusal
@@ -193,20 +193,20 @@ session_id for all commands while we are at it", meaning the Drillmaster tools.
   (app.ts:1176-1222), first finds the item named (by key or id, without refusing), then checks the
   session: a session holding another item is refused before an unknown or closed item is, since
   that refusal says what to do first. It appends the event in that lock before it rethrows.
-- 🟥 **`take_up_refused {session_id, tool, key?, work_item_id?, held: {work_item_id, key}}`:** `key`
+- 🟩 **`take_up_refused {session_id, tool, key?, work_item_id?, held: {work_item_id, key}}`:** `key`
   and `work_item_id` are what the refused call named; `held` the item the session holds. Its
   `work_item_id` is the item a resume named when it was found, by key or id; otherwise (a start, or
   a key nothing has) it has none and goes to the repository's `drillmaster/` folder
   (repositoryLayout.ts:62-72). The
   retrospective counts them.
-- 🟥 **No in-flight rule.** Two take-ups in one message run one after the other (see Context), and
+- 🟩 **No in-flight rule.** Two take-ups in one message run one after the other (see Context), and
   subagents' take-ups in parallel are checked one at a time in the project lock.
-- 🟥 **The safety net:** when the PostToolUse hook binds session S to item Y while S holds another
+- 🟩 **The safety net:** when the PostToolUse hook binds session S to item Y while S holds another
   item X (a call with no session found), it writes `work_item_stopped {work_item_id: X, why:
   "This session took up <Y> without stopping it", implicit: 'switched', session_id: S}` right
   before `session_bound`, and `session_bound` stays right before the take-up's PostToolUse trace;
   `takeUpsOf` and `ownerInputsOf` skip the new event type.
-- 🟧 **Traces:** unchanged. The stop's own PostToolUse trace goes on no item, since the session holds
+- 🟩 **Traces:** unchanged. The stop's own PostToolUse trace goes on no item, since the session holds
   none by then.
 - 🟥 **A token per session instead of per item** was weighed and left out: a much larger change to
   every work tool, for the same gap.
@@ -297,11 +297,11 @@ work_item_stop({token, why})
 
 ## An item waiting on Owner (issue question 1, Q6 answered)
 
-- 🟥 **It still holds the session; waiting on Owner releases nothing by itself.** Owner's words on
+- 🟩 **It still holds the session; waiting on Owner releases nothing by itself.** Owner's words on
   an Owner gate or skip are read only from traces on the item: a released session's next words
   would go on no item, and Owner's "yes" there would decide nothing. Keeping the session on the item
   is what lets Owner answer in it.
-- 🟥 **If Owner wants other work done meanwhile,** Agent stops the item, and a later session resumes
+- 🟩 **If Owner wants other work done meanwhile,** Agent stops the item, and a later session resumes
   it for Owner to decide. The refusal says so when the held item waits on Owner: "X waits for
   Owner's gate; Owner can decide it here now, or stop X first to work on something else and decide
   it after X is resumed."
@@ -361,15 +361,15 @@ work_item_stop({token, why})
 
 ## The session brief (issue question 5)
 
-- 🟥 **A session that holds an item** (SessionStart after compact or resume): "You are on work item X
+- 🟩 **A session that holds an item** (SessionStart after compact or resume): "You are on work item X
   (KEE-12 "title"), at work step 2.1. This session holds it: one session works on one work item at
   a time. Deliver it, ask Owner whether to abandon it, or stop work on it (work_item_stop, with
   why) before taking up another."
-- 🟥 **A session that left its item** (from `sessions[id].left`): stopped, "You stopped work on X
+- 🟩 **A session that left its item** (from `sessions[id].left`): stopped, "You stopped work on X
   (why); it stays open."; taken over, "X was taken up in another session; this session holds no
   work item." Each then says to start or resume one.
-- 🟥 **A new session:** today's line, plus "One session works on one work item at a time."
-- 🟥 **`work_item_start`'s and `work_item_resume`'s answers** add: "This session now holds X: stop
+- 🟩 **A new session:** today's line, plus "One session works on one work item at a time."
+- 🟩 **`work_item_start`'s and `work_item_resume`'s answers** add: "This session now holds X: stop
   work on it (work_item_stop) before taking up another." Delivered and abandoned stay as round 20
   has them.
 - 🟥 **Skills:** `work` says one item per session, when to stop work on an item (Owner switches you
@@ -394,14 +394,14 @@ work_item_stop({token, why})
 ## Events
 
 - 🟥 `work_item_stopped` (new): `{work_item_id, why, stage, step, session_id?, implicit?: 'switched'}`.
-- 🟥 `take_up_refused` (new): `{session_id, tool, key?, work_item_id?, held: {work_item_id, key}}`.
+- 🟩 `take_up_refused` (new): `{session_id, tool, key?, work_item_id?, held: {work_item_id, key}}`.
 - 🟥 `owner_session_id?` on every record made from Owner's words (see "Owner's words carry their
   session").
 - 🟥 `session_id?` on every event a Drillmaster tool call writes (see "Where it is enforced").
-- 🟥 `session_bound`'s shape is unchanged. Its fold changes `held_by`, the session's
+- 🟩 `session_bound`'s shape is unchanged. Its fold changes `held_by`, the session's
   `work_item_id`, `left` and runs the take-over only when the item's latest take-up event carried no
   `session_id`; otherwise it changes nothing (see "The model").
-- 🟥 `work_item_resumed` gains `took_over_from?: <session_id>`, the session that held the item when
+- 🟩 `work_item_resumed` gains `took_over_from?: <session_id>`, the session that held the item when
   the call (with its session found) took it over; the timeline and the retrospective read it.
 
 ## Tests that change
