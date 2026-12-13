@@ -125,6 +125,7 @@ export interface WorkflowPage {
   workflow_version: string
   stages: WorkflowPageStage[]
   delivered: number
+  abandoned: number
   waiting_to_deliver: WorkItemRef[]
   /** Open work items at the built-in step 0.1 "do the work", which a workflow with no stages yet gives them. */
   at_built_in_step: WorkItemRef[]
@@ -188,10 +189,12 @@ export interface WorkItemPage {
   /** The labels it reported true: "bug, ui". */
   kind: string | null
   description: string
-  status: 'active' | 'delivered'
+  status: 'active' | 'delivered' | 'abandoned'
   workflow_version: string
   stages: { n: number; guid: string; name: string; steps: WorkItemPageStep[] }[]
   delivered: { at: string; summary: string | null; artifacts: WorkItemArtifact[]; added_steps: { at: string; text: string; why: string }[]; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
+  /** A work item Owner had abandoned (issue #44): its route's step marked `here` is where it stopped. */
+  abandoned: { at: string; why: string; quote: string; step: string | null; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
   measures: ShownMeasure[]
   marks_no_step: ItemMark[]
   /** Each label of its workflow version, then any other it reported; value null for one not reported yet. */
@@ -211,7 +214,7 @@ export interface WorkItemsEntry {
   title: string
   kind: string | null
   summary: string
-  status: 'active' | 'delivered'
+  status: 'active' | 'delivered' | 'abandoned'
   started_at: string
   at_step: string | null
   marks: { measure: string; count: number }[]
@@ -316,6 +319,7 @@ export interface ProjectView {
     workflow_version: string
     work_items: number
     active: number
+    abandoned: number
     last_activity: string | null
   }
   measures: ProjectMeasureTrend[]

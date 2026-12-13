@@ -273,6 +273,20 @@ export function renderDelivered(answer: { delivered: string; key?: string; summa
   ].join('\n')
 }
 
+/** A work item Owner had abandoned (issue #44): closed early, keeping its key, counting in no measure. */
+export function renderAbandoned(item: WorkItemState) {
+  const abandoned = item.abandoned!
+  const where = abandoned.stage === null ? 'past its last step' : `at step ${abandoned.stage}.${abandoned.step}`
+  return [
+    `**Abandoned** ${item.work_item_id}${item.key ? ` (${item.key})` : ''} ${where}, with your workflow post mortem: the work item is closed.`,
+    '',
+    '**Why:**',
+    quoteBlock(abandoned.why),
+    '',
+    `It keeps its key${item.key ? ` ${item.key}` : ''}, and counts in no measure. Drillmaster writes its own post mortem now.`,
+  ].join('\n')
+}
+
 /** What Owner already decided in Owner's own words, read by Drillmaster: supersedes anything above that still waits for Owner. */
 export function renderDecidedInChat(lines: readonly string[]) {
   return ['**Owner already decided in chat**, as Drillmaster read it. This holds over anything above that still waits for Owner:', ...lines.map((line) => `- ${line}`)].join('\n')

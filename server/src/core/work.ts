@@ -7,6 +7,8 @@ import { findVersion, type ProjectState, type WorkItemState } from './state.js'
 import { updateOnReaching, type ItemUpdate } from './updates.js'
 import type { WorkflowDocument, WorkStage, WorkStep } from './workflow.js'
 
+export { firstClosingOf, ITEM_MOVES, lastMoveOf } from './closing.js'
+
 export class Refused extends Error {}
 
 /**
@@ -414,16 +416,25 @@ export function waitingForLabelsOf(state: ProjectState, item: WorkItemState): La
   return moveOn(state, item, workflow, from, { doneNow, alreadyThere: applicability.applies === false }).waitingFor
 }
 
-function refuseIfDelivered(item: WorkItemState) {
+/** What an abandoned work item says when a call would change it (issue #44). */
+export const abandonedLine = (item: WorkItemState) =>
+  `Work item ${item.work_item_id} was abandoned${item.abandoned ? ` (${firstLine(item.abandoned.why)})` : ''}: it doesn't change any more. Reopening a closed work item isn't possible yet.`
+
+const firstLine = (text: string) => text.trim().split('\n')[0]!.trim()
+
+/** A closed work item takes no more work: a delivered one only a fix Owner asked for, an abandoned one nothing. */
+function refuseIfClosed(item: WorkItemState) {
+  if (item.status === 'abandoned') throw new Refused(abandonedLine(item))
   if (item.status === 'delivered') throw new Refused(`Work item ${item.work_item_id} is delivered: only an added_step report, a fix Owner asked for, goes on it now.`)
 }
 
 export function recordReport(workflow: WorkflowDocument, item: WorkItemState, args: ReportArgs): Decision {
   if (args.kind === 'added_step') {
+    if (item.status === 'abandoned') throw new Refused(`${abandonedLine(item)} An added step is a fix to delivered work.`)
     if (item.status !== 'delivered') throw new Refused('An added step is a fix to delivered work. Before delivery, the work steps cover it.')
     if (!args.why) throw new Refused("An added step needs `why`: Owner's correction that asked for it.")
   } else {
-    refuseIfDelivered(item)
+    refuseIfClosed(item)
   }
   if (args.kind === 'decision' && !args.why?.trim()) {
     throw new Refused('A decision report needs `why`. Its text says what was chosen and by whom.')
@@ -446,7 +457,7 @@ export function recordReport(workflow: WorkflowDocument, item: WorkItemState, ar
  * whatever the verdict, and every test of the hand-in reads them.
  */
 export function handInGate(state: ProjectState, unlabelled: WorkItemState, args: GateArgs, captureTraces: readonly string[] = [], patch: readonly ReportedLabel[] = []): Decision {
-  refuseIfDelivered(unlabelled)
+  refuseIfClosed(unlabelled)
   const workflow = workflowOfWorkItem(state, unlabelled)
   if (unlabelled.stage === null) {
     throw new Refused(
@@ -543,7 +554,7 @@ export type SkipArgs = { stage: number; step: number; why: string }
  * labels the skip reports; a step they make not apply is skipped by its condition, skippable or not.
  */
 export function requestSkip(state: ProjectState, unlabelled: WorkItemState, args: SkipArgs, patch: readonly ReportedLabel[] = []): Decision {
-  refuseIfDelivered(unlabelled)
+  refuseIfClosed(unlabelled)
   if (unlabelled.pending_gate) {
     throw new Refused(`The ${unlabelled.pending_gate.gate} gate of ${describePosition(unlabelled)} is pending.${unlabelled.pending_gate.review_failed ? ' Send labels that make the step not apply with work_item_gate (`labels`) when you hand it in again.' : ''}`)
   }
@@ -632,22 +643,42 @@ function refuseOutsideSessionStages(workflow: WorkflowDocument, item: WorkItemSt
 
 /**
  * Open: active, or delivered without Agent's post mortem (which only old data holds, as delivery
- * writes both at once). Resume by key, resume by id, and the key's uniqueness all read it.
+ * writes both at once). An abandoned item is closed (issue #44). Resume by key and resume by id
+ * read it.
  */
-export const isOpen = (item: WorkItemState) => item.status === 'active' || !item.post_mortems.includes('agent')
+export const isOpen = (item: WorkItemState) => item.status === 'active' || (item.status === 'delivered' && !item.post_mortems.includes('agent'))
+
+const hasKey = (item: WorkItemState, key: string) => item.key !== null && sameKey(item.key, key)
 
 /** The open work items that hold this key, compared without case. */
-export const openItemsWithKey = (state: ProjectState, key: string) => Object.values(state.workItems).filter((item) => isOpen(item) && item.key !== null && sameKey(item.key, key))
+export const openItemsWithKey = (state: ProjectState, key: string) => Object.values(state.workItems).filter((item) => isOpen(item) && hasKey(item, key))
+
+/** The abandoned work items with this key, compared without case. */
+export const abandonedItemsWithKey = (state: ProjectState, key: string) => Object.values(state.workItems).filter((item) => item.status === 'abandoned' && hasKey(item, key))
+
+/**
+ * The work items that hold a key, so no other item may start with it or take it: the open ones,
+ * and the abandoned ones, which keep their key (Owner's answer to issue #44). A delivered item
+ * holds no key.
+ */
+export const keyHolders = (state: ProjectState, key: string) => Object.values(state.workItems).filter((item) => (isOpen(item) || item.status === 'abandoned') && hasKey(item, key))
 
 /** Where an open work item is, in a line of a list. */
 export const whereItemIs = (item: WorkItemState) =>
-  item.status === 'delivered' ? 'delivered, without your post mortem' : item.stage === null ? 'past its last step, to deliver' : `at step ${item.stage}.${item.step}`
+  item.status === 'abandoned'
+    ? `abandoned ${item.abandoned ? `${item.abandoned.at.slice(0, 10)}: ${firstLine(item.abandoned.why)}` : ''}`.trim()
+    : item.status === 'delivered'
+      ? 'delivered, without your post mortem'
+      : item.stage === null
+        ? 'past its last step, to deliver'
+        : `at step ${item.stage}.${item.step}`
 
-/** An open work item in a line: its id, key and title, and where it is. */
-export const itemLine = (item: WorkItemState) => `- ${item.work_item_id}${item.key ? ` ${item.key}` : ''}${item.title ? ` "${item.title}"` : ''}, ${whereItemIs(item)}`
+/** A work item in a line: its id, key and title, where it is, and, when given, when it last moved. */
+export const itemLine = (item: WorkItemState, lastMovedAt?: string) =>
+  `- ${item.work_item_id}${item.key ? ` ${item.key}` : ''}${item.title ? ` "${item.title}"` : ''}, ${whereItemIs(item)}${lastMovedAt ? `, last moved ${lastMovedAt.slice(0, 10)}` : ''}`
 
 export function refuseUndeliverable(item: WorkItemState) {
-  refuseIfDelivered(item)
+  refuseIfClosed(item)
   if (item.pending_gate) throw new Refused(`The ${item.pending_gate.gate} gate of ${describePosition(item)} is still pending.`)
   if (!item.gates_done) throw new Refused(`The work item is at ${describePosition(item)}. Every work gate must pass before delivery.`)
 }

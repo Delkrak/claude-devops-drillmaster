@@ -18,6 +18,8 @@ export interface OwnerWords {
   in_advance?: true
   /** Owner's own words in an Owner line: the prompt, or Owner's answers and notes, without Agent's questions. */
   own_words?: string
+  /** In an abandon's window (issue #44): the line was said in a session on that work item. */
+  on_item?: true
 }
 
 /** A staged edit's quote in an Owner line it used: the change it staged, the words and where they start. */
@@ -42,9 +44,10 @@ export type WordsWindow =
   | { since: 'step'; work_item_id: string; stage: number; step: number; step_guid?: string; afterOwnerDecision: boolean; inAdvance?: boolean }
   /**
    * Since an event (a hand-in, or the staged change's last edit), in every session; `used` adds the
-   * Owner lines an earlier staged edit used, marked, wherever they are.
+   * Owner lines an earlier staged edit used, marked, wherever they are; `item` (an abandon, issue
+   * #44) marks the lines said in a session on that work item.
    */
-  | { since: 'event'; event: string | null; used?: Readonly<Record<string, readonly UsedQuote[]>> }
+  | { since: 'event'; event: string | null; used?: Readonly<Record<string, readonly UsedQuote[]>>; item?: string }
 
 /** At most this many of Owner's latest lines are read, each with what Agent said just before it. */
 export const MAX_OWNER_WORDS = 40
@@ -168,6 +171,7 @@ export function ownerWordsIn(events: readonly DrillmasterEvent[], window: WordsW
         ...(event.stage !== null && event.step !== null ? { at_step: `${event.stage}.${event.step}` } : {}),
         ...(index >= start && index < atStep ? { in_advance: true as const } : {}),
         ...(own ? { own_words: own } : {}),
+        ...(window.since === 'event' && window.item !== undefined && event.work_item_id === window.item ? { on_item: true as const } : {}),
       }
       if (index >= start || usedHere) turns.push([...agentLines.slice(-AGENT_LINES_BEFORE_OWNER), line])
       agentLines = []

@@ -65,6 +65,7 @@ describe('REST API', () => {
       'work_item_report',
       'work_item_gate',
       'work_item_deliver',
+      'work_item_abandon',
       'work_item_status',
     ])
     const { body } = await call('POST', '/tools/call', { project: PROJECT, name: 'workflow_get', arguments: {} })

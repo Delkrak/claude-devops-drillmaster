@@ -9,7 +9,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-ZK2GY4CQ.js";
+} from "./chunk-Q5ULIOBK.js";
 
 // src/projectServer.ts
 import { spawn as spawn2 } from "node:child_process";
@@ -20375,6 +20375,29 @@ function runPipeline(stages, output2) {
   return entries;
 }
 
+// src/core/closing.ts
+function firstClosingOf(events) {
+  const closings = /* @__PURE__ */ new Map();
+  for (const event of events) {
+    if ((event.type === "work_item_delivered" || event.type === "work_item_abandoned") && !closings.has(event.work_item_id)) closings.set(event.work_item_id, event);
+  }
+  return closings;
+}
+var deliveryCounts = (closings, delivery) => closings.get(delivery.work_item_id)?.id === delivery.id;
+var ITEM_MOVES = /* @__PURE__ */ new Set([
+  "work_item_started",
+  "work_item_resumed",
+  "work_reported",
+  "gate_submitted",
+  "step_skip_requested",
+  "labels_reported",
+  "work_item_edited",
+  "input_set"
+]);
+function lastMoveOf(events, workItemId) {
+  return events.findLast((event) => ITEM_MOVES.has(event.type) && "work_item_id" in event && event.work_item_id === workItemId)?.id;
+}
+
 // src/core/ownerInputs.ts
 var TAKE_UP_TOOL = tracedToolPattern(TAKE_UP_TOOLS);
 var RETROSPECTIVE_TOOL = tracedToolPattern(["workflow_setup", "workflow_retrospective", "workflow_stage"]);
@@ -20386,10 +20409,11 @@ function ownerInputsOf(events) {
   const inputs = [];
   const openBySession = /* @__PURE__ */ new Map();
   const deliveredItems = /* @__PURE__ */ new Set();
+  const closings = firstClosingOf(events);
   const settle2 = (sessionId) => openBySession.delete(sessionId);
   const latestBySession = /* @__PURE__ */ new Map();
   for (const event of events) {
-    if (event.type === "work_item_delivered") deliveredItems.add(event.work_item_id);
+    if (event.type === "work_item_delivered" && deliveryCounts(closings, event)) deliveredItems.add(event.work_item_id);
     if (event.type === "session_bound") {
       const open3 = openBySession.get(event.session_id);
       if (open3?.takesUp) {
@@ -20555,6 +20579,7 @@ function judgedMeasuresOf(events) {
 }
 function measureDeliveredItems(events) {
   const items = /* @__PURE__ */ new Map();
+  const closings = firstClosingOf(events);
   for (const event of events) {
     if (event.type === "work_item_started") {
       items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, counts: zeroCounts(), oldFriction: 0, inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {} });
@@ -20602,6 +20627,7 @@ function measureDeliveredItems(events) {
         if (event.by === "owner" && !event.accepted) item.oldFriction++;
         break;
       case "work_item_delivered":
+        if (!deliveryCounts(closings, event)) break;
         item.deliveredAt = event.at;
         item.deliveredBy = event.drillmaster_version;
         item.counts.minutes_per_item = Math.round((Date.parse(event.at) - Date.parse(item.startedAt)) / 6e4 * 10) / 10;
@@ -20960,7 +20986,10 @@ function optionOriginOf(label, earlier) {
 }
 
 // src/core/state.ts
-var questionKeyOf = (question) => question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : question.kind === "staged_change" ? `staged_change hand-in ${question.hand_in}` : question.kind === "staged_drop" ? `staged_drop ${question.edit}` : question.kind === "staged_edit" ? `staged_edit ${question.edit}` : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`;
+var questionKeyOf = (question) => (
+  // An abandon's words are read again once the work item moved (issue #44).
+  question.kind === "item_abandon" ? `item_abandon ${question.work_item_id} ${question.last_move}` : question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : question.kind === "staged_change" ? `staged_change hand-in ${question.hand_in}` : question.kind === "staged_drop" ? `staged_drop ${question.edit}` : question.kind === "staged_edit" ? `staged_edit ${question.edit}` : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`
+);
 function inStagingOrder(events) {
   const ids = new Set(events.map((event) => event.id));
   const waitingFor = /* @__PURE__ */ new Map();
@@ -21122,6 +21151,7 @@ function foldState(events) {
           pending_gate: null,
           gates_done: event.stage === null,
           status: "active",
+          abandoned: null,
           pr: null,
           summary: null,
           artifacts: [],
@@ -21197,11 +21227,21 @@ function foldState(events) {
       }
       case "work_item_delivered": {
         const item = state.workItems[event.work_item_id];
-        if (item) {
+        if (item && item.status === "active") {
           item.status = "delivered";
           item.pr = event.pr ?? null;
           item.summary = event.summary ?? null;
           item.artifacts.push(...event.artifacts ?? []);
+        }
+        break;
+      }
+      case "work_item_abandoned": {
+        const item = state.workItems[event.work_item_id];
+        if (item && item.status === "active") {
+          item.status = "abandoned";
+          item.abandoned = { at: event.at, why: event.why, quote: event.quote, owner_words: event.owner_words, stage: event.stage, step: event.step };
+          item.pending_gate = null;
+          item.pending_skip = null;
         }
         break;
       }
@@ -21502,7 +21542,7 @@ function eventFolder(event) {
   return "drillmaster";
 }
 var eventFile = (folder, writer, event) => `${folder}/${eventFolder(event)}/${writer}.jsonl`;
-var isComplete = (item) => item.status === "delivered" && item.post_mortems.includes("agent") && item.post_mortems.includes("drillmaster");
+var isComplete = (item) => item.status !== "active" && item.post_mortems.includes("agent") && item.post_mortems.includes("drillmaster");
 var toJsonl = (lines) => lines.map((line) => JSON.stringify(line)).join("\n") + (lines.length ? "\n" : "");
 var holdsWorkflow = (event) => (event.type === "project_initialized" || event.type === "workflow_changed") && Boolean(event.workflow);
 function versionFilesOf(events, folder, versionBlobs) {
@@ -21559,6 +21599,7 @@ function isPublishMoment(event) {
     case "retrospective_ran":
     case "owner_decided":
     case "work_item_delivered":
+    case "work_item_abandoned":
     case "post_mortem_written":
     case "work_item_updated":
     case "work_item_edited":
@@ -21572,7 +21613,8 @@ function isPublishMoment(event) {
       return false;
   }
 }
-var mergeMessage = (item) => `${item.work_item_id} (${item.issue}): delivered ${item.pr ? `as ${item.pr} ` : ""}on workflow ${item.workflow_version}, ${item.rejections} gate rejection${item.rejections === 1 ? "" : "s"}`;
+var mergeMessage = (item) => item.status === "abandoned" ? `${item.work_item_id} (${item.issue}): abandoned ${abandonedWhere(item)} on workflow ${item.workflow_version}: ${(item.abandoned?.why ?? "").trim().split("\n")[0].trim()}` : `${item.work_item_id} (${item.issue}): delivered ${item.pr ? `as ${item.pr} ` : ""}on workflow ${item.workflow_version}, ${item.rejections} gate rejection${item.rejections === 1 ? "" : "s"}`;
+var abandonedWhere = (item) => item.abandoned?.stage == null ? "past its last step" : `at step ${item.abandoned.stage}.${item.abandoned.step}`;
 var artifactsOf = (events, workItemId) => events.flatMap(
   (event) => (event.type === "work_reported" || event.type === "gate_submitted" || event.type === "work_item_delivered") && event.work_item_id === workItemId ? event.artifacts ?? [] : []
 );
@@ -22389,18 +22431,30 @@ async function findOrStartProjectServer(project, env = process.env, startCommand
   server.on("error", (error62) => ended = error62.message);
   server.on("exit", (code, signal) => ended = `it exited (${signal ?? `code ${code}`})`);
   server.unref();
+  const stopOwnServer = () => {
+    if (server.pid === void 0 || server.exitCode !== null || server.signalCode !== null) return;
+    try {
+      process.kill(server.pid);
+    } catch (error62) {
+      if (error62.code !== "ESRCH") throw error62;
+    }
+  };
   let deadline = Date.now() + START_TIMEOUT_MS;
   let endedAt;
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
-    const started = await runningProjectServer(project.key, env);
-    if (started) return started;
+    const started = await runningProjectServerOf(project.key, env);
+    if (started) {
+      if (started.pid !== server.pid) stopOwnServer();
+      return started.url;
+    }
     if (ended && endedAt === void 0) {
       endedAt = Date.now();
       deadline = Math.min(deadline, endedAt + AFTER_EXIT_GRACE_MS);
     }
   }
   if (ended) throw new CannotServeProject(`Drillmaster ${VERSION} could not start as the server of this project (${[command, ...args].join(" ")}): ${ended}.`);
+  stopOwnServer();
   throw new CannotServeProject(`Drillmaster ${VERSION} did not start as the server of this project within ${START_TIMEOUT_MS / 1e3}s (${[command, ...args].join(" ")}).`);
 }
 async function stopProjectServer(projectKeyOfServer, env = process.env, onlyPid) {
@@ -22495,6 +22549,7 @@ export {
   labelConditionOf,
   parsePipeline,
   runPipeline,
+  lastMoveOf,
   ownerInputsOf,
   isFriction,
   frictionJudgementsOf,

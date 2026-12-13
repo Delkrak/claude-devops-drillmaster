@@ -12,6 +12,8 @@ export interface ProjectSummary {
   workflow_version: string
   work_items: number
   active: number
+  /** Work items Owner had abandoned (issue #44): no longer active. */
+  abandoned: number
   last_activity: string | null
 }
 
@@ -31,6 +33,7 @@ export function summarizeProject(projectId: string, events: readonly Drillmaster
     workflow_version: state.workflow!.version,
     work_items: items.length,
     active: items.filter((item) => item.status === 'active').length,
+    abandoned: items.filter((item) => item.status === 'abandoned').length,
     last_activity: lastEventAt(events),
   }
 }

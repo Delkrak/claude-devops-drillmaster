@@ -1,3 +1,4 @@
+import { deliveryCounts, firstClosingOf } from './closing.js'
 import type { DrillmasterEvent, FrictionPlaced, WorkTrace } from './events.js'
 import { currentToolName, READ_ONLY_TOOLS, TAKE_UP_TOOLS, tracedToolPattern } from './toolNames.js'
 
@@ -55,10 +56,12 @@ export function ownerInputsOf(events: readonly DrillmasterEvent[]): OwnerInput[]
   const inputs: OwnerInput[] = []
   const openBySession = new Map<string, Open>()
   const deliveredItems = new Set<string>()
+  // A delivery after the item was abandoned doesn't make what Owner says next "after delivery" (issue #44).
+  const closings = firstClosingOf(events)
   const settle = (sessionId: string) => openBySession.delete(sessionId)
   const latestBySession = new Map<string, OwnerInput>()
   for (const event of events) {
-    if (event.type === 'work_item_delivered') deliveredItems.add(event.work_item_id)
+    if (event.type === 'work_item_delivered' && deliveryCounts(closings, event)) deliveredItems.add(event.work_item_id)
     if (event.type === 'session_bound') {
       const open = openBySession.get(event.session_id)
       if (open?.takesUp) {

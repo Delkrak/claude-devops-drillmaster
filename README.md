@@ -197,8 +197,11 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
    Agent's last accepted gate hand-in. **Drillmaster** writes its post mortem in the background, and
    in it judges each measure the workflow defines, at the step that should have caught each
    occurrence.
-9. With both post mortems written, the work item's branch is squash-merged into the Drillmaster
-   repository's main branch as one commit.
+   **Agent** calls `work_item_abandon` instead when **Owner** says to end the work item early, with
+   a reason and its post mortem: **Drillmaster** reads only whether Owner said it, and the work item
+   is closed where it stopped. It keeps its key and counts in no measure.
+9. With both post mortems written (delivered or abandoned), the work item's branch is
+   squash-merged into the Drillmaster repository's main branch as one commit.
 
 **When Owner calls for it**
 
@@ -356,6 +359,7 @@ on different versions run side by side and know nothing of each other.
 | `work_item_report` | A work report in real time, with files that show it: impediment, better way, decision, question, assumption, required, or an added step after delivery. |
 | `work_item_gate` | Hands in the current step's gate, with one self check per rule, the labels Agent reports and files that show the result. Returns the verdict and the next step in full. |
 | `work_item_deliver` | Delivers the work item with Agent's workflow post mortem, once every gate has passed. Its summary is the last accepted gate hand-in. |
+| `work_item_abandon` | Closes a work item early, by its key or its work item id, once Owner said in Owner's own words to abandon it, with Agent's reason and workflow post mortem. It keeps its key, counts in no measure and can't be resumed. |
 | `work_item_status` | Shows where a work item is, its labels and the labels it waits for, with its work reports, work traces, and what waits for Owner; reads Owner's words and records Owner's decisions. |
 | `viewer_open` | Opens the project's read-only viewer in Owner's browser and gives its address, starting the project's server when it isn't running. |
 | `drillmaster_upgrade` | Moves the project's pin to the plugin's version when Owner's latest message is `/drillmaster:upgrade`; says what moved or what stands in the way. Answered by the plugin itself. |

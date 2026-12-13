@@ -539,6 +539,23 @@ export interface WorkItemDelivered extends EventEnvelope {
   artifacts?: Artifact[]
 }
 
+/**
+ * Owner had the work item abandoned, in Owner's own words, which Drillmaster read (issue #44): it
+ * ends early, closed, at the step it stopped. Stored with Agent's post mortem. `stage` and `step`
+ * are null past its last step.
+ */
+export interface WorkItemAbandoned extends EventEnvelope {
+  type: 'work_item_abandoned'
+  work_item_id: string
+  /** Agent's account of why the work ends here, as Owner gave it. */
+  why: string
+  /** Owner's words, short, and the event they were said in. */
+  quote: string
+  owner_words: string
+  stage: number | null
+  step: number | null
+}
+
 export interface Artifact {
   name: string
   path: string
@@ -638,6 +655,7 @@ export type DrillmasterEvent =
   | ReviewFailed
   | InputSet
   | WorkItemDelivered
+  | WorkItemAbandoned
   | WorkItemEdited
   | LabelsReported
   | LabelsChecked

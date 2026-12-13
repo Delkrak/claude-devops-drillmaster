@@ -562,9 +562,11 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
   const recentDelivered = deliveredSinceLastRetro(state, events)
   // Work items done in phases stay open across retrospectives; what happened on them counts too.
   const openItems = Object.values(state.workItems).filter((item) => item.status === 'active')
-  const recentItemIds = new Set([...recentDelivered.map((item) => item.work_item_id), ...openItems.map((item) => item.work_item_id)])
-  const recentItemEvents = events.filter((event) => 'work_item_id' in event && event.work_item_id && recentItemIds.has(event.work_item_id))
   const lastRetroAt = state.latestRetroId ? state.retros[state.latestRetroId]!.at : ''
+  // Work items Owner had abandoned since the last retrospective (issue #44): what happened on them counts too.
+  const recentAbandoned = Object.values(state.workItems).filter((item) => item.status === 'abandoned' && item.abandoned!.at > lastRetroAt)
+  const recentItemIds = new Set([...recentDelivered, ...openItems, ...recentAbandoned].map((item) => item.work_item_id))
+  const recentItemEvents = events.filter((event) => 'work_item_id' in event && event.work_item_id && recentItemIds.has(event.work_item_id))
   const frictionJudgements = frictionJudgementsOf(events)
   // What Owner said since the last retrospective counts on any work item: a discussion before this one is often in a session still on a delivered one.
   const ownerInputLines = ownerInputsOf(events)
@@ -599,7 +601,7 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
     .filter((record) => record.at > lastRetroAt)
     .map((record) => `- start refused, no work item: ${JSON.stringify(record)}`)
   const reportLines = [
-    ...recentItemEvents.filter((event) => ['work_reported', 'gate_verdict', 'review_failed', 'post_mortem_written', 'labels_checked', 'labels_needed'].includes(event.type)).map((event) => `- ${JSON.stringify(event)}`),
+    ...recentItemEvents.filter((event) => ['work_reported', 'gate_verdict', 'review_failed', 'post_mortem_written', 'work_item_abandoned', 'labels_checked', 'labels_needed'].includes(event.type)).map((event) => `- ${JSON.stringify(event)}`),
     ...startRecordLines,
     ...refusedStartLines,
   ]
@@ -648,6 +650,7 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
     ...(experimentLines.length ? experimentLines : ['- none']),
     '',
     `Delivered work items since the last retrospective: ${recentDelivered.map((item) => `${item.work_item_id} (${item.issue})`).join(', ') || 'none'}`,
+    `Work items abandoned since the last retrospective, ended early as Owner said, each with the step it stopped at and the reason (a reason may say the work shipped but was never closed out: that is not abandonment; they count in no measure, their reports, post mortems and Owner's words below count): ${recentAbandoned.map((item) => `${item.work_item_id} (${item.issue}) at ${item.abandoned!.stage === null ? 'delivery' : `step ${item.abandoned!.stage}.${item.abandoned!.step}`}: ${JSON.stringify(item.abandoned!.why)}`).join(', ') || 'none'}`,
     `Open work items, partly done (their reports and Owner's words below count too): ${openItems.map((item) => `${item.work_item_id} (${item.issue}) at ${item.stage === null ? 'delivery' : `step ${item.stage}.${item.step}`}`).join(', ') || 'none'}`,
     '',
     "Owner's inputs (chat prompts) since the last retrospective, each where it belongs; a prompt Drillmaster read as Owner's decision on a gate, skip, hand-in or (before labels) an input is marked so:",
@@ -803,15 +806,24 @@ export function buildPostMortemPrompt(item: WorkItemState, workflow: WorkflowDoc
   const itemEvents = events.filter((event) => startRecords.has(event) || ('work_item_id' in event && event.work_item_id === item.work_item_id))
   const eventLines = itemEvents.map(eventLine)
   const delivered = measureDeliveredItems(events)
+  const abandoned = item.status === 'abandoned' ? item.abandoned : null
   const experimentLines = workflow.experiments.map((experiment) => {
+    if (abandoned) return `- experiment ${experiment.id} "${experiment.change}": this work item was abandoned, so it counts for no experiment.`
     const counted = itemsCountedFor(experiment, delivered)
     const number = counted.findIndex((countedItem) => countedItem.work_item_id === item.work_item_id) + 1
     const about = `- experiment ${experiment.id} "${experiment.change}", judged after ${experiment.judge_after} work items:`
     if (number === 0) return `${about} this work item does not count for it${experiment.affects?.length ? ': it did not go through the steps the change touched' : ''}.`
     return `${about} this work item is number ${number} of them${number > experiment.judge_after ? ', past the ones it is judged on' : ''}.`
   })
+  const opening = abandoned
+    ? [
+        `You are Drillmaster. Work item ${item.work_item_id} (${item.issue}) was abandoned ${abandoned.stage === null ? 'past its last step' : `at step ${abandoned.stage}.${abandoned.step}`}, as Owner said: it ends early, closed. Write your workflow post mortem on the work item as a whole: it is about the workflow, not the code. Ask what in the workflow led there.`,
+        `Agent's reason: ${JSON.stringify(abandoned.why)}. Owner's words: ${JSON.stringify(abandoned.quote)}.`,
+        "The reason tells abandoned work (Owner chose not to finish it) from work that shipped but was never closed out (merged, then left open): don't read the second as abandonment.",
+      ]
+    : [`You are Drillmaster. Work item ${item.work_item_id} (${item.issue}) is delivered. Write your workflow post mortem on the work item as a whole: it is about the workflow, not the code.`]
   return [
-    `You are Drillmaster. Work item ${item.work_item_id} (${item.issue}) is delivered. Write your workflow post mortem on the work item as a whole: it is about the workflow, not the code.`,
+    ...opening,
     'Look at what Agent did (the work traces), what it reported, the verdicts, and what Owner had to say or correct.',
     '',
     'Everything recorded for the work item, oldest first:',
@@ -821,14 +833,16 @@ export function buildPostMortemPrompt(item: WorkItemState, workflow: WorkflowDoc
     `The workflow it ran on (version ${workflow.version}):`,
     workflowForReading(workflow),
     '',
-    'Running workflow experiments, and how this work item counts for each (use these counts in experiment_reflections):',
+    abandoned
+      ? 'Running workflow experiments (in experiment_reflections, say how each bore on the work, not how the work item counted for it):'
+      : 'Running workflow experiments, and how this work item counts for each (use these counts in experiment_reflections):',
     ...(experimentLines.length ? experimentLines : ['- none']),
     '',
-    ...measuresToJudge(workflow),
+    ...(abandoned ? ['An abandoned work item counts in no measure: judge none.'] : measuresToJudge(workflow)),
     '',
     `Write keep and change as lists. In each entry, ${FEEDBACK_REFS_HELP}`,
     'Answer with JSON only:',
-    `{"keep":[{"refs":["step 1.1"],"text":"what in the workflow helped"}],"change":[{"refs":["rule pr 1.1"],"text":"what got in the way, and how to change it"}],"experiment_reflections":[{"experiment":1,"text":"how this running workflow experiment did"}],${MEASURED_ANSWER_EXAMPLE}}`,
+    `{"keep":[{"refs":["step 1.1"],"text":"what in the workflow helped"}],"change":[{"refs":["rule pr 1.1"],"text":"what got in the way, and how to change it"}],"experiment_reflections":[{"experiment":1,"text":"how this running workflow experiment did"}]${abandoned ? '' : `,${MEASURED_ANSWER_EXAMPLE}`}}`,
   ].join('\n')
 }
 

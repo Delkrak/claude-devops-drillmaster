@@ -55,11 +55,13 @@ export interface WorkItemPage {
   title: string
   kind: string | null
   description: string
-  status: 'active' | 'delivered'
+  status: 'active' | 'delivered' | 'abandoned'
   workflow_version: string
   stages: { n: number; guid: string; name: string; steps: WorkItemPageStep[] }[]
   /** `artifacts`: an old delivery's (before 0.15); new ones go with reports and hand-ins. */
   delivered: { at: string; summary: string | null; artifacts: Artifact[]; added_steps: { at: string; text: string; why: string }[]; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
+  /** A work item Owner had abandoned (issue #44): its route's step marked `here` is where it stopped. */
+  abandoned: { at: string; why: string; quote: string; step: string | null; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
   measures: ShownMeasure[]
   /** What the shown measures counted that no step of the workflow covers. */
   marks_no_step: ItemMark[]
@@ -189,7 +191,8 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
   }))
   const stepGuidsOnRoute = new Set(stages.flatMap((stage) => stage.steps.map((step) => step.guid)))
 
-  const delivery = itemEvents.find((event): event is WorkItemDelivered => event.type === 'work_item_delivered')
+  const delivery = item.status === 'abandoned' ? undefined : itemEvents.find((event): event is WorkItemDelivered => event.type === 'work_item_delivered')
+  const postMortems = itemEvents.flatMap((event) => (event.type === 'post_mortem_written' ? [{ author: event.author, keep: event.keep.map((feedback) => feedback.text), change: event.change.map((feedback) => feedback.text) }] : []))
   return {
     at: at ?? eventsUntilAt.at(-1)?.at ?? '',
     work_item_id: workItemId,
@@ -207,8 +210,11 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
           summary: delivery.summary ?? null,
           artifacts: delivery.artifacts ?? [],
           added_steps: itemEvents.flatMap((event) => (event.type === 'work_reported' && event.kind === 'added_step' ? [{ at: event.at, text: event.text, why: event.why ?? '' }] : [])),
-          post_mortems: itemEvents.flatMap((event) => (event.type === 'post_mortem_written' ? [{ author: event.author, keep: event.keep.map((feedback) => feedback.text), change: event.change.map((feedback) => feedback.text) }] : [])),
+          post_mortems: postMortems,
         }
+      : null,
+    abandoned: item.abandoned
+      ? { at: item.abandoned.at, why: item.abandoned.why, quote: item.abandoned.quote, step: item.abandoned.stage === null ? null : `${item.abandoned.stage}.${item.abandoned.step}`, post_mortems: postMortems }
       : null,
     measures,
     marks_no_step: marks.filter((mark) => mark.step_guid == null || !stepGuidsOnRoute.has(mark.step_guid)).map(itemMark),
@@ -251,7 +257,7 @@ export function workItemsListView(events: readonly DrillmasterEvent[], at?: stri
         key: item.key,
         title: item.title,
         kind: labelsOfItem(state, item),
-        summary: oneLineSummaryOf(item.description),
+        summary: item.abandoned ? shortened(item.abandoned.why, SUMMARY_LENGTH) : oneLineSummaryOf(item.description),
         status: item.status,
         started_at: item.started_at,
         at_step: currentStep ? currentStep.name : null,

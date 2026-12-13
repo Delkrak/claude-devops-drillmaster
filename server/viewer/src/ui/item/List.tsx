@@ -127,6 +127,8 @@ const styles = stylex.create({
   },
   dot: { width: '9px', height: '9px', borderRadius: '50%', backgroundColor: colors.line },
   dotDelivered: { backgroundColor: colors.notReached },
+  // Abandoned (issue #44): closed like a delivered one, but hollow, as it never got there.
+  dotAbandoned: { boxSizing: 'border-box', backgroundColor: 'transparent', borderWidth: '2px', borderStyle: 'solid', borderColor: colors.notReached },
   issue: { fontSize: font.sizeLg, fontWeight: font.weightHeavy, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
   kind: { color: colors.dim, fontSize: font.sizeSm, fontWeight: font.weightBold, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
   summary: { color: colors.line, fontSize: '14px', lineHeight: 1.4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
@@ -134,6 +136,7 @@ const styles = stylex.create({
   rowSummary: { color: colors.dim },
   where: { color: colors.line, fontSize: font.sizeSm, fontWeight: font.weightBold, whiteSpace: 'nowrap', textAlign: 'end' },
   whereDelivered: { color: colors.dim, fontWeight: font.weightMedium },
+  whereAbandoned: { fontStyle: 'italic' },
   pills: { display: 'flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center' },
   pill: {
     boxSizing: 'border-box',
@@ -164,7 +167,7 @@ export interface RowPill {
   tip: string
 }
 
-export type StatusFilter = 'all' | 'active' | 'delivered'
+export type StatusFilter = 'all' | 'active' | 'delivered' | 'abandoned'
 
 export function ItemList({
   label,
@@ -181,7 +184,7 @@ export function ItemList({
   onFilter: (next: StatusFilter) => void
   query: string
   onQuery: (next: string) => void
-  counts: { all: number; active: number; delivered: number }
+  counts: { all: number; active: number; delivered: number; abandoned: number }
   emptyText?: string
   children: ReactNode
 }) {
@@ -189,7 +192,7 @@ export function ItemList({
     <div {...stylex.props(styles.wrap)}>
       <div {...stylex.props(styles.toolbar)}>
         <div role="group" aria-label="filter by status" data-testid="items-filter" {...stylex.props(styles.tabs)}>
-          {(['all', 'active', 'delivered'] as const).map((status) => (
+          {(['all', 'active', 'delivered', 'abandoned'] as const).map((status) => (
             <button
               key={status}
               type="button"
@@ -241,6 +244,7 @@ export function ItemRow({
   summary,
   where,
   delivered,
+  abandoned = false,
   pills,
 }: {
   itemHref: string
@@ -250,12 +254,13 @@ export function ItemRow({
   summary: string
   where: ReactNode
   delivered: boolean
+  abandoned?: boolean
   pills: readonly RowPill[]
 }) {
   return (
     <li>
       <a href={itemHref} data-testid="item-row" {...stylex.props(styles.row)}>
-        <span aria-hidden {...stylex.props(styles.dot, delivered && styles.dotDelivered)} />
+        <span aria-hidden {...stylex.props(styles.dot, delivered && styles.dotDelivered, abandoned && styles.dotAbandoned)} />
         <span data-testid="item-row-key" title={itemKey ?? undefined} {...stylex.props(styles.issue)}>
           {itemKey}
         </span>
@@ -272,7 +277,7 @@ export function ItemRow({
             <InlineMarkdown text={summary} />
           </span>
         </span>
-        <span {...stylex.props(styles.where, delivered && styles.whereDelivered)}>{where}</span>
+        <span {...stylex.props(styles.where, (delivered || abandoned) && styles.whereDelivered, abandoned && styles.whereAbandoned)}>{where}</span>
         <span {...stylex.props(styles.pills)}>
           {pills.map((pill) => (
             <span key={pill.measure} data-testid="measure-pill" data-measure={pill.measure} data-tip={pill.tip} aria-label={pill.tip} {...stylex.props(styles.pill, styles[pill.tone])}>

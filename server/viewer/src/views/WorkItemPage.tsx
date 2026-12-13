@@ -17,6 +17,14 @@ import { keyMeasuresOf } from './measures'
 import { ProjectNav, stagedIndicatorOf } from './ProjectNav'
 
 export function ItemState({ page }: { page: Page }) {
+  if (page.abandoned) {
+    return (
+      <>
+        abandoned <Strong>{dayAndTime(page.abandoned.at)}</Strong>
+        {page.abandoned.step ? <> at step {page.abandoned.step}</> : null}
+      </>
+    )
+  }
   if (page.delivered) {
     return (
       <>

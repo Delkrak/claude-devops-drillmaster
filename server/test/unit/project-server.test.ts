@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { projectKey } from '../../src/adapters/projects.js'
 import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
@@ -12,6 +13,8 @@ import { VERSION } from '../../src/version.js'
 import { OBJECTIVE, pinByHand, tempDir } from '../helpers.js'
 
 const SERVER_DIR = path.resolve(import.meta.dirname, '../..')
+/** How late the losing start of a race starts its server (issue: a late loser announced itself after the winner stopped). */
+const LATE_START_MS = 2_500
 let root: Awaited<ReturnType<typeof tempDir>>
 let env: NodeJS.ProcessEnv
 let work: string
@@ -102,6 +105,29 @@ describe("the server of a project, at the project's pinned version", () => {
     expect(first).toBe(second)
     expect(await runningProjectServerOf(key, env)).toMatchObject({ url: first, version: VERSION })
     await stopRealServer()
+  }, 60_000)
+
+  it('leaves no late server behind: a start whose server lost the race stops it, so it never announces itself after the winner stopped', async () => {
+    await pin(VERSION)
+    // This build's server, started 2.5s late: it is still starting when the other start's server has answered.
+    const lateStart: StartCommand = (version, projectKeyOfServer) => {
+      const { args } = serverCommandFor(version, projectKeyOfServer)
+      const daemonArgs = JSON.stringify(args.slice(args.indexOf('daemon')))
+      const cli = pathToFileURL(path.join(SERVER_DIR, 'src', 'cli.ts')).href
+      return { command: process.execPath, args: ['--import', 'tsx', '-e', `setTimeout(() => { process.argv = [process.argv[0], 'cli', ...${daemonArgs}]; import(${JSON.stringify(cli)}) }, ${LATE_START_MS})`] }
+    }
+    const [first, second] = (await Promise.allSettled([findOrStartProjectServer({ key, place }, env, fromSources), findOrStartProjectServer({ key, place }, env, lateStart)])).map((outcome) => {
+      if (outcome.status === 'rejected') throw outcome.reason
+      return outcome.value
+    })
+    expect(first).toBe(second)
+    await stopRealServer()
+    // Long enough for the late server to start and announce itself, had it been left running.
+    const deadline = Date.now() + LATE_START_MS + 7_500
+    while (Date.now() < deadline) {
+      expect(await runningProjectServerOf(key, env)).toBeUndefined()
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
   }, 60_000)
 
   it("starts this build's server over the daemon.json of a server that died, and takes the file over", async () => {

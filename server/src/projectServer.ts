@@ -80,12 +80,25 @@ export async function findOrStartProjectServer(project: ProjectToServe, env: Nod
   server.on('error', (error) => (ended = error.message))
   server.on('exit', (code, signal) => (ended = `it exited (${signal ?? `code ${code}`})`))
   server.unref()
+  // A server this start launched that isn't the one serving: left running, it would announce itself
+  // once the one serving stops, as a server nobody started (a slow loser of a race between two starts).
+  const stopOwnServer = () => {
+    if (server.pid === undefined || server.exitCode !== null || server.signalCode !== null) return
+    try {
+      process.kill(server.pid)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+    }
+  }
   let deadline = Date.now() + START_TIMEOUT_MS
   let endedAt: number | undefined
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, START_POLL_MS))
-    const started = await runningProjectServer(project.key, env)
-    if (started) return started
+    const started = await runningProjectServerOf(project.key, env)
+    if (started) {
+      if (started.pid !== server.pid) stopOwnServer()
+      return started.url
+    }
     // One that lost the race to another start exits; the winner may announce itself a moment later.
     if (ended && endedAt === undefined) {
       endedAt = Date.now()
@@ -93,6 +106,7 @@ export async function findOrStartProjectServer(project: ProjectToServe, env: Nod
     }
   }
   if (ended) throw new CannotServeProject(`Drillmaster ${VERSION} could not start as the server of this project (${[command, ...args].join(' ')}): ${ended}.`)
+  stopOwnServer()
   throw new CannotServeProject(`Drillmaster ${VERSION} did not start as the server of this project within ${START_TIMEOUT_MS / 1000}s (${[command, ...args].join(' ')}).`)
 }
 

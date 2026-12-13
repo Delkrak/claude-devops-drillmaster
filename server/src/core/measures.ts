@@ -1,5 +1,6 @@
 import type { DrillmasterEvent, MeasureJudgement } from './events.js'
 import { nameOf, namedOf, type Named } from './issueKey.js'
+import { deliveryCounts, firstClosingOf } from './closing.js'
 import { frictionJudgementsOf, isFriction, ownerInputsOf } from './ownerInputs.js'
 import { compareVersions, toSemver } from './versions.js'
 
@@ -106,6 +107,7 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
       rejectionsByRule: Record<string, number>
     }
   >()
+  const closings = firstClosingOf(events)
   for (const event of events) {
     if (event.type === 'work_item_started') {
       items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, counts: zeroCounts(), oldFriction: 0, inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {} })
@@ -153,6 +155,8 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
         if (event.by === 'owner' && !event.accepted) item.oldFriction++
         break
       case 'work_item_delivered':
+        // A delivery after the item was abandoned changes nothing (issue #44): the item counts in no measure.
+        if (!deliveryCounts(closings, event)) break
         item.deliveredAt = event.at
         item.deliveredBy = event.drillmaster_version
         item.counts.minutes_per_item = Math.round(((Date.parse(event.at) - Date.parse(item.startedAt)) / 60000) * 10) / 10
