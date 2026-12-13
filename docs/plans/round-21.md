@@ -406,7 +406,7 @@ Tests first in each phase; each phase leaves the suite green.
    without a post mortem) and an abandoned item; the friction test (a find after Owner's words is
    not what they led to); the hook test (a find binds nothing); a description test.
 4. 🟩 README (tools table) and PRODUCT.md.
-5. 🟥 Version 0.18.0, typecheck, full suite, viewer tests, `npm run bundle`
+5. 🟩 Version 0.18.0, typecheck, full suite, viewer tests, `npm run bundle`
    (`server/bundle/SOURCES.sha256` matches).
 6. 🟥 Sandbox (`sandbox-test` skill) and a test guide: a seed workflow (two policies, three stages,
    labels `bug` and `ui`) and items active, waiting for Owner, delivered and abandoned. Owner asks
