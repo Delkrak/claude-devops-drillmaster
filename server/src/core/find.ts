@@ -4,7 +4,7 @@ import { sameKey } from './issueKey.js'
 import { parseRef, resolveRef, stepGuidAt } from './refs.js'
 import { findVersion, foldState, namedLabelsOf, WorkflowQueryError, type ProjectState, type WorkItemState } from './state.js'
 import { toSemver, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
-import { firstApplyingPosition, isOpen, ITEM_MOVES, labelValuesOf, Refused, waitingForLabelsOf, withBuiltInStep, workflowOfWorkItem } from './work.js'
+import { firstApplyingPosition, holdingOf, isOpen, ITEM_MOVES, labelValuesOf, Refused, sessionsLastActive, waitingForLabelsOf, withBuiltInStep, workflowOfWorkItem } from './work.js'
 import { oneLineSummaryOf } from './workItemPage.js'
 
 /**
@@ -48,6 +48,10 @@ export interface WorkItemRow {
   abandoned_at?: string
   abandoned_at_step?: string | null
   abandoned_why?: string
+  /** An open work item that was stopped (issue #54): `stopped <when>: <why>`. */
+  stopped?: string
+  /** An open work item a session holds (issue #54): `held by a session, last active <when>`. */
+  held?: string
 }
 
 export interface FoundWorkItems {
@@ -77,7 +81,7 @@ function activityOf(events: readonly DrillmasterEvent[]) {
     const counts = ITEM_MOVES.has(event.type) || DECISIONS.has(event.type) || (event.type === 'work_trace' && !(event.tool && DRILLMASTER_TOOL.test(event.tool)))
     if (counts && event.at > (last.get(id) ?? '')) last.set(id, event.at)
   }
-  return { last, deliveredAt }
+  return { last, deliveredAt, sessions: sessionsLastActive(events) }
 }
 
 const words = (text: string | undefined) => (text ?? '').toLowerCase().split(/\s+/).filter(Boolean)
@@ -151,7 +155,7 @@ function candidateOf(state: ProjectState, item: WorkItemState, activity: ReturnT
   let row: WorkItemRow
   if (item.status === 'active') {
     const shown = position ? named(position.stage!, position.step!) : { stage: null, step: null }
-    row = { ...common, ...shown, at: place?.at ?? null, waiting, ...(labelWaits.length ? { waiting_for_labels: labelWaits } : {}), ...tail }
+    row = { ...common, ...shown, at: place?.at ?? null, waiting, ...(labelWaits.length ? { waiting_for_labels: labelWaits } : {}), ...holdingOf(item, activity.sessions), ...tail }
   } else if (item.status === 'delivered') {
     row = { ...common, ...(waiting ? { waiting } : {}), ...tail, delivered_at: activity.deliveredAt.get(item.work_item_id) ?? tail.last_activity }
   } else {

@@ -23,6 +23,21 @@ export class SessionHoldsItem extends Refused {
 
 export const ONE_ITEM_PER_SESSION = 'One session works on one work item at a time.'
 
+/** When each session was last active: the time of its latest work trace. */
+export function sessionsLastActive(events: readonly DrillmasterEvent[]) {
+  const last = new Map<string, string>()
+  for (const event of events) if (event.type === 'work_trace' && event.at > (last.get(event.session_id) ?? '')) last.set(event.session_id, event.at)
+  return last
+}
+
+/** Whether an open work item is stopped or held, in words (issue #54): `stopped <when>: <why>`, or `held by a session, last active <when>`. */
+export function holdingOf(item: WorkItemState, lastActive: ReadonlyMap<string, string>): { stopped?: string; held?: string } {
+  if (item.status !== 'active') return {}
+  if (item.stopped) return { stopped: `stopped ${item.stopped.at}: ${item.stopped.why.trim().split('\n')[0]!.trim()}` }
+  if (item.held_by) return { held: `held by a session, last active ${lastActive.get(item.held_by) ?? 'at an unknown time'}` }
+  return {}
+}
+
 /** A work item as the texts about holding name it: by key and title, never by its work item id. */
 export const heldNameOf = (item: WorkItemState) => (item.key ? item.key : `"${item.title}"`)
 

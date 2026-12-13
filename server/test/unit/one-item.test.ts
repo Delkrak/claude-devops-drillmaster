@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { ownerInputsOf, isFriction } from '../../src/core/ownerInputs.js'
 import { toolUseIdOf } from '../../src/mcp/shim.js'
+import { findWorkItems } from '../../src/core/find.js'
+import { buildRetroPrompt } from '../../src/core/retro.js'
+import { workItemPageView, workItemsListView } from '../../src/core/workItemPage.js'
+import { workflowPageView } from '../../src/core/workflowPage.js'
 import { foldState, heldItemOf } from '../../src/core/state.js'
 import { workflowZero } from '../../src/core/workflow.js'
 import { OBJECTIVE, WORKFLOW_3 } from '../helpers.js'
@@ -210,5 +214,76 @@ describe("the shim forwards Claude Code's tool use id (issue #54)", () => {
     expect(toolUseIdOf({ 'claudecode/toolUseId': 'toolu_1' })).toEqual({ tool_use_id: 'toolu_1' })
     expect(toolUseIdOf({ progressToken: 3 })).toEqual({})
     expect(toolUseIdOf(undefined)).toEqual({})
+  })
+})
+
+describe('how a stop and a hold show (issue #54)', () => {
+  const history = () => [
+    ...seed(),
+    started('wi_a', 's1', 'KEE-1'),
+    trace('s1', 'wi_a', { hook: 'Stop' }),
+    stopped('wi_a', { session_id: 's1', why: 'waiting on the API team' }, 4),
+    started('wi_b', 's2', 'KEE-2'),
+    trace('s2', 'wi_b', { hook: 'Stop' }),
+    event({ type: 'take_up_refused', session_id: 's2', tool: 'work_item_start', key: 'KEE-3', held: { work_item_id: 'wi_b', key: 'KEE-2' } }, 6),
+    started('wi_c', undefined, 'KEE-4'),
+    bound('s3', 'wi_c'),
+    started('wi_d', undefined, 'KEE-5'),
+    event({ type: 'work_item_stopped', work_item_id: 'wi_c', why: 'This session took up KEE-5 without stopping it', stage: 1, step: 1, implicit: 'switched', session_id: 's3' }, 7),
+    bound('s3', 'wi_d'),
+  ]
+
+  it("work_item_find's lines say which items are stopped and which are held", () => {
+    const rows = findWorkItems(history(), {}).items
+    const row = (key: string) => rows.find((candidate) => candidate.key === key)!
+    expect(row('KEE-1').stopped).toBe(`stopped ${at(4)}: waiting on the API team`)
+    expect(row('KEE-1').held).toBeUndefined()
+    expect(row('KEE-2').held).toBe(`held by a session, last active ${at(1)}`)
+    expect(row('KEE-2').stopped).toBeUndefined()
+  })
+
+  it('the retrospective lists the stops since the last one, the implicit ones marked, and counts refused take-ups', () => {
+    const events = history()
+    const prompt = buildRetroPrompt(foldState(events), events, [])
+    expect(prompt).toContain('Work items stopped since the last retrospective and still open')
+    expect(prompt).toContain(`wi_a (KEE-1: t) at step 1.1, ${at(4)}: "waiting on the API team"`)
+    expect(prompt).toContain('wi_c (KEE-4: t) at step 1.1, left without a stop')
+    expect(prompt).toContain('Take-ups refused because the session held another open work item: 1')
+    expect(prompt).toMatch(/wi_a \(KEE-1: t\) at step 1\.1 \(stopped\)/)
+    expect(prompt).toMatch(/wi_b \(KEE-2: t\) at step 1\.1 \(held by a session, last active [^)]+\)/)
+  })
+})
+
+describe('the pages show stops and take-overs (issue #54)', () => {
+  const history = () => [
+    ...seed(),
+    started('wi_a', 's1', 'KEE-1'),
+    call('s1', 'wi_a', 'work_item_report', 'PostToolUse'),
+    stopped('wi_a', { session_id: 's1', why: 'waiting on the API team' }, 4),
+    resumed('wi_a', 's2'),
+    stopped('wi_a', { session_id: 's2', why: 'parked again' }, 6),
+    started('wi_b', 's3', 'KEE-2'),
+    resumed('wi_b', 's4', { took_over_from: 's3' }),
+  ]
+
+  it('the item page shows the stop in its header while stopped, and every stop and take-over in order', () => {
+    const page = workItemPageView(history(), 'wi_a')!
+    expect(page.stopped).toEqual({ at: at(6), why: 'parked again', step: '1.1', implicit: false })
+    expect(page.holding).toEqual([
+      { at: at(4), kind: 'stopped', step: '1.1', why: 'waiting on the API team' },
+      { at: at(6), kind: 'stopped', step: '1.1', why: 'parked again' },
+    ])
+    const other = workItemPageView(history(), 'wi_b')!
+    expect(other.stopped).toBeNull()
+    expect(other.holding).toEqual([{ at: at(1), kind: 'taken_over', step: '1.1', why: '' }])
+  })
+
+  it('the list says where a stopped item stopped, and the process page marks it', () => {
+    const list = workItemsListView(history())
+    expect(list.items.find((item) => item.key === 'KEE-1')).toMatchObject({ stopped_at: '1.1' })
+    expect(list.items.find((item) => item.key === 'KEE-2')).toMatchObject({ stopped_at: null })
+    const refs = JSON.stringify(workflowPageView(history()))
+    expect(refs).toContain('"work_item_id":"wi_a","issue":"KEE-1: t","stopped":true')
+    expect(refs).not.toContain('"work_item_id":"wi_b","issue":"KEE-2: t","stopped"')
   })
 })

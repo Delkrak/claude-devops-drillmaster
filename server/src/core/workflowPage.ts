@@ -14,6 +14,8 @@ import { findRule, type ToolCapture, type WorkflowDocument, type WorkStage, type
 export interface WorkItemRef {
   work_item_id: string
   issue: string
+  /** An open work item whose work was stopped (issue #54): it stays at its step, marked so. */
+  stopped?: true
 }
 
 /** How often a shown measure happened in one place, and on which work items. */
@@ -377,7 +379,7 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
       abandonedCount++
       continue
     }
-    const itemRef = { work_item_id: item.work_item_id, issue: item.issue }
+    const itemRef: WorkItemRef = { work_item_id: item.work_item_id, issue: item.issue, ...(item.stopped ? { stopped: true as const } : {}) }
     const itemWorkflow = workflowOfWorkItem(state, item)
     // The skip of a step whose condition the item doesn't meet is recorded just after the verdict that leads to it.
     const currentPosition = item.stage === null ? item : firstApplyingPosition(itemWorkflow, item, labelValuesOf(itemWorkflow, item.labels))
