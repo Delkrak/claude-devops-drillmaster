@@ -10447,7 +10447,7 @@ function complaintsByTool(events, toolNames) {
     }
     if (event.type === "work_reported" && event.kind === "impediment") {
       const report = event;
-      for (const tool of toolNames.filter((name) => namesOfTool(name).some((named) => new RegExp(`(?<![A-Za-z0-9])${named}(?![A-Za-z0-9_])`).test(report.text)))) {
+      for (const tool of [.../* @__PURE__ */ new Set([...toolNames, ...Object.values(OLD_TOOL_NAMES)])].filter((name) => namesOfTool(name).some((named) => new RegExp(`(?<![A-Za-z0-9])${named}(?![A-Za-z0-9_])`).test(report.text)))) {
         addComplaint(tool, { id: event.id, at: event.at, source: "agent impediment", work_item_id: report.work_item_id, issue: issueOf(report.work_item_id), text: report.text });
       }
     }
