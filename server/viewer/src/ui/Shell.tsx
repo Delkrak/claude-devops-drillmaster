@@ -187,7 +187,7 @@ const styles = stylex.create({
     flexShrink: 0,
   },
   find: {
-    width: { default: '100%', [TOP_BAR]: '84px' },
+    width: { default: '100%', [TOP_BAR]: '128px' },
     height: '32px',
     paddingInline: space.md,
     borderRadius: shape.radiusSm,
@@ -293,8 +293,9 @@ export function OwnerRailCard({ to, title, text }: { to: string; title: string; 
 const isEditableTarget = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
 
-export function FindBox({ hrefOfWorkItem }: { hrefOfWorkItem: (number: string) => Promise<string | null> }) {
-  const [missingNumber, setMissingNumber] = useState<string | null>(null)
+/** Finds a work item by its key (`KEE-12`, `#12`, a bare `12`) or its id (`wi_...`); `hrefOfWorkItem` says where it is, or null for none. */
+export function FindBox({ hrefOfWorkItem, soughtOf }: { hrefOfWorkItem: (typed: string) => Promise<string | null>; soughtOf: (typed: string) => string | null }) {
+  const [missing, setMissing] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -311,33 +312,35 @@ export function FindBox({ hrefOfWorkItem }: { hrefOfWorkItem: (number: string) =
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const typedNumber = new FormData(event.currentTarget).get('number')?.toString().replace(/\D/g, '') ?? ''
-    if (!typedNumber) return
-    const workItemHref = await hrefOfWorkItem(typedNumber)
+    const typed = new FormData(event.currentTarget).get('find')?.toString() ?? ''
+    const sought = soughtOf(typed)
+    if (sought === null) return
+    const workItemHref = await hrefOfWorkItem(typed)
     if (workItemHref) {
-      setMissingNumber(null)
+      setMissing(null)
       window.location.hash = workItemHref
-    } else setMissingNumber(typedNumber)
+    } else setMissing(sought)
   }
 
   return (
     <form role="search" onSubmit={onSubmit} {...stylex.props(styles.searchForm)}>
       <input
         ref={inputRef}
-        name="number"
-        inputMode="numeric"
-        placeholder="# find"
-        aria-label="find a work item by its number"
+        name="find"
+        placeholder="find key or id"
+        aria-label="find a work item by its key or id"
+        autoComplete="off"
+        spellCheck={false}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
-            setMissingNumber(null)
+            setMissing(null)
             event.currentTarget.value = ''
             event.currentTarget.blur()
           }
         }}
         {...stylex.props(styles.find)}
       />
-      {missingNumber && <span {...stylex.props(styles.notFound)}>no #{missingNumber}</span>}
+      {missing && <span {...stylex.props(styles.notFound)}>no {missing}</span>}
     </form>
   )
 }

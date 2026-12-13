@@ -146,6 +146,7 @@ export const FirstScreen = ({
   testId,
   objective,
   summary,
+  keyFormat,
   kpis = [],
   onScrollToSteps,
 }: {
@@ -153,6 +154,8 @@ export const FirstScreen = ({
   testId: string
   objective?: string
   summary?: string
+  /** The format of a work item's key, under the objective. */
+  keyFormat?: ReactNode
   kpis?: readonly KpiStat[]
   onScrollToSteps?: () => void
 }) => (
@@ -171,6 +174,7 @@ export const FirstScreen = ({
           <InlineMarkdown text={objective} />
         </p>
       )}
+      {keyFormat}
       {kpis.length > 0 && (
         <div {...stylex.props(styles.kpiGrid)}>
           {kpis.map((kpi) => (

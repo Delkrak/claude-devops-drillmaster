@@ -8,7 +8,7 @@ import { levelOfOps, WorkflowOp } from './retro.js'
 import { applyStagedChanges, stagedAskEffect } from './stage.js'
 import { findVersion, foldState, type ProjectState } from './state.js'
 import { stepUnchanged } from './updates.js'
-import { firstApplyingPosition, labelValuesOf, workflowOfWorkItem } from './work.js'
+import { BUILT_IN_STEP, firstApplyingPosition, labelValuesOf, workflowOfWorkItem } from './work.js'
 import { findRule, type ToolCapture, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
 
 export interface WorkItemRef {
@@ -123,6 +123,8 @@ export interface WorkflowPage {
   stages: WorkflowPageStage[]
   delivered: number
   waiting_to_deliver: WorkItemRef[]
+  /** Open work items at the built-in step 0.1 "do the work", which a workflow with no stages yet gives them. */
+  at_built_in_step: WorkItemRef[]
   measures: ShownMeasure[]
   /** The shown measures that happened where no step covers them. */
   no_step: MarkCount[]
@@ -295,6 +297,7 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
     (stepGuid ? stepByGuid.get(stepGuid)?.stage : undefined) ?? (stageNumber !== null ? stageByNumber.get(stageNumber) : undefined)
 
   const waitingToDeliver: WorkItemRef[] = []
+  const atBuiltInStep: WorkItemRef[] = []
   let deliveredCount = 0
   for (const item of Object.values(state.workItems)) {
     if (item.status === 'delivered') {
@@ -307,6 +310,10 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
     const currentPosition = item.stage === null ? item : firstApplyingPosition(itemWorkflow, item, labelValuesOf(itemWorkflow, item.labels))
     if (currentPosition.stage === null || currentPosition.step === null) {
       waitingToDeliver.push(itemRef)
+      continue
+    }
+    if (currentPosition.stage === BUILT_IN_STEP.stage) {
+      atBuiltInStep.push(itemRef)
       continue
     }
     const stepGuid = stepGuidAt(itemWorkflow, currentPosition.stage, currentPosition.step)
@@ -339,6 +346,7 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
     stages,
     delivered: deliveredCount,
     waiting_to_deliver: waitingToDeliver,
+    at_built_in_step: atBuiltInStep,
     measures,
     no_step: inKeyOrder(noStep),
     tool_captures: capturesOf(workflow),

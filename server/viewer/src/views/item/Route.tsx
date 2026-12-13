@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { api } from '../../api'
 import type { ItemMark, StepProcess, WorkItemPage, WorkItemPageStep } from '../../types'
 import { UnderRow } from '../../ui/item/route'
 import { AXIS, branchOffsets, MEASURE_COLUMN, ITEM_COLUMN, ROUTE_ROW, ROUTE_SPLIT, splitAlternatives, WIDTH } from '../../ui/workflow/geometry'
@@ -83,14 +84,14 @@ function RouteStep({
     >
       <Stop x={x} y={y} kind={stopKindOf(step)} condition={step.when && `only when ${step.when}`} reached={reachedOf(step)} />
       <StepLabel x={x} y={y} side={side} name={step.name} note={note} reached={reachedOf(step)} noteTone={step.status === 'here' ? 'sand' : 'dim'} />
-      {step.status === 'here' && <ItemBox dotX={itemX} y={y} boxText={page.issue} tip={`${page.issue} is here now`} testId="here" />}
+      {step.status === 'here' && <ItemBox dotX={itemX} y={y} boxText={page.key ?? page.issue} tip={`${page.issue} is here now`} testId="here" />}
       <ReviewMarks passedX={side === 'left' ? x - 30 - nameWidth - 16 : x - 24} sentBackX={side === 'right' ? x + 30 + compactNameWidth + 14 : AXIS + 40} y={y} passedCount={passedCount} sentBackCount={sentBackCount} showsPassedCount={false} />
       <MeasurePills x={pillsX} y={y} pills={pillsOfMarks(page, step.marks, '; this step should have caught it')} />
     </Opener>
   )
 }
 
-function OpenedUnderRow({ steps, tone, page, opened, onOpen, stepHref, stepProcesses }: { steps: readonly WorkItemPageStep[]; tone: LineTone } & RouteProps) {
+function OpenedUnderRow({ steps, tone, projectId, page, opened, onOpen, stepHref, stepProcesses }: { steps: readonly WorkItemPageStep[]; tone: LineTone } & RouteProps) {
   const openSteps = steps.filter((step) => opened.has(step.guid))
   if (openSteps.length === 0) return null
   return (
@@ -104,6 +105,7 @@ function OpenedUnderRow({ steps, tone, page, opened, onOpen, stepHref, stepProce
           onOpenDeeper={(depth) => onOpen(step.guid, depth)}
           processHref={stepHref?.(step.guid)}
           stepProcess={stepProcesses?.get(step.guid)}
+          artifactUrl={projectId ? (name) => api.artifactUrl(projectId, page.work_item_id, name) : undefined}
         />
       ))}
     </UnderRow>

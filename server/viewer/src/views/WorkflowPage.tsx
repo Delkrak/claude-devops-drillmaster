@@ -10,6 +10,7 @@ import { Tip } from '../ui/workflow/Tip'
 import { keyMeasuresOf } from './measures'
 import { ProjectNav, stagedIndicatorOf } from './ProjectNav'
 import { stageAnchorId, type OpenItems } from './workflow/describe'
+import { KeyFormat } from './workflow/KeyFormat'
 import { MeasureTrends } from './workflow/MeasureTrends'
 import { Overview } from './workflow/Overview'
 import { PipelineEnd } from './workflow/PipelineEnd'
@@ -64,7 +65,7 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
       <Loading loaded={loaded}>
         {(page) => {
           const stepCount = page.stages.reduce((sum, stage) => sum + stage.steps.length, 0)
-          const activeCount = new Set([...page.stages.flatMap((stage) => stage.here_now), ...page.waiting_to_deliver].map((item) => item.work_item_id)).size
+          const activeCount = new Set([...page.stages.flatMap((stage) => stage.here_now), ...page.waiting_to_deliver, ...page.at_built_in_step].map((item) => item.work_item_id)).size
           const totalMarks = [...page.stages.flatMap((stage) => stage.marks), ...page.no_step].reduce((sum, count) => sum + count.count, 0)
           const firstStage = page.stages[0]
           const summary = `Workflow ${page.workflow_version} · ${page.stages.length} ${page.stages.length === 1 ? 'stage' : 'stages'} · ${stepCount} ${stepCount === 1 ? 'step' : 'steps'} · ${activeCount} active · ${page.delivered} delivered`
@@ -92,6 +93,7 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
                 testId="first-screen"
                 objective={projectData?.summary.objective}
                 summary={summary}
+                keyFormat={<KeyFormat pattern={page.key_pattern} />}
                 kpis={kpis}
                 onScrollToSteps={firstStage ? () => document.getElementById(stageAnchorId(firstStage.n))?.scrollIntoView({ behavior: 'smooth', block: 'start' }) : undefined}
               >
