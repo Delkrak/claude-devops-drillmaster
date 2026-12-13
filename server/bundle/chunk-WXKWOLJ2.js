@@ -22431,18 +22431,30 @@ async function findOrStartProjectServer(project, env = process.env, startCommand
   server.on("error", (error62) => ended = error62.message);
   server.on("exit", (code, signal) => ended = `it exited (${signal ?? `code ${code}`})`);
   server.unref();
+  const stopOwnServer = () => {
+    if (server.pid === void 0 || server.exitCode !== null || server.signalCode !== null) return;
+    try {
+      process.kill(server.pid);
+    } catch (error62) {
+      if (error62.code !== "ESRCH") throw error62;
+    }
+  };
   let deadline = Date.now() + START_TIMEOUT_MS;
   let endedAt;
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
-    const started = await runningProjectServer(project.key, env);
-    if (started) return started;
+    const started = await runningProjectServerOf(project.key, env);
+    if (started) {
+      if (started.pid !== server.pid) stopOwnServer();
+      return started.url;
+    }
     if (ended && endedAt === void 0) {
       endedAt = Date.now();
       deadline = Math.min(deadline, endedAt + AFTER_EXIT_GRACE_MS);
     }
   }
   if (ended) throw new CannotServeProject(`Drillmaster ${VERSION} could not start as the server of this project (${[command, ...args].join(" ")}): ${ended}.`);
+  stopOwnServer();
   throw new CannotServeProject(`Drillmaster ${VERSION} did not start as the server of this project within ${START_TIMEOUT_MS / 1e3}s (${[command, ...args].join(" ")}).`);
 }
 async function stopProjectServer(projectKeyOfServer, env = process.env, onlyPid) {
