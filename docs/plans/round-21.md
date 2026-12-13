@@ -370,8 +370,8 @@ The result:
 
 Tests first in each phase; each phase leaves the suite green.
 
-1. 🟥 Plan (this file), on main as it is after round 20.
-2. 🟥 Core, `core/find.ts`: the work item rows (one fold and one pass: position by
+1. 🟩 Plan (this file), on main as it is after round 20.
+2. 🟩 Core, `core/find.ts`: the work item rows (one fold and one pass: position by
    `firstApplyingPosition`, `at` in the latest version, `waiting` and `waiting_for_labels`, last
    activity, closed rows), the filters (`text`, `keys`, `states` and their defaults, `at` by GUID,
    stage names as `targetStageOf`, the built-in step by position, `waiting`, `labels` by the
