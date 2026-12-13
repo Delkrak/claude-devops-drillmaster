@@ -429,13 +429,13 @@ work_item_status({token, stage?, step?})
 
 Tests first in each phase; each phase leaves the suite green.
 
-1. 🟥 Fixtures and the key: a committed Keeper-shaped history (open items `KEE-n`, `#118`,
+1. 🟩 Fixtures and the key: a committed Keeper-shaped history (open items `KEE-n`, `#118`,
    `new: ...`, `#1 CSV export`, `KEE-53: fix login`; one delivered without a post mortem; two open
    with the same old issue; `ui`/`build` inputs and their conditions; old traces; an old staged
    change with input ops). `core/issueKey.ts`, `nameOf`, the old-issue split, state and measures
    folding of start and update events. `test/viewer/fixtures/reviewed-run.json` stays unchanged as
    the old-format regression.
-2. 🟧 Labels everywhere: the document, conditions, conversion, label ops, the dictionary, the
+2. 🟩 Labels everywhere: the document, conditions, conversion, label ops, the dictionary, the
    blocking gate and `labels_needed`, `waiting_for_labels` in every result, Drillmaster's label check, and every reader of inputs moved
    onto labels. The current tools keep their surface in this phase: app.ts translates `inputs
    [{name, value}]` into `labels` (a yes/no input's value to that label, an option to that
