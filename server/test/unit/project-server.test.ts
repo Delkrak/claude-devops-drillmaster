@@ -249,8 +249,10 @@ describe("the claim of a project's daemon.json, by real servers", () => {
     await pin(VERSION)
     await findOrStartProjectServer({ key, place }, env, fromSources)
     const { pid } = (await runningProjectServerOf(key, env))!
-    // Another server's claim, put in place as a claim does: written in full, then moved in.
-    const another = `${projectServerInfoFile(key, env)}.another`
+    // Another server's claim, written in full, then moved in. Written outside the folder the server
+    // watches: a write there makes the server read daemon.json, and Windows refuses (EPERM) to rename
+    // over a file another process has open.
+    const another = path.join(root.dir, 'another-daemon.json')
     await writeFile(another, deadInfo(999_998))
     await (await import('node:fs/promises')).rename(another, projectServerInfoFile(key, env))
     // The watch sees it at once; Windows CI may be slow to tell.
