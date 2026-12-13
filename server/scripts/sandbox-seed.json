@@ -63,10 +63,41 @@
         ]
       },
       {
+        "op": "add_label",
+        "label": {
+          "name": "bug",
+          "description": "The work item fixes something that is broken, rather than adding something new."
+        }
+      },
+      {
+        "op": "add_label",
+        "label": {
+          "name": "ui",
+          "description": "The change shows on a screen a user sees."
+        }
+      },
+      {
+        "op": "add_label",
+        "label": {
+          "name": "docs",
+          "description": "The change touches only documentation: no code and no tests change."
+        }
+      },
+      {
         "op": "add_stage",
         "name": "plan",
         "purpose": "Owner and Agent agree what to build",
         "steps": [
+          {
+            "name": "reproduce the bug",
+            "instruction": "Make the bug happen, and say how. A bug that can't be made to happen can't be shown fixed.\n\n- Give the steps, from where a user starts.\n- Say what happened and what should have.",
+            "gate": "self",
+            "rules": [],
+            "report": [
+              "how to make it happen"
+            ],
+            "if": "bug"
+          },
           {
             "name": "restate the issue",
             "instruction": "Restate the issue in your own words, with what done looks like. Owner should be able to read your restatement and say \"yes, that is what I meant\" or \"no\" without reading the issue again.\n\n- Say who has the problem and what they cannot do today.\n- Say what they can do once it is fixed, as something that can be checked.\n- List what you will **not** do, if the issue could be read wider.\n\nIf the issue leaves a choice open, name the choice and your pick; do not hide it in the plan.",
@@ -117,7 +148,8 @@
             "report": [
               "test result"
             ],
-            "update": "patch"
+            "update": "patch",
+            "if": "not docs"
           },
           {
             "name": "try it by hand",
@@ -127,7 +159,8 @@
             "report": [
               "what you saw"
             ],
-            "skippable": "owner"
+            "skippable": "owner",
+            "if": "ui"
           }
         ]
       },
@@ -161,25 +194,6 @@
             "update": "none"
           }
         ]
-      },
-      {
-        "op": "add_input",
-        "input": {
-          "name": "kind",
-          "options": [
-            {
-              "value": "bug",
-              "description": "something is broken"
-            },
-            {
-              "value": "feature",
-              "description": "something new"
-            }
-          ],
-          "set_at": "1.1",
-          "by": "agent",
-          "instruction": "Is this a bug or a feature?"
-        }
       },
       {
         "op": "add_tool_capture",

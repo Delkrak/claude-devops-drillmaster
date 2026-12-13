@@ -211,7 +211,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
         }
       : null,
     measures,
-    marks_no_step: marks.filter((mark) => !mark.step_guid || !stepGuidsOnRoute.has(mark.step_guid)).map(itemMark),
+    marks_no_step: marks.filter((mark) => mark.step_guid == null || !stepGuidsOnRoute.has(mark.step_guid)).map(itemMark),
     labels: labelDictionaryOf(state, item, workflow),
     label_records: labelRecordsOf(eventsUntilAt, workItemId).map((record): ItemLabelRecord => {
       const common = { at: record.at, at_start: !record.work_item_id, step: record.stage === null ? null : `${record.stage}.${record.step}` }
