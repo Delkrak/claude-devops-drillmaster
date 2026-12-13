@@ -116,12 +116,14 @@ by scrolling on the Workflow page, by opening in-place Step and Work Item popups
 or by expanding one step or row at a time on Process, Work Item, Changes, and Complaints. It never
 zooms, snaps, or animates for show. Every claim on screen traces back to the events it came from.
 
-Five top-level pages share the persistent left rail (collapsing to a sticky top bar on narrow
-screens) and the visual language: **Workflow** (the executive summary, project objective, railway
-timetable overview, measure trends, and per-stage cards), **Process** (the workflow specification
+Six top-level pages share the persistent left rail (collapsing to a sticky top bar on narrow
+screens) and the visual language: **Overview** (the project objective, objective measure cards,
+unified collapsible railway timetable, and measure trends), **Process** (the workflow specification
 with a continuous left train track, branching, floating staged-change bar, Owner questions band,
-and step history), **Work items** (and each work item's route), **Changes** (workflow changes with
-baseline-vs-after bars and a **Retrospectives** tab), and **Complaints** about Drillmaster itself.
+and step history), **Policies** (a clean policy document grouped by policy card with per-rule
+foldouts for verification, enforcing steps, and rule history), **Work items** (and each work item's
+always-expanded route), **Changes** (workflow changes with baseline-vs-after bars and a
+**Retrospectives** tab), and **Complaints** about Drillmaster itself.
 
 **Key Characteristics:**
 - One continuous train track through the work: stages and steps on it, branching symmetrically only
@@ -189,61 +191,68 @@ version strings, code spans, test runner output, tool traces)
 Both bundled faces are served locally with the viewer, never loaded from the network.
 
 ### Hierarchy
-- **Brand** (800, 22px, 0.1em): DRILLMASTER in the left rail / header.
+- **Brand** (800, 36px, 0.11em): full-width DRILLMASTER in the left rail (22px in narrow top bar).
 - **Headline** (700, 30px): a work item's number above its route.
 - **Title** (700, 17px): step names on the line; numbers in the lists.
-- **Stage** (500, 15px): stage names, in dim, with the stage number spaced before them.
+- **Stage** (700, 16px): stage names in ink paired with a matching mono badge (`01`) in stone.
 - **Body** (500, 14px, 1.5): Markdown-rendered prose, instructions, reports, and artifacts.
-- **Label** (700, 12px, 0.08em, uppercase): section headers ("WHAT THIS STEP DOES", "POLICIES ITS
-  WORK MUST MEET", "AGENT REPORTED", "WHY IT COUNTS") and list headers.
-- **Count** (700, 13px): tabular numbers in work-item boxes, measure pills, and KPI cards.
+- **Label** (700, 12px, 0.08em, uppercase): section headers ("INSTRUCTION", "POLICY: SPEC",
+  "VERIFIED BY", "CHECKED AT", "AGENT REPORTED", "WHY IT COUNTS") and list headers.
+- **Count** (700, 13px): tabular numbers in work-item boxes, measure pills, and measure cards.
 
 ### Named Rules
 **The Stencil Once Rule.** The stencil face is the brand's and appears nowhere else.
 
 ## Layout
 
-Desktop (`> 960px`) pairs a persistent **236px left rail** (brand stencil, live version pulse,
-`# find` box, five navigation links with staged indicator dot, and an Owner attention card when
-something waits on Owner) with a centred **900px max-width** reading column on warm archival paper.
-Below `960px`, the rail collapses cleanly into a sticky `52px` top bar.
+Desktop (`> 960px`) pairs a persistent **236px left rail** (full-width stencil brand, quiet live
+pulse, `# find` box, six navigation links with staged indicator dot, and an Owner attention card
+when something waits on Owner) with a centred **900px max-width** reading column on warm archival
+paper. Below `960px`, the rail collapses cleanly into a sticky `52px` top bar.
 
-- **The Workflow page** opens with an executive 4-card KPI strip, the project **Objective** card
-  (when defined), and the **Swiss Railway Timetable overview** (strictly symmetric `1fr 48px 1fr`
-  so the central track aligns at exact 50.0% with every stage card below), followed by the
-  **Measure Trends** card (last-5 vs all-time averages, clickable `#1..#N` sparkline bars, and
-  `by_input` chips) and one elevated card per stage with flush top-to-bottom tracks, 2-way and
-  3+-way branching, and `stage rules ›` links. Clicking any step opens an in-place **Step popup**
-  (`open in process ›`); clicking any work item opens an in-place **Work Item popup** (`open full
-  page ›`).
+- **The Overview page** opens with the project objective line, compact objective **Measure cards**
+  (`last 5`), and the unified **PipelineBoard** (`minmax(0, 1fr) 72px minmax(0, 1.08fr)` with a
+  centered `WORKFLOW` header and `expand all` / `collapse all` toggle), followed by the sticky
+  bottom `Key` (showing only symbols currently on screen) and **Measure Trends** below.
+  - Stages start collapsed (`[ 01 ] capture`, waiting/active pills left of the track, stage measure
+    pills right of the track) and expand inline on row click without shifting stage-1 height.
+  - Expanded stages anchor the stage badge flush at top-left, group unstarted items on a `Waiting`
+    row aligned with step titles, show step-level active items, measure pills, and `8 ✓` review
+    marks left of the track, and compact condition chips (`bug`, `feature`, `user visible`) right of
+    the step name.
+  - Clicking a stage label opens the **Stage popup** (`StageModal`); clicking any step opens the
+    unified **Step popup** (`StepModal`), both with centered prev/next step/stage arrows and `open
+    in process ›`.
 - **The Process page** uses the 900px column with:
   - an **Asked band** (warm amber surface) when Agent has asked Owner a question,
   - a **sticky floating Staged change bar** when a workflow change is staged (with scrollable
     `"the changes"` drawer and `"now"` / `"after the change"` toggle; sand wash when a hand-in waits
     for Owner),
-  - a numbered **"Stages"** contents list, and
+  - a numbered **"Stages"** contents list with quick filter, a sticky top `ProcessKey` (`Owner
+    approves`), and
   - one elevated bordered card per stage featuring a **continuous left vertical train track**
     (`72px` track gutter aligned with the stage number at `x = 36px`). Single steps run on 1 lane;
-    2-way splits and conditional sidings fork symmetrically into 2 lanes (`x = 22`, `x = 50`);
-    3+-way splits cap at 3 lanes (right entry distributor `54`, centre platform `36`, left exit
-    collector `18`). Switch curves anchor at fixed vertical offsets so they stay compact and
-    constant-size whether a step is folded or open.
+    2-way splits and conditional sidings fork symmetrically with a left bypass rail so skipped
+    alternatives never break the line; 3+-way splits cap at 3 lanes.
   - Closed steps display mono station-number badges (`4.1`), dotted station leaders, plain-word
     micro-tags (`reports`, `sets <name>`, `skippable`, `updates`), one-line Markdown summary, and
-    policy count. Opening a step tints its header on archival paper (`colors.ground`), reveals
-    `"What it does"` (Markdown) and `"Policies its work must meet"`, and offers `history ›` (opening
-    the **Step History modal** with `versions`, `feedback`, and `activity` tabs) and `copy link`.
+    policy count. Opening a step reveals a uniform warm archival card (`colors.ground`, `1px`
+    `rule` border) with `"INSTRUCTION"` (`history ›`, `copy link`) and independent hairline-divided
+    `"POLICY: <NAME>"` sections (`§1.1` clause numbers + quiet `✓ verified_by`, omitted when a step
+    has no rules).
   - While scrolling a long open step, a sticky opaque reading line (`2 build > 2.2 run the tests`)
-    pins cleanly below the header (and below the floating staged bar when present).
-- **A work item's route** (`WorkItemPage` and `WorkItemModal`) opens with the item's Markdown
-  description, the track `Key` directly above the route card, and the full route on a 46-unit row
-  grid. Hovering any step highlights its scoped branch/row cleanly without flicker or overlapping
-  stage labels. Clicking opens **one step at a time** into a full-width archival report drawer:
-  `"WHAT THIS STEP DOES"` and `"POLICIES ITS WORK MUST MEET"` (with `"go to step rules ›"`),
-  followed by compact **toggle pills** (`report`, grouped artifacts like `assumption · 4 ›`,
-  `the evidence ›`, `every tool call · N ›`). Delivery opens with toggle pills (`summary`,
-  `artifacts · N ›` with inline image previews & download links, `added after delivery · N ›`,
-  `Agent post-mortem`, `Drillmaster post-mortem`) and a PR badge/link when present.
+    pins cleanly below the sticky key (and below the floating staged bar when present).
+- **The Policies page** mirrors Process's archival card structure: a top `"Policies"` index with
+  quick filter, followed by one card per policy (`1 test`, `2 spec`, …) with `"open all rules"`.
+  Rules read cleanly like a document (`[ §1.1 ]` + full Markdown prose), and clicking any rule folds
+  out a warm inset detail box (`VERIFIED BY` with `history ›` and `copy link`, plus `CHECKED AT`
+  step links jumping straight to `/process?step=<guid>`).
+- **A work item's route** (`WorkItemPage` and `WorkItemModal`) reuses the exact same `PipelineBoard`
+  in always-expanded mode (`collapsible={false}`), paired with the sticky bottom `Key`. Clicking any
+  stage opens `StageModal`; clicking any step opens the unified **Step popup** (`StepModal`), which
+  displays the shared `StepSpecBody` above the item's run details (`report`, grouped artifacts,
+  `the evidence ›`, `every tool call · N ›`). Delivery opens below the delivery bar with toggle
+  pills (`summary`, `artifacts · N ›`, `added after delivery · N ›`, post-mortems) and a PR badge.
 - **Changes & Retrospectives** pairs a segmented `[ workflow changes | retrospectives ]` tab bar:
   changes display tabular before → after figures with baseline-vs-after visual comparison bars;
   retrospectives display archival cards with clickable work-item/version chips and toggle pills for
@@ -264,7 +273,11 @@ translucent paper surfaces without decorative motion.
 - **Stops on the line:** always = filled rounded square (18 units, 4 radius); if = hollow rounded
   square; Owner's approval = sand diamond; Drillmaster's review = filled square inside a ring.
 - **Work items:** a rounded box (22 high, fully rounded) holding a count or one work item's number,
-  left of a dot; always an aggregate on the Workflow page.
+  left of a dot; always an aggregate on the Workflow page. Items that have arrived at a stage with
+  no reports or gate activity yet appear as a dashed muted pill with a hollow circle (`○`) —
+  side-by-side to the left of the solid active pill (`●`) in the Overview (leaving the stage hub
+  hollow when nothing is in progress there), and stacked directly above the active pill on stage
+  walkthrough steps so split branches stay uncluttered and dots stay in one column.
 - **Measures:** a pill (28 high, fully rounded) per measure, its short name and count in the
   measure's colour (`PF 2`), right of the line; old friction a dashed dim pill (`F 1`). What no step
   covers sits on its own row, `"no step covers it"`, between the last stage and delivery.
@@ -292,9 +305,9 @@ translucent paper surfaces without decorative motion.
 ### Key
 - **Style:** `keyGround`, hairline `rule` border, 10px radius, 12px 16px padding; one swatch and word
   per drawn symbol, sand and measure entries in their colour; a measure entry shows its definition
-  on hover. Floats in the bottom-right margin on wide screens (`> 1480px`) and flows inline directly
-  above the diagram on narrower viewports (and above the route on Work Item pages).
-- **Rule:** a page lists only the symbols it draws.
+  on hover. Pins to the bottom of the viewport (`position: sticky; bottom: 12px`) on Overview and
+  Work Item when pushed below the fold, and pins to the top on Process.
+- **Rule:** a page lists only the symbols currently drawn on screen.
 
 ### Rail, Header, and Find
 - **Desktop (`> 960px`):** persistent `236px` left rail with stencil brand, live pulse & workflow

@@ -13,7 +13,7 @@ import { StagedBand } from './workflow/StagedBand'
 import { StepHistoryModal } from './workflow/StepHistoryModal'
 import { RemovedStages, stageAnchorId, StageSteps, stepAnchorId, stopKindOf, type ShownStep } from './workflow/StepProcess'
 
-const INLINE_KEY = '@media (max-width: 1480px)'
+const TOP_BAR = '@media (max-width: 960px)'
 
 const styles = stylex.create({
   page: {
@@ -192,27 +192,30 @@ const styles = stylex.create({
     alignContent: 'start',
   },
   key: {
-    position: { default: 'fixed', [INLINE_KEY]: 'static' },
-    right: { default: space.xl, [INLINE_KEY]: 'auto' },
-    bottom: { default: space.lg, [INLINE_KEY]: 'auto' },
-    zIndex: 4,
+    position: 'sticky',
+    top: { default: space.md, [TOP_BAR]: `calc(${shape.headerHeight} + ${space.md})` },
+    zIndex: 6,
     display: 'flex',
-    flexDirection: { default: 'column', [INLINE_KEY]: 'row' },
-    flexWrap: { default: 'nowrap', [INLINE_KEY]: 'wrap' },
-    columnGap: { default: space.sm, [INLINE_KEY]: space.lg },
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: space.lg,
     rowGap: '7px',
     paddingBlock: space.md,
     paddingInline: space.lg,
     borderRadius: shape.radiusLg,
     backgroundColor: colors.keyGround,
-    boxShadow: shape.shadow,
+    backdropFilter: 'blur(8px)',
+    boxShadow: '0 4px 16px rgb(24 23 21 / 0.08)',
     borderWidth: shape.borderWidth,
     borderStyle: 'solid',
-    borderColor: colors.rule,
+    borderColor: colors.panelRule,
     color: colors.dim,
     fontFamily: font.sans,
     fontSize: font.sizeXs,
     fontWeight: font.weightBold,
+  },
+  keyBelowStaged: {
+    top: { default: '76px', [TOP_BAR]: `calc(${shape.headerHeight} + 76px)` },
   },
   keyEntry: {
     display: 'inline-flex',
@@ -253,7 +256,7 @@ function keyEntryFor(symbol: KeySymbol): { swatch: ReactNode; word: string; sand
     case 'if':
       return { swatch: <rect x="4" y="4" width="10" height="10" rx="2.5" {...stylex.props(styles.lineStroke)} />, word: 'if' }
     case 'approve':
-      return { swatch: <path d="M9 2 L16 9 L9 16 L2 9 Z" {...stylex.props(styles.sandStroke)} />, word: 'you approve', sand: true }
+      return { swatch: <path d="M9 2 L16 9 L9 16 L2 9 Z" {...stylex.props(styles.sandStroke)} />, word: 'Owner approves', sand: true }
     case 'review':
       return {
         swatch: (
@@ -278,10 +281,10 @@ function drawnSymbolsOf(stages: readonly ShownStage[]): KeySymbol[] {
   return KEY_ORDER.filter((symbol) => present.has(symbol))
 }
 
-function ProcessKey({ symbols }: { symbols: readonly KeySymbol[] }) {
+function ProcessKey({ symbols, hasStaged }: { symbols: readonly KeySymbol[]; hasStaged: boolean }) {
   if (symbols.length === 0) return null
   return (
-    <aside aria-label="key" data-testid="process-key" {...stylex.props(styles.key)}>
+    <aside aria-label="key" data-testid="process-key" {...stylex.props(styles.key, hasStaged && styles.keyBelowStaged)}>
       {symbols.map((symbol) => {
         const entry = keyEntryFor(symbol)
         return (
@@ -443,7 +446,7 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
                   </ol>
                 </nav>
               )}
-              <ProcessKey symbols={symbols} />
+              <ProcessKey symbols={symbols} hasStaged={Boolean(page.staged)} />
               {stages.length === 0 && removedStages.length === 0 && <p {...stylex.props(styles.version)}>The workflow has no stages yet.</p>}
               {needle && visibleStages.length === 0 && <p {...stylex.props(styles.version)}>No steps or rules match “{query.trim()}”.</p>}
               <div {...stylex.props(styles.stagesStack)}>

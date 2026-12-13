@@ -27,8 +27,11 @@ const styles = stylex.create({
   ahead: { opacity: 0.5 },
   // Filled, though see-through, so a click anywhere in the box opens it.
   boxOutline: { fill: colors.surface, stroke: colors.line, strokeWidth: '1.5px' },
+  boxOutlineWaiting: { fill: colors.surface, stroke: colors.dim, strokeWidth: '1.5px', strokeDasharray: '3 2.5' },
   dot: { fill: colors.line },
+  dotWaiting: { fill: colors.surface, stroke: colors.dim, strokeWidth: '1.8px' },
   count: { fill: colors.line, fontFamily: font.sans, fontSize: font.sizeSm, fontWeight: font.weightHeavy },
+  countWaiting: { fill: colors.dim },
   measureRing: { fill: colors.surface, strokeWidth: '2.2px' },
   measureCount: { fontFamily: font.sans, fontSize: font.sizeSm, fontWeight: font.weightHeavy },
   orangeRing: { stroke: colors.orange },
@@ -94,7 +97,9 @@ export type LineTone = 'lit' | 'ahead' | 'faded'
 const lineToneStyleOf = (tone: LineTone) => (tone === 'ahead' ? styles.lineAhead : tone === 'faded' ? styles.lineFaded : null)
 
 export const Line = ({ from, to, tone = 'lit' }: { from: number; to: number; tone?: LineTone }) => (to > from ? <path d={`M${AXIS} ${from} V${to}`} {...stylex.props(styles.line, lineToneStyleOf(tone))} /> : null)
-export const Branch = ({ from, to, x, tone = 'lit' }: { from: number; to: number; x: number; tone?: LineTone }) => <path d={branchPath(from, to, x)} {...stylex.props(styles.line, lineToneStyleOf(tone))} />
+export const Branch = ({ from, to, x, tone = 'lit', curveHeight }: { from: number; to: number; x: number; tone?: LineTone; curveHeight?: number }) => (
+  <path d={branchPath(from, to, x, curveHeight)} {...stylex.props(styles.line, lineToneStyleOf(tone))} />
+)
 export const AfterDeliveryLine = ({ from, to }: { from: number; to: number }) => <path d={`M${AXIS} ${from} V${to}`} {...explainedMarkProps('after delivery', styles.afterDelivery)} />
 
 export const StageRule = ({ y, dotted = false }: { y: number; dotted?: boolean }) => <path d={`M40 ${y + 0.5} H${WIDTH - 40}`} {...stylex.props(dotted ? styles.ruleDotted : styles.rule)} />
@@ -209,8 +214,8 @@ export type Reached = 'yes' | 'skipped' | 'ahead'
 
 const STOP_TIPS: Record<StopKind, string> = {
   always: 'always runs',
-  if: 'runs only if its condition holds',
-  approve: 'you approve this step',
+  if: 'runs only when its condition holds',
+  approve: 'Owner approves it',
   review: 'Drillmaster reviews this step',
 }
 
@@ -280,13 +285,29 @@ export function StepLabel({
   )
 }
 
-export function ItemBox({ dotX, y, boxText, tip, testId = 'item-box', onOpen }: { dotX: number; y: number; boxText: number | string; tip: string; testId?: string; onOpen?: (point: { x: number; y: number }) => void }) {
+export function ItemBox({
+  dotX,
+  y,
+  boxText,
+  tip,
+  testId = 'item-box',
+  waiting = false,
+  onOpen,
+}: {
+  dotX: number
+  y: number
+  boxText: number | string
+  tip: string
+  testId?: string
+  waiting?: boolean
+  onOpen?: (point: { x: number; y: number }) => void
+}) {
   const width = itemBoxWidth(boxText)
   return (
-    <g data-testid={testId} {...explainedOrDoorProps(tip, onOpen)}>
-      <rect x={dotX + 12 - width} y={y - 11} width={width} height={22} rx={11} {...stylex.props(styles.boxOutline)} />
-      <circle cx={dotX} cy={y} r={5} {...stylex.props(styles.dot)} />
-      <text x={dotX - 10} y={y + 5} textAnchor="end" {...stylex.props(styles.count)}>
+    <g data-testid={testId} data-state={waiting ? 'waiting' : 'active'} {...explainedOrDoorProps(tip, onOpen)}>
+      <rect x={dotX + 12 - width} y={y - 11} width={width} height={22} rx={11} {...stylex.props(waiting ? styles.boxOutlineWaiting : styles.boxOutline)} />
+      <circle cx={dotX} cy={y} r={waiting ? 4.2 : 5} {...stylex.props(waiting ? styles.dotWaiting : styles.dot)} />
+      <text x={dotX - 10} y={y + 5} textAnchor="end" {...stylex.props(styles.count, waiting && styles.countWaiting)}>
         {boxText}
       </text>
     </g>

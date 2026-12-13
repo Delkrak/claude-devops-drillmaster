@@ -10330,6 +10330,34 @@ function processOf(workflow, stage, step) {
   };
 }
 var capturesOf = (workflow) => workflow.tool_captures.map(({ name, command, keep }) => ({ name, command, keep }));
+function policiesOf2(workflow) {
+  const stepsByRuleRef = /* @__PURE__ */ new Map();
+  for (const stage of workflow.stages) {
+    for (const step of stage.steps) {
+      const entry = { ref: `${stage.n}.${step.n}`, step_guid: step.guid, stage_n: stage.n, step_n: step.n, stage_name: stage.name, step_name: step.name };
+      for (const ref of step.rules) {
+        const list = stepsByRuleRef.get(ref) ?? [];
+        list.push(entry);
+        stepsByRuleRef.set(ref, list);
+      }
+    }
+  }
+  return workflow.policies.map((policy) => ({
+    guid: policy.guid,
+    name: policy.name,
+    rules: policy.rules.map((rule) => {
+      const ref = `${policy.name} ${rule.id}`;
+      return {
+        guid: rule.guid,
+        id: rule.id,
+        ref,
+        rule: rule.rule,
+        verified_by: rule.verified_by,
+        steps: stepsByRuleRef.get(ref) ?? []
+      };
+    })
+  }));
+}
 function stepsOf3(workflow) {
   return workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ stage, step, ref: `${stage.n}.${step.n}` })));
 }
@@ -10338,6 +10366,7 @@ function afterView(base, after) {
   const afterSteps = new Set(stepsOf3(after).map(({ step }) => step.guid));
   return {
     workflow_version: after.version,
+    policies: policiesOf2(after),
     tool_captures: capturesOf(after),
     removed_stages: base.stages.filter((stage) => !after.stages.some((candidate) => candidate.guid === stage.guid)).map((stage) => ({ n: stage.n, name: stage.name, steps: stage.steps.map((step) => ({ ref: `${stage.n}.${step.n}`, name: step.name })) })),
     stages: after.stages.map((stage) => {
@@ -10429,6 +10458,7 @@ function workflowPageView(events, at) {
     if: stage.if ?? null,
     when: conditionTextInWords(stage.if),
     here_now: [],
+    waiting_here: [],
     marks: [],
     steps: stage.steps.map((step) => ({
       n: step.n,
@@ -10439,6 +10469,8 @@ function workflowPageView(events, at) {
       when: conditionTextInWords(step.if),
       alternative: alternativeOf(step.if),
       here_now: [],
+      waiting_here: [],
+      marks: [],
       reviews: { passed: 0, sent_back: 0 },
       process: processOf(workflow, stage, step)
     }))
@@ -10446,6 +10478,15 @@ function workflowPageView(events, at) {
   const stepByGuid = new Map(stages.flatMap((stage) => stage.steps.map((step) => [step.guid, { stage, step }])));
   const stageByNumber = new Map(stages.map((stage) => [stage.n, stage]));
   const stageOfStep = (stepGuid, stageNumber) => (stepGuid ? stepByGuid.get(stepGuid)?.stage : void 0) ?? (stageNumber !== null ? stageByNumber.get(stageNumber) : void 0);
+  const progressByItem = /* @__PURE__ */ new Map();
+  for (const event of eventsUntilAt) {
+    if (event.type !== "work_reported" && event.type !== "gate_submitted" && event.type !== "gate_verdict") continue;
+    if (event.type === "work_reported" && event.kind === "added_step") continue;
+    let entry = progressByItem.get(event.work_item_id);
+    if (!entry) progressByItem.set(event.work_item_id, entry = { stepGuids: /* @__PURE__ */ new Set(), stages: /* @__PURE__ */ new Set() });
+    if (event.step_guid) entry.stepGuids.add(event.step_guid);
+    if (event.stage !== null) entry.stages.add(event.stage);
+  }
   const waitingToDeliver = [];
   let deliveredCount = 0;
   for (const item of Object.values(state.workItems)) {
@@ -10462,8 +10503,22 @@ function workflowPageView(events, at) {
     }
     const stepGuid = stepGuidAt(itemWorkflow, currentPosition.stage, currentPosition.step);
     const stepOnPage = stepGuid ? stepByGuid.get(stepGuid) : void 0;
-    if (stepOnPage) stepOnPage.step.here_now.push(itemRef);
-    (stepOnPage?.stage ?? stageOfStep(null, currentPosition.stage))?.here_now.push(itemRef);
+    const targetStage = stepOnPage?.stage ?? stageOfStep(null, currentPosition.stage);
+    const itemStage = itemWorkflow.stages.find((stage) => stage.n === currentPosition.stage);
+    const stageStepGuids = /* @__PURE__ */ new Set([
+      ...itemStage?.steps.map((step) => step.guid) ?? [],
+      ...targetStage?.steps.map((step) => step.guid) ?? []
+    ]);
+    const progress = progressByItem.get(item.work_item_id);
+    const hasStageProgress = item.passed_step_guids.some((guid) => stageStepGuids.has(guid)) || item.pending_gate?.stage === currentPosition.stage || progress !== void 0 && ([...stageStepGuids].some((guid) => progress.stepGuids.has(guid)) || progress.stages.has(currentPosition.stage));
+    if (stepOnPage) {
+      stepOnPage.step.here_now.push(itemRef);
+      if (!hasStageProgress) stepOnPage.step.waiting_here.push(itemRef);
+    }
+    if (targetStage) {
+      targetStage.here_now.push(itemRef);
+      if (!hasStageProgress) targetStage.waiting_here.push(itemRef);
+    }
   }
   const workItemRefOf = (workItemId) => ({ work_item_id: workItemId, issue: state.workItems[workItemId]?.issue ?? workItemId });
   const addMark = (counts, mark) => {
@@ -10479,13 +10534,25 @@ function workflowPageView(events, at) {
   }
   const { measures, marks } = marksOf(eventsUntilAt, workflow);
   const noStep = [];
-  for (const mark of marks) addMark((mark.step_guid ? stepByGuid.get(mark.step_guid)?.stage.marks : void 0) ?? noStep, mark);
+  for (const mark of marks) {
+    const target = mark.step_guid ? stepByGuid.get(mark.step_guid) : void 0;
+    if (target) {
+      addMark(target.stage.marks, mark);
+      addMark(target.step.marks, mark);
+    } else {
+      addMark(noStep, mark);
+    }
+  }
   const inKeyOrder = (counts) => counts.sort((a, b) => measures.findIndex((measure) => measure.name === a.measure) - measures.findIndex((measure) => measure.name === b.measure));
-  for (const stage of stages) inKeyOrder(stage.marks);
+  for (const stage of stages) {
+    inKeyOrder(stage.marks);
+    for (const step of stage.steps) inKeyOrder(step.marks);
+  }
   return {
     at: at ?? eventsUntilAt.at(-1)?.at ?? "",
     workflow_version: workflow.version,
     stages,
+    policies: policiesOf2(workflow),
     delivered: deliveredCount,
     waiting_to_deliver: waitingToDeliver,
     measures,

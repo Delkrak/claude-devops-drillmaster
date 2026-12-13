@@ -224,11 +224,13 @@ export function StepHistoryModal({
   projectId,
   guid,
   label,
+  eyebrow = 'Step History',
   onClose,
 }: {
   projectId: string
   guid: string
   label: string
+  eyebrow?: string
   onClose: () => void
 }) {
   const loaded = usePolled(() => api.componentHistory(projectId, guid), `${projectId}:hist:${guid}`, null, null)
@@ -254,7 +256,7 @@ export function StepHistoryModal({
       >
         <header {...stylex.props(styles.head)}>
           <div {...stylex.props(styles.headTop)}>
-            <p {...stylex.props(styles.eyebrow)}>Step History</p>
+            <p {...stylex.props(styles.eyebrow)}>{eyebrow}</p>
             <button type="button" aria-label="close step history" onClick={onClose} {...stylex.props(styles.close)}>
               ×
             </button>
@@ -282,6 +284,8 @@ export function StepHistoryModal({
                   <ol {...stylex.props(styles.list)}>
                     {[...history.versions].reverse().map((v) => {
                       const instruction = v.definition && typeof v.definition.instruction === 'string' ? v.definition.instruction : null
+                      const ruleText = v.definition && typeof v.definition.rule === 'string' ? v.definition.rule : null
+                      const verifiedBy = v.definition && typeof v.definition.verified_by === 'string' ? v.definition.verified_by : null
                       return (
                         <li key={v.version} {...stylex.props(styles.card)}>
                           <div {...stylex.props(styles.cardHead)}>
@@ -301,6 +305,12 @@ export function StepHistoryModal({
                           {instruction && (v.change === 'added' || v.change === 'changed') && (
                             <div {...stylex.props(styles.instructionBox)}>
                               <Markdown text={instruction} fullWidth />
+                            </div>
+                          )}
+                          {ruleText && (v.change === 'added' || v.change === 'changed') && (
+                            <div {...stylex.props(styles.instructionBox)}>
+                              <Markdown text={ruleText} fullWidth />
+                              {verifiedBy && <p {...stylex.props(styles.footHint)}>✓ {verifiedBy}</p>}
                             </div>
                           )}
                         </li>

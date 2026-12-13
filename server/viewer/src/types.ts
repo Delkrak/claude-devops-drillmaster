@@ -14,6 +14,8 @@ export interface WorkflowPageStep {
   when: string | null
   alternative: { input: string; value: string } | null
   here_now: WorkItemRef[]
+  waiting_here?: WorkItemRef[]
+  marks?: MarkCount[]
   reviews: { passed: number; sent_back: number }
   process: StepProcess
 }
@@ -38,7 +40,7 @@ export interface RemovedStage {
 }
 
 /** A step of the workflow after the staged change, marked by how the staged change made it. */
-export interface AfterStep extends Omit<WorkflowPageStep, 'here_now' | 'reviews'> {
+export interface AfterStep extends Omit<WorkflowPageStep, 'here_now' | 'waiting_here' | 'marks' | 'reviews'> {
   mark: 'new' | 'changed' | 'moved' | null
   was_at: string | null
   was: (StepProcess & { name: string }) | null
@@ -89,6 +91,7 @@ export interface WorkflowPageStage {
   if: string | null
   when: string | null
   here_now: WorkItemRef[]
+  waiting_here?: WorkItemRef[]
   marks: MarkCount[]
   steps: WorkflowPageStep[]
 }
@@ -120,10 +123,26 @@ export interface AskedBand {
   asked_at: string
 }
 
+export interface WorkflowPagePolicyRule {
+  guid: string
+  id: string
+  ref: string
+  rule: string
+  verified_by: string
+  steps: { ref: string; step_guid: string; stage_n: number; step_n: number; stage_name: string; step_name: string }[]
+}
+
+export interface WorkflowPagePolicy {
+  guid: string
+  name: string
+  rules: WorkflowPagePolicyRule[]
+}
+
 export interface WorkflowPage {
   at: string
   workflow_version: string
   stages: WorkflowPageStage[]
+  policies?: WorkflowPagePolicy[]
   delivered: number
   waiting_to_deliver: WorkItemRef[]
   measures: ShownMeasure[]
@@ -131,7 +150,7 @@ export interface WorkflowPage {
   tool_captures: ToolCaptureLine[]
   staged: StagedBand | null
   asked: AskedBand | null
-  after: { workflow_version: string; stages: AfterStage[]; removed_stages: RemovedStage[]; tool_captures: ToolCaptureLine[] } | null
+  after: { workflow_version: string; stages: AfterStage[]; policies?: WorkflowPagePolicy[]; removed_stages: RemovedStage[]; tool_captures: ToolCaptureLine[] } | null
 }
 
 /** One occurrence of a shown measure on a work item. */

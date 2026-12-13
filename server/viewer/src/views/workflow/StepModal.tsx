@@ -1,15 +1,15 @@
 import * as stylex from '@stylexjs/stylex'
 import { useEffect } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
-import type { WorkflowPageStage, WorkflowPageStep } from '../../types'
-import { Markdown } from '../../ui/Markdown'
-import { Facts, GateStop, Policies, stopKindOf } from './StepProcess'
+import type { ShownMeasure, StepProcess, WorkItemPageStep } from '../../types'
+import { StepRunSection } from '../item/StepDetail'
+import { Facts, GateStop, StepSpecBody, stopKindOf } from './StepProcess'
 
 const styles = stylex.create({
   backdrop: {
     position: 'fixed',
     inset: 0,
-    zIndex: 30,
+    zIndex: 40,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
@@ -18,7 +18,7 @@ const styles = stylex.create({
   },
   dialog: {
     width: '100%',
-    maxWidth: '680px',
+    maxWidth: '720px',
     maxHeight: '85vh',
     display: 'grid',
     gridTemplateRows: 'auto minmax(0, 1fr) auto',
@@ -43,9 +43,9 @@ const styles = stylex.create({
     borderBottomColor: colors.rule,
   },
   headTop: {
-    display: 'flex',
+    display: 'grid',
+    gridTemplateColumns: '1fr auto 1fr',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: space.md,
   },
   eyebrow: {
@@ -56,8 +56,36 @@ const styles = stylex.create({
     letterSpacing: '0.07em',
     textTransform: 'uppercase',
     color: colors.dim,
+    justifySelf: 'start',
+  },
+  navBtn: {
+    width: '32px',
+    height: '26px',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    justifySelf: 'center',
+    color: { default: colors.dim, ':hover': colors.line },
+    backgroundColor: { default: colors.surface, ':hover': colors.ground },
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: { default: colors.rule, ':hover': colors.panelRule },
+    borderRadius: '13px',
+    padding: 0,
+    cursor: 'pointer',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+    outlineOffset: '2px',
+  },
+  navSvg: {
+    display: 'block',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: '1.9px',
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
   },
   close: {
+    justifySelf: 'end',
     width: '28px',
     height: '28px',
     display: 'inline-flex',
@@ -131,22 +159,18 @@ const styles = stylex.create({
     rowGap: space.xl,
     alignContent: 'start',
   },
-  block: {
-    display: 'grid',
-    rowGap: space.md,
-  },
-  blockLabel: {
-    margin: 0,
-    color: colors.dim,
-    fontSize: '11.5px',
-    fontWeight: font.weightHeavy,
-    letterSpacing: '0.08em',
-    textTransform: 'uppercase',
+  runSection: {
+    borderTopWidth: shape.borderWidth,
+    borderTopStyle: 'solid',
+    borderTopColor: colors.rule,
+    paddingTop: space.lg,
+    fontSize: '14.5px',
+    lineHeight: 1.55,
   },
   foot: {
-    display: 'flex',
+    display: 'grid',
+    gridTemplateColumns: '1fr auto 1fr',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: space.md,
     paddingBlock: space.md,
     paddingInline: space.xl,
@@ -158,8 +182,10 @@ const styles = stylex.create({
   footHint: {
     fontSize: font.sizeXs,
     color: colors.dim,
+    justifySelf: 'start',
   },
   processLink: {
+    justifySelf: 'end',
     fontSize: font.sizeXs,
     fontWeight: font.weightBold,
     color: { default: colors.line, ':hover': colors.accent },
@@ -175,27 +201,48 @@ const styles = stylex.create({
   },
 })
 
-/** Popup modal displaying a step's full process, markdown instruction, facts, and policy rules. */
+export interface StepModalStep {
+  n: number
+  guid: string
+  name: string
+  gate: 'self' | 'drillmaster' | 'owner'
+  when: string | null
+  alternative: { input: string; value: string } | null
+  process?: StepProcess
+}
+
+/** Unified step popup shared by Overview and Work Item: shows Instruction + Policies, plus work-item artifacts/reports when opened from a work item. */
 export function StepModal({
   stage,
   step,
+  process,
+  workItem,
   processHref,
+  prev,
+  next,
   onClose,
 }: {
-  stage: WorkflowPageStage
-  step: WorkflowPageStep
-  processHref: string
+  stage: { n: number; name: string }
+  step: StepModalStep
+  process?: StepProcess
+  workItem?: { issue: string; step: WorkItemPageStep; measures: readonly ShownMeasure[] }
+  processHref?: string
+  prev?: { label: string; onClick: () => void } | null
+  next?: { label: string; onClick: () => void } | null
   onClose: () => void
 }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key !== 'Escape') return
+      event.stopImmediatePropagation()
+      onClose()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [onClose])
 
-  const kind = stopKindOf(step.gate, step.process.when)
+  const resolvedProcess = process ?? step.process
+  const kind = stopKindOf(step.gate, resolvedProcess?.when ?? step.when)
   const conditionLabel = step.alternative ? `${step.alternative.input}: ${step.alternative.value}` : step.when ? `only when ${step.when}` : null
 
   return (
@@ -211,8 +258,26 @@ export function StepModal({
         <header {...stylex.props(styles.head)}>
           <div {...stylex.props(styles.headTop)}>
             <p {...stylex.props(styles.eyebrow)}>
+              {workItem ? `${workItem.issue} · ` : ''}
               {String(stage.n).padStart(2, '0')} · {stage.name}
             </p>
+            {prev ? (
+              <button
+                type="button"
+                data-testid="step-popup-prev"
+                data-tip={`Previous step: ${prev.label}`}
+                aria-label={`Previous step: ${prev.label}`}
+                onClick={prev.onClick}
+                {...stylex.props(styles.navBtn)}
+              >
+                <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden {...stylex.props(styles.navSvg)}>
+                  <path d="M3.5 6.8 L7 3.3 L10.5 6.8" />
+                  <path d="M3.5 10.7 L7 7.2 L10.5 10.7" />
+                </svg>
+              </button>
+            ) : (
+              <span aria-hidden />
+            )}
             <button type="button" aria-label="close step popup" onClick={onClose} {...stylex.props(styles.close)}>
               ×
             </button>
@@ -225,24 +290,48 @@ export function StepModal({
             <h2 {...stylex.props(styles.title)}>{step.name}</h2>
             {conditionLabel && <span {...stylex.props(styles.chip)}>{conditionLabel}</span>}
           </div>
-          <div {...stylex.props(styles.metaRow)}>
-            <Facts process={step.process} before={null} />
-          </div>
+          {resolvedProcess && (
+            <div {...stylex.props(styles.metaRow)}>
+              <Facts process={resolvedProcess} before={null} />
+            </div>
+          )}
         </header>
 
         <div {...stylex.props(styles.body)}>
-          <div {...stylex.props(styles.block)} data-testid="step-popup-instruction">
-            <p {...stylex.props(styles.blockLabel)}>What it does</p>
-            <Markdown text={step.process.instruction} />
-          </div>
-          <Policies process={step.process} before={null} />
+          {resolvedProcess && <StepSpecBody process={resolvedProcess} framed={false} instructionTestId="step-popup-instruction" />}
+          {workItem && (
+            <div {...stylex.props(resolvedProcess && styles.runSection)}>
+              <StepRunSection key={workItem.step.guid} step={workItem.step} measures={workItem.measures} />
+            </div>
+          )}
         </div>
 
         <footer {...stylex.props(styles.foot)}>
           <span {...stylex.props(styles.footHint)}>Esc to close</span>
-          <a href={processHref} onClick={onClose} data-testid="step-popup-process-link" {...stylex.props(styles.processLink)}>
-            open in process ›
-          </a>
+          {next ? (
+            <button
+              type="button"
+              data-testid="step-popup-next"
+              data-tip={`Next step: ${next.label}`}
+              aria-label={`Next step: ${next.label}`}
+              onClick={next.onClick}
+              {...stylex.props(styles.navBtn)}
+            >
+              <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden {...stylex.props(styles.navSvg)}>
+                <path d="M3.5 3.3 L7 6.8 L10.5 3.3" />
+                <path d="M3.5 7.2 L7 10.7 L10.5 7.2" />
+              </svg>
+            </button>
+          ) : (
+            <span aria-hidden />
+          )}
+          {processHref ? (
+            <a href={processHref} onClick={onClose} data-testid="step-popup-process-link" {...stylex.props(styles.processLink)}>
+              go to step rules ›
+            </a>
+          ) : (
+            <span aria-hidden />
+          )}
         </footer>
       </section>
     </div>

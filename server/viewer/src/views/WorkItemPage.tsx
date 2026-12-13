@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
 import { dayAndTime } from '../time'
-import type { StepProcess, WorkItemPage as Page } from '../types'
-import { RouteColumn, RouteSheet } from '../ui/item/route'
+import type { StepProcess, WorkflowPageStage, WorkItemPage as Page } from '../types'
+import { RouteColumn } from '../ui/item/route'
 import { ItemTitle, Strong } from '../ui/item/Title'
 import { Loading } from '../ui/Loading'
 import { Shell } from '../ui/Shell'
@@ -46,6 +46,7 @@ function keyMarksOf(page: Page): KeyMark[] {
     skipped: steps.some((step) => step.status === 'skipped'),
     ahead: steps.some((step) => step.status === 'ahead' || step.status === 'here'),
     workItem: false,
+    waiting: false,
     here: steps.some((step) => step.status === 'here'),
     delivered: page.delivered !== null,
     afterDelivery: page.delivered !== null,
@@ -65,7 +66,19 @@ export function WorkItemPage({ projectId, workItemId, at }: { projectId: string;
     }
     return map
   }, [loadedWorkflow])
+  const workflowStages = useMemo(() => {
+    const map = new Map<string, WorkflowPageStage>()
+    if (loadedWorkflow.status === 'ready') {
+      for (const stage of loadedWorkflow.data.stages) map.set(stage.guid, stage)
+    }
+    return map
+  }, [loadedWorkflow])
   const [opened, setOpened] = useState<OpenedDepths>(new Map())
+
+  useEffect(() => {
+    setOpened(new Map())
+  }, [workItemId])
+
   const onOpen = (key: string, depth: DetailDepth | null) =>
     setOpened((current) => {
       if (depth === null) {
@@ -75,6 +88,7 @@ export function WorkItemPage({ projectId, workItemId, at }: { projectId: string;
       }
       return new Map([[key, depth]])
     })
+
   const page = loaded.status === 'ready' ? loaded.data : null
   const staged = loadedWorkflow.status === 'ready' ? stagedIndicatorOf(loadedWorkflow.data.staged) : null
   return (
@@ -87,16 +101,25 @@ export function WorkItemPage({ projectId, workItemId, at }: { projectId: string;
         {(loadedPage) => (
           <RouteColumn>
             <ItemTitle issue={loadedPage.issue} kind={loadedPage.kind} state={<ItemState page={loadedPage} />} description={loadedPage.description} />
+            <Route
+              projectId={projectId}
+              page={loadedPage}
+              opened={opened}
+              onOpen={onOpen}
+              processHref={href.process(projectId, at)}
+              stepHref={(guid) => href.process(projectId, at, guid)}
+              stepProcesses={stepProcesses}
+              workflowStages={workflowStages}
+            />
+            <div style={{ height: '16px' }} />
             <Key
+              placement="sticky-bottom"
               marks={keyMarksOf(loadedPage)}
               measures={keyMeasuresOf(
                 loadedPage.measures,
                 new Set([...loadedPage.stages.flatMap((stage) => stage.steps.flatMap((step) => step.marks)), ...loadedPage.marks_no_step].map((mark) => mark.measure)),
               )}
             />
-            <RouteSheet>
-              <Route projectId={projectId} page={loadedPage} opened={opened} onOpen={onOpen} stepHref={(guid) => href.process(projectId, at, guid)} stepProcesses={stepProcesses} />
-            </RouteSheet>
           </RouteColumn>
         )}
       </Loading>

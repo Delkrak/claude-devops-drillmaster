@@ -30,6 +30,19 @@ const styles = stylex.create({
     fontSize: font.sizeXs,
     fontWeight: font.weightBold,
   },
+  keyStickyBottom: {
+    position: 'sticky',
+    right: 'auto',
+    bottom: space.md,
+    marginBottom: 0,
+    zIndex: 4,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: space.lg,
+    boxShadow: '0 4px 16px rgb(24 23 21 / 0.10)',
+    borderColor: colors.panelRule,
+    backdropFilter: 'blur(8px)',
+  },
   entry: { display: 'flex', alignItems: 'center', gap: space.sm },
   sand: { color: colors.sand },
   orange: { color: colors.orange },
@@ -47,6 +60,8 @@ const styles = stylex.create({
   pillText: { fontFamily: font.sans, fontSize: '9px', fontWeight: font.weightHeavy, fill: 'currentColor' },
   oldStroke: { fill: 'none', stroke: colors.dim, strokeWidth: '2px', strokeDasharray: '2.5 2.5' },
   dimFill: { fill: colors.dim },
+  dimHollow: { fill: colors.surface, stroke: colors.dim, strokeWidth: '1.8px' },
+  lineTrack: { stroke: colors.line, strokeWidth: '2.2px' },
   dimDotted: { stroke: colors.dim, strokeWidth: '2px', strokeDasharray: '2 4' },
   glyph: { fontFamily: font.sans, fontSize: font.sizeSm, fontWeight: font.weightHeavy, fill: colors.line },
   sandGlyph: { fill: colors.sand },
@@ -67,12 +82,12 @@ function KeyEntry({ swatch, word, tone, tip, swatchWidth = 18 }: { swatch: React
   )
 }
 
-export type KeyMark = 'always' | 'if' | 'approve' | 'review' | 'passed' | 'sentBack' | 'skipped' | 'ahead' | 'workItem' | 'here' | 'delivered' | 'afterDelivery'
+export type KeyMark = 'always' | 'if' | 'approve' | 'review' | 'passed' | 'sentBack' | 'skipped' | 'ahead' | 'workItem' | 'waiting' | 'here' | 'delivered' | 'afterDelivery'
 
 const KEY_ENTRIES: Record<KeyMark, { swatch: ReactNode; word: string; tone?: KeyTone }> = {
   always: { swatch: <rect x="4" y="4" width="10" height="10" rx="2.5" {...stylex.props(styles.lineFill)} />, word: 'always' },
   if: { swatch: <rect x="4" y="4" width="10" height="10" rx="2.5" {...stylex.props(styles.lineStroke)} />, word: 'if' },
-  approve: { swatch: <path d="M9 2 L16 9 L9 16 L2 9 Z" {...stylex.props(styles.sandStroke)} />, word: 'you approve', tone: 'sand' },
+  approve: { swatch: <path d="M9 2 L16 9 L9 16 L2 9 Z" {...stylex.props(styles.sandStroke)} />, word: 'Owner approves', tone: 'sand' },
   review: {
     swatch: (
       <>
@@ -87,6 +102,15 @@ const KEY_ENTRIES: Record<KeyMark, { swatch: ReactNode; word: string; tone?: Key
   skipped: { swatch: <rect x="4" y="4" width="10" height="10" rx="2.5" {...stylex.props(styles.lineFill, styles.faded)} />, word: 'skipped' },
   ahead: { swatch: <path d="M9 1 V17" {...stylex.props(styles.notReachedLine)} />, word: 'not reached yet' },
   workItem: { swatch: <circle cx="9" cy="9" r="4.5" {...stylex.props(styles.lineFill)} />, word: 'work item' },
+  waiting: {
+    swatch: (
+      <>
+        <path d="M9 1 V17" {...stylex.props(styles.lineTrack)} />
+        <circle cx="9" cy="9" r="4.2" {...stylex.props(styles.dimHollow)} />
+      </>
+    ),
+    word: 'waiting to start',
+  },
   here: { swatch: <circle cx="9" cy="9" r="4.5" {...stylex.props(styles.lineFill)} />, word: 'where it is now' },
   delivered: { swatch: <rect x="3" y="8" width="12" height="3" rx="1.5" {...stylex.props(styles.dimFill)} />, word: 'delivered' },
   afterDelivery: { swatch: <path d="M9 1 V17" {...stylex.props(styles.dimDotted)} />, word: 'after delivery' },
@@ -97,7 +121,7 @@ const KEY_PILL_WIDTH = 30
 
 const WORKFLOW_MARKS: KeyMark[] = ['always', 'if', 'approve', 'review', 'passed', 'sentBack', 'workItem', 'delivered', 'afterDelivery']
 /** The measures' rings come after the marks of the work and before delivery. */
-const MARKS_BEFORE_MEASURES = new Set<KeyMark>(['always', 'if', 'approve', 'review', 'passed', 'sentBack', 'skipped', 'ahead', 'workItem', 'here'])
+const MARKS_BEFORE_MEASURES = new Set<KeyMark>(['always', 'if', 'approve', 'review', 'passed', 'sentBack', 'skipped', 'ahead', 'workItem', 'waiting', 'here'])
 
 export interface KeyMeasure {
   name: string
@@ -106,11 +130,19 @@ export interface KeyMeasure {
   tone: MeasureTone
 }
 
-export function Key({ marks = WORKFLOW_MARKS, measures = [] }: { marks?: readonly KeyMark[]; measures?: readonly KeyMeasure[] }) {
+export function Key({
+  marks = WORKFLOW_MARKS,
+  measures = [],
+  placement = 'dock',
+}: {
+  marks?: readonly KeyMark[]
+  measures?: readonly KeyMeasure[]
+  placement?: 'dock' | 'sticky-bottom'
+}) {
   const shownMarks = (Object.keys(KEY_ENTRIES) as KeyMark[]).filter((mark) => marks.includes(mark))
   const entryOf = (mark: KeyMark) => <KeyEntry key={mark} {...KEY_ENTRIES[mark]} />
   return (
-    <aside aria-label="key" data-testid="key" {...stylex.props(styles.key)}>
+    <aside aria-label="key" data-testid="key" {...stylex.props(styles.key, placement === 'sticky-bottom' && styles.keyStickyBottom)}>
       {shownMarks.filter((mark) => MARKS_BEFORE_MEASURES.has(mark)).map(entryOf)}
       {measures.map((measure) => (
         <KeyEntry

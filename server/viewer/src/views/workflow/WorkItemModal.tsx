@@ -3,10 +3,9 @@ import { useEffect, useState } from 'react'
 import { api, usePolled } from '../../api'
 import { href } from '../../router'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
-import type { StepProcess } from '../../types'
+import type { StepProcess, WorkflowPageStage } from '../../types'
 import { Loading } from '../../ui/Loading'
 import { Markdown } from '../../ui/Markdown'
-import { RouteSheet } from '../../ui/item/route'
 import { Route, type OpenedDepths } from '../item/Route'
 import type { DetailDepth } from '../item/StepDetail'
 import { ItemState } from '../WorkItemPage'
@@ -152,12 +151,14 @@ export function WorkItemModal({
   workItemId,
   at,
   stepProcesses,
+  workflowStages,
   onClose,
 }: {
   projectId: string
   workItemId: string
   at: string | null
   stepProcesses?: ReadonlyMap<string, StepProcess>
+  workflowStages?: ReadonlyMap<string, WorkflowPageStage>
   onClose: () => void
 }) {
   const loaded = usePolled(() => api.workItemPage(projectId, workItemId, at), `${projectId}/${workItemId}@${at ?? 'now'}`, at ? null : undefined, projectId)
@@ -221,9 +222,16 @@ export function WorkItemModal({
         <div {...stylex.props(styles.body)}>
           <Loading loaded={loaded}>
             {(loadedPage) => (
-              <RouteSheet>
-                <Route projectId={projectId} page={loadedPage} opened={opened} onOpen={onOpen} stepHref={(guid) => href.process(projectId, at, guid)} stepProcesses={stepProcesses} />
-              </RouteSheet>
+              <Route
+                projectId={projectId}
+                page={loadedPage}
+                opened={opened}
+                onOpen={onOpen}
+                processHref={href.process(projectId, at)}
+                stepHref={(guid) => href.process(projectId, at, guid)}
+                stepProcesses={stepProcesses}
+                workflowStages={workflowStages}
+              />
             )}
           </Loading>
         </div>

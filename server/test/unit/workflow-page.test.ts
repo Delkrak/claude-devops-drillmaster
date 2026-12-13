@@ -81,6 +81,29 @@ describe('the Workflow page', () => {
     expect(page.stages[1]!.here_now.map((item) => item.issue)).toEqual(['#wi_1'])
   })
 
+  it('marks items with no reports or gate activity in their current stage as waiting_here', () => {
+    const workflow = seedWorkflow()
+    const events: DrillmasterEvent[] = [
+      ...project(workflow),
+      // wi_1 finished stage 1 and arrived at stage 2 (2.2 write the spec) with no work in stage 2 yet -> waiting
+      ...start(workflow, 'wi_1', 'feature'),
+      verdict(workflow, 'wi_1', 1, 1, 'agent', true, { stage: 2, step: 1 }),
+      // wi_2 finished stage 1 and reported an assumption in stage 2 -> in progress (not waiting)
+      ...start(workflow, 'wi_2', 'feature'),
+      verdict(workflow, 'wi_2', 1, 1, 'agent', true, { stage: 2, step: 1 }),
+      event({ type: 'work_reported', work_item_id: 'wi_2', stage: 2, step: 2, step_guid: guidOf(workflow, 2, 2), kind: 'assumption', text: 'column order' }),
+      // wi_3 finished stage 1 and submitted the gate in stage 2 -> in progress (not waiting)
+      ...start(workflow, 'wi_3', 'feature'),
+      verdict(workflow, 'wi_3', 1, 1, 'agent', true, { stage: 2, step: 1 }),
+      event({ type: 'gate_submitted', work_item_id: 'wi_3', stage: 2, step: 2, step_guid: guidOf(workflow, 2, 2), gate: 'owner', self_check: [], text: 'spec ready' }),
+    ]
+    const page = workflowPageView(events)!
+    expect(page.stages[1]!.here_now.map((item) => item.issue)).toEqual(['#wi_1', '#wi_2', '#wi_3'])
+    expect(page.stages[1]!.waiting_here.map((item) => item.issue)).toEqual(['#wi_1'])
+    expect(stepOf(page, 2, 2).here_now.map((item) => item.issue)).toEqual(['#wi_1', '#wi_2', '#wi_3'])
+    expect(stepOf(page, 2, 2).waiting_here.map((item) => item.issue)).toEqual(['#wi_1'])
+  })
+
   it('places an item on an older version at the same step in the current one', () => {
     const workflow = seedWorkflow()
     const newer: WorkflowDocument = {
@@ -122,6 +145,8 @@ describe('the Workflow page', () => {
     const item = { work_item_id: 'wi_1', issue: '#wi_1' }
     expect(page.measures).toEqual([{ name: 'policy friction', short: 'PF', color: 'orange' as const, definition: POLICY_FRICTION.definition, old: false }])
     expect(page.stages.map((stage) => stage.marks)).toEqual([[], [], [{ measure: 'policy friction', count: 2, items: [item] }], []])
+    expect(stepOf(page, 3, 1).marks).toEqual([{ measure: 'policy friction', count: 1, items: [item] }])
+    expect(stepOf(page, 3, 2).marks).toEqual([{ measure: 'policy friction', count: 1, items: [item] }])
     expect(page.no_step).toEqual([{ measure: 'policy friction', count: 1, items: [item] }])
     expect(page.delivered).toBe(1)
   })
@@ -205,6 +230,22 @@ describe("every step's process and rules, and the workflow after the staged chan
       rules: [{ ref: 'test 1.1', policy: 'test', id: '1.1', rule: 'the tests run green', verified_by: 'the test output' }],
     })
     expect(page.tool_captures).toEqual([{ name: 'failures', command: 'npm test', keep: '|= "FAIL"' }])
+    expect(page.policies).toEqual([
+      {
+        guid: WORKFLOW.policies[0]!.guid,
+        name: 'test',
+        rules: [
+          {
+            guid: WORKFLOW.policies[0]!.rules[0]!.guid,
+            id: '1.1',
+            ref: 'test 1.1',
+            rule: 'the tests run green',
+            verified_by: 'the test output',
+            steps: [{ ref: '1.1', step_guid: WORKFLOW.stages[0]!.steps[0]!.guid, stage_n: 1, step_n: 1, stage_name: 'build', step_name: 'run the tests' }],
+          },
+        ],
+      },
+    ])
     expect(page).toMatchObject({ staged: null, after: null })
   })
 

@@ -5,8 +5,9 @@ import { FindBox, HeaderLink, MomentLabel, NavGroup, OwnerRailCard } from '../ui
 
 /** The menu: every page of a project, the one shown marked. */
 const PAGES = [
-  ['workflow', 'workflow'],
+  ['workflow', 'overview'],
   ['process', 'process'],
+  ['policies', 'policies'],
   ['workItems', 'work items'],
   ['changes', 'changes'],
   ['complaints', 'complaints'],
@@ -33,7 +34,7 @@ export function ProjectNav({
   at: string | null
   version?: string
   nowHref: string
-  currentPage: 'workflow' | 'process' | 'workItems' | 'workItem' | 'changes' | 'complaints'
+  currentPage: 'workflow' | 'process' | 'policies' | 'workItems' | 'workItem' | 'changes' | 'complaints'
   staged?: StagedIndicator
 }) {
   const polled = usePolled(

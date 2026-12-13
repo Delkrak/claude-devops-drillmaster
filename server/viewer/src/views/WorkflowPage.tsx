@@ -3,17 +3,17 @@ import { api, usePolled } from '../api'
 import { href } from '../router'
 import { Loading } from '../ui/Loading'
 import { Shell } from '../ui/Shell'
-import { Key } from '../ui/workflow/Key'
+import { Key, type KeyMark } from '../ui/workflow/Key'
 import { FirstScreen, PipelineColumn, WalkSheet, type KpiStat } from '../ui/workflow/layout'
+import { stopKindOf } from '../ui/workflow/marks'
 import { Picker, type PickerItem } from '../ui/workflow/Picker'
 import { Tip } from '../ui/workflow/Tip'
 import { keyMeasuresOf } from './measures'
 import { ProjectNav, stagedIndicatorOf } from './ProjectNav'
-import { stageAnchorId, type OpenItems } from './workflow/describe'
+import { type OpenItems } from './workflow/describe'
 import { MeasureTrends } from './workflow/MeasureTrends'
 import { Overview } from './workflow/Overview'
-import { PipelineEnd } from './workflow/PipelineEnd'
-import { StageWalk } from './workflow/StageWalk'
+import { StageModal } from './workflow/StageModal'
 import { StepModal } from './workflow/StepModal'
 import { WorkItemModal } from './workflow/WorkItemModal'
 import type { StepProcess, WorkflowPageStage, WorkflowPageStep } from '../types'
@@ -25,11 +25,22 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
   const loaded = usePolled(() => api.workflowPage(projectId, at), `${projectId}@${at ?? 'now'}`, at ? null : undefined, projectId)
   const loadedProject = usePolled(() => api.project(projectId), `${projectId}:project`, at ? null : undefined, projectId)
   const [picker, setPicker] = useState<PickerState | null>(null)
+  const [openStages, setOpenStages] = useState<Set<string>>(() => new Set())
+  const [openStageModal, setOpenStageModal] = useState<WorkflowPageStage | null>(null)
   const [openStep, setOpenStep] = useState<OpenStepState | null>(null)
   const [openWorkItemId, setOpenWorkItemId] = useState<string | null>(null)
   const closePicker = useCallback(() => setPicker(null), [])
+  const closeStageModal = useCallback(() => setOpenStageModal(null), [])
   const closeStep = useCallback(() => setOpenStep(null), [])
   const closeWorkItem = useCallback(() => setOpenWorkItemId(null), [])
+  const toggleStage = useCallback((guid: string) => {
+    setOpenStages((prev) => {
+      const next = new Set(prev)
+      if (next.has(guid)) next.delete(guid)
+      else next.add(guid)
+      return next
+    })
+  }, [])
   const openItems: OpenItems = (title, items, point) => {
     const distinctItems = [...new Map(items.map((item) => [item.work_item_id, item])).values()]
     if (distinctItems.length === 1) setOpenWorkItemId(distinctItems[0]!.work_item_id)
@@ -49,7 +60,6 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
   const version = loaded.status === 'ready' ? loaded.data.workflow_version : undefined
   const staged = loaded.status === 'ready' ? stagedIndicatorOf(loaded.data.staged) : null
   const projectData = loadedProject.status === 'ready' ? loadedProject.data : null
-  const primaryTrend = projectData?.measures[0] ?? null
   const stepProcesses = useMemo(() => {
     const map = new Map<string, StepProcess>()
     if (loaded.status === 'ready') {
@@ -59,69 +69,122 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
     }
     return map
   }, [loaded])
+  const workflowStages = useMemo(() => {
+    const map = new Map<string, WorkflowPageStage>()
+    if (loaded.status === 'ready') {
+      for (const stage of loaded.data.stages) map.set(stage.guid, stage)
+    }
+    return map
+  }, [loaded])
   return (
-    <Shell title="Workflow" version={version} aside={<ProjectNav projectId={projectId} at={at} version={version} nowHref={href.workflow(projectId)} currentPage="workflow" staged={staged} />}>
+    <Shell title="Overview" version={version} aside={<ProjectNav projectId={projectId} at={at} version={version} nowHref={href.workflow(projectId)} currentPage="workflow" staged={staged} />}>
       <Loading loaded={loaded}>
         {(page) => {
-          const stepCount = page.stages.reduce((sum, stage) => sum + stage.steps.length, 0)
           const activeCount = new Set([...page.stages.flatMap((stage) => stage.here_now), ...page.waiting_to_deliver].map((item) => item.work_item_id)).size
-          const totalMarks = [...page.stages.flatMap((stage) => stage.marks), ...page.no_step].reduce((sum, count) => sum + count.count, 0)
-          const firstStage = page.stages[0]
-          const summary = `Workflow ${page.workflow_version} · ${page.stages.length} ${page.stages.length === 1 ? 'stage' : 'stages'} · ${stepCount} ${stepCount === 1 ? 'step' : 'steps'} · ${activeCount} active · ${page.delivered} delivered`
-          const waitsOwner = page.staged?.hand_in !== null && page.staged?.hand_in?.decided === null
-          const kpis: KpiStat[] = [
-            { label: 'Workflow', value: `v${page.workflow_version}`, note: `${page.stages.length} stages · ${stepCount} steps` },
-            { label: 'In Flight', value: String(activeCount), note: activeCount === 1 ? '1 active work item' : `${activeCount} active work items` },
-            { label: 'Delivered', value: String(page.delivered), note: page.waiting_to_deliver.length ? `${page.waiting_to_deliver.length} ready to deliver` : 'completed items' },
-            waitsOwner
-              ? { label: '◆ Owner Gate', value: `Hand-in ${page.staged!.hand_in!.n}`, note: 'staged change waits for yes', sand: true }
-              : {
-                  label: 'Recorded Measures',
-                  value: String(totalMarks),
-                  note:
-                    primaryTrend && primaryTrend.last_5 !== null && primaryTrend.all !== null
-                      ? `last 5: ${Math.round(primaryTrend.last_5 * 100) / 100} (all ${Math.round(primaryTrend.all * 100) / 100})`
-                      : totalMarks === 0
-                        ? 'clear · no occurrences'
-                        : 'occurrences on pipeline',
-                },
-          ]
+          const waitingCount = new Set(page.stages.flatMap((stage) => stage.waiting_here ?? []).map((item) => item.work_item_id)).size
+          const inProgressCount = Math.max(0, activeCount - waitingCount)
+          const fmt = (value: number | null) => (value === null ? '—' : String(Math.round(value * 100) / 100))
+          const definitions = new Map(page.measures.map((measure) => [measure.name, measure.definition]))
+          const kpis: KpiStat[] = !at && projectData
+            ? projectData.measures.map((measure) => {
+                const measured = measure.per_item.filter((item) => item.value !== null).length
+                const improved = measure.last_5 !== null && measure.all !== null && measure.last_5 < measure.all
+                const label = measure.name.replace(/_/g, ' ')
+                return {
+                  label,
+                  value: fmt(measure.last_5 ?? measure.all),
+                  unit: measure.last_5 !== null ? 'last 5' : undefined,
+                  note: measured === 0 ? 'no measured items yet' : undefined,
+                  tip: definitions.get(measure.name),
+                  helped: improved,
+                }
+              })
+            : []
+          const visibleSteps = page.stages.filter((stage) => openStages.has(stage.guid)).flatMap((stage) => stage.steps)
+          const visibleMarks: KeyMark[] = []
+          if (visibleSteps.some((step) => stopKindOf(step) === 'always')) visibleMarks.push('always')
+          if (visibleSteps.some((step) => stopKindOf(step) === 'if')) visibleMarks.push('if')
+          if (visibleSteps.some((step) => stopKindOf(step) === 'approve')) visibleMarks.push('approve')
+          if (visibleSteps.some((step) => stopKindOf(step) === 'review')) visibleMarks.push('review')
+          if (visibleSteps.some((step) => step.reviews.passed > 0)) visibleMarks.push('passed')
+          if (visibleSteps.some((step) => step.reviews.sent_back > 0)) visibleMarks.push('sentBack')
+          if (inProgressCount > 0 || page.delivered > 0 || page.waiting_to_deliver.length > 0) visibleMarks.push('workItem')
+          if (waitingCount > 0) visibleMarks.push('waiting')
+          visibleMarks.push('delivered', 'afterDelivery')
+          const allOpen = page.stages.length > 0 && page.stages.every((stage) => openStages.has(stage.guid))
+          const toggleAllStages = () => setOpenStages(allOpen ? new Set() : new Set(page.stages.map((stage) => stage.guid)))
           return (
             <PipelineColumn>
-              <FirstScreen
-                testId="first-screen"
-                objective={projectData?.summary.objective}
-                summary={summary}
-                kpis={kpis}
-                onScrollToSteps={firstStage ? () => document.getElementById(stageAnchorId(firstStage.n))?.scrollIntoView({ behavior: 'smooth', block: 'start' }) : undefined}
-              >
-                <Overview page={page} openItems={openItems} openDelivered={openDelivered} />
+              <FirstScreen testId="first-screen" objective={projectData?.summary.objective} kpis={kpis}>
+                <Overview
+                  page={page}
+                  openStages={openStages}
+                  onToggleStage={toggleStage}
+                  onToggleAllStages={toggleAllStages}
+                  openItems={openItems}
+                  openDelivered={openDelivered}
+                  onOpenStep={(stage, step) => setOpenStep({ stage, step })}
+                  onShowStage={(stage) => setOpenStageModal(stage)}
+                />
+                <Key
+                  placement="sticky-bottom"
+                  marks={visibleMarks}
+                  measures={keyMeasuresOf(page.measures, new Set([...page.stages.flatMap((stage) => stage.marks), ...page.no_step].map((count) => count.measure)))}
+                />
               </FirstScreen>
-              <WalkSheet>
-                <Key measures={keyMeasuresOf(page.measures, new Set([...page.stages.flatMap((stage) => stage.marks), ...page.no_step].map((count) => count.measure)))} />
-                {!at && projectData && projectData.measures.length > 0 && (
+              {!at && projectData && projectData.measures.length > 0 && (
+                <WalkSheet>
                   <MeasureTrends measures={projectData.measures} onOpenItem={(id) => setOpenWorkItemId(id)} />
-                )}
-                {page.stages.map((stage) => (
-                  <StageWalk
-                    key={stage.guid}
-                    stage={stage}
-                    measures={page.measures}
-                    openItems={openItems}
-                    onOpenStep={(step) => setOpenStep({ stage, step })}
-                    processHref={href.process(projectId, at)}
-                  />
-                ))}
-                <PipelineEnd page={page} openItems={openItems} openDelivered={openDelivered} />
-              </WalkSheet>
+                </WalkSheet>
+              )}
             </PipelineColumn>
           )
         }}
       </Loading>
       <Tip />
       {picker && <Picker title={picker.title} items={picker.items} point={picker.point} onClose={closePicker} />}
-      {openStep && <StepModal stage={openStep.stage} step={openStep.step} processHref={href.process(projectId, at, openStep.step.guid)} onClose={closeStep} />}
-      {openWorkItemId && <WorkItemModal projectId={projectId} workItemId={openWorkItemId} at={at} stepProcesses={stepProcesses} onClose={closeWorkItem} />}
+      {openStageModal && loaded.status === 'ready' && (() => {
+        const list = loaded.data.stages
+        const idx = list.findIndex((s) => s.guid === openStageModal.guid)
+        const prevStage = idx > 0 ? list[idx - 1]! : null
+        const nextStage = idx >= 0 && idx + 1 < list.length ? list[idx + 1]! : null
+        return (
+          <StageModal
+            stage={openStageModal}
+            processHref={href.process(projectId, at)}
+            stepHref={(guid) => href.process(projectId, at, guid)}
+            prev={prevStage ? { label: `${String(prevStage.n).padStart(2, '0')} ${prevStage.name}`, onClick: () => setOpenStageModal(prevStage) } : null}
+            next={nextStage ? { label: `${String(nextStage.n).padStart(2, '0')} ${nextStage.name}`, onClick: () => setOpenStageModal(nextStage) } : null}
+            onClose={closeStageModal}
+          />
+        )
+      })()}
+      {openStep && loaded.status === 'ready' && (() => {
+        const flat = loaded.data.stages.flatMap((stage) => stage.steps.map((step) => ({ stage, step })))
+        const idx = flat.findIndex((entry) => entry.step.guid === openStep.step.guid)
+        const prevEntry = idx > 0 ? flat[idx - 1]! : null
+        const nextEntry = idx >= 0 && idx + 1 < flat.length ? flat[idx + 1]! : null
+        return (
+          <StepModal
+            stage={openStep.stage}
+            step={openStep.step}
+            processHref={href.process(projectId, at, openStep.step.guid)}
+            prev={prevEntry ? { label: `${prevEntry.stage.n}.${prevEntry.step.n} ${prevEntry.step.name}`, onClick: () => setOpenStep(prevEntry) } : null}
+            next={nextEntry ? { label: `${nextEntry.stage.n}.${nextEntry.step.n} ${nextEntry.step.name}`, onClick: () => setOpenStep(nextEntry) } : null}
+            onClose={closeStep}
+          />
+        )
+      })()}
+      {openWorkItemId && (
+        <WorkItemModal
+          projectId={projectId}
+          workItemId={openWorkItemId}
+          at={at}
+          stepProcesses={stepProcesses}
+          workflowStages={workflowStages}
+          onClose={closeWorkItem}
+        />
+      )}
     </Shell>
   )
 }
