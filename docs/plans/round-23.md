@@ -1,0 +1,200 @@
+# Round 23: /drillmaster:open opens the viewer inside Claude when it can (issue #42)
+
+Legend: 🟥 not built, already in a version of the plan Owner has seen; 🟧 not built, new or
+changed since the version Owner last saw; 🟩 built.
+
+Round 21 is #46 (being built), round 22 is left for #52 (being planned in another session);
+this is the next number no one uses.
+
+## Context
+
+Owner's words: "change request: /drillmaster:open should get agent to open the website inside
+claude, if done from claude cli".
+
+Today (round 11, #18) `/drillmaster:open` (`skills/open/SKILL.md`) calls `viewer_open({})`. The
+plugin's own MCP shim answers that tool (`server/src/mcp/shim.ts:39`, `viewerOpen`), whatever
+version the project pins. `openViewer` (`server/src/viewer.ts:27`) finds or starts the project's
+server, then, unless `DRILLMASTER_BROWSER=none`, runs `openInBrowser(url)`, which spawns the
+system opener (`cmd /c start`, `open`, `xdg-open`). The tool takes no arguments
+(`VIEWER_OPEN_TOOL.inputSchema`, `viewer.ts:14`); the shim ignores any it gets. The agent then
+gives the address as a markdown link. `drillmaster open` (`cli.ts:89`) uses the same
+`openViewer`.
+
+In the Claude desktop app's Code tab the agent has a built-in browser pane, the
+`mcp__Claude_Browser__*` tools. `preview_start({url})` opens a page in a new tab of that pane.
+Checked in this session: the pane opens a page served on `http://127.0.0.1:<port>/` from this
+machine at once, with no site approval asked. The pane can be closed or hidden behind another
+panel; `preview_start` then says so, and the app's `mcp__ccd_view__show_pane({pane: "preview"})`
+brings it forward. Claude Code also sets `CLAUDE_CODE_ENTRYPOINT=claude-desktop` in this
+environment, but only the agent knows which tools it has; see "Who decides" below.
+
+## What changes for Owner
+
+- 🟧 In the Claude desktop app's Code tab, `/drillmaster:open` opens the viewer in Claude's own
+  browser pane, beside the chat, and brings the pane forward. No system browser window opens.
+- 🟧 Everywhere else (a terminal CLI, an IDE extension, a cloud session) it does what it does
+  today: the system browser, plus the link.
+- 🟧 Either way the agent gives the address as a markdown link, and says when it started the
+  project's server.
+
+## Decisions (recommendations; Owner answers the questions below)
+
+### Which clients count as "inside Claude" (Q1, Q2)
+
+- 🟧 **Only the desktop app's built-in browser pane, with the `mcp__Claude_Browser__` prefix.**
+  That pane is part of Claude: Owner sees it beside the chat. The others don't count:
+  - 🟧 `mcp__remote-devices__Claude_Browser__*` (a cloud session linked to Owner's computer): the
+    project's server runs where the session runs, so `127.0.0.1` in the pane on Owner's computer
+    is a different machine. Today's behaviour.
+  - 🟧 **Claude in Chrome** (`mcp__claude-in-chrome__*`): it acts in Owner's own Chrome, a window
+    outside Claude, so it is no better than the system browser, which may be the same Chrome.
+    Today's behaviour (Q2).
+  - 🟧 Other browser tools an agent may have (the Playwright MCP, say): a browser Claude drives,
+    which Owner may not see at all. Today's behaviour.
+- 🟧 "From claude cli" is read as "from Claude Code", the CLI Owner runs in the desktop app's Code
+  tab. A **plain terminal CLI** has no pane: it keeps today's system browser plus link (Q1).
+
+### Who decides: the skill, from the agent's tools
+
+- 🟧 The skill decides, not the server: the agent knows whether it has `mcp__Claude_Browser__*`
+  tools (loaded, or listed as deferred); the MCP server doesn't. `CLAUDE_CODE_ENTRYPOINT` is not
+  used: it says which app runs Claude Code, not whether the pane's tools are on in this session.
+
+### Not opening the viewer twice
+
+- 🟧 `viewer_open` gets one optional argument, `system_browser` (boolean, default `true`). With
+  `system_browser: false` it finds or starts the server and gives the address, and spawns no
+  opener. `viewer_open({})` stays as today, so the CLI path, old skill texts and the tests that
+  call it are unchanged.
+- 🟧 Its text then says: `Not opened in the system browser (system_browser: false): open the
+  address in Claude's browser pane.` `DRILLMASTER_BROWSER=none` still wins over
+  `system_browser: true` and keeps its own text. With both `system_browser: false` and
+  `DRILLMASTER_BROWSER=none`, the `system_browser: false` text wins: it is what the agent acts on.
+- 🟧 The shim passes the call's arguments to `openViewer`; an argument other than a boolean
+  `system_browser` is refused (`isError: true`) with a text that names the one argument the tool
+  takes; the refusal starts no server and opens no browser. The project's server already refuses
+  unknown arguments the same way (zod `.strict()`, `app.ts:148-164`), and every caller today
+  passes `{}`.
+- 🟧 The tool description's first sentence says "in Owner's default browser, unless
+  system_browser is false", and it says what the argument is for: "Pass system_browser: false
+  when you open the address in a browser inside Claude yourself."
+- 🟧 `drillmaster open` (the CLI) is unchanged: it always uses the system browser unless
+  `DRILLMASTER_BROWSER=none`.
+
+### What the skill does
+
+- 🟧 **Which tools count, in the skill's own words:** only tools named `mcp__Claude_Browser__*`.
+  Not `mcp__remote-devices__Claude_Browser__*`, not Claude in Chrome (`mcp__claude-in-chrome__*`),
+  not any other browser tool: with those, `viewer_open({})` as today.
+- 🟧 **With the pane:** when the tools are only listed as deferred, load them in one ToolSearch
+  call, whose query the skill writes as one unbroken string:
+  `select:mcp__Claude_Browser__tabs_context,mcp__Claude_Browser__tabs_select,mcp__Claude_Browser__navigate,mcp__Claude_Browser__preview_start,mcp__ccd_view__show_pane`.
+  Then:
+  - 🟧 call `viewer_open({system_browser: false})`;
+  - 🟧 when it gives an address, call `tabs_context`. When a tab is already at that address's
+    origin, front it (`tabs_select`) and `navigate` it to the address, so a second
+    `/drillmaster:open` doesn't pile up tabs (Q4); otherwise `preview_start({url})`;
+  - 🟧 when `tabs_context`'s pane line or `preview_start`'s text says the pane is not displayed
+    (closed, hidden or covered), call `show_pane({pane: "preview"})`, on both paths: Owner asked
+    to see the viewer. `tabs_select` alone doesn't bring the pane on screen;
+  - 🟧 if the pane can't open it (a tool error, a refused site): call `viewer_open({})`, which
+    opens the system browser, and say the pane couldn't (Q3).
+- 🟧 **Without the pane:** `viewer_open({})`, as today.
+- 🟧 **Either way:** give the address as a markdown link, say where it was opened (Claude's
+  browser pane, or the system browser), say when the server was started, and point a folder that
+  is no project at `/drillmaster:setup`. Nothing else: don't read the viewer or describe it. In
+  a folder that is no project nothing is opened anywhere.
+
+## Build order
+
+Tests first in each step; each step leaves the suite green.
+
+1. 🟧 Plan (this file) and its row in `docs/plans/README.md`.
+2. 🟧 `viewer_open`'s argument:
+   - 🟧 `server/src/viewer.ts`: `VIEWER_OPEN_TOOL.inputSchema` gets `system_browser`, the
+     description changes as above;
+     `openViewer(projectDir, env, { systemBrowser = true, open = openInBrowser, startCommand } = {})`:
+     the opener injected so tests can see whether it ran, and `startCommand` passed to
+     `findOrStartProjectServer` so a unit test can start this build's server from the sources
+     (the `fromSources` command of `project-server.test.ts`, which moves to `test/helpers.ts`;
+     vitest has no tsx loader); the new text.
+   - 🟧 `server/src/mcp/shim.ts`: `viewerOpen(args)` passes `system_browser`, refuses other
+     arguments.
+   - 🟧 Unit tests (`server/test/unit/viewer-open.test.ts`, with a fake opener, a bare Drillmaster
+     repository with a pin (`pinByHand`) and the server started from the sources): `{}` opens once with the address; `system_browser: false` opens
+     nothing and gives its text; `DRILLMASTER_BROWSER=none` opens nothing, with its own text for
+     `true` and the `system_browser: false` text for `false`; not a project opens nothing.
+   - 🟧 `server/test/mcp/shim.test.ts`: the listed tool has the `system_browser` property;
+     `viewer_open({system_browser: false})` gives the exact text; a wrong argument (an unknown
+     one, and `system_browser: "no"`) is refused with `isError`, and starts no server: checked
+     right after the test that stops the server, nothing answers at its old address and
+     `daemon.json` is unchanged.
+3. 🟧 The skill and docs:
+   - 🟧 `skills/open/SKILL.md` as under "What the skill does"; its description says it opens the
+     viewer inside Claude when it can.
+   - 🟧 A unit test on the skill's text: it names `mcp__Claude_Browser__`, `system_browser: false`,
+     `show_pane` and the link, and it excludes `mcp__remote-devices__` and Claude in Chrome by
+     name.
+   - 🟧 `README.md`: the Skills table (`/drillmaster:open`), the tools table (`viewer_open`), "The
+     viewer".
+4. 🟧 Version (given by the Dispatcher, see "Stacking"), typecheck, full suite, `npm run bundle`
+   (`server/bundle/SOURCES.sha256` matches).
+5. 🟧 Sandbox (`sandbox-test` skill) and a test guide for Owner. The sandbox script runs only the
+   terminal `claude --plugin-dir`, with the sandbox's own `DRILLMASTER_HOME`; the Code tab has
+   neither. So:
+   - 🟧 **Terminal** (`sandbox.mjs start`, the sandbox's home): `/drillmaster:open` opens the
+     system browser, as today, with the link; in the no-project folder nothing opens.
+   - 🟧 **Desktop app's Code tab**: first `sandbox.mjs stop <dir>`, so no server of the sandbox's
+     home serves the same project. Owner installs `drillmaster` from the PR's branch in the
+     desktop app, and opens the sandbox's `project` and no-project folders as Code tab sessions.
+     The project's server then uses Owner's real `~/.drillmaster` (a sandbox project only adds
+     its own entry there). Owner checks: the viewer opens in the pane and the pane comes forward,
+     with the link, and no system browser window; again with the pane closed; a second time
+     reuses the tab; after stopping the server (the guide names the command: the pid in that
+     project's `daemon.json` under `~/.drillmaster`) it starts it and says so; in the no-project
+     folder nothing opens. Afterwards Owner installs the released plugin again. The guide gives
+     each command.
+   - 🟧 Before handing it over, the build session runs the pane steps itself in its own Code tab
+     session against the sandbox's server: `viewer_open`'s text with `system_browser: false`
+     through the sandbox's shim, then `tabs_context`, `preview_start`, the reused tab and
+     `show_pane`.
+
+## Risks
+
+- 🟧 Tab reuse matches by origin, and the port changes when the server restarts: after a
+  restart, an old tab stays at a dead address and a new tab opens. Accepted.
+- 🟧 The pane showing a "can't connect" page is not a tool error, so the fallback doesn't fire;
+  it would happen only if the server ran on another machine than the pane, for example a Code
+  tab session over SSH (not checked). Then Owner sees the pane's error page and still has the
+  link.
+- 🟧 A desktop agent may first read the built-in browser skill, one extra step. Accepted.
+
+## Stacking
+
+- 🟧 Other PRs bump the version too: #46 (round 21), #52 (round 22) and a PR from Gemini. Before
+  the PR is opened, the Dispatcher says where it goes in the stack and which version it gets; it
+  is linked with `gh stack link`. The change is a new optional tool argument and a skill change: a
+  minor bump.
+- 🟧 Issue #42's title still says `/devops-drillmaster:open`; it is renamed to
+  `/drillmaster:open` when the PR is opened, if Owner says so.
+
+## Questions for Owner
+
+Asked one at a time, each with a recommendation.
+
+- 🟧 Q1: Which clients count as "inside Claude"? Recommended: only the Claude desktop app's
+  built-in browser pane; a plain terminal CLI, an IDE extension and a cloud session keep today's
+  system browser plus link.
+- 🟧 Q2: Claude in Chrome? Recommended: it doesn't count; it opens Owner's own Chrome, outside
+  Claude.
+- 🟧 Q3: The pane is there but can't open the viewer. Recommended: fall back to the system
+  browser and say so. Alternative: only the link.
+- 🟧 Q4: A second `/drillmaster:open` with the viewer already in the pane. Recommended: reuse that
+  tab (front it and reload it). Alternative: a new tab every time.
+
+## Done when
+
+- 🟧 In the desktop app's Code tab, `/drillmaster:open` shows the viewer in Claude's browser pane,
+  with the link, and opens no system browser window.
+- 🟧 In a terminal CLI it does what it does today.
+- 🟧 The suite, typecheck and bundle pass, and the sandbox shows the guide's steps.
