@@ -42,15 +42,15 @@ the plugin `drillmaster`; round 20 (#44, PR #51, 0.17.0, merged) adds the closed
 
 ## What changes for agents
 
-- 🟥 `work_item_find` lists the project's work items and finds them by words, keys, state, where
+- 🟩 `work_item_find` lists the project's work items and finds them by words, keys, state, where
   they are, labels and what they wait for, in any session of the project, without a token. For
   example: the item Owner names by words ("the login thing") before resuming it; whether a ticket
   already has an item before starting one; what is open or waits for Owner; which items are at a
   step a workflow change touches; earlier work.
-- 🟥 `workflow_find` returns the parts of the workflow that refs name or words find, each with its
+- 🟩 `workflow_find` returns the parts of the workflow that refs name or words find, each with its
   full text and its links both ways: the rule behind Owner's feedback, what checks a rule or reads
   a label before a staged change, the part a finding's ref names.
-- 🟥 `work_item_status` also takes a key or a work item id instead of a token, so an agent can read
+- 🟩 `work_item_status` also takes a key or a work item id instead of a token, so an agent can read
   any item's status, its reports and traces at a step, and what waits for Owner, without resuming
   it and taking it over from the session working on it.
 - 🟥 The two find tools only read; `work_item_status` reads Owner's words for the item it names,
@@ -74,18 +74,18 @@ work_item_find({
 Every argument narrows the list: an item is returned when it passes all of them. Within a list
 argument (`keys`, `states`, `at`, `waiting`), an item passes when it matches any entry.
 
-- 🟥 **`text`:** words, split at whitespace; each word must appear, without case, as part of the
+- 🟩 **`text`:** words, split at whitespace; each word must appear, without case, as part of the
   item's key, work item id, title or description. A word may appear in any of them. (An old item's
   `issue` is already split into key and title, `nameOf`, issueKey.ts:80.)
-- 🟥 **`keys`:** exact keys, compared with `sameKey` (trimmed, without case) as resume compares
+- 🟩 **`keys`:** exact keys, compared with `sameKey` (trimmed, without case) as resume compares
   them, never format-checked, so `#118` finds an old item after a project sets a key pattern.
-- 🟥 **`states`:** left out, the open items: `isOpen` (work.ts:649), active, or an old item
+- 🟩 **`states`:** left out, the open items: `isOpen` (work.ts:649), active, or an old item
   delivered without Agent's post mortem. With `keys` and no `states`, every state, so an agent
   checking a ticket before `work_item_start` sees all its items: an abandoned one keeps its key,
   so the key can be neither started nor resumed (ask Owner which key to use); delivered ones gave
   it up and show earlier work on the ticket. An old item delivered without Agent's post mortem is
   `delivered` here, so `states: ["delivered"]` includes it.
-- 🟥 **`at`:** where the item is, each entry one of:
+- 🟩 **`at`:** where the item is, each entry one of:
   - `"2"`: anywhere in stage 2 (an all-digit entry is a stage number);
   - `"2.1"`: at step 2.1;
   - `"Build"`: anywhere in the stage of that name, matched as `target_stage` matches a name
@@ -102,11 +102,11 @@ argument (`keys`, `states`, `at`, `waiting`), an item passes when it matches any
   active one past its last step, is at nothing, so `at` leaves it out. An entry that names no
   stage or step of the latest version is refused, listing them and saying that `"0.1"` is always
   accepted.
-- 🟥 **Where an item is** is the position the viewer shows: `firstApplyingPosition` (work.ts:240)
+- 🟩 **Where an item is** is the position the viewer shows: `firstApplyingPosition` (work.ts:240)
   from the fold's position in the item's own version (`workflowOfWorkItem`, work.ts:69), with its
   labels, so a step its condition skips is passed over. An item whose gate at a step is pending is
   at that step.
-- 🟥 **`waiting`:** what the item waits for, one value per item, the first that applies:
+- 🟩 **`waiting`:** what the item waits for, one value per item, the first that applies:
   - `post_mortem`: an old item delivered without Agent's post mortem;
   - `owner`: an Owner gate or an Owner-decided skip is pending;
   - `agent`: a pending gate whose Drillmaster review failed (`pending_gate.review_failed`,
@@ -116,7 +116,7 @@ argument (`keys`, `states`, `at`, `waiting`), an item passes when it matches any
   - `deliver`: past its last step, ready to deliver;
   - `none`: the agent on it is doing its step.
   A closed item waits for nothing, so `waiting` leaves it out (`post_mortem` aside).
-- 🟥 **`labels`:** the dictionary Agent reports with start, gate and skip; each entry must hold:
+- 🟩 **`labels`:** the dictionary Agent reports with start, gate and skip; each entry must hold:
   `true` or `false` as reported, `null` not reported. For each item, a name means the label of
   that name in the item's own version, else in the latest version (new code: `namedLabelsOf`,
   state.ts:713, goes the other way, GUID to name), and the item is matched on what it reported for
@@ -124,8 +124,8 @@ argument (`keys`, `states`, `at`, `waiting`), an item passes when it matches any
   own. A row's `labels` may show a clashing name with `namedLabelsOf`'s suffix ("ui (in workflow
   1.3.0)"); the filter takes that shown name too, for that GUID. A name no version defines is
   refused; one only an in-between version defines matches no item and is not refused.
-- 🟥 **`limit`:** 1 to 200, default 30.
-- 🟥 **Refusals:** only an unknown or ambiguous `at` entry, an unknown label name, or values the
+- 🟩 **`limit`:** 1 to 200, default 30.
+- 🟩 **Refusals:** only an unknown or ambiguous `at` entry, an unknown label name, or values the
   schema refuses (a state or `waiting` value not listed, a `limit` out of range). The schema lists
   the values, so an agent sees them before it calls.
 
@@ -149,7 +149,7 @@ The result:
 }
 ```
 
-- 🟥 **A row:** `key` is null for an old item without one. `summary` is the first line of the
+- 🟩 **A row:** `key` is null for an old item without one. `summary` is the first line of the
   description, shortened as the viewer's list makes it (`oneLineSummaryOf`,
   workItemPage.ts:233). `stage` and `step` are named as the item's own version names them; `at`
   is the item's step as the latest version numbers it (`"0.1"` for the built-in step, null when
@@ -157,16 +157,16 @@ The result:
   labels the item waits for, whatever its `waiting` (a pending gate whose review failed can wait
   for labels too, work.ts:413); left out when it waits for none. `labels` is the item's reported
   dictionary, named as the item page names them (`namedLabelsOf`).
-- 🟥 **A closed row** has no `stage`, `step`, `at` or `waiting` (`post_mortem` aside), and says when
+- 🟩 **A closed row** has no `stage`, `step`, `at` or `waiting` (`post_mortem` aside), and says when
   it closed: `delivered_at`; or `abandoned_at`, `abandoned_at_step` ("2.1 Review the PR") and
   `abandoned_why` (its first line), from round 20's `abandoned`.
-- 🟥 **`waiting: "owner"` can be stale:** finding reads the fold only and does not run
+- 🟩 **`waiting: "owner"` can be stale:** finding reads the fold only and does not run
   `decideFromOwnerWords`, which `work_item_status` does (app.ts:998), so Owner may have answered in
   chat since. The result's `note` says so when a row waits for Owner, and so does the description.
-- 🟥 **Order:** with `text`, an item whose key or id equals a word comes first, then those whose
+- 🟩 **Order:** with `text`, an item whose key or id equals a word comes first, then those whose
   title holds every word, then the rest; within each, and without `text`, the most recent
   `last_activity` first.
-- 🟥 **`last_activity`:** the time of the item's latest event among these:
+- 🟩 **`last_activity`:** the time of the item's latest event among these:
   - the moves of `ITEM_MOVES` (closing.ts);
   - decisions on it: `gate_verdict`, `step_skip_decided`, `work_item_updated`,
     `work_item_delivered`, `work_item_abandoned`;
@@ -176,10 +176,10 @@ The result:
   Drillmaster's background records don't count (`post_mortem_written`, `labels_checked`,
   `labels_needed`, `owner_words_judged`, `owner_inputs_judged`, `friction_placed`,
   `late_measures_judged`, the measures): they are Drillmaster's reading, not work on the item.
-- 🟥 **`more`:** how many matched beyond `limit`. **`not_shown`:** of the items that pass every
+- 🟩 **`more`:** how many matched beyond `limit`. **`not_shown`:** of the items that pass every
   argument but `states`, how many each state left out, so an empty list of open items never hides
   delivered ones that match.
-- 🟥 **Cost:** one read of the log and one fold, as every tool does, plus one pass over the events
+- 🟩 **Cost:** one read of the log and one fold, as every tool does, plus one pass over the events
   that keeps each item's last activity in a map; never a pass per item.
 
 ## work_item_status by token, key or id
@@ -188,21 +188,21 @@ The result:
 work_item_status({token | key | work_item_id, stage?, step?})
 ```
 
-- 🟥 **Exactly one of `token`, `key` and `work_item_id`,** each only naming the item, checked by the
+- 🟩 **Exactly one of `token`, `key` and `work_item_id`,** each only naming the item, checked by the
   server as resume checks its two (the schema lists all three as optional, with no `oneOf`).
   Neither, or more than one, is refused, naming the three. In practice:
   `{"token": "..."}`, `{"key": "KEE-12"}`, `{"work_item_id": "wi_...", "step": "2.1"}`.
-- 🟥 **With `token`:** the item the token holds, as today; a voided token is refused with
+- 🟩 **With `token`:** the item the token holds, as today; a voided token is refused with
   `UNKNOWN_TOKEN`, which tells an agent another session took the item over.
-- 🟥 **With `key`:** compared with `sameKey`, never format-checked. Looked up by rank: the
+- 🟩 **With `key`:** compared with `sameKey`, never format-checked. Looked up by rank: the
   open items with the key (`openItemsWithKey`, work.ts:654); when none, the abandoned ones, which
   keep their key (`abandonedItemsWithKey`, work.ts:657); when none, the delivered ones, which hold
   no key but are the ticket's earlier work. The first rank with a match answers: one match there
   answers; several (two open items with one key in old data, two abandoned ones, several
   delivered ones) are refused, each with its `itemLine` (work.ts:677), saying to give the
   `work_item_id`. None at all is refused, pointing to `work_item_find`.
-- 🟥 **With `work_item_id`:** that item, in any state. An unknown id is refused.
-- 🟥 **One behaviour, whichever names the item** (Owner: "so what it actually need is token | key |
+- 🟩 **With `work_item_id`:** that item, in any state. An unknown id is refused.
+- 🟩 **One behaviour, whichever names the item** (Owner: "so what it actually need is token | key |
   work_item_id"): it reads Owner's words for that item (`decideFromOwnerWords`, app.ts:998) and
   returns `decided_in_chat` when they decided something, then the same status. So an agent that
   checks its own item by key sees Owner's decision as by token, and the texts that say "call
@@ -213,22 +213,22 @@ work_item_status({token | key | work_item_id, stage?, step?})
   read are the item's own window (`wordsWindowOf`, questions.ts:418-435), not the caller's
   session: an "approve KEE-2" said only in a Dispatcher's session decides nothing through a status
   call by key, as it decides nothing by token today.
-- 🟥 **The same answer:** `buildWorkStatus` (app.ts:2028-2076) is split into finding the item and
+- 🟩 **The same answer:** `buildWorkStatus` (app.ts:2028-2076) is split into finding the item and
   building its status, so every field is as today, `captured` with `stage` or `step` included,
   and a closed item answers as it does by token (round 20's `abandoned` block, a delivered item's
   summary). `session_stages` is the target of the session that last took the item up.
-- 🟥 **Nothing is taken up:** the hook binds only on take-up calls (`takenUpWorkItemId`), so the
+- 🟩 **Nothing is taken up:** the hook binds only on take-up calls (`takenUpWorkItemId`), so the
   session working on the item keeps its token. `work_item_status` is already in
   `READ_ONLY_TOOLS`. The trace of a call by key or id goes on the caller's own item, if any, with
   the other item's key in its `tool_input`; the Drillmaster tools page counts it as a
   `work_item_status` use there. The item read gains no session and no trace.
-- 🟥 **The schema:** `WorkItemStatusArgs` (app.ts:264, strict) gets `token` optional, `key` and
+- 🟩 **The schema:** `WorkItemStatusArgs` (app.ts:264, strict) gets `token` optional, `key` and
   `work_item_id`, and the exactly-one check. The status tool's own `token` description says "or
   `key` / `work_item_id` instead"; the shared `tokenProperty` (app.ts:269) is unchanged. `key`
   and `work_item_id` get descriptions. `WORK_CALLS.work_item_status` (app.ts:235), which the old
   `work_status` refusal shows, becomes `work_item_status({token} or {key} or {work_item_id}, with
   stage? or step? beside it)`. The `work` skill's `work_item_status({token})` stays right.
-- 🟥 **The description** says the item is named by any one of the three: your token for your own
+- 🟩 **The description** says the item is named by any one of the three: your token for your own
   work item, or a key or work item id for any work item of the project, without taking it over
   (to see another session's work, or an item `work_item_find` listed). `work_item_find`'s
   description points to it for one item's details.
@@ -243,23 +243,23 @@ workflow_find({
 })
 ```
 
-- 🟥 **`refs`:** parts by the refs feedback already uses, parsed and resolved by `refs.ts`
+- 🟩 **`refs`:** parts by the refs feedback already uses, parsed and resolved by `refs.ts`
   (`parseRef`, `resolveRef`): `rule pr 1.1`, `step 2.1`, `stage 2`, `label ui`, `policy pr`,
   `capture tests`, and the old kind names `refs.ts` maps (`input bug`, `metric ...`). An unknown
   ref is refused with refs.ts's message. A `tool` ref names a Drillmaster tool, not a part of the
   workflow, and is refused, saying so. `step 0.1` (and `stage 0`) in a version without stages is
   the built-in step, built here from `BUILT_IN_STAGE` (work.ts:42), since `resolveRef` finds no
   stage 0; in a version with stages it is refused as an unknown step.
-- 🟥 **`text`:** words, split at whitespace; each must appear, without case, as part of one part's
+- 🟩 **`text`:** words, split at whitespace; each must appear, without case, as part of one part's
   text: a rule's text, `verified_by`, id and policy name; a step's name, instruction, report lines
   and gate kind; a stage's name and purpose; a label's name and description; a capture's name,
   command and keep.
-- 🟥 **`version`:** an earlier workflow version, as `workflow_get` takes it; the latest by default.
+- 🟩 **`version`:** an earlier workflow version, as `workflow_get` takes it; the latest by default.
   Refs and numbers are read in that version. An unknown version is refused as `workflow_get`
   refuses it.
-- 🟥 With neither `refs` nor `text`, the call is refused, pointing to `workflow_get`. With both, the
+- 🟩 With neither `refs` nor `text`, the call is refused, pointing to `workflow_get`. With both, the
   parts the refs name and those the words find, each once.
-- 🟥 **The workflow read** is the fold's: `state.workflow` for the latest, `findVersion` for an
+- 🟩 **The workflow read** is the fold's: `state.workflow` for the latest, `findVersion` for an
   earlier one, both already migrated (`migrateWorkflow`, workflow.ts:283), so an old version's
   inputs and conditions are labels, with their GUIDs. A staged change is not read
   (`workflow_stage({action: "show"})` shows it).
@@ -291,19 +291,19 @@ The result:
 }
 ```
 
-- 🟥 **Full texts,** never shortened, and a step's rules inline with their texts, so a step's
+- 🟩 **Full texts,** never shortened, and a step's rules inline with their texts, so a step's
   policies and their text need no second call (the issue: "the policies ... that apply to a given
   step"). A workflow is small, so there is no `limit`.
-- 🟥 **Links are refs,** with a name where the agent needs one to read them, so an agent can pass
+- 🟩 **Links are refs,** with a name where the agent needs one to read them, so an agent can pass
   them to `refs` again or put them in a feedback ref or a staged change. A rule no step checks has
   `checked_by: []`; a label no condition reads has `used_by: []`. A step's and a stage's `labels`,
   and a label's `used_by`, come from the label names their `if` reads (`labelsOf`,
   conditions.ts:88). A step's `experiments` are the running experiments whose `affects` holds its
   GUID, and those without `affects`, which touch every step (workflow.ts:101-102), marked
   `affects: "every step"`.
-- 🟥 **Order:** the parts the refs name, in the refs' order; then the parts the words find, in the
+- 🟩 **Order:** the parts the refs name, in the refs' order; then the parts the words find, in the
   workflow's order (stages and their steps, policies and their rules, labels, captures).
-- 🟥 Fields a part doesn't have (`if`, `skippable`, `update`) are left out. Gate and skip kinds are
+- 🟩 Fields a part doesn't have (`if`, `skippable`, `update`) are left out. Gate and skip kinds are
   as the workflow writes them. The built-in step's part: name "do the work", gate `self`, no
   rules, in `{ref: "stage 0", name: "the work"}` as `BUILT_IN_STAGE` names it (work.ts:42-47).
 
@@ -311,7 +311,7 @@ The result:
 
 ### Scope (Q1, answered)
 
-- 🟥 **MCP tools only, for agents** (Owner's words above). No skill is added or changed: each tool's
+- 🟩 **MCP tools only, for agents** (Owner's words above). No skill is added or changed: each tool's
   description says what it does and when to use it. `work_item_find`'s: before resuming an item
   Owner names by words, before starting work that may already have an item, and that `owner` may
   be stale. `workflow_find`'s: to read the part a ref names, before a feedback ref, and before a
@@ -319,44 +319,44 @@ The result:
 
 ### The APIs (Q2)
 
-- 🟥 **`work_item_find` and `workflow_find` as written above,** shaped in the dialogue with Owner:
+- 🟩 **`work_item_find` and `workflow_find` as written above,** shaped in the dialogue with Owner:
   plain arguments, lists for any-of, `keys` and `at` in.
 
 ### Who calls them
 
-- 🟥 **Any agent in any session of the project,** bound to another item or to none: the tools take
+- 🟩 **Any agent in any session of the project,** bound to another item or to none: the tools take
   no token and change nothing. A Dispatcher in another folder reaches them through this project's
   server, as every tool.
-- 🟥 **Read-only in the traces:** both join `READ_ONLY_TOOLS` (toolNames.ts:39). Without this,
+- 🟩 **Read-only in the traces:** both join `READ_ONLY_TOOLS` (toolNames.ts:39). Without this,
   `isActingDrillmasterTool` (ownerInputs.ts:39), which takes every `work_*` and `workflow_*` call
   as acting, would read a find right after Owner's words as what those words led to. Tested.
-- 🟥 **No binding:** the hook binds a session only on a take-up call (`takenUpWorkItemId`,
+- 🟩 **No binding:** the hook binds a session only on a take-up call (`takenUpWorkItemId`,
   hooks.ts), so a find result full of `work_item_id`s binds nothing. Tested with a recorded
   payload.
-- 🟥 **A project pinned to an older Drillmaster** has no such tools: the shim lists and calls the
+- 🟩 **A project pinned to an older Drillmaster** has no such tools: the shim lists and calls the
   pinned server's tools (shim.ts:58-69, 76-85), and a call answers `Unknown tool` (app.ts:1016),
   as for any new tool.
-- 🟥 **Pointers:** the refusals that list items say "work_item_find finds work items by words, in
+- 🟩 **Pointers:** the refusals that list items say "work_item_find finds work items by words, in
   any state": `openItemOf`'s (app.ts:2124-2145), which resume and abandon share, so both get it;
   and the start's key refusals (app.ts:2103, 2110).
 
 ### work_item_status by token, key or id (Q3, Q5, answered)
 
-- 🟥 **In this round** (Owner's word: "big yes on work_item_status, fold into this please"), as
+- 🟩 **In this round** (Owner's word: "big yes on work_item_status, fold into this please"), as
   written under "work_item_status by token, key or id" above.
-- 🟥 **The three only name the item** (Owner's word: "so what it actually need is token | key |
+- 🟩 **The three only name the item** (Owner's word: "so what it actually need is token | key |
   work_item_id", then "then its all cool with me"): Owner's words are read whichever is given.
 
 ### Base (Q4, answered)
 
-- 🟥 **On main, as 0.18.0** (Owner's word: "44 merged, you can build on top of that"). Rounds 19
+- 🟩 **On main, as 0.18.0** (Owner's word: "44 merged, you can build on top of that"). Rounds 19
   and 20 are merged to main (PR #51 at 6e644c8, 0.17.0). This branch, cut from round 19's, is
   already in main, so it takes main in (a fast-forward, never a rebase) and its PR's base is
   main: nothing is left to stack on.
 
 ## Also changing
 
-- 🟥 Tests that list the tools: `test/api/api.test.ts:55-70` (`GET /tools`),
+- 🟩 Tests that list the tools: `test/api/api.test.ts:55-70` (`GET /tools`),
   `test/mcp/shim.test.ts:53-70`, `test/mcp/marketplace-install.test.ts:16`;
   `test/unit/markdown-descriptions.test.ts` (`text`, `keys`, `states`, `at`, `waiting`, `labels`,
   `limit`, `refs`, `version`, and `work_item_status`'s `key` and `work_item_id`, are not
@@ -391,7 +391,7 @@ Tests first in each phase; each phase leaves the suite green.
    experiment touches, and an experiment without `affects`; a capture by ref and by words; an
    old `input` ref; refs in their order; `refs` with `text`; `step 0.1` with and without stages;
    an unknown ref, a `tool` ref, an unknown `at` entry and label name refused.
-3. 🟥 The tools in app.ts (schemas with their enums, descriptions, refusals), `READ_ONLY_TOOLS`,
+3. 🟩 The tools in app.ts (schemas with their enums, descriptions, refusals), `READ_ONLY_TOOLS`,
    the refusals' pointer, and the tests under "Also changing". `work_item_status` by token, key
    or id: `buildWorkStatus` split into finding the item and building its status; the schema and
    `WORK_CALLS`. API tests: by key (an open item, an abandoned item

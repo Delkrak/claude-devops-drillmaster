@@ -278,7 +278,8 @@ export function findWorkItems(events: readonly DrillmasterEvent[], query: WorkIt
 export interface WorkflowPartsQuery {
   refs?: readonly string[]
   text?: string
-  version?: string
+  /** As workflow_get takes it: "1.2.0", or a major version as a number. */
+  version?: string | number
 }
 
 type Link = { ref: string; name: string; gate: WorkStep['gate'] }

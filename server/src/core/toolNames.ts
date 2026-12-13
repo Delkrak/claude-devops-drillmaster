@@ -36,6 +36,6 @@ export const tracedToolPattern = (tools: readonly string[]) => new RegExp(`(?:^|
 /** The calls that take up a work item, which bind the session to it. */
 export const TAKE_UP_TOOLS = ['work_item_start', 'work_item_resume'] as const
 /** The Drillmaster calls that only read: they lead to nothing. */
-export const READ_ONLY_TOOLS = ['workflow_get', 'work_item_status'] as const
+export const READ_ONLY_TOOLS = ['workflow_get', 'workflow_find', 'work_item_status', 'work_item_find'] as const
 /** The tool that hands in a work gate. */
 export const GATE_TOOL = 'work_item_gate'
