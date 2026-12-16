@@ -805,3 +805,67 @@ test('an abandoned work item has its own filter tab, says where it stopped, and 
   await detail.getByRole('button', { name: /Agent post-mortem/ }).click()
   await expect(detail).toContainText('ask Owner before starting')
 })
+
+test('opens a work item gathered timeline with approximate token usage, filtering, and expandable details', async ({ page }) => {
+  const { project, id } = await workItemId(page, '#2')
+  await page.goto(`${RUN_VIEWER}/#/p/${project}/items/${id}`)
+
+  await page.getByTestId('open-timeline-btn').click()
+  const modal = page.getByTestId('timeline-modal')
+  await expect(modal).toBeVisible()
+  await expect(modal.getByTestId('timeline-total-tokens')).toContainText('tok')
+
+  const entries = modal.getByTestId('timeline-entry')
+  const totalCount = await entries.count()
+  expect(totalCount).toBeGreaterThan(10)
+  await expect(entries.first().getByTestId('timeline-entry-tokens')).toContainText('tok')
+
+  // Expand the first entry and toggle raw JSON
+  await entries.first().getByRole('button').click()
+  const entryDetail = modal.getByTestId('timeline-entry-detail')
+  await expect(entryDetail).toBeVisible()
+  await expect(entryDetail).toContainText('chars')
+  await entryDetail.getByRole('button', { name: 'raw json' }).click()
+  await expect(entryDetail.getByTestId('timeline-raw-json')).toContainText('"work_item_id"')
+
+  // Filter by category and search
+  await modal.getByRole('button', { name: /reports & gates/ }).click()
+  const filteredCount = await entries.count()
+  expect(filteredCount).toBeGreaterThan(0)
+  expect(filteredCount).toBeLessThan(totalCount)
+  await expect(modal.getByTestId('timeline-footer-summary')).toContainText(`of ${totalCount} events`)
+
+  await modal.getByTestId('timeline-search').fill('nonexistent-xyz-term')
+  await expect(modal).toContainText('No gathered events match the current filter.')
+  await modal.getByTestId('timeline-search').fill('')
+  await expect(entries).toHaveCount(filteredCount)
+
+  // Sort toggle switches order
+  const firstBefore = await entries.first().innerText()
+  await modal.getByTestId('timeline-sort').click()
+  await expect(modal.getByTestId('timeline-sort')).toHaveText('newest first')
+  const firstAfter = await entries.first().innerText()
+  expect(firstAfter).not.toBe(firstBefore)
+
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('timeline-modal')).toHaveCount(0)
+})
+
+test('opens the gathered timeline from the work item popup modal and Escape closes only the timeline', async ({ page }) => {
+  const project = await servedProject(page, RUN_VIEWER)
+  await page.goto(`${RUN_VIEWER}/#/p/${project}/workflow?at=${MOCK_MOMENT}`)
+  await page.getByTestId('workflow-overview').getByTestId('item-box').first().click()
+  const itemPopup = page.getByTestId('work-item-popup')
+  await expect(itemPopup).toBeVisible()
+
+  await itemPopup.getByTestId('open-timeline-btn').click()
+  const timelineModal = page.getByTestId('timeline-modal')
+  await expect(timelineModal).toBeVisible()
+  await expect(timelineModal).toContainText('as of 20 Nov, 19:10 UTC')
+  await expect(timelineModal.getByTestId('timeline-total-tokens')).toContainText('tok')
+
+  // Escape closes only the timeline modal, keeping the work item popup open
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('timeline-modal')).toHaveCount(0)
+  await expect(itemPopup).toBeVisible()
+})

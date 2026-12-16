@@ -197,3 +197,21 @@ test('the work item labels, label checks and handed-in files @screens', async ({
   await page.getByTestId('key-format').waitFor()
   await page.screenshot({ path: path.join(SCREENS, 'labels-3-workflow.png') })
 })
+
+test('the work item gathered timeline modal @screens', async ({ page }) => {
+  mkdirSync(SCREENS, { recursive: true })
+  const { project } = (await (await page.request.get(`${RUN_VIEWER}/api/served`)).json()) as { project: string }
+  const items = ((await (await page.request.get(`${RUN_VIEWER}/api/projects/${project}/work-items`)).json()) as { items: { issue: string; work_item_id: string }[] }).items
+  const id = items.find((item) => item.issue === '#2')!.work_item_id
+  await page.goto(`${RUN_VIEWER}/#/p/${project}/items/${id}`)
+  await page.getByTestId('open-timeline-btn').click()
+  const modal = page.getByTestId('timeline-modal')
+  await modal.getByTestId('timeline-entry').first().waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  await page.screenshot({ path: path.join(SCREENS, 'timeline-0-overview.png') })
+  await modal.getByTestId('timeline-entry').nth(3).getByRole('button').click()
+  await page.screenshot({ path: path.join(SCREENS, 'timeline-1-expanded.png') })
+  await modal.getByRole('button', { name: /reports & gates/ }).click()
+  await modal.getByTestId('timeline-entry').first().getByRole('button').click()
+  await page.screenshot({ path: path.join(SCREENS, 'timeline-2-filtered.png') })
+})
