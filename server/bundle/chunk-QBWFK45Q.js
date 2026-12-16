@@ -10,7 +10,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-KZAEOL52.js";
+} from "./chunk-6A2MYJ6W.js";
 
 // src/projectServer.ts
 import { spawn as spawn2 } from "node:child_process";
@@ -21036,8 +21036,24 @@ function inStagingOrder(events) {
   for (const waiting of waitingFor.values()) for (const event of waiting) if (!emitted.has(event.id)) emit(event);
   return ordered;
 }
+var knownStates = /* @__PURE__ */ new WeakMap();
+var foldCounter = { full: 0 };
+function registerFold(events, state) {
+  knownStates.set(events, state);
+}
 function foldState(events) {
-  const state = {
+  const known = knownStates.get(events);
+  if (known) return known;
+  foldCounter.full++;
+  return replay(events);
+}
+function replay(events) {
+  const state = emptyState();
+  for (const event of inStagingOrder(events)) applyEvent(state, event);
+  return state;
+}
+function emptyState() {
+  return {
     initialized: false,
     retros: {},
     latestRetroId: null,
@@ -21062,320 +21078,326 @@ function foldState(events) {
     goThrough: {},
     goThroughVersions: []
   };
-  for (const event of inStagingOrder(events)) {
-    state.eventCount++;
-    switch (event.type) {
-      case "change_staged":
-      case "stage_rebased":
-      case "stage_handed_in":
-      case "stage_decided":
-      case "stage_dropped":
-        foldStaging(state, event);
-        break;
-      case "project_initialized": {
-        const workflow = migrateWorkflow(event.workflow);
-        state.initialized = true;
-        state.workflow = workflow;
-        state.versions = [workflow];
-        break;
+}
+function applyEvent(state, event) {
+  state.eventCount++;
+  switch (event.type) {
+    case "change_staged":
+    case "stage_rebased":
+    case "stage_handed_in":
+    case "stage_decided":
+    case "stage_dropped":
+      foldStaging(state, event);
+      break;
+    case "project_initialized": {
+      const workflow = migrateWorkflow(event.workflow);
+      state.initialized = true;
+      state.workflow = workflow;
+      state.versions = [workflow];
+      break;
+    }
+    case "workflow_changed": {
+      const workflow = migrateWorkflow(event.workflow, state.workflow);
+      state.workflow = workflow;
+      state.stagingWordsSince = event.id;
+      state.stagingWordsUsed = {};
+      state.stageAsk = null;
+      state.versions.push(workflow);
+      if (event.go_through?.length) state.goThrough[workflow.version] = event.go_through;
+      if (event.staged?.changes.length && event.staged.changes.every((change) => change.open_items === "go_through")) state.goThroughVersions.push(workflow.version);
+      if (event.staged) {
+        state.staged = null;
+        state.latestStagingEvent = event.id;
+        state.openRetroId = null;
       }
-      case "workflow_changed": {
-        const workflow = migrateWorkflow(event.workflow, state.workflow);
-        state.workflow = workflow;
-        state.stagingWordsSince = event.id;
-        state.stagingWordsUsed = {};
-        state.stageAsk = null;
-        state.versions.push(workflow);
-        if (event.go_through?.length) state.goThrough[workflow.version] = event.go_through;
-        if (event.staged?.changes.length && event.staged.changes.every((change) => change.open_items === "go_through")) state.goThroughVersions.push(workflow.version);
-        if (event.staged) {
-          state.staged = null;
-          state.latestStagingEvent = event.id;
-          state.openRetroId = null;
-        }
-        if (event.retro_id && event.proposal !== void 0) state.retros[event.retro_id]?.applied.push(event.proposal);
-        if (event.retro_id && event.plan !== void 0) {
-          const plan = state.retros[event.retro_id]?.plan;
-          if (plan?.n === event.plan) plan.applied = true;
-        }
-        break;
-      }
-      case "retrospective_ran":
-        state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null };
-        state.latestRetroId = event.retro_id;
-        state.openRetroId = event.retro_id;
-        if (state.staged && !state.staged.retro_ids.includes(event.retro_id)) state.staged.retro_ids.push(event.retro_id);
-        break;
-      case "owner_decided": {
-        const retro = state.retros[event.retro_id];
-        if (retro) {
-          retro.approved = [.../* @__PURE__ */ new Set([...retro.approved, ...event.approved])];
-          retro.declined = [.../* @__PURE__ */ new Set([...retro.declined, ...event.declined])];
-        }
-        break;
-      }
-      case "retrospective_planned": {
-        const retro = state.retros[event.retro_id];
-        if (retro) {
-          retro.plan = {
-            n: (retro.plan?.n ?? 0) + 1,
-            agreed: event.agreed,
-            changes: event.changes,
-            experiment: event.experiment,
-            ...event.experiment_problem ? { experiment_problem: event.experiment_problem } : {},
-            dropped: event.dropped,
-            decided: null,
-            applied: false
-          };
-        }
-        break;
-      }
-      case "plan_decided": {
+      if (event.retro_id && event.proposal !== void 0) state.retros[event.retro_id]?.applied.push(event.proposal);
+      if (event.retro_id && event.plan !== void 0) {
         const plan = state.retros[event.retro_id]?.plan;
-        if (plan?.n === event.plan) plan.decided = event.approved ? "approved" : "declined";
-        break;
+        if (plan?.n === event.plan) plan.applied = true;
       }
-      case "owner_commented":
-        state.ownerComments[event.question] = event.comment;
-        break;
-      case "stage_asked":
-        state.stageAsk = { event: event.id, at: event.at, staging: event.staging, key: event.key, ask: event.ask, on_version: event.on_version };
-        break;
-      case "stage_ask_answered":
-        if (state.stageAsk?.event === event.ask) state.stageAsk = null;
-        break;
-      case "owner_words_judged":
-        if (!event.error) {
-          for (const judged of event.judged) {
-            state.ownerWordsJudged[judged.question] = judged.last_words;
-            if (judged.undecided_why) state.ownerWordsUndecided[judged.question] = judged.undecided_why;
-            else delete state.ownerWordsUndecided[judged.question];
-          }
-        }
-        break;
-      case "owner_asked":
-        state.ownerAsked[event.tool_use_id] = event.questions;
-        break;
-      case "session_registered":
-        state.sessions[event.session_id] ??= newSession(event.session_id);
-        break;
-      case "work_item_started": {
-        const named = namedOf(event);
-        state.workItems[event.work_item_id] = {
-          work_item_id: event.work_item_id,
-          ...named,
-          issue: nameOf(named),
-          description: event.description ?? "",
-          workflow_version: toSemver(event.workflow_version),
-          token_hash: event.token_hash,
-          stage: event.stage,
-          step: event.step,
-          pending_gate: null,
-          gates_done: event.stage === null,
-          status: "active",
-          abandoned: null,
-          pr: null,
-          summary: null,
-          artifacts: [],
-          labels: {},
-          sessions: [],
-          held_by: null,
-          taken_up_in_call: false,
-          stopped: null,
-          started_at: event.at,
-          traces: 0,
-          reports: 0,
-          assumptions: [],
-          rejections: 0,
-          passed_step_guids: [],
-          skipped_step_guids: [],
-          condition_skipped_step_guids: [],
-          pending_skip: null,
-          target_stage_guid: event.target_stage_guid ?? null,
-          stage_guids: event.stage_guids ?? null,
-          resumed: 0,
-          last_update: null,
-          owner_approved_step_guids: [],
-          owner_gates_for_drillmaster: [],
-          post_mortems: []
+      break;
+    }
+    case "retrospective_ran":
+      state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null };
+      state.latestRetroId = event.retro_id;
+      state.openRetroId = event.retro_id;
+      if (state.staged && !state.staged.retro_ids.includes(event.retro_id)) state.staged.retro_ids.push(event.retro_id);
+      break;
+    case "owner_decided": {
+      const retro = state.retros[event.retro_id];
+      if (retro) {
+        retro.approved = [.../* @__PURE__ */ new Set([...retro.approved, ...event.approved])];
+        retro.declined = [.../* @__PURE__ */ new Set([...retro.declined, ...event.declined])];
+      }
+      break;
+    }
+    case "retrospective_planned": {
+      const retro = state.retros[event.retro_id];
+      if (retro) {
+        retro.plan = {
+          n: (retro.plan?.n ?? 0) + 1,
+          agreed: event.agreed,
+          changes: event.changes,
+          experiment: event.experiment,
+          ...event.experiment_problem ? { experiment_problem: event.experiment_problem } : {},
+          dropped: event.dropped,
+          decided: null,
+          applied: false
         };
-        if (event.session_id) takeUp(state, state.workItems[event.work_item_id], event.session_id, event.at, true);
-        break;
       }
-      case "work_item_edited": {
-        const item = state.workItems[event.work_item_id];
-        if (item) {
-          if (event.changes.key) item.key = event.changes.key.to;
-          if (event.changes.title) item.title = event.changes.title.to;
-          if (event.changes.description) item.description = event.changes.description.to;
-          item.issue = nameOf(item);
+      break;
+    }
+    case "plan_decided": {
+      const plan = state.retros[event.retro_id]?.plan;
+      if (plan?.n === event.plan) plan.decided = event.approved ? "approved" : "declined";
+      break;
+    }
+    case "owner_commented":
+      state.ownerComments[event.question] = event.comment;
+      break;
+    case "stage_asked":
+      state.stageAsk = { event: event.id, at: event.at, staging: event.staging, key: event.key, ask: event.ask, on_version: event.on_version };
+      break;
+    case "stage_ask_answered":
+      if (state.stageAsk?.event === event.ask) state.stageAsk = null;
+      break;
+    case "owner_words_judged":
+      if (!event.error) {
+        for (const judged of event.judged) {
+          state.ownerWordsJudged[judged.question] = judged.last_words;
+          if (judged.undecided_why) state.ownerWordsUndecided[judged.question] = judged.undecided_why;
+          else delete state.ownerWordsUndecided[judged.question];
         }
-        break;
       }
-      case "work_reported": {
-        const item = state.workItems[event.work_item_id];
-        if (item) {
-          item.reports++;
-          item.artifacts.push(...event.artifacts ?? []);
-          if (event.kind === "assumption") item.assumptions.push({ text: event.text, stage: event.stage, step: event.step });
-        }
-        break;
+      break;
+    case "owner_asked":
+      state.ownerAsked[event.tool_use_id] = event.questions;
+      break;
+    case "session_registered":
+      state.sessions[event.session_id] ??= newSession(event.session_id);
+      break;
+    case "work_item_started": {
+      const named = namedOf(event);
+      state.workItems[event.work_item_id] = {
+        work_item_id: event.work_item_id,
+        ...named,
+        issue: nameOf(named),
+        description: event.description ?? "",
+        workflow_version: toSemver(event.workflow_version),
+        token_hash: event.token_hash,
+        stage: event.stage,
+        step: event.step,
+        pending_gate: null,
+        gates_done: event.stage === null,
+        status: "active",
+        abandoned: null,
+        pr: null,
+        summary: null,
+        artifacts: [],
+        labels: {},
+        sessions: [],
+        held_by: null,
+        taken_up_in_call: false,
+        stopped: null,
+        started_at: event.at,
+        traces: 0,
+        reports: 0,
+        assumptions: [],
+        rejections: 0,
+        passed_step_guids: [],
+        skipped_step_guids: [],
+        condition_skipped_step_guids: [],
+        pending_skip: null,
+        target_stage_guid: event.target_stage_guid ?? null,
+        stage_guids: event.stage_guids ?? null,
+        resumed: 0,
+        last_update: null,
+        owner_approved_step_guids: [],
+        owner_gates_for_drillmaster: [],
+        post_mortems: []
+      };
+      if (event.session_id) takeUp(state, state.workItems[event.work_item_id], event.session_id, event.at, true);
+      break;
+    }
+    case "work_item_edited": {
+      const item = state.workItems[event.work_item_id];
+      if (item) {
+        if (event.changes.key) item.key = event.changes.key.to;
+        if (event.changes.title) item.title = event.changes.title.to;
+        if (event.changes.description) item.description = event.changes.description.to;
+        item.issue = nameOf(item);
       }
-      case "gate_submitted": {
-        const item = state.workItems[event.work_item_id];
-        if (item) {
-          item.reports++;
-          item.artifacts.push(...event.artifacts ?? []);
-          if (event.gate !== "self") item.pending_gate = { stage: event.stage, step: event.step, gate: event.gate, text: event.text };
-        }
-        break;
+      break;
+    }
+    case "work_reported": {
+      const item = state.workItems[event.work_item_id];
+      if (item) {
+        item.reports++;
+        item.artifacts.push(...event.artifacts ?? []);
+        if (event.kind === "assumption") item.assumptions.push({ text: event.text, stage: event.stage, step: event.step });
       }
-      case "gate_verdict": {
-        delete state.ownerComments[questionKeyOf({ kind: "owner_gate", work_item_id: event.work_item_id, stage: event.stage, step: event.step })];
-        const item = state.workItems[event.work_item_id];
-        if (item) {
-          item.pending_gate = null;
+      break;
+    }
+    case "gate_submitted": {
+      const item = state.workItems[event.work_item_id];
+      if (item) {
+        item.reports++;
+        item.artifacts.push(...event.artifacts ?? []);
+        if (event.gate !== "self") item.pending_gate = { stage: event.stage, step: event.step, gate: event.gate, text: event.text };
+      }
+      break;
+    }
+    case "gate_verdict": {
+      delete state.ownerComments[questionKeyOf({ kind: "owner_gate", work_item_id: event.work_item_id, stage: event.stage, step: event.step })];
+      const item = state.workItems[event.work_item_id];
+      if (item) {
+        item.pending_gate = null;
+        item.stage = event.next.stage;
+        item.step = event.next.step;
+        item.gates_done = event.done;
+        if (!event.accepted) item.rejections++;
+        if (!event.accepted && event.by === "owner") item.assumptions = item.assumptions.filter((assumption) => assumption.stage !== event.stage || assumption.step !== event.step);
+        const guid3 = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step);
+        if (event.accepted && guid3) item.passed_step_guids.push(guid3);
+        if (event.accepted && guid3 && event.by === "owner" && !item.owner_approved_step_guids.includes(guid3)) item.owner_approved_step_guids.push(guid3);
+      }
+      break;
+    }
+    case "review_failed": {
+      const item = state.workItems[event.work_item_id];
+      if (item?.pending_gate) item.pending_gate.review_failed = event.error;
+      break;
+    }
+    case "work_item_delivered": {
+      const item = state.workItems[event.work_item_id];
+      if (item && item.status === "active") {
+        item.status = "delivered";
+        item.pr = event.pr ?? null;
+        item.summary = event.summary ?? null;
+        item.artifacts.push(...event.artifacts ?? []);
+      }
+      if (item) item.held_by = null;
+      break;
+    }
+    case "work_item_abandoned": {
+      const item = state.workItems[event.work_item_id];
+      if (item && item.status === "active") {
+        item.status = "abandoned";
+        item.abandoned = { at: event.at, why: event.why, quote: event.quote, owner_words: event.owner_words, stage: event.stage, step: event.step };
+        item.pending_gate = null;
+        item.pending_skip = null;
+      }
+      if (item) item.held_by = null;
+      break;
+    }
+    case "work_item_resumed": {
+      const item = state.workItems[event.work_item_id];
+      if (item) {
+        Object.assign(item, { token_hash: event.token_hash, target_stage_guid: event.target_stage_guid ?? null, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1, stopped: null });
+        if (event.session_id) takeUp(state, item, event.session_id, event.at, true);
+      }
+      break;
+    }
+    case "work_item_stopped": {
+      const item = state.workItems[event.work_item_id];
+      if (item) {
+        release(state, item, "stopped", event.at);
+        item.stopped = { at: event.at, why: event.why, stage: event.stage, step: event.step, implicit: event.implicit ?? null };
+      }
+      break;
+    }
+    case "work_item_updated": {
+      const item = state.workItems[event.work_item_id];
+      if (item) {
+        const kept = new Set(event.kept);
+        const sentBack = item.owner_approved_step_guids.filter((guid3) => !kept.has(guid3) && !item.owner_gates_for_drillmaster.includes(guid3));
+        Object.assign(item, {
+          workflow_version: event.to_version,
+          owner_gates_for_drillmaster: [...item.owner_gates_for_drillmaster, ...sentBack],
+          stage: event.resumes_at.stage,
+          step: event.resumes_at.step,
+          pending_gate: null,
+          gates_done: event.done,
+          passed_step_guids: item.passed_step_guids.filter((guid3) => kept.has(guid3)),
+          skipped_step_guids: item.skipped_step_guids.filter((guid3) => kept.has(guid3)),
+          condition_skipped_step_guids: item.condition_skipped_step_guids.filter((guid3) => kept.has(guid3)),
+          last_update: { from_version: event.from_version, to_version: event.to_version }
+        });
+      }
+      break;
+    }
+    case "step_skip_requested": {
+      const item = state.workItems[event.work_item_id];
+      if (item && event.decided_by !== "self") item.pending_skip = { stage: event.stage, step: event.step, decided_by: event.decided_by, why: event.why };
+      break;
+    }
+    case "step_skip_decided": {
+      delete state.ownerComments[questionKeyOf({ kind: "step_skip", work_item_id: event.work_item_id, stage: event.stage, step: event.step })];
+      const item = state.workItems[event.work_item_id];
+      if (item) {
+        item.pending_skip = null;
+        const guid3 = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step);
+        if (event.accepted) {
+          if (guid3) item.skipped_step_guids.push(guid3);
+          if (guid3 && event.by === "condition") item.condition_skipped_step_guids.push(guid3);
+          if (event.by === "condition" && item.pending_gate?.stage === event.stage && item.pending_gate.step === event.step) item.pending_gate = null;
           item.stage = event.next.stage;
           item.step = event.next.step;
           item.gates_done = event.done;
-          if (!event.accepted) item.rejections++;
-          if (!event.accepted && event.by === "owner") item.assumptions = item.assumptions.filter((assumption) => assumption.stage !== event.stage || assumption.step !== event.step);
-          const guid3 = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step);
-          if (event.accepted && guid3) item.passed_step_guids.push(guid3);
-          if (event.accepted && guid3 && event.by === "owner" && !item.owner_approved_step_guids.includes(guid3)) item.owner_approved_step_guids.push(guid3);
         }
-        break;
       }
-      case "review_failed": {
-        const item = state.workItems[event.work_item_id];
-        if (item?.pending_gate) item.pending_gate.review_failed = event.error;
-        break;
-      }
-      case "work_item_delivered": {
-        const item = state.workItems[event.work_item_id];
-        if (item && item.status === "active") {
-          item.status = "delivered";
-          item.pr = event.pr ?? null;
-          item.summary = event.summary ?? null;
-          item.artifacts.push(...event.artifacts ?? []);
-        }
-        if (item) item.held_by = null;
-        break;
-      }
-      case "work_item_abandoned": {
-        const item = state.workItems[event.work_item_id];
-        if (item && item.status === "active") {
-          item.status = "abandoned";
-          item.abandoned = { at: event.at, why: event.why, quote: event.quote, owner_words: event.owner_words, stage: event.stage, step: event.step };
-          item.pending_gate = null;
-          item.pending_skip = null;
-        }
-        if (item) item.held_by = null;
-        break;
-      }
-      case "work_item_resumed": {
-        const item = state.workItems[event.work_item_id];
-        if (item) {
-          Object.assign(item, { token_hash: event.token_hash, target_stage_guid: event.target_stage_guid ?? null, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1, stopped: null });
-          if (event.session_id) takeUp(state, item, event.session_id, event.at, true);
-        }
-        break;
-      }
-      case "work_item_stopped": {
-        const item = state.workItems[event.work_item_id];
-        if (item) {
-          release(state, item, "stopped", event.at);
-          item.stopped = { at: event.at, why: event.why, stage: event.stage, step: event.step, implicit: event.implicit ?? null };
-        }
-        break;
-      }
-      case "work_item_updated": {
-        const item = state.workItems[event.work_item_id];
-        if (item) {
-          const kept = new Set(event.kept);
-          const sentBack = item.owner_approved_step_guids.filter((guid3) => !kept.has(guid3) && !item.owner_gates_for_drillmaster.includes(guid3));
-          Object.assign(item, {
-            workflow_version: event.to_version,
-            owner_gates_for_drillmaster: [...item.owner_gates_for_drillmaster, ...sentBack],
-            stage: event.resumes_at.stage,
-            step: event.resumes_at.step,
-            pending_gate: null,
-            gates_done: event.done,
-            passed_step_guids: item.passed_step_guids.filter((guid3) => kept.has(guid3)),
-            skipped_step_guids: item.skipped_step_guids.filter((guid3) => kept.has(guid3)),
-            condition_skipped_step_guids: item.condition_skipped_step_guids.filter((guid3) => kept.has(guid3)),
-            last_update: { from_version: event.from_version, to_version: event.to_version }
-          });
-        }
-        break;
-      }
-      case "step_skip_requested": {
-        const item = state.workItems[event.work_item_id];
-        if (item && event.decided_by !== "self") item.pending_skip = { stage: event.stage, step: event.step, decided_by: event.decided_by, why: event.why };
-        break;
-      }
-      case "step_skip_decided": {
-        delete state.ownerComments[questionKeyOf({ kind: "step_skip", work_item_id: event.work_item_id, stage: event.stage, step: event.step })];
-        const item = state.workItems[event.work_item_id];
-        if (item) {
-          item.pending_skip = null;
-          const guid3 = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step);
-          if (event.accepted) {
-            if (guid3) item.skipped_step_guids.push(guid3);
-            if (guid3 && event.by === "condition") item.condition_skipped_step_guids.push(guid3);
-            if (event.by === "condition" && item.pending_gate?.stage === event.stage && item.pending_gate.step === event.step) item.pending_gate = null;
-            item.stage = event.next.stage;
-            item.step = event.next.step;
-            item.gates_done = event.done;
-          }
-        }
-        break;
-      }
-      case "labels_reported": {
-        const item = state.workItems[event.work_item_id];
-        if (item) for (const label of event.labels) item.labels[label.guid] = { name: label.name, value: label.value };
-        break;
-      }
-      case "input_set": {
-        const item = state.workItems[event.work_item_id];
-        if (!item) break;
-        for (const label of labelsOfInputSet(findVersion(state, item.workflow_version)?.labels ?? [], event.name, event.value)) item.labels[label.guid] = { name: label.name, value: label.value };
-        if (event.goes_back) {
-          const kept = new Set(event.goes_back.kept);
-          Object.assign(item, {
-            stage: event.goes_back.to.stage,
-            step: event.goes_back.to.step,
-            gates_done: false,
-            passed_step_guids: item.passed_step_guids.filter((guid3) => kept.has(guid3)),
-            skipped_step_guids: item.skipped_step_guids.filter((guid3) => kept.has(guid3)),
-            condition_skipped_step_guids: item.condition_skipped_step_guids.filter((guid3) => kept.has(guid3))
-          });
-        }
-        break;
-      }
-      case "post_mortem_written": {
-        const item = state.workItems[event.work_item_id];
-        if (item) item.post_mortems.push(event.author);
-        break;
-      }
-      case "session_bound": {
-        const item = state.workItems[event.work_item_id];
-        if (item?.taken_up_in_call) break;
-        if (item) takeUp(state, item, event.session_id, event.at, false);
-        else (state.sessions[event.session_id] ??= newSession(event.session_id)).work_item_id = event.work_item_id;
-        break;
-      }
-      case "work_trace":
-        state.traceCount++;
-        if (event.hook === "PreToolUse" && event.agent_answers?.length && event.tool_use_id) state.agentFilledIn[event.tool_use_id] = true;
-        if (event.work_item_id) {
-          const item = state.workItems[event.work_item_id];
-          if (item) item.traces++;
-        }
-        break;
+      break;
     }
+    case "labels_reported": {
+      const item = state.workItems[event.work_item_id];
+      if (item) for (const label of event.labels) item.labels[label.guid] = { name: label.name, value: label.value };
+      break;
+    }
+    case "input_set": {
+      const item = state.workItems[event.work_item_id];
+      if (!item) break;
+      for (const label of labelsOfInputSet(findVersion(state, item.workflow_version)?.labels ?? [], event.name, event.value)) item.labels[label.guid] = { name: label.name, value: label.value };
+      if (event.goes_back) {
+        const kept = new Set(event.goes_back.kept);
+        Object.assign(item, {
+          stage: event.goes_back.to.stage,
+          step: event.goes_back.to.step,
+          gates_done: false,
+          passed_step_guids: item.passed_step_guids.filter((guid3) => kept.has(guid3)),
+          skipped_step_guids: item.skipped_step_guids.filter((guid3) => kept.has(guid3)),
+          condition_skipped_step_guids: item.condition_skipped_step_guids.filter((guid3) => kept.has(guid3))
+        });
+      }
+      break;
+    }
+    case "post_mortem_written": {
+      const item = state.workItems[event.work_item_id];
+      if (item) item.post_mortems.push(event.author);
+      break;
+    }
+    case "session_bound": {
+      const item = state.workItems[event.work_item_id];
+      if (item?.taken_up_in_call) break;
+      if (item) takeUp(state, item, event.session_id, event.at, false);
+      else (state.sessions[event.session_id] ??= newSession(event.session_id)).work_item_id = event.work_item_id;
+      break;
+    }
+    case "work_trace":
+      state.traceCount++;
+      if (event.hook === "PreToolUse" && event.agent_answers?.length && event.tool_use_id) state.agentFilledIn[event.tool_use_id] = true;
+      if (event.work_item_id) {
+        const item = state.workItems[event.work_item_id];
+        if (item) item.traces++;
+      }
+      break;
   }
-  return state;
+}
+function withTrace(state, event) {
+  const next = { ...state, eventCount: state.eventCount + 1, traceCount: state.traceCount + 1 };
+  if (event.hook === "PreToolUse" && event.agent_answers?.length && event.tool_use_id) next.agentFilledIn = { ...state.agentFilledIn, [event.tool_use_id]: true };
+  const item = event.work_item_id ? state.workItems[event.work_item_id] : void 0;
+  if (item) next.workItems = { ...state.workItems, [item.work_item_id]: { ...item, traces: item.traces + 1 } };
+  return next;
 }
 var STAGING_TYPES = /* @__PURE__ */ new Set(["change_staged", "stage_rebased", "stage_handed_in", "stage_decided", "stage_dropped"]);
 var isStagingEvent = (event) => STAGING_TYPES.has(event.type);
@@ -22655,7 +22677,7 @@ var FileArtifactStore = class {
 };
 
 // src/adapters/stores.ts
-import { appendFile, mkdir as mkdir3, readdir as readdir2, readFile as readFile2 } from "node:fs/promises";
+import { appendFile, mkdir as mkdir3, readdir as readdir2, readFile as readFile2, stat as stat2 } from "node:fs/promises";
 import path5 from "node:path";
 var inTimeOrder = (events) => events.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
 var JsonlStore = class {
@@ -22664,6 +22686,9 @@ var JsonlStore = class {
   }
   projectsRoot;
   appendQueueByProject = /* @__PURE__ */ new Map();
+  readsJson = true;
+  /** For tests: awaited before each write, to hold an append in flight. */
+  beforeWrite;
   eventsFile(projectId) {
     return path5.join(this.projectsRoot, projectId, "events.jsonl");
   }
@@ -22671,6 +22696,7 @@ var JsonlStore = class {
     const previousAppend = this.appendQueueByProject.get(projectId) ?? Promise.resolve();
     const thisAppend = previousAppend.then(async () => {
       await mkdir3(path5.dirname(this.eventsFile(projectId)), { recursive: true });
+      await this.beforeWrite?.();
       await appendFile(this.eventsFile(projectId), JSON.stringify(event) + "\n", "utf8");
     });
     this.appendQueueByProject.set(projectId, thisAppend.catch(() => {
@@ -22696,6 +22722,17 @@ var JsonlStore = class {
     } catch {
       return [];
     }
+  }
+  async size(projectId) {
+    try {
+      return (await stat2(this.eventsFile(projectId))).size;
+    } catch (error62) {
+      if (error62.code === "ENOENT") return 0;
+      throw error62;
+    }
+  }
+  sizeOf(event) {
+    return Buffer.byteLength(JSON.stringify(event) + "\n", "utf8");
   }
 };
 
@@ -22963,7 +23000,12 @@ export {
   workflowForReading,
   findRule,
   questionKeyOf,
+  registerFold,
   foldState,
+  replay,
+  applyEvent,
+  withTrace,
+  isStagingEvent,
   heldItemOf,
   findWorkItemByTokenHash,
   workReportsOf,

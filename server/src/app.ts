@@ -9,7 +9,7 @@ import { isPublishMoment } from './core/repositoryLayout.js'
 import { REPORT_KINDS, type DrillmasterEvent, type GateSubmitted, type MeasureJudgement, type ReportedLabel, type NewEvent, type StepSkipRequested } from './core/events.js'
 import { judgeExperiments } from './core/experiments.js'
 import { findWorkflowParts, findWorkItems, ITEM_STATES, MAX_LIMIT, WAITING_FOR } from './core/find.js'
-import { FEEDBACK_REFS_HELP, FeedbackInput, migrateEvent, ReflectionInput, resolveFeedback } from './core/feedback.js'
+import { FEEDBACK_REFS_HELP, FeedbackInput, ReflectionInput, resolveFeedback } from './core/feedback.js'
 import { handleHook, HOOK_EVENTS, type HookPayload } from './core/hooks.js'
 import { buildLateMeasuresPrompt, itemsToJudgeLate, LATE_MEASURES_REVIEW_KIND, readLateMeasuresAnswer } from './core/judgedMeasures.js'
 import { averageMeasure, COUNTED_MEASURES, currentMeasureName, eventsOfWorkItem, lastItemsWithMeasure, measureDeliveredItems, OWNER_FRICTION } from './core/measures.js'
@@ -86,6 +86,7 @@ import * as work from './core/work.js'
 import { MEASURE_COLORS, parseWorkflowZero, toSemver, type WorkflowDocument } from './core/workflow.js'
 import { heldBecause, isUpgradeCommand, pinNotice, UPGRADE_SKILL } from './pins.js'
 import type { Ports, ProjectRef } from './ports.js'
+import { ProjectLog } from './projectLog.js'
 import { VERSION } from './version.js'
 
 const POST_MORTEM_TIMEOUT_MS = 180_000
@@ -126,6 +127,8 @@ export interface DrillmasterOptions {
   recordRawHookPayloads?: boolean
   /** Who this server writes as in Drillmaster repositories, and where it keeps each project's clone. */
   repositories?: { writer: string; projectsRoot: string }
+  /** Compare every in-memory log with a fresh read and fold, and freeze what it hands out (issue #59). Default: DRILLMASTER_CHECK_LOG=1. */
+  checkLog?: boolean
 }
 
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
@@ -694,8 +697,20 @@ export class Drillmaster {
     ports: Ports,
     private readonly options: DrillmasterOptions = {},
   ) {
-    // Every event is read as the current version of Drillmaster writes it.
-    this.ports = { ...ports, store: { ...ports.store, read: async (projectId) => (await ports.store.read(projectId)).map(migrateEvent), append: (projectId, event) => ports.store.append(projectId, event), projectIds: () => ports.store.projectIds() } }
+    this.ports = ports
+  }
+
+  /** Each project's events and state, kept in memory (issue #59). */
+  private readonly logs = new Map<string, ProjectLog>()
+
+  /** The project's in-memory log: every read of its events and state, and every append, goes through it. */
+  private logOf(projectId: string) {
+    let log = this.logs.get(projectId)
+    if (!log) {
+      log = new ProjectLog(this.ports.store, projectId, this.options.checkLog ?? process.env.DRILLMASTER_CHECK_LOG === '1')
+      this.logs.set(projectId, log)
+    }
+    return log
   }
 
   projectKeyOf(projectDir: string) {
@@ -723,7 +738,7 @@ export class Drillmaster {
   private async versionsOf(projectId: string): Promise<KnownVersions> {
     let known = this.knownVersionsByProject.get(projectId)
     if (!known) {
-      const state = foldState(await this.ports.store.read(projectId))
+      const state = foldState(await this.logOf(projectId).events())
       known = { workflow: state.workflow?.version, items: new Map(Object.values(state.workItems).map((item) => [item.work_item_id, item.workflow_version])) }
       this.knownVersionsByProject.set(projectId, known)
     }
@@ -759,7 +774,7 @@ export class Drillmaster {
       ...(this.sessionOfCall() ? { session_id: this.sessionOfCall() } : {}),
       ...newEvent,
     } as DrillmasterEvent
-    await this.ports.store.append(project.key, storedEvent)
+    await this.logOf(project.key).append(storedEvent)
     if (options.publish !== false && isPublishMoment(storedEvent)) this.publishInBackground(project)
     if (storedEvent.type === 'project_initialized' || storedEvent.type === 'workflow_changed') known.workflow = toSemver(storedEvent.workflow.version)
     if (storedEvent.type === 'work_item_started') known.items.set(storedEvent.work_item_id, toSemver(storedEvent.workflow_version))
@@ -837,7 +852,7 @@ export class Drillmaster {
           if (hold.problem) this.repositoryProblemByProject.set(project.key, hold.reason)
           return
         }
-        const events = await this.ports.store.read(project.key)
+        const events = await this.logOf(project.key).events()
         try {
           await publisher.publish(events, (workItemId, name) => this.ports.artifacts.read(project.key, workItemId, name))
           this.repositoryProblemByProject.delete(project.key)
@@ -857,7 +872,7 @@ export class Drillmaster {
     const project = this.projectOf(projectDir)
     const publisher = this.publisherFor(project)
     if (!publisher) throw new UserError('This project has no Drillmaster repository to pin a version in.', 409)
-    const events = await this.ports.store.read(project.key)
+    const events = await this.logOf(project.key).events()
     const latest = events.findLast((event) => event.type === 'work_trace' && event.hook === 'UserPromptSubmit')
     const words = latest?.type === 'work_trace' ? wordsOfTrace(latest) : undefined
     if (!words || !isUpgradeCommand(words)) {
@@ -874,7 +889,7 @@ export class Drillmaster {
       this.pinByProject.set(project.key, VERSION)
       let published = true
       try {
-        await publisher.publish(await this.ports.store.read(project.key), (workItemId, name) => this.ports.artifacts.read(project.key, workItemId, name))
+        await publisher.publish(await this.logOf(project.key).events(), (workItemId, name) => this.ports.artifacts.read(project.key, workItemId, name))
         this.repositoryProblemByProject.delete(project.key)
       } catch (error) {
         published = false
@@ -910,9 +925,7 @@ export class Drillmaster {
       return
     }
     await this.withProjectLock(projectDir, async (projectId, project) => {
-      const knownIds = new Set((await this.ports.store.read(projectId)).map((event) => event.id))
-      const unseen = [...new Map(imported.filter((event) => !knownIds.has(event.id)).map((event) => [event.id, event])).values()].sort((a, b) => a.at.localeCompare(b.at))
-      for (const event of unseen) await this.ports.store.append(projectId, event)
+      const unseen = await this.logOf(projectId).importEvents(imported)
       if (unseen.length) {
         this.knownVersionsByProject.delete(projectId)
         this.tellStored(projectId)
@@ -943,57 +956,62 @@ export class Drillmaster {
   }
 
   async events(projectDir: string) {
-    return this.ports.store.read(this.projectOf(projectDir).key)
+    return this.logOf(this.projectOf(projectDir).key).events()
   }
 
   async state(projectDir: string): Promise<ProjectState> {
-    return foldState(await this.events(projectDir))
+    return this.logOf(this.projectOf(projectDir).key).state()
+  }
+
+  /** A page or view of the project's log, made again only once the log changed. */
+  private pageOf<T>(projectId: string, key: string, make: (events: readonly DrillmasterEvent[]) => T) {
+    return this.logOf(projectId).page(key, (snapshot) => make(snapshot.events))
   }
 
   async projectView(projectId: string) {
-    const view = views.projectView(projectId, await this.ports.store.read(projectId))
+    const view = await this.pageOf(projectId, 'project', (events) => views.projectView(projectId, events))
     if (!view) throw new UserError(`No project ${projectId}`, 404)
     return view
   }
 
   async workItemView(projectId: string, workItemId: string) {
-    const view = views.workItemView(await this.ports.store.read(projectId), workItemId)
+    const view = await this.pageOf(projectId, `item-view ${workItemId}`, (events) => views.workItemView(events, workItemId))
     if (!view) throw new UserError(`No work item ${workItemId} in project ${projectId}`, 404)
     return view
   }
 
   async workflowPage(projectId: string, at?: string) {
-    const page = workflowPageView(await this.ports.store.read(projectId), at)
+    const page = await this.pageOf(projectId, `workflow ${at ?? ''}`, (events) => workflowPageView(events, at))
     if (!page) throw new UserError(`No project ${projectId}`, 404)
     return page
   }
 
   async workItemPage(projectId: string, workItemId: string, at?: string) {
-    const page = workItemPageView(await this.ports.store.read(projectId), workItemId, at)
+    const page = await this.pageOf(projectId, `item ${workItemId} ${at ?? ''}`, (events) => workItemPageView(events, workItemId, at))
     if (!page) throw new UserError(`No work item ${workItemId} in project ${projectId}`, 404)
     return page
   }
 
   async drillmasterPage(projectId: string, at?: string) {
-    return drillmasterPageView(await this.ports.store.read(projectId), TOOL_NAMES, at)
+    return this.pageOf(projectId, `drillmaster ${at ?? ''}`, (events) => drillmasterPageView(events, TOOL_NAMES, at))
   }
 
   async changesPage(projectId: string, at?: string) {
-    return changesView(await this.ports.store.read(projectId), at)
+    return this.pageOf(projectId, `changes ${at ?? ''}`, (events) => changesView(events, at))
   }
 
   async workItemsList(projectId: string, at?: string) {
-    return workItemsListView(await this.ports.store.read(projectId), at)
+    return this.pageOf(projectId, `list ${at ?? ''}`, (events) => workItemsListView(events, at))
   }
 
   async componentHistory(projectId: string, guid: string) {
-    const history = componentHistory(await this.ports.store.read(projectId), guid)
+    const history = await this.pageOf(projectId, `history ${guid}`, (events) => componentHistory(events, guid))
     if (!history) throw new UserError(`No workflow component ${guid} in project ${projectId}`, 404)
     return history
   }
 
   async artifact(projectId: string, workItemId: string, name: string) {
-    const item = foldState(await this.ports.store.read(projectId)).workItems[workItemId]
+    const item = (await this.logOf(projectId).state()).workItems[workItemId]
     const recorded = item?.artifacts.find((artifact) => artifact.name === name)
     const bytes = recorded ? await this.ports.artifacts.read(projectId, workItemId, name) : undefined
     if (!recorded || !bytes) throw new UserError(`No artifact ${name} on work item ${workItemId}`, 404)
@@ -1017,7 +1035,7 @@ export class Drillmaster {
     if (existing?.repository && (existing.repository.url !== place.url || existing.repository.folder !== place.folder)) {
       throw new UserError(`This folder belongs to the project in ${existing.repository.url} (folder ${existing.repository.folder}), as its .drillmaster says. Setup doesn't move it to another one.`, 409)
     }
-    if (existing && foldState(await this.ports.store.read(existing.key)).initialized) {
+    if (existing && foldState(await this.logOf(existing.key).events()).initialized) {
       throw new UserError('This project already has a workflow. It changes only at a workflow retrospective.', 409)
     }
     // Checked before anything is pushed, so a folder that can't be linked leaves no half-set-up project behind.
@@ -1045,7 +1063,7 @@ export class Drillmaster {
     if (!resolved) return { stored: 0, output: undefined }
     const notice = hookEvent === 'SessionStart' ? await this.pinNoticeOf(resolved) : undefined
     return this.withProjectLock(projectDir, async (projectId, project) => {
-      const events = await this.ports.store.read(projectId)
+      const events = await this.logOf(projectId).events()
       const state = foldState(events)
       const context = hookEvent === 'SessionStart' ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemOf(projectId), pinNotice: notice } : {}
       if (hookEvent === 'SessionStart') this.runInBackground(() => this.importFromRepository(projectDir))
@@ -1080,7 +1098,7 @@ export class Drillmaster {
     const project = this.ports.projects.resolve(projectDir)
     if (!project) return undefined
     return this.withLockOn(project, async (projectId) => {
-      const events = await this.ports.store.read(projectId)
+      const events = await this.logOf(projectId).events()
       const trace = events.findLast((event) => event.type === 'work_trace' && event.hook === 'PreToolUse' && event.tool_use_id === toolUseId)
       return trace?.type === 'work_trace' ? trace.session_id : undefined
     })
@@ -1217,7 +1235,7 @@ export class Drillmaster {
             whole,
           )
           if (patch.length) await this.appendEvent(project, work.labelsReportedEvent(workflow, workItemId, startsAt, patch), whole)
-          const after = foldState(await this.ports.store.read(projectId))
+          const after = foldState(await this.logOf(projectId).events())
           const item = after.workItems[workItemId]!
           const moved = work.moveOn(after, item, workflow, walked.first, { alreadyThere: true })
           for (const movedEvent of moved.events) await this.appendEvent(project, movedEvent, whole)
@@ -1240,8 +1258,7 @@ export class Drillmaster {
       throw new UserError('Name the work item to resume by exactly one of `key` and `work_item_id`: work_item_resume({key: "KEE-12"}), or with its work item id instead.')
     }
     const resumed = await this.withProjectLock(projectDir, async (projectId, project) => {
-      const events = await this.ports.store.read(projectId)
-      const state = foldState(events)
+      const { events, state } = await this.logOf(projectId).snapshot()
       // A session holding another item is told so before an unknown or closed item is (issue #54).
       const sessionId = this.sessionOfCall()
       try {
@@ -1270,7 +1287,7 @@ export class Drillmaster {
       await this.appendEvent(project, { type: 'work_item_resumed', work_item_id: item.work_item_id, token_hash: hashToken(agentToken), ...session, ...(takenOverFrom ? { took_over_from: takenOverFrom } : {}) })
       for (const movedEvent of moved?.events ?? []) await this.appendEvent(project, movedEvent)
       const update = moved?.update
-      const after = foldState(await this.ports.store.read(projectId))
+      const after = foldState(await this.logOf(projectId).events())
       const current = after.workItems[item.work_item_id]!
       const currentWorkflow = work.workflowOfWorkItem(after, current)
       const position = { stage: current.stage, step: current.step }
@@ -1300,7 +1317,7 @@ export class Drillmaster {
   /** Changes a work item's key, title or description: a publish moment. */
   private async updateWorkItem(projectDir: string, args: z.infer<typeof WorkItemUpdateArgs>): Promise<ToolResult> {
     return this.withProjectLock(projectDir, async (projectId, project) => {
-      const state = foldState(await this.ports.store.read(projectId))
+      const state = foldState(await this.logOf(projectId).events())
       const item = findWorkItemByTokenHash(state, hashToken(args.token))
       if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
       if (!work.isOpen(item)) throw new UserError(item.status === 'abandoned' ? work.abandonedLine(item) : `Work item ${item.work_item_id} is closed: it was delivered with your post mortem, so it doesn't change any more.`)
@@ -1362,7 +1379,7 @@ export class Drillmaster {
       verdict = { accepted: false, why: `Drillmaster could not judge the skip (${error instanceof Error ? error.message : String(error)}). Do the step.` }
     }
     return this.withProjectLock(projectDir, async (projectId, project) => {
-      const current = foldState(await this.ports.store.read(projectId))
+      const current = foldState(await this.logOf(projectId).events())
       const currentItem = current.workItems[workItemId]!
       if (currentItem.pending_skip?.decided_by !== 'drillmaster') return { skip: 'pending', stage: request.stage, step: request.step, note: 'The skip was decided while Drillmaster judged it. Check work_item_status.' }
       const decision = work.decideSkip(current, currentItem, { ...verdict, by: 'drillmaster' })
@@ -1390,7 +1407,7 @@ export class Drillmaster {
   private async reportWork(projectDir: string, args: z.infer<typeof WorkItemReportArgs>): Promise<ToolResult> {
     const files = await readFromWorkFolder(projectDir, args.artifacts)
     const reported = await this.withProjectLock(projectDir, async (projectId, project) => {
-      const state = foldState(await this.ports.store.read(projectId))
+      const state = foldState(await this.logOf(projectId).events())
       if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
       const item = findWorkItemByTokenHash(state, hashToken(args.token))
       if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
@@ -1437,7 +1454,7 @@ export class Drillmaster {
   /** Delivers the work item with Agent's post mortem, in one call: Drillmaster's post mortem follows. */
   private async deliver(projectDir: string, args: z.infer<typeof WorkItemDeliverArgs>): Promise<ToolResult> {
     const delivered = await this.withProjectLock(projectDir, async (projectId, project) => {
-      const events = await this.ports.store.read(projectId)
+      const events = await this.logOf(projectId).events()
       const state = foldState(events)
       if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
       const item = findWorkItemByTokenHash(state, hashToken(args.token))
@@ -1464,7 +1481,7 @@ export class Drillmaster {
   private async stopWork(projectDir: string, args: z.infer<typeof WorkItemStopArgs>): Promise<ToolResult> {
     if (!args.why.trim()) throw new UserError('A stop needs `why`: why work stops here, and what is left.')
     const workItemId = await this.withProjectLock(projectDir, async (projectId, project) => {
-      const state = foldState(await this.ports.store.read(projectId))
+      const state = foldState(await this.logOf(projectId).events())
       const item = findWorkItemByTokenHash(state, hashToken(args.token))
       if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
       const name = work.heldNameOf(item)
@@ -1625,7 +1642,7 @@ export class Drillmaster {
       const unread = new Set<string>()
       let stagedOne = false
       for (const decision of decisions) {
-        const currentEvents = await this.ports.store.read(projectId)
+        const currentEvents = await this.logOf(projectId).events()
         const current = foldState(currentEvents)
         const question = questionsOf(current, currentEvents).find((candidate) => wordsKeyOf(candidate) === decision.key)
         if (!question) continue
@@ -1725,7 +1742,7 @@ export class Drillmaster {
       postMortem = { keep: [], change: [{ refs: [], text: `Drillmaster could not write its post mortem: ${reason}` }], experiment_reflections: [] }
     }
     await this.withProjectLock(projectDir, async (projectId, project) => {
-      const currentItem = foldState(await this.ports.store.read(projectId)).workItems[workItemId]
+      const currentItem = foldState(await this.logOf(projectId).events()).workItems[workItemId]
       if (currentItem?.post_mortems.includes('drillmaster')) return
       await this.appendEvent(project, { type: 'post_mortem_written', work_item_id: workItemId, author: 'drillmaster', ...postMortem })
     })
@@ -2070,7 +2087,7 @@ export class Drillmaster {
    */
   private async runLabelled<T>(projectDir: string, plan: (state: ProjectState, events: readonly DrillmasterEvent[]) => PlannedCall<T>): Promise<T> {
     const planIn = async (projectId: string, project: ProjectRef) => {
-      const events = await this.ports.store.read(projectId)
+      const events = await this.logOf(projectId).events()
       try {
         return plan(foldState(events), events)
       } catch (refusal) {
@@ -2172,7 +2189,7 @@ export class Drillmaster {
     }
 
     return this.withProjectLock(projectDir, async (projectId, project) => {
-      const currentItem = foldState(await this.ports.store.read(projectId)).workItems[item.work_item_id]
+      const currentItem = foldState(await this.logOf(projectId).events()).workItems[item.work_item_id]
       const stillPending =
         currentItem?.pending_gate?.gate === 'drillmaster' && currentItem.pending_gate.stage === submission.stage && currentItem.pending_gate.step === submission.step
       if (currentItem?.status === 'abandoned') return { verdict: 'superseded', note: 'The work item was abandoned while Drillmaster was judging this gate.' }
@@ -2189,7 +2206,7 @@ export class Drillmaster {
       }
       const { verdict } = judgement
       await this.appendEvent(project, { type: 'gate_verdict', ...gatePosition, by: 'drillmaster', ...verdict })
-      const afterVerdict = foldState(await this.ports.store.read(projectId))
+      const afterVerdict = foldState(await this.logOf(projectId).events())
       const moved = verdict.accepted ? work.moveOn(afterVerdict, afterVerdict.workItems[item.work_item_id]!, workflow, verdict, { doneNow: [gatePosition.step_guid!] }) : undefined
       for (const movedEvent of moved?.events ?? []) await this.appendEvent(project, movedEvent)
       return {
