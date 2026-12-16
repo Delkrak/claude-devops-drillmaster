@@ -244,6 +244,17 @@ describe('work_item_stop (issue #54)', () => {
     expect((await state()).workItems[item.value.work_item_id]).toMatchObject({ held_by: 's2', stopped: null })
   })
 
+  it('work_item_status says a held item is held, and a stopped one stopped', async () => {
+    const item = await start('s1', 'KEE-1')
+    const held = await call('s2', 'work_item_status', { key: 'KEE-1' })
+    expect(held.value.held).toMatch(/^held by a session, last active /)
+    expect(held.value.stopped).toBeUndefined()
+    await stop('s1', item.value.agent_token)
+    const stopped = await call('s2', 'work_item_status', { key: 'KEE-1' })
+    expect(stopped.value.stopped).toMatch(/^stopped .*: waiting on the API team$/)
+    expect(stopped.value.held).toBeUndefined()
+  })
+
   it('refuses the token calls that do work on a stopped item, but not status and update', async () => {
     const item = await start('s1', 'KEE-1')
     const token = item.value.agent_token

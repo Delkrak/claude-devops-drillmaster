@@ -2217,6 +2217,7 @@ export class Drillmaster {
       workflow_version: item.workflow_version,
       status: item.status,
       ...(item.abandoned ? { abandoned: item.abandoned } : {}),
+      ...work.holdingOf(item, work.sessionsLastActive(events)),
       stage: item.stage,
       step: item.step,
       pending_gate: item.pending_gate,
