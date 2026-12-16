@@ -1,13 +1,14 @@
-import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { DrillmasterEvent } from '../core/events.js'
 import type { EventStore } from '../ports.js'
 
 /** Events from other writers arrive later than they happened: every read is in time order. */
-const inTimeOrder = (events: DrillmasterEvent[]) => events.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+export const inTimeOrder = (events: DrillmasterEvent[]) => events.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
 
 export class MemoryStore implements EventStore {
   private readonly eventsByProject = new Map<string, DrillmasterEvent[]>()
+  readonly readsJson = false
 
   async append(projectId: string, event: DrillmasterEvent) {
     const events = this.eventsByProject.get(projectId) ?? []
@@ -22,10 +23,21 @@ export class MemoryStore implements EventStore {
   async projectIds() {
     return [...this.eventsByProject.keys()]
   }
+
+  async size(projectId: string) {
+    return this.eventsByProject.get(projectId)?.length ?? 0
+  }
+
+  sizeOf() {
+    return 1
+  }
 }
 
 export class JsonlStore implements EventStore {
   private readonly appendQueueByProject = new Map<string, Promise<void>>()
+  readonly readsJson = true
+  /** For tests: awaited before each write, to hold an append in flight. */
+  beforeWrite: (() => Promise<void>) | undefined
 
   constructor(private readonly projectsRoot: string) {}
 
@@ -37,6 +49,7 @@ export class JsonlStore implements EventStore {
     const previousAppend = this.appendQueueByProject.get(projectId) ?? Promise.resolve()
     const thisAppend = previousAppend.then(async () => {
       await mkdir(path.dirname(this.eventsFile(projectId)), { recursive: true })
+      await this.beforeWrite?.()
       await appendFile(this.eventsFile(projectId), JSON.stringify(event) + '\n', 'utf8')
     })
     this.appendQueueByProject.set(projectId, thisAppend.catch(() => {}))
@@ -66,5 +79,18 @@ export class JsonlStore implements EventStore {
     } catch {
       return []
     }
+  }
+
+  async size(projectId: string) {
+    try {
+      return (await stat(this.eventsFile(projectId))).size
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0
+      throw error
+    }
+  }
+
+  sizeOf(event: DrillmasterEvent) {
+    return Buffer.byteLength(JSON.stringify(event) + '\n', 'utf8')
   }
 }

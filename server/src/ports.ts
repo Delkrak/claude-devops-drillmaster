@@ -4,6 +4,12 @@ export interface EventStore {
   append(projectId: string, event: DrillmasterEvent): Promise<void>
   read(projectId: string): Promise<DrillmasterEvent[]>
   projectIds(): Promise<string[]>
+  /** How much the project's log holds, in the store's own unit: bytes of a file, or events. Grows by `sizeOf` with each append. */
+  size(projectId: string): Promise<number>
+  /** How much `append(event)` adds to `size`. */
+  sizeOf(event: DrillmasterEvent): number
+  /** True when `read` gives each event as `JSON.parse` of what was appended, with no undefined properties. */
+  readonly readsJson: boolean
 }
 
 export interface ArtifactStore {

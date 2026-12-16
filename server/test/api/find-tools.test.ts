@@ -231,7 +231,7 @@ describe('the find tools only read', () => {
     const { id } = await start('KEE-13', 'Bound elsewhere', 's_one')
     const found = await json('work_item_find', {})
     await app.hook('/projects/find-binds-nothing', 'PostToolUse', { session_id: 's_two', tool_name: 'mcp__drillmaster__work_item_find', tool_input: {}, tool_response: found })
-    const events: DrillmasterEvent[] = await app.events('/projects/find-binds-nothing')
+    const events: readonly DrillmasterEvent[] = await app.events('/projects/find-binds-nothing')
     expect(events.filter((event) => event.type === 'session_bound' && event.session_id === 's_two')).toEqual([])
     expect((await app.state('/projects/find-binds-nothing')).workItems[id]!.sessions).toEqual(['s_one'])
   })
