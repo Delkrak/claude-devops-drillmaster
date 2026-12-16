@@ -3,7 +3,7 @@ import type { MeasurePill } from '../../ui/workflow/marks'
 import { measureTip, shortOfMeasure, toneOfMeasure } from '../measures'
 
 export const describeItems = (items: readonly WorkItemRef[], where: string) =>
-  `${items.length} work item${items.length === 1 ? '' : 's'} ${where}: ${items.map((item) => item.issue).join(', ')}`
+  `${items.length} work item${items.length === 1 ? '' : 's'} ${where}: ${items.map((item) => (item.stopped ? `${item.issue} (stopped)` : item.issue)).join(', ')}`
 
 export type OpenItems = (title: string, items: readonly WorkItemRef[], point: { x: number; y: number }) => void
 

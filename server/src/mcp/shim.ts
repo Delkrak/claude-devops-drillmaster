@@ -86,6 +86,7 @@ export async function runShim(env: NodeJS.ProcessEnv = process.env) {
         project: projectDir,
         name: request.params.name,
         arguments: toolArgs,
+        ...toolUseIdOf(request.params._meta),
       })
       return result
     } catch (error) {
@@ -96,4 +97,13 @@ export async function runShim(env: NodeJS.ProcessEnv = process.env) {
   })
 
   await mcp.connect(new StdioServerTransport())
+}
+
+/**
+ * Claude Code's id of the call, which it sends in `_meta` (not documented; checked in Claude Code
+ * 2.1.346): the server finds the call's session by it, from the PreToolUse hook's trace (issue #54).
+ */
+export function toolUseIdOf(meta: Record<string, unknown> | undefined): { tool_use_id?: string } {
+  const id = meta?.['claudecode/toolUseId']
+  return typeof id === 'string' && id ? { tool_use_id: id } : {}
 }

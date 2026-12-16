@@ -27,3 +27,5 @@ phase's commit when the phase is done, and the status below follows.
 | 21 | [round-21.md](round-21.md): MCP tools for agents to find work items and the parts of the workflow, and to read any work item (issue #46) | built, in review (PR #53) | |
 | 22 | [round-22.md](round-22.md): one server claims a project's daemon.json, every time (issue #52) | built (0.20.0) | |
 | 23 | [round-23.md](round-23.md): /drillmaster:open-viewer opens the viewer in Claude's browser pane when it can (issue #42) | built, PR stacked on #53 (0.19.0) | |
+| 24 | [round-24.md](round-24.md): one session works on one work item at a time; work_item_stop releases it (issue #54) | built, PR against main as 0.21.0 | |
+| 25 | [round-25.md](round-25.md): each project's events and state are kept in memory, not replayed on every call (issue #59) | built, PR stacked on #60 (0.22.0) | |

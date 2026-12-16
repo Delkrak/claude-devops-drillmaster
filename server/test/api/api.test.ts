@@ -66,6 +66,7 @@ describe('REST API', () => {
       'work_item_report',
       'work_item_gate',
       'work_item_deliver',
+      'work_item_stop',
       'work_item_abandon',
       'work_item_status',
       'work_item_find',

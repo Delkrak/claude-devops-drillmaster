@@ -68,7 +68,11 @@ export function projectView(projectId: string, events: readonly DrillmasterEvent
   const summary = summarizeProject(projectId, events)
   if (!summary) return undefined
   const state = foldState(events)
-  const measuresByItemId = new Map<string, ItemMeasures>(measureDeliveredItems(events).map((measured) => [measured.work_item_id, measured]))
+  const delivered = measureDeliveredItems(events)
+  const measuresByItemId = new Map<string, ItemMeasures>(delivered.map((measured) => [measured.work_item_id, measured]))
+  // Each work item's added steps, counted in one pass: not a pass over every event per item (issue #59).
+  const addedSteps = new Map<string, number>()
+  for (const event of events) if (event.type === 'work_reported' && event.kind === 'added_step') addedSteps.set(event.work_item_id, (addedSteps.get(event.work_item_id) ?? 0) + 1)
   const deliveredItems = [...measuresByItemId.values()]
   const workflow = state.workflow!
   return {
@@ -105,12 +109,12 @@ export function projectView(projectId: string, events: readonly DrillmasterEvent
         traces: item.traces,
         rejections: item.rejections,
         post_mortems: item.post_mortems,
-        added_steps: events.filter((event) => event.type === 'work_reported' && event.work_item_id === item.work_item_id && event.kind === 'added_step').length,
+        added_steps: addedSteps.get(item.work_item_id) ?? 0,
         measures: measuresByItemId.get(item.work_item_id)?.values ?? null,
       })),
     retrospectives: retrospectiveViewsNewestFirst(state, events),
     sessions: Object.values(state.sessions),
-    experiment_verdicts: judgeExperiments(state.workflow!, measureDeliveredItems(events)),
+    experiment_verdicts: judgeExperiments(state.workflow!, delivered),
     drillmaster_feedback: feedbackOnDrillmaster(events),
   }
 }

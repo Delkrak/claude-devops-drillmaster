@@ -120,6 +120,36 @@ describe('viewer API', () => {
     expect(await readUntil('never sent')).toBe('ended')
   })
 
+  it('pushes at most one stored event per 500 ms: the first at once, one more for what came after it (issue #59)', async () => {
+    const own = await listen(app, 0, ID)
+    const response = await fetch(`${own.url}/api/projects/${ID}/stream`)
+    const reader = response.body!.getReader()
+    const decoder = new TextDecoder()
+    let received = ''
+    const reading = (async () => {
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) return
+        received += decoder.decode(value)
+      }
+    })()
+    const pushes = () => received.split('event: stored').length - 1
+    const waitFor = async (until: () => boolean) => {
+      for (let i = 0; i < 200 && !until(); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    await waitFor(() => received.includes(': stream open'))
+    const start = Date.now()
+    for (let i = 0; i < 5; i++) await app.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt: `quick ${i}` })
+    await waitFor(() => pushes() >= 1)
+    expect(pushes()).toBe(1)
+    await waitFor(() => pushes() >= 2)
+    expect(Date.now() - start).toBeGreaterThanOrEqual(450)
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    expect(pushes()).toBe(2)
+    await own.close()
+    await reading
+  })
+
   it("gives a project's full status", async () => {
     const { body } = await get(`/api/projects/${ID}`)
     expect(body.workflow.version).toBe('3.0.0')

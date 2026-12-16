@@ -64,6 +64,7 @@ const ENVELOPE_KEYS = new Set([
   'writer',
   'work_item_id',
   'session_id',
+  'owner_session_id',
   'step_guid',
   'tool_use_id',
 ])
@@ -466,16 +467,54 @@ function describeEvent(event: WorkItemTimelineEvent): {
 
     case 'work_item_resumed': {
       const stageGuids = asArray<string>(event.stage_guids)
+      const tookOverFrom = asString(event.took_over_from)
+      const items: { key: string; value: string; tone?: 'sand' }[] = [
+        { key: 'scope', value: stageGuids.length > 0 ? `${stageGuids.length} stages` : 'all remaining stages' },
+      ]
+      if (tookOverFrom) items.push({ key: 'took over from', value: tookOverFrom, tone: 'sand' })
+      blocks.push({ kind: 'kv', label: 'resumed', items })
+      return {
+        category: 'lifecycle',
+        badge: tookOverFrom ? 'taken over' : 'resumed',
+        tone: tookOverFrom ? 'sand' : 'neutral',
+        summary: tookOverFrom ? `Taken over from session ${tookOverFrom.slice(0, 8)}…` : 'Later session took up this work item',
+        fieldTokens: [],
+        blocks,
+      }
+    }
+
+    case 'work_item_stopped': {
+      const why = asString(event.why) ?? ''
+      const implicit = asString(event.implicit)
+      if (implicit) blocks.push({ kind: 'kv', label: 'stop', items: [{ key: 'implicit', value: implicit, tone: 'sand' }] })
+      if (why) blocks.push({ kind: 'markdown', label: 'why stopped', text: why, tone: implicit ? 'sand' : undefined })
+      return {
+        category: 'lifecycle',
+        badge: implicit ? 'left without stop' : 'stopped',
+        tone: implicit ? 'sand' : 'neutral',
+        summary: oneLine(why || (implicit ? 'Session switched to another item without stopping' : 'Work item stopped')),
+        fieldTokens: fieldBreakdownOf([['why', why]]),
+        blocks,
+      }
+    }
+
+    case 'take_up_refused': {
+      const tool = asString(event.tool) ?? 'take up'
+      const held = event.held as { work_item_id?: string; key?: string | null } | undefined
+      const heldLabel = held?.key ?? held?.work_item_id ?? 'another work item'
       blocks.push({
         kind: 'kv',
-        label: 'resumed',
-        items: [{ key: 'scope', value: stageGuids.length > 0 ? `${stageGuids.length} stages` : 'all remaining stages' }],
+        label: 'refused',
+        items: [
+          { key: 'tool', value: tool },
+          { key: 'held item', value: heldLabel, tone: 'sand' },
+        ],
       })
       return {
         category: 'lifecycle',
-        badge: 'resumed',
-        tone: 'neutral',
-        summary: 'Later session took up this work item',
+        badge: 'take-up refused',
+        tone: 'sand',
+        summary: oneLine(`${tool} refused: session already holds ${heldLabel}`),
         fieldTokens: [],
         blocks,
       }

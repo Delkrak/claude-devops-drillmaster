@@ -4,9 +4,10 @@ import { currentToolName, READ_ONLY_TOOLS, TAKE_UP_TOOLS, tracedToolPattern } fr
 
 /**
  * What an Owner input led to: starting or resuming a work item, a retrospective, a decision Owner
- * made in chat (Drillmaster read it as Owner accepting a question), or none of those.
+ * made in chat (Drillmaster read it as Owner accepting a question), Agent stopping work on its work
+ * item with nothing taken up after (issue #54), or none of those.
  */
-export type OwnerInputRole = 'start' | 'resume' | 'retrospective' | 'decision' | 'input'
+export type OwnerInputRole = 'start' | 'resume' | 'retrospective' | 'decision' | 'stop' | 'input'
 
 export interface OwnerInput {
   event_id: string
@@ -37,12 +38,16 @@ const RETROSPECTIVE_TOOL = tracedToolPattern(['workflow_setup', 'workflow_retros
 const READ_ONLY_TOOL = tracedToolPattern(READ_ONLY_TOOLS)
 /** The Drillmaster calls that act, so they tell what an input led to; reading the workflow or a status does not. */
 const isActingDrillmasterTool = (tool: string) => /(?:^|__)(work_\w+|workflow_\w+)$/.test(tool) && !READ_ONLY_TOOL.test(tool)
+/** The call that stops work on a work item (issue #54): it settles no input, as the take-up after it may. */
+const STOP_TOOL = tracedToolPattern(['work_item_stop'])
 /** Tools that change the work, so an input after delivery that one follows corrected it. */
 const WORK_CHANGING_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell)$/
 
 interface Open {
   input: OwnerInput
   takesUp?: 'start' | 'resume'
+  /** Agent stopped work on its work item after it: it is a stop unless a take-up follows. */
+  stopped?: true
 }
 
 /**
@@ -60,9 +65,27 @@ export function ownerInputsOf(events: readonly DrillmasterEvent[]): OwnerInput[]
   const closings = firstClosingOf(events)
   const settle = (sessionId: string) => openBySession.delete(sessionId)
   const latestBySession = new Map<string, OwnerInput>()
+  // The session that last took up each work item, for a stop whose call had no session found.
+  const takenUpBy = new Map<string, string>()
+  // Each session's latest trace or binding: a take-up's PostToolUse right after its binding took the item up.
+  const lastOfSession = new Map<string, DrillmasterEvent>()
   for (const event of events) {
     if (event.type === 'work_item_delivered' && deliveryCounts(closings, event)) deliveredItems.add(event.work_item_id)
+    if ((event.type === 'work_item_started' || event.type === 'work_item_resumed') && event.session_id) takenUpBy.set(event.work_item_id, event.session_id)
+    if (event.type === 'work_item_stopped' && !event.implicit) {
+      // An accepted stop (issue #54): what Owner said before it is a stop, unless a take-up follows.
+      const sessionId = event.session_id ?? takenUpBy.get(event.work_item_id)
+      const open = sessionId === undefined ? undefined : openBySession.get(sessionId)
+      if (open && !open.takesUp) {
+        open.stopped = true
+        Object.assign(open.input, { role: 'stop', work_item_id: null, after_delivery: false })
+      }
+      continue
+    }
+    const before = 'session_id' in event && typeof event.session_id === 'string' ? lastOfSession.get(event.session_id) : undefined
+    if (event.type === 'session_bound' || event.type === 'work_trace') lastOfSession.set(event.session_id, event)
     if (event.type === 'session_bound') {
+      takenUpBy.set(event.work_item_id, event.session_id)
       const open = openBySession.get(event.session_id)
       if (open?.takesUp) {
         open.input.work_item_id = event.work_item_id
@@ -97,13 +120,20 @@ export function ownerInputsOf(events: readonly DrillmasterEvent[]): OwnerInput[]
       if (latest) latest.changed_work_after = true
     }
     const open = openBySession.get(event.session_id)
-    if (!open || open.takesUp || !event.tool || !isActingDrillmasterTool(event.tool)) continue
+    const tookUpNothing = (event.hook === 'PostToolUse' || event.hook === 'PostToolUseFailure') && !(before?.type === 'session_bound')
+    if (open?.takesUp && TAKE_UP_TOOL.test(event.tool ?? '') && tookUpNothing) {
+      // A take-up refused, also when the hook saw no error (issue #54): the input waits again.
+      delete open.takesUp
+      open.input.role = open.stopped ? 'stop' : 'input'
+      continue
+    }
+    if (!open || open.takesUp || !event.tool || !isActingDrillmasterTool(event.tool) || STOP_TOOL.test(event.tool)) continue
     const takeUp = TAKE_UP_TOOL.exec(event.tool)?.[1]
     if (takeUp) {
       open.input.role = currentToolName(takeUp) === 'work_item_start' ? 'start' : 'resume'
       open.takesUp = open.input.role as 'start' | 'resume'
       // The session is bound before the PostToolUse trace of a take-up, so the trace names the work item.
-      if (event.hook === 'PostToolUse' && event.work_item_id) {
+      if (event.hook === 'PostToolUse' && event.work_item_id && !tookUpNothing) {
         open.input.work_item_id = event.work_item_id
         open.input.after_delivery = deliveredItems.has(event.work_item_id)
         settle(event.session_id)

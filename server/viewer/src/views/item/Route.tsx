@@ -215,7 +215,7 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
             {isHere && (
               <span
                 data-testid="here"
-                data-tip={abandoned ? `${page.issue} was abandoned here` : `${page.issue} is here now`}
+                data-tip={abandoned ? `${page.issue} was abandoned here` : page.stopped ? `${page.issue} is stopped here` : `${page.issue} is here now`}
                 {...stylex.props(styles.herePill)}
               >
                 <span>{page.key ?? page.issue}</span>

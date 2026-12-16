@@ -14,6 +14,8 @@ const CHANGES_ROUTE = /^GET \/api\/projects\/([\w-]+)\/changes$/
 const STREAM_ROUTE = /^GET \/api\/projects\/([\w-]+)\/stream$/
 /** A comment line now and then keeps a quiet stream open through proxies and idle timeouts. */
 const STREAM_HEARTBEAT_MS = 25_000
+/** At most one `stored` push per this long: each push reloads every open page (issue #59). */
+const STORED_PUSH_EVERY_MS = 500
 const WORK_ITEMS_ROUTE = /^GET \/api\/projects\/([\w-]+)\/work-items(?:\/([\w-]+))?$/
 const ARTIFACT_ROUTE = /^GET \/api\/projects\/([\w-]+)\/items\/([\w-]+)\/artifacts\/([\w.-]+)$/
 
@@ -57,8 +59,9 @@ const isViewerPath = (pathname: string) => pathname === '/' || pathname.startsWi
 
 /** `servedProject`: the key of the one project this server serves, whose viewer it shows; any, in tests. */
 /**
- * Server-sent events for the viewer: a `stored` event each time an event of the project is stored
- * here or imported from another machine, so its pages reload at once instead of on their timer.
+ * Server-sent events for the viewer: a `stored` event when an event of the project is stored here or
+ * imported from another machine, so its pages reload at once instead of on their timer. At most one
+ * per STORED_PUSH_EVERY_MS: the first at once, one more at its end for what came meanwhile.
  */
 function openStream(app: Drillmaster, projectId: string, request: http.IncomingMessage, response: http.ServerResponse, streams: Set<http.ServerResponse>) {
   response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
@@ -68,13 +71,28 @@ function openStream(app: Drillmaster, projectId: string, request: http.IncomingM
   const write = (text: string) => {
     if (!response.writableEnded && !response.destroyed) response.write(text)
   }
+  // The first stored event is pushed at once; any more within STORED_PUSH_EVERY_MS make one push at its end.
+  let window: NodeJS.Timeout | undefined
+  let storedSince = false
+  const push = () => {
+    storedSince = false
+    write('event: stored\ndata: {}\n\n')
+    window = setTimeout(() => {
+      window = undefined
+      if (storedSince) push()
+    }, STORED_PUSH_EVERY_MS)
+    window.unref()
+  }
   const stopListening = app.onStored((storedProject) => {
-    if (storedProject === projectId) write('event: stored\ndata: {}\n\n')
+    if (storedProject !== projectId) return
+    if (window) storedSince = true
+    else push()
   })
   const heartbeat = setInterval(() => write(': still here\n\n'), STREAM_HEARTBEAT_MS)
   heartbeat.unref()
   const close = () => {
     clearInterval(heartbeat)
+    clearTimeout(window)
     stopListening()
     streams.delete(response)
   }
@@ -181,7 +199,7 @@ export function createRequestHandler(app: Drillmaster, servedProject?: string, s
         case 'POST /tools/call': {
           const body = await readJsonBody(request)
           if (typeof body.name !== 'string') throw new UserError('`name` (the tool name) is required')
-          return sendJson(response, 200, await app.callTool(requireServedProjectDir(body.project), body.name, body.arguments))
+          return sendJson(response, 200, await app.callTool(requireServedProjectDir(body.project), body.name, body.arguments, typeof body.tool_use_id === 'string' ? body.tool_use_id : undefined))
         }
         default:
           return sendJson(response, 404, { error: `No route for ${route}` })

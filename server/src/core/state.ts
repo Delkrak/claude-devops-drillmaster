@@ -51,6 +51,12 @@ export interface WorkItemState {
    */
   labels: Record<string, { name: string; value: boolean }>
   sessions: string[]
+  /** The session that holds the work item (issue #54): the one that took it up last, until a stop, a delivery or an abandon. */
+  held_by: string | null
+  /** Whether the latest take-up was made by a call whose session was found; a later session_bound then changes nothing. */
+  taken_up_in_call: boolean
+  /** Work on it stopped, and why (issue #54); the next resume clears it, a delivery or abandon keeps it as history. */
+  stopped: { at: string; why: string; stage: number | null; step: number | null; implicit: 'switched' | null } | null
   started_at: string
   traces: number
   reports: number
@@ -82,7 +88,10 @@ export interface WorkItemState {
 
 export interface SessionState {
   session_id: string
+  /** The work item the session's traces go on: the one it took up last, until it stops work on it or is taken over. */
   work_item_id: string | null
+  /** The work item the session left by a stop or a take-over (issue #54), until it takes up another. */
+  left: { work_item_id: string; how: 'stopped' | 'taken_over'; at: string } | null
 }
 
 /** A retrospective's latest plan: what Owner agreed, and whether Owner approved it and it was applied. */
@@ -208,8 +217,34 @@ function inStagingOrder(events: readonly DrillmasterEvent[]): readonly Drillmast
   return ordered
 }
 
+/** The state of each events array whose state is already known: a project's in-memory log registers them (issue #59). */
+const knownStates = new WeakMap<readonly DrillmasterEvent[], ProjectState>()
+
+/** How many times the whole log was folded, for the tests that guard against a fold per call. */
+export const foldCounter = { full: 0 }
+
+/** Records `state` as the fold of `events`: `foldState(events)` answers it without folding. The array must never change. */
+export function registerFold(events: readonly DrillmasterEvent[], state: ProjectState) {
+  knownStates.set(events, state)
+}
+
+/** The project's state from its events: the known state of the array, or a full fold of it. */
 export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
-  const state: ProjectState = {
+  const known = knownStates.get(events)
+  if (known) return known
+  foldCounter.full++
+  return replay(events)
+}
+
+/** A full fold of `events`, never answered from a known state: for checking the known ones. */
+export function replay(events: readonly DrillmasterEvent[]): ProjectState {
+  const state = emptyState()
+  for (const event of inStagingOrder(events)) applyEvent(state, event)
+  return state
+}
+
+function emptyState(): ProjectState {
+  return {
     initialized: false,
     retros: {},
     latestRetroId: null,
@@ -234,308 +269,344 @@ export function foldState(events: readonly DrillmasterEvent[]): ProjectState {
     goThrough: {},
     goThroughVersions: [],
   }
-  for (const event of inStagingOrder(events)) {
-    state.eventCount++
-    switch (event.type) {
-      case 'change_staged':
-      case 'stage_rebased':
-      case 'stage_handed_in':
-      case 'stage_decided':
-      case 'stage_dropped':
-        foldStaging(state, event)
-        break
-      case 'project_initialized': {
-        const workflow = migrateWorkflow(event.workflow)
-        state.initialized = true
-        state.workflow = workflow
-        state.versions = [workflow]
-        break
+}
+
+/**
+ * Applies one event to `state`, changing it: the fold is these, in `inStagingOrder`. An event that
+ * is last in that order can be applied to the state of the events before it, with the same result
+ * as a full fold (issue #59).
+ */
+export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
+  state.eventCount++
+  switch (event.type) {
+    case 'change_staged':
+    case 'stage_rebased':
+    case 'stage_handed_in':
+    case 'stage_decided':
+    case 'stage_dropped':
+      foldStaging(state, event)
+      break
+    case 'project_initialized': {
+      const workflow = migrateWorkflow(event.workflow)
+      state.initialized = true
+      state.workflow = workflow
+      state.versions = [workflow]
+      break
+    }
+    case 'workflow_changed': {
+      const workflow = migrateWorkflow(event.workflow, state.workflow)
+      state.workflow = workflow
+      state.stagingWordsSince = event.id
+      state.stagingWordsUsed = {}
+      state.stageAsk = null
+      state.versions.push(workflow)
+      if (event.go_through?.length) state.goThrough[workflow.version] = event.go_through
+      if (event.staged?.changes.length && event.staged.changes.every((change) => change.open_items === 'go_through')) state.goThroughVersions.push(workflow.version)
+      if (event.staged) {
+        state.staged = null
+        state.latestStagingEvent = event.id
+        state.openRetroId = null
       }
-      case 'workflow_changed': {
-        const workflow = migrateWorkflow(event.workflow, state.workflow)
-        state.workflow = workflow
-        state.stagingWordsSince = event.id
-        state.stagingWordsUsed = {}
-        state.stageAsk = null
-        state.versions.push(workflow)
-        if (event.go_through?.length) state.goThrough[workflow.version] = event.go_through
-        if (event.staged?.changes.length && event.staged.changes.every((change) => change.open_items === 'go_through')) state.goThroughVersions.push(workflow.version)
-        if (event.staged) {
-          state.staged = null
-          state.latestStagingEvent = event.id
-          state.openRetroId = null
-        }
-        if (event.retro_id && event.proposal !== undefined) state.retros[event.retro_id]?.applied.push(event.proposal)
-        if (event.retro_id && event.plan !== undefined) {
-          const plan = state.retros[event.retro_id]?.plan
-          if (plan?.n === event.plan) plan.applied = true
-        }
-        break
-      }
-      case 'retrospective_ran':
-        state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null }
-        state.latestRetroId = event.retro_id
-        state.openRetroId = event.retro_id
-        if (state.staged && !state.staged.retro_ids.includes(event.retro_id)) state.staged.retro_ids.push(event.retro_id)
-        break
-      case 'owner_decided': {
-        const retro = state.retros[event.retro_id]
-        if (retro) {
-          retro.approved = [...new Set([...retro.approved, ...event.approved])]
-          retro.declined = [...new Set([...retro.declined, ...event.declined])]
-        }
-        break
-      }
-      case 'retrospective_planned': {
-        const retro = state.retros[event.retro_id]
-        if (retro) {
-          retro.plan = {
-            n: (retro.plan?.n ?? 0) + 1,
-            agreed: event.agreed,
-            changes: event.changes,
-            experiment: event.experiment,
-            ...(event.experiment_problem ? { experiment_problem: event.experiment_problem } : {}),
-            dropped: event.dropped,
-            decided: null,
-            applied: false,
-          }
-        }
-        break
-      }
-      case 'plan_decided': {
+      if (event.retro_id && event.proposal !== undefined) state.retros[event.retro_id]?.applied.push(event.proposal)
+      if (event.retro_id && event.plan !== undefined) {
         const plan = state.retros[event.retro_id]?.plan
-        if (plan?.n === event.plan) plan.decided = event.approved ? 'approved' : 'declined'
-        break
+        if (plan?.n === event.plan) plan.applied = true
       }
-      case 'owner_commented':
-        state.ownerComments[event.question] = event.comment
-        break
-      case 'stage_asked':
-        state.stageAsk = { event: event.id, at: event.at, staging: event.staging, key: event.key, ask: event.ask, on_version: event.on_version }
-        break
-      case 'stage_ask_answered':
-        if (state.stageAsk?.event === event.ask) state.stageAsk = null
-        break
-      case 'owner_words_judged':
-        // A reading that failed read nothing: the same words are read again.
-        if (!event.error) {
-          for (const judged of event.judged) {
-            state.ownerWordsJudged[judged.question] = judged.last_words
-            if (judged.undecided_why) state.ownerWordsUndecided[judged.question] = judged.undecided_why
-            else delete state.ownerWordsUndecided[judged.question]
-          }
+      break
+    }
+    case 'retrospective_ran':
+      state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null }
+      state.latestRetroId = event.retro_id
+      state.openRetroId = event.retro_id
+      if (state.staged && !state.staged.retro_ids.includes(event.retro_id)) state.staged.retro_ids.push(event.retro_id)
+      break
+    case 'owner_decided': {
+      const retro = state.retros[event.retro_id]
+      if (retro) {
+        retro.approved = [...new Set([...retro.approved, ...event.approved])]
+        retro.declined = [...new Set([...retro.declined, ...event.declined])]
+      }
+      break
+    }
+    case 'retrospective_planned': {
+      const retro = state.retros[event.retro_id]
+      if (retro) {
+        retro.plan = {
+          n: (retro.plan?.n ?? 0) + 1,
+          agreed: event.agreed,
+          changes: event.changes,
+          experiment: event.experiment,
+          ...(event.experiment_problem ? { experiment_problem: event.experiment_problem } : {}),
+          dropped: event.dropped,
+          decided: null,
+          applied: false,
         }
-        break
-      case 'owner_asked':
-        state.ownerAsked[event.tool_use_id] = event.questions
-        break
-      case 'session_registered':
-        state.sessions[event.session_id] ??= { session_id: event.session_id, work_item_id: null }
-        break
-      case 'work_item_started': {
-        const named = namedOf(event)
-        state.workItems[event.work_item_id] = {
-          work_item_id: event.work_item_id,
-          ...named,
-          issue: nameOf(named),
-          description: event.description ?? '',
-          workflow_version: toSemver(event.workflow_version),
-          token_hash: event.token_hash,
-          stage: event.stage,
-          step: event.step,
+      }
+      break
+    }
+    case 'plan_decided': {
+      const plan = state.retros[event.retro_id]?.plan
+      if (plan?.n === event.plan) plan.decided = event.approved ? 'approved' : 'declined'
+      break
+    }
+    case 'owner_commented':
+      state.ownerComments[event.question] = event.comment
+      break
+    case 'stage_asked':
+      state.stageAsk = { event: event.id, at: event.at, staging: event.staging, key: event.key, ask: event.ask, on_version: event.on_version }
+      break
+    case 'stage_ask_answered':
+      if (state.stageAsk?.event === event.ask) state.stageAsk = null
+      break
+    case 'owner_words_judged':
+      // A reading that failed read nothing: the same words are read again.
+      if (!event.error) {
+        for (const judged of event.judged) {
+          state.ownerWordsJudged[judged.question] = judged.last_words
+          if (judged.undecided_why) state.ownerWordsUndecided[judged.question] = judged.undecided_why
+          else delete state.ownerWordsUndecided[judged.question]
+        }
+      }
+      break
+    case 'owner_asked':
+      state.ownerAsked[event.tool_use_id] = event.questions
+      break
+    case 'session_registered':
+      state.sessions[event.session_id] ??= newSession(event.session_id)
+      break
+    case 'work_item_started': {
+      const named = namedOf(event)
+      state.workItems[event.work_item_id] = {
+        work_item_id: event.work_item_id,
+        ...named,
+        issue: nameOf(named),
+        description: event.description ?? '',
+        workflow_version: toSemver(event.workflow_version),
+        token_hash: event.token_hash,
+        stage: event.stage,
+        step: event.step,
+        pending_gate: null,
+        gates_done: event.stage === null,
+        status: 'active',
+        abandoned: null,
+        pr: null,
+        summary: null,
+        artifacts: [],
+        labels: {},
+        sessions: [],
+        held_by: null,
+        taken_up_in_call: false,
+        stopped: null,
+        started_at: event.at,
+        traces: 0,
+        reports: 0,
+        assumptions: [],
+        rejections: 0,
+        passed_step_guids: [],
+        skipped_step_guids: [],
+        condition_skipped_step_guids: [],
+        pending_skip: null,
+        target_stage_guid: event.target_stage_guid ?? null,
+        stage_guids: event.stage_guids ?? null,
+        resumed: 0,
+        last_update: null,
+        owner_approved_step_guids: [],
+        owner_gates_for_drillmaster: [],
+        post_mortems: [],
+      }
+      if (event.session_id) takeUp(state, state.workItems[event.work_item_id]!, event.session_id, event.at, true)
+      break
+    }
+    case 'work_item_edited': {
+      const item = state.workItems[event.work_item_id]
+      if (item) {
+        if (event.changes.key) item.key = event.changes.key.to
+        if (event.changes.title) item.title = event.changes.title.to
+        if (event.changes.description) item.description = event.changes.description.to
+        item.issue = nameOf(item)
+      }
+      break
+    }
+    case 'work_reported': {
+      const item = state.workItems[event.work_item_id]
+      if (item) {
+        item.reports++
+        item.artifacts.push(...(event.artifacts ?? []))
+        if (event.kind === 'assumption') item.assumptions.push({ text: event.text, stage: event.stage, step: event.step })
+      }
+      break
+    }
+    case 'gate_submitted': {
+      const item = state.workItems[event.work_item_id]
+      if (item) {
+        item.reports++
+        item.artifacts.push(...(event.artifacts ?? []))
+        if (event.gate !== 'self') item.pending_gate = { stage: event.stage, step: event.step, gate: event.gate, text: event.text }
+      }
+      break
+    }
+    case 'gate_verdict': {
+      delete state.ownerComments[questionKeyOf({ kind: 'owner_gate', work_item_id: event.work_item_id, stage: event.stage, step: event.step })]
+      const item = state.workItems[event.work_item_id]
+      if (item) {
+        item.pending_gate = null
+        item.stage = event.next.stage
+        item.step = event.next.step
+        item.gates_done = event.done
+        if (!event.accepted) item.rejections++
+        // What Agent assumed at the step belongs to the version Owner sent back: Agent reports again what still holds.
+        if (!event.accepted && event.by === 'owner') item.assumptions = item.assumptions.filter((assumption) => assumption.stage !== event.stage || assumption.step !== event.step)
+        const guid = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step)
+        if (event.accepted && guid) item.passed_step_guids.push(guid)
+        if (event.accepted && guid && event.by === 'owner' && !item.owner_approved_step_guids.includes(guid)) item.owner_approved_step_guids.push(guid)
+      }
+      break
+    }
+    case 'review_failed': {
+      const item = state.workItems[event.work_item_id]
+      if (item?.pending_gate) item.pending_gate.review_failed = event.error
+      break
+    }
+    case 'work_item_delivered': {
+      const item = state.workItems[event.work_item_id]
+      // The first closing event wins (issue #44): a delivery that crossed an abandon is kept, but changes nothing.
+      if (item && item.status === 'active') {
+        item.status = 'delivered'
+        item.pr = event.pr ?? null
+        item.summary = event.summary ?? null
+        item.artifacts.push(...(event.artifacts ?? []))
+      }
+      if (item) item.held_by = null
+      break
+    }
+    case 'work_item_abandoned': {
+      const item = state.workItems[event.work_item_id]
+      if (item && item.status === 'active') {
+        item.status = 'abandoned'
+        item.abandoned = { at: event.at, why: event.why, quote: event.quote, owner_words: event.owner_words, stage: event.stage, step: event.step }
+        item.pending_gate = null
+        item.pending_skip = null
+      }
+      if (item) item.held_by = null
+      break
+    }
+    case 'work_item_resumed': {
+      const item = state.workItems[event.work_item_id]
+      if (item) {
+        Object.assign(item, { token_hash: event.token_hash, target_stage_guid: event.target_stage_guid ?? null, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1, stopped: null })
+        if (event.session_id) takeUp(state, item, event.session_id, event.at, true)
+      }
+      break
+    }
+    case 'work_item_stopped': {
+      const item = state.workItems[event.work_item_id]
+      if (item) {
+        release(state, item, 'stopped', event.at)
+        item.stopped = { at: event.at, why: event.why, stage: event.stage, step: event.step, implicit: event.implicit ?? null }
+      }
+      break
+    }
+    case 'work_item_updated': {
+      const item = state.workItems[event.work_item_id]
+      if (item) {
+        const kept = new Set(event.kept)
+        const sentBack = item.owner_approved_step_guids.filter((guid) => !kept.has(guid) && !item.owner_gates_for_drillmaster.includes(guid))
+        Object.assign(item, {
+          workflow_version: event.to_version,
+          owner_gates_for_drillmaster: [...item.owner_gates_for_drillmaster, ...sentBack],
+          stage: event.resumes_at.stage,
+          step: event.resumes_at.step,
           pending_gate: null,
-          gates_done: event.stage === null,
-          status: 'active',
-          abandoned: null,
-          pr: null,
-          summary: null,
-          artifacts: [],
-          labels: {},
-          sessions: [],
-          started_at: event.at,
-          traces: 0,
-          reports: 0,
-          assumptions: [],
-          rejections: 0,
-          passed_step_guids: [],
-          skipped_step_guids: [],
-          condition_skipped_step_guids: [],
-          pending_skip: null,
-          target_stage_guid: event.target_stage_guid ?? null,
-          stage_guids: event.stage_guids ?? null,
-          resumed: 0,
-          last_update: null,
-          owner_approved_step_guids: [],
-          owner_gates_for_drillmaster: [],
-          post_mortems: [],
-        }
-        break
+          gates_done: event.done,
+          passed_step_guids: item.passed_step_guids.filter((guid) => kept.has(guid)),
+          skipped_step_guids: item.skipped_step_guids.filter((guid) => kept.has(guid)),
+          condition_skipped_step_guids: item.condition_skipped_step_guids.filter((guid) => kept.has(guid)),
+          last_update: { from_version: event.from_version, to_version: event.to_version },
+        })
       }
-      case 'work_item_edited': {
-        const item = state.workItems[event.work_item_id]
-        if (item) {
-          if (event.changes.key) item.key = event.changes.key.to
-          if (event.changes.title) item.title = event.changes.title.to
-          if (event.changes.description) item.description = event.changes.description.to
-          item.issue = nameOf(item)
-        }
-        break
-      }
-      case 'work_reported': {
-        const item = state.workItems[event.work_item_id]
-        if (item) {
-          item.reports++
-          item.artifacts.push(...(event.artifacts ?? []))
-          if (event.kind === 'assumption') item.assumptions.push({ text: event.text, stage: event.stage, step: event.step })
-        }
-        break
-      }
-      case 'gate_submitted': {
-        const item = state.workItems[event.work_item_id]
-        if (item) {
-          item.reports++
-          item.artifacts.push(...(event.artifacts ?? []))
-          if (event.gate !== 'self') item.pending_gate = { stage: event.stage, step: event.step, gate: event.gate, text: event.text }
-        }
-        break
-      }
-      case 'gate_verdict': {
-        delete state.ownerComments[questionKeyOf({ kind: 'owner_gate', work_item_id: event.work_item_id, stage: event.stage, step: event.step })]
-        const item = state.workItems[event.work_item_id]
-        if (item) {
-          item.pending_gate = null
+      break
+    }
+    case 'step_skip_requested': {
+      const item = state.workItems[event.work_item_id]
+      if (item && event.decided_by !== 'self') item.pending_skip = { stage: event.stage, step: event.step, decided_by: event.decided_by, why: event.why }
+      break
+    }
+    case 'step_skip_decided': {
+      delete state.ownerComments[questionKeyOf({ kind: 'step_skip', work_item_id: event.work_item_id, stage: event.stage, step: event.step })]
+      const item = state.workItems[event.work_item_id]
+      if (item) {
+        item.pending_skip = null
+        const guid = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step)
+        if (event.accepted) {
+          if (guid) item.skipped_step_guids.push(guid)
+          if (guid && event.by === 'condition') item.condition_skipped_step_guids.push(guid)
+          // A step that no longer applies closes the gate still pending there, as after review_failed.
+          if (event.by === 'condition' && item.pending_gate?.stage === event.stage && item.pending_gate.step === event.step) item.pending_gate = null
           item.stage = event.next.stage
           item.step = event.next.step
           item.gates_done = event.done
-          if (!event.accepted) item.rejections++
-          // What Agent assumed at the step belongs to the version Owner sent back: Agent reports again what still holds.
-          if (!event.accepted && event.by === 'owner') item.assumptions = item.assumptions.filter((assumption) => assumption.stage !== event.stage || assumption.step !== event.step)
-          const guid = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step)
-          if (event.accepted && guid) item.passed_step_guids.push(guid)
-          if (event.accepted && guid && event.by === 'owner' && !item.owner_approved_step_guids.includes(guid)) item.owner_approved_step_guids.push(guid)
         }
-        break
       }
-      case 'review_failed': {
-        const item = state.workItems[event.work_item_id]
-        if (item?.pending_gate) item.pending_gate.review_failed = event.error
-        break
-      }
-      case 'work_item_delivered': {
-        const item = state.workItems[event.work_item_id]
-        // The first closing event wins (issue #44): a delivery that crossed an abandon is kept, but changes nothing.
-        if (item && item.status === 'active') {
-          item.status = 'delivered'
-          item.pr = event.pr ?? null
-          item.summary = event.summary ?? null
-          item.artifacts.push(...(event.artifacts ?? []))
-        }
-        break
-      }
-      case 'work_item_abandoned': {
-        const item = state.workItems[event.work_item_id]
-        if (item && item.status === 'active') {
-          item.status = 'abandoned'
-          item.abandoned = { at: event.at, why: event.why, quote: event.quote, owner_words: event.owner_words, stage: event.stage, step: event.step }
-          item.pending_gate = null
-          item.pending_skip = null
-        }
-        break
-      }
-      case 'work_item_resumed': {
-        const item = state.workItems[event.work_item_id]
-        if (item) Object.assign(item, { token_hash: event.token_hash, target_stage_guid: event.target_stage_guid ?? null, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1 })
-        break
-      }
-      case 'work_item_updated': {
-        const item = state.workItems[event.work_item_id]
-        if (item) {
-          const kept = new Set(event.kept)
-          const sentBack = item.owner_approved_step_guids.filter((guid) => !kept.has(guid) && !item.owner_gates_for_drillmaster.includes(guid))
-          Object.assign(item, {
-            workflow_version: event.to_version,
-            owner_gates_for_drillmaster: [...item.owner_gates_for_drillmaster, ...sentBack],
-            stage: event.resumes_at.stage,
-            step: event.resumes_at.step,
-            pending_gate: null,
-            gates_done: event.done,
-            passed_step_guids: item.passed_step_guids.filter((guid) => kept.has(guid)),
-            skipped_step_guids: item.skipped_step_guids.filter((guid) => kept.has(guid)),
-            condition_skipped_step_guids: item.condition_skipped_step_guids.filter((guid) => kept.has(guid)),
-            last_update: { from_version: event.from_version, to_version: event.to_version },
-          })
-        }
-        break
-      }
-      case 'step_skip_requested': {
-        const item = state.workItems[event.work_item_id]
-        if (item && event.decided_by !== 'self') item.pending_skip = { stage: event.stage, step: event.step, decided_by: event.decided_by, why: event.why }
-        break
-      }
-      case 'step_skip_decided': {
-        delete state.ownerComments[questionKeyOf({ kind: 'step_skip', work_item_id: event.work_item_id, stage: event.stage, step: event.step })]
-        const item = state.workItems[event.work_item_id]
-        if (item) {
-          item.pending_skip = null
-          const guid = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step)
-          if (event.accepted) {
-            if (guid) item.skipped_step_guids.push(guid)
-            if (guid && event.by === 'condition') item.condition_skipped_step_guids.push(guid)
-            // A step that no longer applies closes the gate still pending there, as after review_failed.
-            if (event.by === 'condition' && item.pending_gate?.stage === event.stage && item.pending_gate.step === event.step) item.pending_gate = null
-            item.stage = event.next.stage
-            item.step = event.next.step
-            item.gates_done = event.done
-          }
-        }
-        break
-      }
-      case 'labels_reported': {
-        const item = state.workItems[event.work_item_id]
-        if (item) for (const label of event.labels) item.labels[label.guid] = { name: label.name, value: label.value }
-        break
-      }
-      case 'input_set': {
-        const item = state.workItems[event.work_item_id]
-        if (!item) break
-        // An input set before labels reports every label made from it, in the item's version then.
-        for (const label of labelsOfInputSet(findVersion(state, item.workflow_version)?.labels ?? [], event.name, event.value)) item.labels[label.guid] = { name: label.name, value: label.value }
-        if (event.goes_back) {
-          const kept = new Set(event.goes_back.kept)
-          Object.assign(item, {
-            stage: event.goes_back.to.stage,
-            step: event.goes_back.to.step,
-            gates_done: false,
-            passed_step_guids: item.passed_step_guids.filter((guid) => kept.has(guid)),
-            skipped_step_guids: item.skipped_step_guids.filter((guid) => kept.has(guid)),
-            condition_skipped_step_guids: item.condition_skipped_step_guids.filter((guid) => kept.has(guid)),
-          })
-        }
-        break
-      }
-      case 'post_mortem_written': {
-        const item = state.workItems[event.work_item_id]
-        if (item) item.post_mortems.push(event.author)
-        break
-      }
-      case 'session_bound': {
-        const session = (state.sessions[event.session_id] ??= { session_id: event.session_id, work_item_id: null })
-        session.work_item_id = event.work_item_id
-        const item = state.workItems[event.work_item_id]
-        if (item && !item.sessions.includes(event.session_id)) item.sessions.push(event.session_id)
-        break
-      }
-      case 'work_trace':
-        state.traceCount++
-        if (event.hook === 'PreToolUse' && event.agent_answers?.length && event.tool_use_id) state.agentFilledIn[event.tool_use_id] = true
-        if (event.work_item_id) {
-          const item = state.workItems[event.work_item_id]
-          if (item) item.traces++
-        }
-        break
+      break
     }
+    case 'labels_reported': {
+      const item = state.workItems[event.work_item_id]
+      if (item) for (const label of event.labels) item.labels[label.guid] = { name: label.name, value: label.value }
+      break
+    }
+    case 'input_set': {
+      const item = state.workItems[event.work_item_id]
+      if (!item) break
+      // An input set before labels reports every label made from it, in the item's version then.
+      for (const label of labelsOfInputSet(findVersion(state, item.workflow_version)?.labels ?? [], event.name, event.value)) item.labels[label.guid] = { name: label.name, value: label.value }
+      if (event.goes_back) {
+        const kept = new Set(event.goes_back.kept)
+        Object.assign(item, {
+          stage: event.goes_back.to.stage,
+          step: event.goes_back.to.step,
+          gates_done: false,
+          passed_step_guids: item.passed_step_guids.filter((guid) => kept.has(guid)),
+          skipped_step_guids: item.skipped_step_guids.filter((guid) => kept.has(guid)),
+          condition_skipped_step_guids: item.condition_skipped_step_guids.filter((guid) => kept.has(guid)),
+        })
+      }
+      break
+    }
+    case 'post_mortem_written': {
+      const item = state.workItems[event.work_item_id]
+      if (item) item.post_mortems.push(event.author)
+      break
+    }
+    case 'session_bound': {
+      const item = state.workItems[event.work_item_id]
+      // A call that knew its session took it up already: its hook, maybe late, changes nothing (issue #54).
+      if (item?.taken_up_in_call) break
+      if (item) takeUp(state, item, event.session_id, event.at, false)
+      else (state.sessions[event.session_id] ??= newSession(event.session_id)).work_item_id = event.work_item_id
+      break
+    }
+    case 'work_trace':
+      state.traceCount++
+      if (event.hook === 'PreToolUse' && event.agent_answers?.length && event.tool_use_id) state.agentFilledIn[event.tool_use_id] = true
+      if (event.work_item_id) {
+        const item = state.workItems[event.work_item_id]
+        if (item) item.traces++
+      }
+      break
   }
-  return state
+}
+
+/**
+ * What `applyEvent` does with a work trace, as a new state that shares every part the trace
+ * doesn't change: most of what a project appends is traces, and copying the whole state for each
+ * would cost a hook more than the rest of it (issue #59). Keep it in step with the `work_trace` case.
+ */
+export function withTrace(state: ProjectState, event: WorkTrace): ProjectState {
+  const next: ProjectState = { ...state, eventCount: state.eventCount + 1, traceCount: state.traceCount + 1 }
+  if (event.hook === 'PreToolUse' && event.agent_answers?.length && event.tool_use_id) next.agentFilledIn = { ...state.agentFilledIn, [event.tool_use_id]: true }
+  const item = event.work_item_id ? state.workItems[event.work_item_id] : undefined
+  if (item) next.workItems = { ...state.workItems, [item.work_item_id]: { ...item, traces: item.traces + 1 } }
+  return next
 }
 /** A staging event counts only when it was made on the latest one; otherwise it was made on an older staged change. */
 const STAGING_TYPES: ReadonlySet<string> = new Set(['change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped'])
@@ -633,6 +704,41 @@ export function firstPosition(workflow: WorkflowDocument): { stage: number | nul
   const firstStage = workflow.stages.find((stage) => stage.steps.length > 0)
   return firstStage ? { stage: firstStage.n, step: 1 } : { stage: null, step: null }
 }
+
+const newSession = (sessionId: string): SessionState => ({ session_id: sessionId, work_item_id: null, left: null })
+
+/**
+ * Session `sessionId` takes up `item` (issue #54): it holds it and its traces go on it. The session
+ * holding it before is taken over and moved off it, only while it is still on it; an item the
+ * session held before is released, only while it still held it.
+ */
+function takeUp(state: ProjectState, item: WorkItemState, sessionId: string, at: string, inCall: boolean) {
+  const session = (state.sessions[sessionId] ??= newSession(sessionId))
+  item.taken_up_in_call = inCall
+  if (item.held_by && item.held_by !== sessionId) moveOff(state, item, item.held_by, 'taken_over', at)
+  for (const other of Object.values(state.workItems)) if (other !== item && other.held_by === sessionId) other.held_by = null
+  if (item.status === 'active') item.held_by = sessionId
+  session.work_item_id = item.work_item_id
+  session.left = null
+  if (!item.sessions.includes(sessionId)) item.sessions.push(sessionId)
+}
+
+/** A stop: the session holding the item no longer does, and its traces go on no item. */
+function release(state: ProjectState, item: WorkItemState, how: 'stopped', at: string) {
+  if (item.held_by) moveOff(state, item, item.held_by, how, at)
+  item.held_by = null
+}
+
+function moveOff(state: ProjectState, item: WorkItemState, sessionId: string, how: 'stopped' | 'taken_over', at: string) {
+  const session = state.sessions[sessionId]
+  if (session?.work_item_id !== item.work_item_id) return
+  session.work_item_id = null
+  session.left = { work_item_id: item.work_item_id, how, at }
+}
+
+/** The open work item session `sessionId` holds (issue #54), if any. */
+export const heldItemOf = (state: ProjectState, sessionId: string): WorkItemState | undefined =>
+  Object.values(state.workItems).find((item) => item.held_by === sessionId && item.status === 'active')
 
 export const findWorkItemByTokenHash = (state: ProjectState, tokenHash: string) =>
   Object.values(state.workItems).find((item) => item.token_hash === tokenHash)

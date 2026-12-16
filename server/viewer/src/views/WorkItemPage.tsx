@@ -18,6 +18,14 @@ import { keyMeasuresOf } from './measures'
 import { ProjectNav, stagedIndicatorOf } from './ProjectNav'
 
 export function ItemState({ page }: { page: Page }) {
+  if (page.stopped) {
+    return (
+      <>
+        stopped <Strong>{dayAndTime(page.stopped.at)}</Strong>
+        {page.stopped.step ? <> at step {page.stopped.step}</> : null}: {page.stopped.why.trim().split('\n')[0]}
+      </>
+    )
+  }
   if (page.abandoned) {
     return (
       <>
@@ -40,6 +48,22 @@ export function ItemState({ page }: { page: Page }) {
     </>
   ) : (
     <>waiting to be delivered</>
+  )
+}
+
+/** Each stop and take-over of the work item (issue #54): who held it, as it changed. */
+function ItemHolding({ holding }: { holding: Page['holding'] }) {
+  if (holding.length === 0) return null
+  const at = (step: string | null) => (step ? ` at ${step}` : '')
+  return (
+    <ul data-testid="item-holding" style={{ margin: 0, paddingInlineStart: '18px', fontSize: '13px', lineHeight: 1.6 }}>
+      {holding.map((entry) => (
+        <li key={`${entry.at}-${entry.kind}`}>
+          {dayAndTime(entry.at)}:{' '}
+          {entry.kind === 'stopped' ? `stopped${at(entry.step)}: ${entry.why}` : entry.kind === 'left' ? `left without a stop${at(entry.step)}: ${entry.why}` : `taken over by another session${at(entry.step)}`}
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -128,6 +152,7 @@ export function WorkItemPage({ projectId, workItemId, at }: { projectId: string;
                 </DeeperButton>
               }
               labels={<ItemLabels labels={loadedPage.labels} records={loadedPage.label_records} />}
+              notes={<ItemHolding holding={loadedPage.holding} />}
               description={loadedPage.description}
             />
             {timelineOpen && <WorkItemTimelineModal projectId={projectId} page={loadedPage} at={at} onClose={() => setTimelineOpen(false)} />}

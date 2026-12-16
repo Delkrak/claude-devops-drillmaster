@@ -33,7 +33,8 @@ export interface WorkItemPageStep {
     self_check: { rule: string; accepted: boolean; evidence: string }[]
     kept_output: { tool: string; name: string; lines: string[] }[]
   }
-  calls: { at: string; tool: string; did: string; failed: boolean }[]
+  /** `session`: the Claude Code session the call was made in (issue #54). */
+  calls: { at: string; tool: string; did: string; failed: boolean; session: string }[]
   /** What the shown measures counted that this step should have caught. */
   marks: ItemMark[]
 }
@@ -62,6 +63,13 @@ export interface WorkItemPage {
   delivered: { at: string; summary: string | null; artifacts: Artifact[]; added_steps: { at: string; text: string; why: string }[]; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
   /** A work item Owner had abandoned (issue #44): its route's step marked `here` is where it stopped. */
   abandoned: { at: string; why: string; quote: string; step: string | null; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
+  /** An open work item whose work was stopped (issue #54), shown next to its status until it is resumed. */
+  stopped: { at: string; why: string; step: string | null; implicit: boolean } | null
+  /**
+   * Which session held it, as it changed (issue #54), oldest first: each stop (`left`, a session that
+   * took up another without stopping it) and each take-over by another session's resume.
+   */
+  holding: { at: string; kind: 'stopped' | 'left' | 'taken_over'; step: string | null; why: string }[]
   measures: ShownMeasure[]
   /** What the shown measures counted that no step of the workflow covers. */
   marks_no_step: ItemMark[]
@@ -184,7 +192,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
             .filter((event): event is WorkTrace => event.type === 'work_trace' && keptTraceIds.has(event.id))
             .flatMap((trace) => (trace.captures ?? []).map((capture) => ({ tool: shownToolName(trace.tool ?? ''), name: capture.name, lines: [...new Set(capture.lines)] }))),
         },
-        calls: calls.map((call) => ({ at: call.at, tool: shownToolName(call.tool ?? ''), did: whatCallDid(call.input, projectDir), failed: call.error === true || call.hook === 'PostToolUseFailure' })),
+        calls: calls.map((call) => ({ at: call.at, tool: shownToolName(call.tool ?? ''), did: whatCallDid(call.input, projectDir), failed: call.error === true || call.hook === 'PostToolUseFailure', session: call.session_id })),
         marks: marks.filter((mark) => mark.step_guid === step.guid).map(itemMark),
       }
     }),
@@ -216,6 +224,8 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
     abandoned: item.abandoned
       ? { at: item.abandoned.at, why: item.abandoned.why, quote: item.abandoned.quote, step: item.abandoned.stage === null ? null : `${item.abandoned.stage}.${item.abandoned.step}`, post_mortems: postMortems }
       : null,
+    stopped: item.status === 'active' && item.stopped ? { at: item.stopped.at, why: item.stopped.why, step: stepOf(item.stopped), implicit: item.stopped.implicit !== null } : null,
+    holding: holdingOfItem(eventsUntilAt, workItemId),
     measures,
     marks_no_step: marks.filter((mark) => mark.step_guid == null || !stepGuidsOnRoute.has(mark.step_guid)).map(itemMark),
     labels: labelDictionaryOf(state, item, workflow),
@@ -227,6 +237,22 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
         : { type: record.type, ...common, labels: record.labels.map((label) => ({ name: nameOf(label) })), needed_by: { kind: record.needed_by.kind, name: record.needed_by.name } }
     }),
   }
+}
+
+const stepOf = (at: { stage: number | null; step: number | null }) => (at.stage === null ? null : `${at.stage}.${at.step}`)
+
+/** The stops and take-overs of a work item, oldest first; a take-over is placed where the item stood. */
+function holdingOfItem(events: readonly DrillmasterEvent[], workItemId: string): WorkItemPage['holding'] {
+  const holding: WorkItemPage['holding'] = []
+  for (const [index, event] of events.entries()) {
+    if (!('work_item_id' in event) || event.work_item_id !== workItemId) continue
+    if (event.type === 'work_item_stopped') holding.push({ at: event.at, kind: event.implicit ? 'left' : 'stopped', step: stepOf(event), why: event.why })
+    if (event.type === 'work_item_resumed' && event.took_over_from) {
+      const item = foldState(events.slice(0, index + 1)).workItems[workItemId]!
+      holding.push({ at: event.at, kind: 'taken_over', step: stepOf(item), why: '' })
+    }
+  }
+  return holding
 }
 
 const SUMMARY_LENGTH = 90
@@ -262,6 +288,8 @@ export function workItemsListView(events: readonly DrillmasterEvent[], at?: stri
         status: item.status,
         started_at: item.started_at,
         at_step: currentStep ? currentStep.name : null,
+        /** Where an open item's work was stopped (issue #54), until it is resumed. */
+        stopped_at: item.status === 'active' && item.stopped ? (stepOf(item) ?? 'delivery') : null,
         marks: countsByMeasure(measures, marksByItemId.get(item.work_item_id) ?? []),
       }
     })

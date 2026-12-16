@@ -1,10 +1,10 @@
 import type { NewEvent } from './events.js'
 import { WORK_ITEM_ID_PATTERN } from './issueKey.js'
 import { pendingOwnerQuestions } from './questions.js'
-import type { ProjectState, WorkItemState } from './state.js'
+import { heldItemOf, type ProjectState, type WorkItemState } from './state.js'
 import { captureToolOutput } from './toolCapture.js'
 import { TAKE_UP_TOOLS, tracedToolPattern } from './toolNames.js'
-import { atStep, workflowOfWorkItem } from './work.js'
+import { atStep, heldNameOf, ONE_ITEM_PER_SESSION, workflowOfWorkItem } from './work.js'
 
 export interface HookPayload {
   session_id?: string
@@ -146,6 +146,13 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
   let workItemId = knownSession?.work_item_id ?? null
   const takenUpId = takenUpWorkItemId({ ...payload, hook_event_name: hookEvent })
   if (takenUpId && state.workItems[takenUpId]) {
+    // The safety net (issue #54): a take-up whose call had no session found, while the session held
+    // another item, leaves that one, stopped. A call that found its session released it already.
+    const held = heldItemOf(state, sessionId)
+    if (held && held.work_item_id !== takenUpId) {
+      const name = heldNameOf(state.workItems[takenUpId]!)
+      events.push({ type: 'work_item_stopped', work_item_id: held.work_item_id, why: `This session took up ${name} without stopping it`, stage: held.stage, step: held.step, implicit: 'switched', session_id: sessionId })
+    }
     events.push({ type: 'session_bound', session_id: sessionId, work_item_id: takenUpId })
     workItemId = takenUpId
   }
@@ -200,7 +207,7 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
   if (typeof payload.tool_use_id === 'string') trace.tool_use_id = payload.tool_use_id
   events.push(trace)
 
-  if (hookEvent === 'SessionStart') return { events, output: briefSession(state, item, context) }
+  if (hookEvent === 'SessionStart') return { events, output: briefSession(state, item, context, sessionId) }
   if (hookEvent === 'UserPromptSubmit') return { events, output: questionsWaiting(state, workItemId) }
   return { events }
 }
@@ -282,8 +289,25 @@ function stagingLine(state: ProjectState) {
   return `A staged change of ${count} to workflow ${staged.base_version} is open (${where}), ${stands}. workflow_stage show shows it; Owner sees the workflow after it on the viewer's process page.${moved}`
 }
 
-function briefSession(state: ProjectState, item: WorkItemState | undefined, context: HookContext) {
+/** What the brief says of the work item the session holds or left (issue #54), after the line on its item. */
+function holdingLine(state: ProjectState, item: WorkItemState | undefined, sessionId: string) {
+  const takeUp = 'Start or resume one (work_item_start, work_item_resume).'
+  if (item && item.status === 'active' && item.held_by === sessionId) {
+    return `This session holds it: ${ONE_ITEM_PER_SESSION.toLowerCase().replace(/\.$/, '')}. Deliver it, ask Owner whether to abandon it, or stop work on it (work_item_stop, with why) before taking up another.`
+  }
+  const left = state.sessions[sessionId]?.left
+  const leftItem = left ? state.workItems[left.work_item_id] : undefined
+  if (left && leftItem && !item) {
+    const name = heldNameOf(leftItem)
+    if (left.how === 'stopped') return `You stopped work on ${name} (${leftItem.stopped?.why ?? 'no reason kept'}); it stays open. ${takeUp}`
+    return `${name} was taken up in another session; this session holds no work item. ${takeUp}`
+  }
+  return item ? undefined : ONE_ITEM_PER_SESSION
+}
+
+function briefSession(state: ProjectState, item: WorkItemState | undefined, context: HookContext, sessionId: string) {
   const workflow = state.workflow!
+  const holding = holdingLine(state, item, sessionId)
   const lines = [
     `Drillmaster runs this project (workflow version ${workflow.version}). Owner's objective: "${workflow.objective.text}".`,
     'Every action you take is recorded in the work traces. Load the /drillmaster:concept skill if any Drillmaster term is unclear.',
@@ -294,6 +318,7 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
       : item
         ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? 'no work stage yet' : `work step ${item.stage}.${item.step}`}.`
         : "Start every work item with the work_item_start tool, with its ticket's key (create the ticket first, or ask Owner for its key), or take up one from an earlier session with work_item_resume, and report to Drillmaster as you go. The /drillmaster:work skill shows how.",
+    ...(holding ? [holding] : []),
   ]
   if (item?.pending_gate) {
     lines.push(`The ${item.pending_gate.gate} gate of work step ${item.pending_gate.stage}.${item.pending_gate.step} is pending.`)

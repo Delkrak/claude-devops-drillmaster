@@ -48,6 +48,7 @@ export function ItemTitle({
   state,
   actions,
   labels,
+  notes,
   description,
 }: {
   itemKey: string | null
@@ -56,6 +57,7 @@ export function ItemTitle({
   state: ReactNode
   actions?: ReactNode
   labels?: ReactNode
+  notes?: ReactNode
   description: string
 }) {
   return (
@@ -82,6 +84,7 @@ export function ItemTitle({
         </div>
       </div>
       {labels}
+      {notes}
       {description && (
         <div {...stylex.props(styles.description)}>
           <Markdown text={description} />
