@@ -7,7 +7,8 @@ description: Sets up Drillmaster for a project - Owner states the objective and 
 
 The first workflow holds only Owner's objective: no work stages, work policies or workflow
 experiments yet. Agent does its best, Owner steps in where needed, and the workflow grows from that
-at each workflow retrospective. Nothing is copied from another workflow.
+as Owner changes it, often from a workflow retrospective's proposals. Nothing is copied from another
+workflow.
 
 **Every Drillmaster text field is markdown.** What you write in a report, a hand-in, a reason, a
 summary, a post mortem or the workflow is read as markdown: use paragraphs, lists, `code` for
@@ -52,14 +53,16 @@ paths, commands and names, and **bold** for what matters. Names, references and 
      `.drillmaster` in the work folder: the repository and the folder, nothing else. Commit it with
      the project; it's how Drillmaster knows this folder, on any machine.
    - If the push fails, tell Owner what git said, and ask for another repository or for access.
-   - If the project already has a workflow, say so and stop. The objective changes only at a
-     workflow retrospective (`/drillmaster:retrospective`).
+   - If the project already has a workflow, say so and stop. The objective changes only by changing
+     the workflow (`/drillmaster:stage-workflow-change`, then `/drillmaster:commit-workflow-changes`).
 5. **Tell Owner how it goes from here,** in a few lines:
    - Give me issues as usual, each with its ticket's key (`KEE-2132`, `#12`). I start each one
      with Drillmaster by that key (`work_item_start`) and report as I go, and every action I take
      is recorded. Without a key, I create the ticket or ask you for its key: I never make one up.
    - If your tracker's keys look different from `KEE-2132`, `#12` or `owner/repo#12`, a workflow
-     retrospective can set the project's own key pattern (`set_key_pattern`).
+     change can set the project's own key pattern (`set_key_pattern`).
    - Step in whenever I get something wrong. Where you have to step in is what the workflow is
      built from.
-   - Call `/drillmaster:retrospective` when you want the workflow to improve.
+   - Call `/drillmaster:retrospective` to see what has happened and what Drillmaster proposes.
+     Change the workflow whenever you want: `/drillmaster:stage-workflow-change` stages the changes,
+     and `/drillmaster:commit-workflow-changes` asks you to approve the workflow version they make.

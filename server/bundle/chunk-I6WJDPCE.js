@@ -10,7 +10,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-6A2MYJ6W.js";
+} from "./chunk-3AIG7UTQ.js";
 
 // src/projectServer.ts
 import { spawn as spawn2 } from "node:child_process";
@@ -21074,7 +21074,6 @@ function emptyState() {
     stageAsk: null,
     ignoredStaging: [],
     handIns: 0,
-    openRetroId: null,
     goThrough: {},
     goThroughVersions: []
   };
@@ -21108,7 +21107,6 @@ function applyEvent(state, event) {
       if (event.staged) {
         state.staged = null;
         state.latestStagingEvent = event.id;
-        state.openRetroId = null;
       }
       if (event.retro_id && event.proposal !== void 0) state.retros[event.retro_id]?.applied.push(event.proposal);
       if (event.retro_id && event.plan !== void 0) {
@@ -21120,8 +21118,6 @@ function applyEvent(state, event) {
     case "retrospective_ran":
       state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null };
       state.latestRetroId = event.retro_id;
-      state.openRetroId = event.retro_id;
-      if (state.staged && !state.staged.retro_ids.includes(event.retro_id)) state.staged.retro_ids.push(event.retro_id);
       break;
     case "owner_decided": {
       const retro = state.retros[event.retro_id];
@@ -21414,7 +21410,7 @@ function foldStaging(state, event) {
   const staged = state.staged;
   if (event.type === "change_staged") {
     const named = event.edit === "add" ? event.change ?? "" : staged?.changes[(event.n ?? 0) - 1]?.change ?? "";
-    const edited = staged ?? { changes: [], base_version: event.on_version, retro_ids: state.openRetroId ? [state.openRetroId] : [], began_at: event.at, last_edit: { event: event.id, at: event.at }, hand_in: null };
+    const edited = staged ?? { changes: [], base_version: event.on_version, began_at: event.at, last_edit: { event: event.id, at: event.at }, hand_in: null };
     if (event.edit === "add") {
       edited.changes.push({ change: event.change ?? "", purpose: event.purpose ?? "", ops: event.ops ?? [], open_items: event.open_items ?? "redo", added_by: event.id });
     } else {
@@ -21454,13 +21450,13 @@ function foldStaging(state, event) {
       review: event.review,
       experiment: event.experiment,
       ...event.experiment_problem ? { experiment_problem: event.experiment_problem } : {},
+      ...event.version ? { version: event.version } : {},
       decided: null
     };
   } else if (event.type === "stage_decided") {
     if (staged?.hand_in?.n === event.hand_in) Object.assign(staged.hand_in, { decided: event.approved ? "approved" : "declined", quote: event.quote });
   } else {
     state.staged = null;
-    state.openRetroId = null;
   }
   state.latestStagingEvent = event.id;
 }

@@ -48,9 +48,15 @@ function retrospectiveViewsNewestFirst(state: ProjectState, events: readonly Dri
       const decisions = events
         .filter((event): event is Extract<DrillmasterEvent, { type: 'owner_decided' }> => event.type === 'owner_decided' && event.retro_id === retroEvent.retro_id)
         .map((decision) => ({ at: decision.at, prompt: decision.prompt, ...(decision.comment ? { comment: decision.comment } : {}) }))
+      // The versions applied after it, until the next retrospective, by time (issue #64): changing the
+      // workflow keeps no link to a retrospective. One of the old flows, which names its retrospective,
+      // shows in that retrospective's proposals instead.
+      const from = events.indexOf(retroEvent)
+      const nextRetro = events.findIndex((event, index) => index > from && event.type === 'retrospective_ran')
       const applied = events
-        .filter((event): event is Extract<DrillmasterEvent, { type: 'workflow_changed' }> => event.type === 'workflow_changed' && (event.staged?.retro_ids.includes(retroEvent.retro_id) ?? false))
-        .map((version) => ({ version: version.workflow.version, at: version.at, hand_in: version.staged!.hand_in, changes: version.staged!.changes }))
+        .slice(from + 1, nextRetro === -1 ? undefined : nextRetro)
+        .filter((event): event is Extract<DrillmasterEvent, { type: 'workflow_changed' }> => event.type === 'workflow_changed' && !event.retro_id)
+        .map((version) => ({ version: version.workflow.version, at: version.at, ...(version.staged ? { hand_in: version.staged.hand_in, changes: version.staged.changes } : {}) }))
       return {
         retro_id: retroEvent.retro_id,
         at: retroEvent.at,

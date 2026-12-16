@@ -323,7 +323,8 @@
     ],
     "retro": [
       "Let's do a workflow retrospective with the drillmaster retrospective skill.",
-      "Agreed: stage every change you suggest that would stop me from correcting you. Then hand it in and ask me about the hand-in in the form."
+      "Yes, open staging, and stage every change you suggested that would stop me from correcting you.",
+      "Now commit the workflow changes with /drillmaster:commit-workflow-changes and ask me in the form."
     ]
   }
 }

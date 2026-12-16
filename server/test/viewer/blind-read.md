@@ -54,7 +54,7 @@ The truth:
   `1 build > 1.1 run the tests`.
 - Staged: 2 changes to workflow 1.0.0, making 2.0.0 (major), not handed in yet, with a single-line
   bar, `"the changes"` disclosure, and `"now"` / `"after the change"` switch. Opening `"the changes"`
-  lists `"lint first"` (go through) and `"test twice"` (redo), staged outside a retrospective. Step
+  lists `"lint first"` (go through) and `"test twice"` (redo), and names no retrospective. Step
   1.1 `lint` is marked `NEW` (`no policy`), 1.2 `run the tests` carries two marks `CHANGED` and
   `MOVED FROM 1.1` (and when opened shows `Run npm test twice.` above `WAS` with the old text struck
   through), and 1.3 `describe the PR` carries `MOVED FROM 1.2`.

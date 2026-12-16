@@ -35,16 +35,19 @@ beforeAll(async () => {
 })
 
 describe('the staged change, edit by edit', () => {
-  it('stages outside a retrospective, and says so', async () => {
+  it('stages with no retrospective, and names none (issue #64)', async () => {
     expect(await stage({ action: 'show' })).toMatchObject({ staged: null })
     const first = await stage({ action: 'add', ...TWICE })
-    expect(first).toMatchObject({ changes: [{ n: 1, change: 'run the tests twice', level: 'minor', open_items: 'go_through' }], staged_on: '3.0.0', after_version: '3.1.0', retrospectives: 'staged outside a retrospective', hand_in: null })
+    expect(first).toMatchObject({ changes: [{ n: 1, change: 'run the tests twice', level: 'minor', open_items: 'go_through' }], staged_on: '3.0.0', after_version: '3.1.0', hand_in: null })
+    expect(first).not.toHaveProperty('retrospectives')
+    expect(first.note).toContain('/drillmaster:commit-workflow-changes hands it in')
   })
 
-  it('records every retrospective that runs while it is staged', async () => {
+  it('is left as it is by a retrospective that runs while it is staged (issue #64)', async () => {
+    const before = await stage({ action: 'show' })
     ports.reviewer.enqueue('retrospective', FINDINGS)
     await app.callTool(PROJECT, 'workflow_retrospective', {})
-    expect((await stage({ action: 'show' })).retrospectives).toEqual([expect.any(String)])
+    expect(await stage({ action: 'show' })).toEqual(before)
   })
 
   it('stages each change on the ones before it, and refuses an edit that makes a later one point elsewhere', async () => {
@@ -89,7 +92,10 @@ describe('the staged change, edit by edit', () => {
   })
 
   it('refuses to apply on a workflow another machine changed, until it is rebased and handed in again', async () => {
-    expect(await ownerDecides(app, PROJECT, (question) => (question.startsWith('Hand-in ') ? 'Approve' : undefined))).toMatch(/Owner approved hand-in 2 in chat/)
+    expect(await ownerDecides(app, PROJECT, (question) => (question.startsWith('Hand-in ') ? 'Approve' : undefined))).toMatch(/Owner approved workflow 4\.0\.0 \(hand-in 2\) in chat/)
+    // An approved hand-in is applied, not handed in again: that would throw Owner's approval away (issue #64).
+    expect(await stage({ action: 'hand_in' })).toMatch(/^Owner approved workflow 4\.0\.0 \(hand-in 2\): apply it \(workflow_stage apply\), as \/drillmaster:commit-workflow-changes does/)
+    expect((await stage({ action: 'show' })).hand_in).toMatchObject({ n: 2, version: '4.0.0', decided: 'approved' })
     // Another machine applied a version that takes step 1.1 out: change 1 now points at the wrong step.
     const moved = applyWorkflowOps(WORKFLOW_3, [WorkflowOp.parse({ op: 'remove_step', step: '1.1' })])
     await imported({ type: 'workflow_changed', workflow: moved, reason: 'from another machine' })
@@ -123,6 +129,8 @@ describe('the staged change, edit by edit', () => {
     expect(await stage({ action: 'hand_in' })).toMatchObject({ hand_in: { n: 3 } })
     await ownerDecides(app, PROJECT, (question) => (question.startsWith('Hand-in ') ? 'Approve' : undefined))
     expect(await stage({ action: 'apply' })).toMatchObject({ hand_in: 3, workflow_version: '5.0.0', level: 'major' })
+    // Kept for older machines that import it, which read it (issue #64).
+    expect((await app.events(PROJECT)).findLast((event) => event.type === 'workflow_changed')).toMatchObject({ reason: '2 changes', staged: { hand_in: 3, retro_ids: [] } })
     expect((await app.state(PROJECT)).staged).toBeNull()
   })
 })

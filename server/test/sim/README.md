@@ -33,7 +33,9 @@ Each run takes 15 to 40 minutes and costs a few dollars of Claude usage. It need
    corrections, Owner-gate approvals, and decisions on retrospective proposals.
 5. **Order.** The harness runs the setup, then each issue, until it's delivered with Agent's post
    mortem or hits the turn cap. A workflow retrospective comes after the issues named in
-   `retro_after`.
+   `retro_after`. It changes nothing by itself: Owner then says yes to staging
+   (`/drillmaster:stage-workflow-change`) and commits the changes
+   (`/drillmaster:commit-workflow-changes`), approving the workflow version in the form.
 6. **Checks.** At the end, `assertions.ts` checks the server's events:
    - the workflow was set up;
    - every issue was delivered, with both post mortems;

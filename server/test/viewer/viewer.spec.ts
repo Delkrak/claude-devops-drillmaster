@@ -450,6 +450,8 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     await band.getByRole('button', { name: 'the changes' }).click()
     await expect(band.getByTestId('staged-change')).toHaveCount(3)
     await expect(band.getByTestId('staged-change').first()).toHaveText('lint first: Owner fixed lint by hand (major; open work items go through)')
+    // Changing the workflow keeps no link to a retrospective, so the band names none (issue #64).
+    await expect(band).not.toContainText(/retrospective|retro_/)
 
     const step = (name: string) => page.getByTestId('step-line').filter({ hasText: name })
     await expect(step('lint').getByTestId('step-mark')).toHaveText(['new'])

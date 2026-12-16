@@ -5,7 +5,7 @@ import { stepGuidAt } from './refs.js'
 import { z } from 'zod'
 import { pendingOwnerQuestions } from './questions.js'
 import { levelOfOps, WorkflowOp } from './retro.js'
-import { applyStagedChanges, stagedAskEffect } from './stage.js'
+import { applyStagedChanges, handInVersion, stagedAskEffect } from './stage.js'
 import { findVersion, foldState, type ProjectState } from './state.js'
 import { stepUnchanged } from './updates.js'
 import { BUILT_IN_STEP, firstApplyingPosition, labelValuesOf, workflowOfWorkItem } from './work.js'
@@ -92,9 +92,9 @@ export interface StagedBand {
   level: string | null
   does_not_apply: string | null
   workflow_moved: { from: string; to: string } | null
-  retro_ids: string[]
   changes: { n: number; change: string; purpose: string; open_items: 'redo' | 'go_through'; level: string }[]
-  hand_in: { n: number; review: string; experiment: PlanExperiment; experiment_problem: string | null; decided: 'approved' | 'declined' | null; waiting_for_owner: boolean } | null
+  /** version: the workflow version Owner approves the hand-in by naming (issue #64); null when it can't be told. */
+  hand_in: { n: number; version: string | null; review: string; experiment: PlanExperiment; experiment_problem: string | null; decided: 'approved' | 'declined' | null; waiting_for_owner: boolean } | null
 }
 
 /** Agent's question that waits for Owner: an edit Agent wanted to stage, which Owner's yes stages. */
@@ -284,7 +284,6 @@ function stagedViews(state: ProjectState): Pick<WorkflowPage, 'staged' | 'after'
       level: applied?.level ?? null,
       does_not_apply: problem,
       workflow_moved: staged.base_version !== workflow.version ? { from: staged.base_version, to: workflow.version } : null,
-      retro_ids: staged.retro_ids,
       changes: staged.changes.map((change, index) => ({
         n: index + 1,
         change: change.change,
@@ -296,7 +295,7 @@ function stagedViews(state: ProjectState): Pick<WorkflowPage, 'staged' | 'after'
         })(),
       })),
       hand_in: handIn
-        ? { n: handIn.n, review: handIn.review, experiment: handIn.experiment, experiment_problem: handIn.experiment_problem ?? null, decided: handIn.decided, waiting_for_owner: waiting }
+        ? { n: handIn.n, version: handInVersion(state) ?? null, review: handIn.review, experiment: handIn.experiment, experiment_problem: handIn.experiment_problem ?? null, decided: handIn.decided, waiting_for_owner: waiting }
         : null,
     },
     after: applied ? afterView(base, applied.workflow) : null,

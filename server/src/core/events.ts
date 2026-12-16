@@ -34,7 +34,11 @@ export interface WorkflowChanged extends EventEnvelope {
   proposal?: number
   /** The plan of the retrospective it applied. */
   plan?: number
-  /** The staged change it applied: its hand-in, and the retrospectives it spans. */
+  /**
+   * The staged change it applied: its hand-in and its changes. retro_ids is always [] since 0.23
+   * (issue #64): changing the workflow is apart from the retrospective, and nothing reads it, but
+   * older machines that import these events read it.
+   */
   staged?: { hand_in: number; retro_ids: string[]; changes: { change: string; purpose: string; open_items: OpenItems }[]; experiment_purpose?: string }
   /**
    * The steps, by GUID, that this version's changes let open work items go through: touched only by
@@ -188,6 +192,8 @@ export interface StageHandedIn extends StagingEvent {
   experiment: PlanExperiment
   /** Why the measure could never show an improvement, or why there is nothing to measure: no experiment then. */
   experiment_problem?: string
+  /** The workflow version the staged change makes: Owner approves the hand-in by naming it (issue #64). */
+  version?: string
 }
 
 /** Owner approved, or sent back, a hand-in, in Owner's own words. */

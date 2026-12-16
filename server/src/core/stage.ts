@@ -228,3 +228,33 @@ export function checkRebase(oldBase: WorkflowDocument, oldChanges: readonly Stag
   }
   return result
 }
+
+/**
+ * The workflow version the current hand-in makes, which Owner approves by naming (issue #64): stored
+ * at hand-in since 0.23, computed for older hand-ins, and undefined when the changes no longer apply.
+ * It means something only while the staged change is on the current workflow version.
+ */
+export function handInVersion(state: ProjectState): string | undefined {
+  const staged = state.staged
+  if (!staged?.hand_in) return undefined
+  if (staged.hand_in.version) return staged.hand_in.version
+  const base = findVersion(state, staged.base_version) ?? state.workflow
+  if (!base) return undefined
+  try {
+    return applyStagedChanges(base, staged.changes).workflow.version
+  } catch {
+    return undefined
+  }
+}
+
+/** How Owner is asked about the current hand-in: by the workflow version it makes, with its number. */
+export function handInName(state: ProjectState): string {
+  const n = state.staged?.hand_in?.n
+  const version = handInVersion(state)
+  return version ? `workflow ${version} (hand-in ${n})` : `hand-in ${n}`
+}
+
+/** Whether words name this workflow version exactly: 1.1.0, not 11.1.0, 0.1.1.0, 1.1.01 or 1.1.0.1 (issue #64). */
+export function namesVersion(words: string, version: string) {
+  return new RegExp(`(?<![\\d.])${version.replace(/\./g, '\\.')}(?!\\.?\\d)`).test(words)
+}

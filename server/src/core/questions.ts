@@ -1,6 +1,7 @@
 import type { AskedEdit, NewEvent } from './events.js'
 import { resolveRef, stepGuidAt, stepPosition } from './refs.js'
 import type { WordsWindow } from './ownerWords.js'
+import { handInName, handInVersion } from './stage.js'
 import { questionKeyOf, type ProjectState, type WorkItemState } from './state.js'
 import { atStep, decideSkip, DELIVER_LINE, describeMove, describeUpdate, moveOn, nextPosition, resumeLine, stepAt, whereItemIs, workflowOfWorkItem, type PostMortemArgs } from './work.js'
 import { findRule, type WorkflowDocument } from './workflow.js'
@@ -173,16 +174,21 @@ function stepSkipQuestion(state: ProjectState, item: WorkItemState): OwnerQuesti
   }
 }
 
-/** The staged change's latest hand-in, while Owner has not decided it: Owner approves it by its number. */
+/**
+ * The staged change's latest hand-in, while Owner has not decided it: Owner approves it by naming the
+ * workflow version it makes, or its number (issue #64).
+ */
 function stagedChangeQuestion(state: ProjectState): OwnerQuestion | undefined {
   const handIn = state.staged?.hand_in
   if (!state.staged || !handIn || handIn.decided) return undefined
+  const version = handInVersion(state)
+  const names = version ? `workflow ${version} or hand-in ${handIn.n}` : `hand-in ${handIn.n}`
   return {
     kind: 'staged_change',
     hand_in: handIn.n,
-    question: `Hand-in ${handIn.n} of the staged change: ${state.staged.changes.length} change${state.staged.changes.length === 1 ? '' : 's'} to the workflow, applied together as one version. Does Owner approve hand-in ${handIn.n}? Owner's yes counts only when it names hand-in ${handIn.n}; a no or a change request sends it back.`,
-    header: `Hand-in ${handIn.n}`,
-    decides_on: stagedPreview(state.staged, handIn),
+    question: `Hand-in ${handIn.n} of the staged change${version ? `, which makes workflow ${version}` : ''}: ${state.staged.changes.length} change${state.staged.changes.length === 1 ? '' : 's'} to the workflow, applied together as one version. Does Owner approve ${handInName(state)}? Owner's yes counts only when it names ${names}; a no or a change request sends it back.`,
+    header: version ? `Workflow ${version}` : `Hand-in ${handIn.n}`,
+    decides_on: stagedPreview(state.staged, handIn, version),
   }
 }
 
@@ -223,9 +229,9 @@ export function itemAbandonQuestion(state: ProjectState, args: { work_item_id: s
 }
 
 /** What Owner approves in a hand-in: each change, what it means for open work items, Drillmaster's review, and the experiment. */
-export function stagedPreview(staged: NonNullable<ProjectState['staged']>, handIn: NonNullable<NonNullable<ProjectState['staged']>['hand_in']> | null) {
+export function stagedPreview(staged: NonNullable<ProjectState['staged']>, handIn: NonNullable<NonNullable<ProjectState['staged']>['hand_in']> | null, version?: string) {
   return [
-    `## The changes (${staged.changes.length})`,
+    `## The changes (${staged.changes.length})${version ? `, making workflow ${version}` : ''}`,
     ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || 'no purpose given'} (open work items: ${change.open_items === 'go_through' ? 'go through' : 'redo'})`),
     ...(handIn
       ? [
@@ -326,8 +332,8 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
         events: [{ type: 'stage_decided', base: state.latestStagingEvent, hand_in: question.hand_in, approved: accepted, by: 'owner', via: 'chat', quote: chat.quote, owner_words: chat.owner_words }],
         lines: [
           accepted
-            ? `Owner approved hand-in ${question.hand_in}${inChat(chat)}. Apply it: workflow_stage({action: "apply"}).`
-            : `Owner sent hand-in ${question.hand_in} back in chat: "${quote(chat.quote)}". Talk it through with Owner, change what Owner asks, and hand it in again.`,
+            ? `Owner approved ${handInName(state)}${inChat(chat)}. Apply it: workflow_stage({action: "apply"}).`
+            : `Owner sent ${handInName(state)} back in chat: "${quote(chat.quote)}". Talk it through with Owner: stage what Owner asks (/drillmaster:stage-workflow-change), then run /drillmaster:commit-workflow-changes again.`,
         ],
       }
     case 'item_abandon': {

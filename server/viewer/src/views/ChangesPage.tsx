@@ -172,7 +172,6 @@ export function ChangesPage({ projectId, at }: { projectId: string; at: string |
                       <>
                         <DetailLabel>
                           staged hand-in {change.staged.hand_in}
-                          {change.staged.retro_ids.length > 0 ? ` · ${change.staged.retro_ids.join(', ')}` : ' · outside a retrospective'}
                         </DetailLabel>
                         <StagedChanges>
                           {change.staged.changes.map((stagedChange, index) => (

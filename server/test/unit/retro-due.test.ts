@@ -119,24 +119,39 @@ describe("Owner's discussion before a retrospective", () => {
 })
 
 describe("a retrospective's opening", () => {
-  it("gives Drillmaster the last retrospective's actions to judge first", () => {
-    const events = [init, retro, decided, grown, ...delivered(1)]
+  it('gives Drillmaster what changed since the last retrospective to judge first, by time (issue #64)', () => {
+    const events = [init, retro, ...delivered(1)]
     const prompt = buildRetroPrompt(foldState(events), events, [{ name: 'work_item_deliver', description: 'Delivers. artifacts: images or text, at most 5 MB each.' }])
     expect(prompt).toContain('- work_item_deliver: Delivers. artifacts: images or text, at most 5 MB each.')
-    expect(prompt).toContain("Open by judging the last retrospective's actions")
-    expect(prompt).toContain('- no change: Owner agreed none after retro_1')
+    expect(prompt).toContain('Open by judging what changed since the last retrospective')
+    expect(prompt).toContain('- no workflow version since the last retrospective, and nothing staged')
+    expect(prompt).toContain('It looks at what has happened since the last one and proposes changes to the workflow; it changes nothing.')
+    expect(prompt).not.toContain('Agent stages each change Owner agrees')
   })
 
-  it('lists what the last retrospective applied, and what is still staged from it', () => {
+  it('shows a version of the old flows by its reason, without reading a staged change it lacks (issue #64)', () => {
+    // grown is a version of the flows before round 7: it names its retrospective and has no staged block.
+    const events = [init, retro, decided, grown, ...delivered(1)]
+    expect(buildRetroPrompt(foldState(events), events, [])).toContain(`- applied as workflow ${WORKFLOW_2.version}: retro 1`)
+  })
+
+  it('lists the versions applied since the last retrospective, and what is staged now, with no link to it (issue #64)', () => {
     const applied: DrillmasterEvent = {
-      ...grown,
-      staged: { hand_in: 2, retro_ids: ['retro_1'], changes: [{ change: 'add pr 1.1', purpose: 'Owner corrected PR descriptions', open_items: 'go_through' }], experiment_purpose: 'fewer PR corrections' },
+      id: 'c2',
+      at: at(2),
+      type: 'workflow_changed',
+      workflow: WORKFLOW_2,
+      reason: 'add pr 1.1',
+      staged: { hand_in: 2, retro_ids: [], changes: [{ change: 'add pr 1.1', purpose: 'Owner corrected PR descriptions', open_items: 'go_through' }], experiment_purpose: 'fewer PR corrections' },
     } as DrillmasterEvent
     const events = [init, retro, applied, ...delivered(1)]
     expect(buildRetroPrompt(foldState(events), events, [])).toContain(`- applied as workflow ${WORKFLOW_2.version} (its experiment's purpose: fewer PR corrections):\n  - "add pr 1.1" (purpose: Owner corrected PR descriptions; open work items: go through)`)
-    // Applying closes the retrospective's findings; this one is staged while they are still open.
-    const stillStaged: DrillmasterEvent = { id: 's', at: at(2), type: 'change_staged', base: null, edit: 'add', change: 'time it', purpose: 'see speed', ops: [], open_items: 'redo', on_version: WORKFLOW_2.version }
-    const staging = [init, grown, retro, stillStaged, ...delivered(1)]
+    // A version applied before the last retrospective is not since it.
+    const before = [init, applied, retro, ...delivered(1)]
+    expect(buildRetroPrompt(foldState(before), before, [])).not.toContain('- applied as workflow')
+    // What is staged shows, whenever it was staged: before the retrospective too.
+    const stillStaged: DrillmasterEvent = { id: 's', at: at(1), type: 'change_staged', base: null, edit: 'add', change: 'time it', purpose: 'see speed', ops: [], open_items: 'redo', on_version: WORKFLOW_2.version }
+    const staging = [init, grown, stillStaged, retro, ...delivered(1)]
     expect(buildRetroPrompt(foldState(staging), staging, [])).toContain('- staged, not applied yet (not handed in):\n  - "time it" (purpose: see speed)')
   })
 

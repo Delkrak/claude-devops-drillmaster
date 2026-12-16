@@ -53,7 +53,7 @@ interface Open {
 /**
  * Owner's chat prompts, each where it belongs: an input after which Agent's next Drillmaster call
  * takes up a work item (work_item_start or work_item_resume) belongs to it, as its start or resume; one after which it
- * is workflow_setup, workflow_retrospective or workflow_stage belongs to the retrospective; any other belongs to the work item the
+ * is workflow_setup, workflow_retrospective or workflow_stage belongs to the dialogue about the workflow (role 'retrospective', also when it stages a change apart from one); any other belongs to the work item the
  * session is on.
  */
 export function ownerInputsOf(events: readonly DrillmasterEvent[]): OwnerInput[] {

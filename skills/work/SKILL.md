@@ -148,12 +148,13 @@ waits for Owner, each with `decides_on`, what Owner decides on.
     step" said before the step don't count: ask Owner at the step. Words said in the prompt that
     starts or resumes a work item aren't read for it.
   - An acceptance ("yes", "A is good to go", option A in your question) passes the gate or skips
-    the step. A hand-in is approved only by a yes that names it ("yes to hand-in 3").
+    the step. A hand-in of the staged change is approved only by a yes that names the workflow
+    version it makes ("approve workflow 0.4.0") or its number ("yes to hand-in 3").
   - A rejection or a change request ("no, also print the file path") sends the gate back: do what
     Owner asks and hand it in again. The assumptions you reported at that step are dropped with
     the version Owner sent back: report again the ones that still hold. A rejected skip means: do
-    the step. A hand-in sent back goes back to the dialogue: change what Owner asks, and hand it in
-    again.
+    the step. A hand-in sent back goes back to staging: stage what Owner asks
+    (`/drillmaster:stage-workflow-change`), then run `/drillmaster:commit-workflow-changes` again.
   - A question back, or words that decide something else, leave it waiting: talk it through.
   - When Drillmaster read Owner's words and did not decide, `waiting_for_owner` says why
     (`still_waiting_because`), for example that what you showed Owner differs from what you handed

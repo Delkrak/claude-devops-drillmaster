@@ -128,7 +128,7 @@ describe('a project kept in its Drillmaster repository', () => {
     const applied = await stageAndApply(app, scripted, work, buildAndShip)
     expect(applied.structuredContent).toMatchObject({ workflow_version: '1.0.0' })
     expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/workflows/1.0.0.json'))).toMatchObject({ version: '1.0.0', stages: [{ name: 'build' }, { name: 'ship' }] })
-    expect(git(drillmasterRepository, 'log', '--format=%s', 'main', '--', 'shop/workflows').split('\n')).toEqual([expect.stringMatching(/^workflow 1\.0\.0: staged in \w+: a build stage that runs the tests$/), 'shop: set up, workflow 0.0.0'])
+    expect(git(drillmasterRepository, 'log', '--format=%s', 'main', '--', 'shop/workflows').split('\n')).toEqual([expect.stringMatching(/^workflow 1\.0\.0: a build stage that runs the tests$/), 'shop: set up, workflow 0.0.0'])
     await app.idle()
     const changed = git(drillmasterRepository, 'show', 'main:shop/workflow/w_a.jsonl').split('\n').map((line) => JSON.parse(line))
     expect(changed.at(-1)).toMatchObject({ type: 'workflow_changed', workflow_file: 'workflows/1.0.0.json' })

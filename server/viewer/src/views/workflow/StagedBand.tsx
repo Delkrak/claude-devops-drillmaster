@@ -196,9 +196,15 @@ const OPEN_ITEMS_WORDS = { redo: 'open work items redo it', go_through: 'open wo
 function approvalLine(band: Band) {
   const handIn = band.hand_in
   if (!handIn) return { short: 'Not handed in yet', note: 'Owner decides once Agent hands it in.', tone: 'dim' as const }
-  if (handIn.decided === 'approved') return { short: `Owner approved hand-in ${handIn.n}`, note: 'Agent applies it.', tone: 'bone' as const }
-  if (handIn.decided === 'declined') return { short: `Owner sent hand-in ${handIn.n} back`, note: null, tone: 'dim' as const }
-  return { short: `Hand-in ${handIn.n} waits for Owner`, note: `A yes counts when it names it ("yes to hand-in ${handIn.n}").`, tone: 'sand' as const }
+  // Owner approves a hand-in by naming the workflow version it makes (issue #64).
+  const named = handIn.version ? `workflow ${handIn.version} (hand-in ${handIn.n})` : `hand-in ${handIn.n}`
+  if (handIn.decided === 'approved') return { short: `Owner approved ${named}`, note: 'Agent applies it.', tone: 'bone' as const }
+  if (handIn.decided === 'declined') return { short: `Owner sent ${named} back`, note: null, tone: 'dim' as const }
+  return {
+    short: `${named.charAt(0).toUpperCase()}${named.slice(1)} waits for Owner`,
+    note: `A yes counts when it names it ("${handIn.version ? `approve workflow ${handIn.version}` : `yes to hand-in ${handIn.n}`}").`,
+    tone: 'sand' as const,
+  }
 }
 
 /** The staged change at the top of the process page: one line with "the changes" disclosure and now / after switch. */
@@ -256,7 +262,6 @@ export function StagedBand({ band, showing, show }: { band: Band; showing: 'now'
               </li>
             ))}
           </ol>
-          <p {...stylex.props(styles.dim)}>{band.retro_ids.length ? `From ${band.retro_ids.join(', ')}.` : 'Staged outside a retrospective.'}</p>
           {approval.note && <p {...stylex.props(styles.dim)}>{approval.note}</p>}
           {hasWarnings && (
             <>
@@ -276,6 +281,7 @@ export function StagedBand({ band, showing, show }: { band: Band; showing: 'now'
             <div {...stylex.props(styles.reviewBlock)}>
               <p {...stylex.props(styles.reviewLabel)}>
                 Drillmaster's review of hand-in {band.hand_in.n}
+                {band.hand_in.version ? ` (workflow ${band.hand_in.version})` : ''}
                 {experiment ? ', and how it is measured' : ''}
               </p>
               <Markdown text={band.hand_in.review} />
