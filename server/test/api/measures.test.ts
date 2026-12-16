@@ -7,7 +7,6 @@ import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, testPorts } from '../helper
 const DIR = '/projects/measures'
 const POLICY_FRICTION = { name: 'policy friction', short: 'PF', color: 'orange' as const, definition: 'Owner caught what a rule should have caught.', show: true }
 const PROCESS_FRICTION = { name: 'process friction', short: 'PC', color: 'rose' as const, definition: 'Owner overruled an earlier decision, or the delivery was not what Owner wanted.', show: true }
-const NO_FINDINGS = { findings: { should: 's', did: 'd', why: 'w', keep: [], improve: [] }, proposals: [] }
 
 async function workItemWithInputs() {
   const ports = testPorts()
@@ -26,89 +25,79 @@ async function workItemWithInputs() {
   return { app, ports, hook, token, ownerPrompts }
 }
 
-const postMortem = (measured: unknown) => ({ keep: [], change: [], experiment_reflections: [], measured })
+const ofMeasures = (measured: unknown) => ({ measured })
+const measuresJudged = async (app: Drillmaster) => (await app.events(DIR)).filter((event) => event.type === 'measures_judged')
 
-describe("the measures, judged in Drillmaster's post mortem", () => {
-  it('judges each measure the workflow defines once the work item is delivered, and counts its occurrences', async () => {
+describe("the measures, judged in Drillmaster's one call on a delivered work item (issue #66)", () => {
+  it('judges each measure the workflow defines once the work item is delivered, counts its occurrences, and writes no post mortem of its own', async () => {
     const { app, ports, token, ownerPrompts } = await workItemWithInputs()
     const [, separatorInput] = await ownerPrompts()
-    ports.reviewer.enqueue('post_mortem', postMortem([{ measure: 'policy friction', occurrences: [{ step: null, events: [separatorInput], why: 'A rule on the CSV format should have caught it.' }] }]))
+    ports.reviewer.enqueue('measures', ofMeasures([{ measure: 'policy friction', occurrences: [{ step: null, events: [separatorInput], why: 'A rule on the CSV format should have caught it.' }] }]))
     await app.callTool(DIR, 'work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM })
     await app.idle()
-    const prompt = ports.reviewer.requests.find((request) => request.kind === 'post_mortem')!.prompt
+    const prompt = ports.reviewer.requests.find((request) => request.kind === 'measures')!.prompt
     expect(prompt).toContain('- "policy friction": Owner caught what a rule should have caught.')
     expect(prompt).toContain(`- ${separatorInput} UserPromptSubmit Owner: "use ; as the separator"`)
     const events = await app.events(DIR)
-    expect(events.find((event) => event.type === 'post_mortem_written' && event.author === 'drillmaster')).toMatchObject({
+    expect(events.find((event) => event.type === 'measures_judged')).toMatchObject({
       measured: [
         { measure: 'policy friction', occurrences: [{ step_guid: null, events: [separatorInput], why: 'A rule on the CSV format should have caught it.' }] },
         { measure: 'process friction', occurrences: [] },
       ],
     })
+    expect(events.some((event) => event.type === 'post_mortem_written' && event.author === 'drillmaster')).toBe(false)
     expect(measureDeliveredItems(events)[0]!.values).toMatchObject({ 'policy friction': 1, 'process friction': 0 })
-    expect(ports.reviewer.requests.some((request) => request.kind === 'friction')).toBe(false)
+    expect(ports.reviewer.requests.map((request) => request.kind)).not.toContain('post_mortem')
   })
 
   it("quotes Owner's words right before the start, where Owner may have supplied the key, and keeps an occurrence it cites", async () => {
     const { app, ports, token, ownerPrompts } = await workItemWithInputs()
     const [beforeStart] = await ownerPrompts()
-    ports.reviewer.enqueue('post_mortem', postMortem([{ measure: 'process friction', occurrences: [{ step: null, events: [beforeStart], why: 'Agent asked Owner for the key.' }] }]))
+    ports.reviewer.enqueue('measures', ofMeasures([{ measure: 'process friction', occurrences: [{ step: null, events: [beforeStart], why: 'Agent asked Owner for the key.' }] }]))
     await app.callTool(DIR, 'work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM })
     await app.idle()
-    const prompt = ports.reviewer.requests.find((request) => request.kind === 'post_mortem')!.prompt
+    const prompt = ports.reviewer.requests.find((request) => request.kind === 'measures')!.prompt
     expect(prompt).toContain(`- ${beforeStart}, right before the work item's start: Owner said in chat: "do issue #1". No message of Agent before it was traced.`)
-    const written = (await app.events(DIR)).find((event) => event.type === 'post_mortem_written' && event.author === 'drillmaster')
-    expect(written).toMatchObject({ measured: expect.arrayContaining([{ measure: 'process friction', occurrences: [{ step_guid: null, events: [beforeStart], why: 'Agent asked Owner for the key.' }] }]) })
+    expect((await measuresJudged(app))[0]).toMatchObject({ measured: expect.arrayContaining([{ measure: 'process friction', occurrences: [{ step_guid: null, events: [beforeStart], why: 'Agent asked Owner for the key.' }] }]) })
   })
 
-  it('tries a failed post mortem again at the retrospective, and records the failure, unjudged, when that fails too', async () => {
+  it('records a failed call, tries again when the next work item starts, and leaves the measures unjudged after the second failure', async () => {
     const { app, ports, token } = await workItemWithInputs()
+    ports.reviewer.enqueue('measures', 'no JSON at all')
     await app.callTool(DIR, 'work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM })
     await app.idle()
-    expect((await app.events(DIR)).some((event) => event.type === 'post_mortem_written' && event.author === 'drillmaster')).toBe(false)
-    ports.reviewer.enqueue('retrospective', NO_FINDINGS)
-    await app.callTool(DIR, 'workflow_retrospective', {})
-    const events = await app.events(DIR)
-    const recorded = events.find((event) => event.type === 'post_mortem_written' && event.author === 'drillmaster')
-    expect(recorded).toMatchObject({ change: [{ text: expect.stringContaining('Drillmaster could not write its post mortem') }] })
-    expect(recorded).not.toHaveProperty('measured')
-    expect(measureDeliveredItems(events)[0]!.values).not.toHaveProperty('policy friction')
+    expect(await measuresJudged(app)).toMatchObject([{ error: expect.stringContaining('unreadable') }])
+    ports.reviewer.enqueue('measures', 'still no JSON')
+    await app.callTool(DIR, 'work_item_start', { key: '#2', title: 'the next work item', description: 'd' })
+    await app.idle()
+    expect(await measuresJudged(app)).toHaveLength(2)
+    await app.callTool(DIR, 'work_item_start', { key: '#3', title: 'one more', description: 'd' })
+    await app.idle()
+    expect(await measuresJudged(app)).toHaveLength(2)
+    expect(ports.reviewer.requests.filter((request) => request.kind === 'measures')).toHaveLength(2)
+    expect(measureDeliveredItems(await app.events(DIR))[0]!.values).not.toHaveProperty('policy friction')
   })
 
-  it('judges what Owner said after the post mortem at the retrospective, adding to what it judged before', async () => {
-    const { app, ports, hook, token } = await workItemWithInputs()
-    ports.reviewer.enqueue('post_mortem', postMortem([]))
+  it('judges a work item once, however many triggers come while its call runs', async () => {
+    const { app, ports, token } = await workItemWithInputs()
+    await app.callTool(DIR, 'work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM })
+    await app.callTool(DIR, 'work_item_start', { key: '#2', title: 'the next work item', description: 'd' })
+    await app.callTool(DIR, 'work_item_start', { key: '#3', title: 'one more', description: 'd' })
+    await app.idle()
+    expect(await measuresJudged(app)).toHaveLength(1)
+    expect(ports.reviewer.requests.filter((request) => request.kind === 'measures')).toHaveLength(1)
+  })
+
+  it('records an empty judgement with no call when the workflow defines no measures', async () => {
+    const ports = testPorts()
+    await seedWorkflow(ports, DIR, workflowZero(OBJECTIVE as never, []))
+    const app = new Drillmaster(ports)
+    const started = await app.callTool(DIR, 'work_item_start', { key: '#1', title: 't', description: 'd' })
+    const { agent_token: token } = started.structuredContent as { agent_token: string }
+    await app.callTool(DIR, 'work_item_gate', { token, step: '0.1', text: 'done' })
     await app.callTool(DIR, 'work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM })
     await app.idle()
-    await hook('UserPromptSubmit', { prompt: 'that is not what I asked for: I wanted a download button' })
-    await hook('PostToolUse', { tool_name: 'Edit', tool_input: { file_path: 'src/button.js' }, tool_response: {} })
-    const late = (await app.events(DIR)).filter((event) => event.type === 'work_trace' && event.hook === 'UserPromptSubmit').at(-1)!.id
-    ports.reviewer.enqueue('late_measures', { measured: [{ measure: 'process friction', occurrences: [{ step: null, events: [late], why: 'The delivery was not what Owner wanted.' }] }] })
-    ports.reviewer.enqueue('retrospective', NO_FINDINGS)
-    await app.callTool(DIR, 'workflow_retrospective', {})
-    const latePrompt = ports.reviewer.requests.find((request) => request.kind === 'late_measures')!.prompt
-    expect(latePrompt).toContain('"that is not what I asked for: I wanted a download button"')
-    expect(latePrompt).not.toContain('"use ; as the separator"')
-    const events = await app.events(DIR)
-    expect(measureDeliveredItems(events)[0]!.values).toMatchObject({ 'policy friction': 0, 'process friction': 1 })
-    ports.reviewer.enqueue('retrospective', NO_FINDINGS)
-    await app.callTool(DIR, 'workflow_retrospective', {})
-    expect(ports.reviewer.requests.filter((request) => request.kind === 'late_measures')).toHaveLength(1)
-  })
-})
-
-describe("Drillmaster's grouping of the complaints about its tools", () => {
-  it('groups the complaints at a retrospective, once there are new ones', async () => {
-    const { app, ports, token } = await workItemWithInputs()
-    ports.reviewer.enqueue('post_mortem', postMortem([]))
-    await app.callTool(DIR, 'work_item_deliver', { token, post_mortem: { keep: [], change: [{ refs: ['tool work_item_deliver'], text: 'Local deliveries stay uncommitted.' }], experiment_reflections: [] } })
-    await app.idle()
-    const [complaint] = (await app.events(DIR)).filter((event) => event.type === 'post_mortem_written' && event.author === 'agent')
-    ports.reviewer.enqueue('complaint_grouping', { groups: [{ tool: 'work_item_deliver', summary: 'Deliveries stay uncommitted', complaints: [`${complaint!.id}#0`] }] })
-    ports.reviewer.enqueue('retrospective', NO_FINDINGS)
-    await app.callTool(DIR, 'workflow_retrospective', {})
-    await app.idle()
-    expect(ports.reviewer.requests.find((request) => request.kind === 'complaint_grouping')!.prompt).toContain('Local deliveries stay uncommitted.')
-    expect((await app.events(DIR)).find((event) => event.type === 'complaints_grouped')).toMatchObject({ groups: [{ tool: 'work_item_deliver', summary: 'Deliveries stay uncommitted' }] })
+    expect(await measuresJudged(app)).toMatchObject([{ measured: [] }])
+    expect(ports.reviewer.requests.some((request) => request.kind === 'measures')).toBe(false)
   })
 })

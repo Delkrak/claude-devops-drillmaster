@@ -164,10 +164,12 @@ waits for Owner, each with `decides_on`, what Owner decides on.
 ## 4. Deliver and look back
 
 1. Once every work gate has passed, deliver the work item with your workflow post mortem, in one
-   call: `work_item_deliver({token, post_mortem: {keep, change, experiment_reflections}})`. The
-   work item is closed. Its summary is your last accepted gate hand-in.
-   - The post mortem is on the work item as a whole, and about the workflow, not the code: lists
-     of what to keep, what to change, and how each running workflow experiment did.
+   call: `work_item_deliver({token, post_mortem: {keep, change}})`. The work item is closed. Its
+   summary is your last accepted gate hand-in.
+   - The post mortem is short: two or three lines in all. It is on the work item as a whole, and
+     about the workflow, not the code: what helped (keep) and what got in the way (change).
+   - Drillmaster then judges the workflow's measures on the work item, in the background. It
+     writes no post mortem of its own.
    - Each keep and change entry names what it is about in `refs`: `step 1.2`, `stage 1`,
      `rule pr 1.1`, `policy pr`, `label bug`, or `tool work_item_deliver` when it is about
      Drillmaster itself. Leave `refs` empty for the workflow as a whole.
@@ -199,11 +201,11 @@ Owner may end a work item early: "drop it", "abandon KEE-12", or work that shipp
 closed out. Only Owner decides it, in Owner's own words; never abandon a work item on your own.
 
 1. Abandon it with your reason and your workflow post mortem, in one call, by its key or its work
-   item id: `work_item_abandon({key: "KEE-12", why, post_mortem: {keep, change,
-   experiment_reflections}})`. Any session may make the call, yours or another's.
+   item id: `work_item_abandon({key: "KEE-12", why, post_mortem: {keep, change}})`. Any session
+   may make the call, yours or another's.
    - `why` is Owner's reason, in your words. For work that shipped but was never closed out, say
      so ("merged in PR 12, never closed out"), so it isn't read as work Owner chose not to finish.
-   - The post mortem is as at delivery: what in the workflow led here.
+   - The post mortem is as at delivery, two or three lines: what in the workflow led here.
 2. Drillmaster reads Owner's words since the work item's last move. Said in a session that isn't
    on that work item, they count only when they show which one: its key, id or title, or an answer
    to your question that named it. If the call is refused, ask Owner to say it again, naming it.
@@ -212,7 +214,7 @@ closed out. Only Owner decides it, in Owner's own words; never abandon a work it
    answer for all in one line ("abandon those"); call `work_item_abandon` once per item, each with
    its own reason and post mortem.
 4. The work item is closed at the step it stopped at. It keeps its key, counts in no measure, and
-   can't be resumed. Drillmaster writes its own post mortem.
+   can't be resumed. Drillmaster judges nothing on it.
 
 ## When Owner corrects delivered work
 

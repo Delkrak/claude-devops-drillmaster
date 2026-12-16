@@ -62,7 +62,7 @@ The workflow defines how work gets done. It contains:
 4. workflow retrospective.
 
 It is a self-improving process: every work item it delivers can make it better. The first workflow
-holds only Owner's objective, with no work stages, work policies or workflow experiments yet. Agent
+holds only Owner's objective, with no work stages or work policies yet. Agent
 does its best, Owner steps in where it falls short, and the workflow grows from that.
 
     (work, workflow_next) = f(work item | workflow, Owner input)
@@ -195,22 +195,23 @@ A work step may require more.
 
 ### 3. Workflow post mortem
 
-Agent delivers a work item with its workflow post mortem on the work item as a whole, and
-Drillmaster then writes its own. They may discuss it first, but each writes its own:
+Agent delivers a work item with its workflow post mortem on the work item as a whole, two or
+three lines:
 
 - *What to keep*
 - *What to change*
-- *Workflow experiment reflections*
-- *Free text*
+
+Drillmaster writes none. It makes one small call per delivered work item, which judges the
+measures the workflow defines on it, each occurrence at the step that should have caught it.
 
 ### 4. Workflow retrospective
 
-A workflow retrospective looks at what has happened since the last one and proposes changes. Owner
-calls for it, and Drillmaster carries it out from the workflow post mortems and work reports. It
-answers: what should have happened, what happened, why, what to keep and what to improve. What to
-improve are its *proposals*. Drillmaster may look at the work traces for further investigation.
-Owner and Agent talk the findings through. The retrospective changes nothing: changing the workflow
-is a flow of its own (see *Changing the workflow*).
+A workflow retrospective looks at what has happened since the last one. Owner calls for it, and
+Drillmaster gives a summary built from the log at once: the work items, rejections and skips,
+Owner's words, each workflow version's scoreboard and note, what is staged, and Agent's post
+mortems. Agent analyses it with Owner, digging into the work items behind the numbers, and proposes
+changes: the retrospective's *proposals*, which Agent records with its analysis. The retrospective
+changes nothing: changing the workflow is a flow of its own (see *Changing the workflow*).
 
 ## Changing the workflow
 
@@ -223,25 +224,27 @@ idea. It is apart from the retrospective, and keeps no link to one. It has two s
    open work items: they **redo** the steps it touched, or they **go through** it, taking it at
    their next step and keeping the steps they passed.
 2. **Committing** (`/drillmaster:commit-workflow-changes`): when Owner is happy with it, Agent hands
-   it in. Drillmaster reviews the hand-in and plans its experiment, and Owner approves it in Owner's
-   own words by naming the workflow version it makes ("approve workflow 0.4.0"). Its outcome is one
-   workflow version, and one workflow experiment for its changes together.
+   it in, with a note on what Owner expects from the version if Owner gave one. Drillmaster reviews
+   the hand-in, and Owner approves it in Owner's own words by naming the workflow version it makes
+   ("approve workflow 0.4.0"). Its outcome is one workflow version.
 
 > *Example:* five work items in a row reported *"the spec never named what to reuse"*. The workflow
 > retrospective proposes a rule for it, and Owner and Agent discuss it. Owner stages one new rule in
-> the issue work policy (*the spec names the parts it reuses*), and commits it: Drillmaster plans it
-> as a workflow experiment, and Owner says "approve workflow 0.4.0", so the workflow now holds
-> Owner's objective, the work stages and their work steps, the work policies with the new rule, and
-> this workflow experiment. Drillmaster watches the next work items. At the next workflow
-> retrospective, the impediment is gone and Owner steps in less, without slowing delivery: keep the
-> rule. Otherwise: rethink it.
+> the issue work policy (*the spec names the parts it reuses*), with the note *fewer rejections at
+> the spec step*, and commits it: Owner says "approve workflow 0.4.0", so the workflow now holds
+> Owner's objective, the work stages and their work steps, and the work policies with the new rule.
+> Version 0.4.0's scoreboard fills as the next work items are delivered. At the next workflow
+> retrospective, its scoreboard against 0.3.0's shows whether the impediment is gone and Owner steps
+> in less, without slowing delivery: keep the rule. Otherwise: rethink it.
 
-### Workflow experiment
+### A workflow version's scoreboard
 
-A workflow experiment is a workflow change on trial: a staged change Owner approved, all its
-changes together. It names its purpose (the impediment it removes or the better way it delivers), the
-measure it must not worsen, and that measure's baseline when it starts. It is kept only when it serves its purpose and the measure holds; otherwise, it is
-rethought.
+Every workflow version keeps a scoreboard of how work went on it: each measure over the work items
+delivered on it, beside the version before, and the steps where gates sent work back and the
+measures' occurrences fell. Its note says what Owner expected from it. A change is kept when its
+scoreboard and the work items behind it show it served its purpose; otherwise, it is rethought.
+(Before 0.24 a version opened a *workflow experiment* with a baseline and a verdict; old ones still
+show as history.)
 
 ## Putting it together
 

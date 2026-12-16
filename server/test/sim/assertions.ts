@@ -1,6 +1,7 @@
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { averageMeasure, measureDeliveredItems } from '../../src/core/measures.js'
 import { foldState } from '../../src/core/state.js'
+import { deliveredBeforeJudgingOf, isComplete } from '../../src/core/repositoryLayout.js'
 import { applicabilityOf, labelValuesOf, workflowOfWorkItem } from '../../src/core/work.js'
 import { refOfGuid } from '../../src/core/refs.js'
 
@@ -29,7 +30,7 @@ export interface RunFacts {
     condition_skip?: boolean
     /** A tool capture of this name kept output that a gate links. */
     capture?: string
-    /** Drillmaster's post mortems judged the workflow's measures. */
+    /** Drillmaster judged the workflow's measures on the delivered items (issue #66). */
     measures_judged?: boolean
   }
 }
@@ -62,9 +63,9 @@ export function checkRun(events: readonly DrillmasterEvent[], facts: RunFacts): 
     { name: 'every issue became a work item', ok: items.length >= facts.issues, detail: `${items.length} work items for ${facts.issues} issues` },
     { name: 'every work item delivered', ok: delivered.length >= facts.issues, detail: `${delivered.length}/${facts.issues} delivered` },
     {
-      name: 'both post mortems for every delivered item',
-      ok: delivered.every((workItem) => workItem.post_mortems.includes('agent') && workItem.post_mortems.includes('drillmaster')),
-      detail: delivered.map((workItem) => `${workItem.work_item_id}: ${workItem.post_mortems.join('+') || 'none'}`).join(', '),
+      name: "Agent's post mortem and the measures judged for every delivered item",
+      ok: delivered.every((workItem) => workItem.post_mortems.includes('agent') && workItem.measures_judged),
+      detail: delivered.map((workItem) => `${workItem.work_item_id}: ${[...workItem.post_mortems, ...(workItem.measures_judged ? ['measures'] : [])].join('+') || 'none'}`).join(', '),
     },
     { name: 'every session bound to its work item', ok: items.every((workItem) => workItem.sessions.length > 0), detail: items.map((workItem) => `${workItem.work_item_id}: ${workItem.sessions.length}`).join(', ') },
     { name: "Owner's words recorded as work traces", ok: prompts.length >= facts.ownerMessages, detail: `${prompts.length} recorded, ${facts.ownerMessages} sent` },
@@ -141,9 +142,9 @@ export function checkRun(events: readonly DrillmasterEvent[], facts: RunFacts): 
     checks.push({ name: 'gates link the captures at their step', ok: linked.length > 0, detail: `${linked.length} gates` })
   }
   if (facts.expects?.measures_judged) {
-    const judged = events.filter((event) => event.type === 'post_mortem_written' && event.author === 'drillmaster' && event.measured)
-    const occurrences = judged.flatMap((event) => (event.type === 'post_mortem_written' ? (event.measured ?? []).flatMap((judgement) => judgement.occurrences) : []))
-    checks.push({ name: "Drillmaster's post mortems judged the measures", ok: judged.length > 0, detail: `${judged.length} work items judged, ${occurrences.length} occurrences` })
+    const judged = events.filter((event) => event.type === 'measures_judged' && event.measured)
+    const occurrences = judged.flatMap((event) => (event.type === 'measures_judged' ? (event.measured ?? []).flatMap((judgement) => judgement.occurrences) : []))
+    checks.push({ name: 'Drillmaster judged the measures', ok: judged.length > 0, detail: `${judged.length} work items judged, ${occurrences.length} occurrences` })
   }
   if (facts.expects?.input) {
     const input = facts.expects.input
@@ -157,7 +158,7 @@ export function checkRun(events: readonly DrillmasterEvent[], facts: RunFacts): 
     checks.push({ name: `every delivered work item has its ${input}`, ok: without.length === 0, detail: delivered.map((workItem) => `${workItem.issue}: ${shown(workItem)}`).join(', ') })
   }
   if (facts.repositoryCommits) {
-    const complete = items.filter((workItem) => workItem.status === 'delivered' && workItem.post_mortems.length === 2)
+    const complete = items.filter((workItem) => isComplete(workItem, deliveredBeforeJudgingOf(events)))
     const squashed = facts.repositoryCommits.filter((subject) => /^wi_\w+ \(/.test(subject))
     checks.push({
       name: 'the Drillmaster repository holds one squash commit per complete work item',
@@ -166,15 +167,6 @@ export function checkRun(events: readonly DrillmasterEvent[], facts: RunFacts): 
     })
   }
   if (facts.retros > 0) {
-    let earlierIds = new Set(state.versions[0]?.experiments.map((experiment) => experiment.id) ?? [])
-    const changeExperiments = changes.map((change) => {
-      const opened = change.workflow.experiments.filter((experiment) => !earlierIds.has(experiment.id))
-      const ended = [...earlierIds].filter((id) => !change.workflow.experiments.some((experiment) => experiment.id === id))
-      earlierIds = new Set(change.workflow.experiments.map((experiment) => experiment.id))
-      const ok = opened.length > 0 ? opened.every((experiment) => typeof experiment.baseline === 'number') : ended.length > 0
-      const detail = `${change.workflow.version}: ${[...opened.map((experiment) => `opened #${experiment.id} on ${experiment.measure}, baseline ${experiment.baseline}`), ...ended.map((id) => `ended #${id}`)].join(', ') || 'no experiment'}`
-      return { ok, detail }
-    })
     checks.push(
       { name: 'workflow retrospective ran', ok: retros.length >= facts.retros, detail: `${retros.length} ran` },
       { name: 'the workflow grew from workflow_0', ok: changes.length > 0, detail: `now version ${state.workflow?.version}` },
@@ -184,9 +176,9 @@ export function checkRun(events: readonly DrillmasterEvent[], facts: RunFacts): 
         detail: `${facts.ownerQuestions ?? 0} questions Agent asked in AskUserQuestion; ${events.filter((event) => 'via' in event && event.via === 'chat').length} decisions read in chat`,
       },
       {
-        name: 'each change opened an experiment with a baseline, or only ended experiments',
-        ok: changeExperiments.length > 0 && changeExperiments.every((change) => change.ok),
-        detail: changeExperiments.map((change) => change.detail).join('; '),
+        name: "Agent recorded its analysis and proposals for each retrospective (issue #66)",
+        ok: retros.every((retro) => retro.type === 'retrospective_ran' && events.some((event) => event.type === 'retrospective_noted' && event.retro_id === retro.retro_id)),
+        detail: `${events.filter((event) => event.type === 'retrospective_noted').length} recorded for ${retros.length} retrospectives`,
       },
       {
         name: "Owner's friction per item fell after the retrospective",

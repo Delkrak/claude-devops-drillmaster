@@ -38,12 +38,12 @@ Each run takes 15 to 40 minutes and costs a few dollars of Claude usage. It need
    (`/drillmaster:commit-workflow-changes`), approving the workflow version in the form.
 6. **Checks.** At the end, `assertions.ts` checks the server's events:
    - the workflow was set up;
-   - every issue was delivered, with both post mortems;
+   - every issue was delivered, with Agent's post mortem and its measures judged by Drillmaster;
    - sessions were bound to their work items;
    - Owner's words and the tool calls were traced;
    - every rejection cites a rule;
    - no token was stored;
-   - the retrospective ran, and the workflow grew with experiments and baselines;
+   - the retrospective ran, Agent recorded its analysis and proposals, and the workflow grew;
    - Owner decided in Owner's own words, read by Drillmaster;
    - every work stage has a work step with an instruction;
    - work item inputs were set (when the workflow has any);

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { buildComplaintGroupingPrompt, complaintsByTool, drillmasterPageView, readComplaintGroupingAnswer } from '../../src/core/drillmasterPage.js'
+import { complaintsByTool, drillmasterPageView } from '../../src/core/drillmasterPage.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 
 const fixture = JSON.parse(readFileSync(new URL('../viewer/fixtures/reviewed-run.json', import.meta.url), 'utf8')) as DrillmasterEvent[]
@@ -52,22 +52,5 @@ describe("the page of what's wrong in Drillmaster", () => {
     const status = drillmasterPageView([...fixture, impediment], TOOLS).tools.find((tool) => tool.tool === 'work_item_status')!
     expect(status.ungrouped).toMatchObject([{ id: 'ev_x', source: 'agent impediment' }])
     expect(drillmasterPageView([...fixture, impediment], TOOLS).tools.find((tool) => tool.tool === 'work_item_start')!.ungrouped).toEqual([])
-  })
-
-  it('asks Drillmaster to group each tool\'s complaints, and keeps only the tools and complaints it asked about, each once', () => {
-    const byTool = complaintsByTool(ungrouped, TOOLS)
-    const [first, second] = byTool.get('work_item_gate')!
-    expect(buildComplaintGroupingPrompt(byTool)).toContain(`- ${first!.id} (drillmaster post mortem, ${first!.issue}): `)
-    const answer = {
-      groups: [
-        { tool: 'work_item_gate', summary: 'diff files land in the project', complaints: [first!.id, 'ev_unknown#0'] },
-        { tool: 'work_item_gate', summary: 'the same one again', complaints: [first!.id, second!.id] },
-        { tool: 'no_such_tool', summary: 'x', complaints: [first!.id] },
-      ],
-    }
-    expect(readComplaintGroupingAnswer(byTool, answer)).toEqual([
-      { tool: 'work_item_gate', summary: 'diff files land in the project', complaints: [first!.id] },
-      { tool: 'work_item_gate', summary: 'the same one again', complaints: [second!.id] },
-    ])
   })
 })

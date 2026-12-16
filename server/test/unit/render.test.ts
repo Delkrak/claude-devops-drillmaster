@@ -17,7 +17,7 @@ const SIZE = {
 }
 
 describe('rendering the next work step', () => {
-  it('gives the step in full: purpose, instruction, gate, rules, report, experiments and the gate call, and no labels: none is due at a step', () => {
+  it('gives the step in full: purpose, instruction, gate, rules, report and the gate call, and no labels: none is due at a step', () => {
     const step = renderStep(migrateWorkflow({ ...WORKFLOW_2, labels: undefined, inputs: [SIZE] }), 1, 1)
     expect(step).toMatchInlineSnapshot(`
       "## Work step 1.1: run the tests
@@ -33,9 +33,6 @@ describe('rendering the next work step', () => {
       - none
 
       **Report with the gate:** test result.
-
-      **Running experiments:**
-      - #1 add pr 1.1: A PR rule stops the corrections
 
       When the work is done, hand in the gate with \`work_item_gate\`, one self check per rule (add \`labels\` to report labels, \`artifacts\` for files that show the result):
       \`\`\`json

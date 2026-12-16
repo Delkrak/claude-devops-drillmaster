@@ -10,7 +10,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-3AIG7UTQ.js";
+} from "./chunk-EBMI5DTQ.js";
 
 // src/projectServer.ts
 import { spawn as spawn2 } from "node:child_process";
@@ -23,8 +23,85 @@ import path2 from "node:path";
 // src/core/repositoryLayout.ts
 import { createHash as createHash2 } from "node:crypto";
 
-// src/core/refs.ts
-import { createHash, randomUUID } from "node:crypto";
+// src/core/issueKey.ts
+var TRACKER_KEY = /^[A-Z][A-Z0-9_]*-[1-9]\d*$/;
+var GITHUB_KEY = /^#[1-9]\d*$/;
+var REPO_KEY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}#[1-9]\d*$/;
+var MAX_TITLE_LENGTH = 80;
+var KEY_FORMATS = "a tracker key such as `KEE-2132` (Linear, Jira), a GitHub issue `#12`, or `owner/repo#12`";
+var WORK_ITEM_ID_PATTERN = /work_item_id\\?"?\s*:/;
+var withoutWorkItemId = (text) => text.replace(new RegExp(WORK_ITEM_ID_PATTERN.source, "g"), (found) => found.replace("work_item_id", "work item id"));
+var InvalidKey = class extends Error {
+};
+function builtInKey(text) {
+  const trimmed = text.trim();
+  if (TRACKER_KEY.test(trimmed.toUpperCase()) && !trimmed.includes("#")) return trimmed.toUpperCase();
+  if (GITHUB_KEY.test(trimmed) || REPO_KEY.test(trimmed)) return trimmed;
+  return void 0;
+}
+var keyPatternRegExp = (pattern) => new RegExp(`^(?:${pattern})$`);
+function parseKey(text, keyPattern) {
+  const trimmed = text.trim();
+  if (keyPattern !== void 0) {
+    if (keyPatternRegExp(keyPattern).test(trimmed)) return trimmed;
+    throw new InvalidKey(refusalOfKey(text, `a key matching this project's pattern \`${keyPattern}\``));
+  }
+  const key = builtInKey(trimmed);
+  if (key !== void 0) return key;
+  throw new InvalidKey(refusalOfKey(text, KEY_FORMATS));
+}
+var refusalOfKey = (text, formats) => [
+  `"${text}" is not a key. A work item's key is ${formats}.`,
+  "What the work item is goes in `title`, and what it is about in `description`.",
+  "When there is no ticket yet, create it first, or ask Owner for its key, then start with that key. Never make a key up."
+].join(" ");
+var sameKey = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+function parseTitle(text, key) {
+  const title = text.trim();
+  if (!title) throw new InvalidKey('A work item needs a title: a short name of what it is, such as "CI runner speed switch".');
+  if (/[\r\n]/.test(title)) throw new InvalidKey("A title is one line; what the work item is about goes in `description`.");
+  if (title.length > MAX_TITLE_LENGTH) throw new InvalidKey(`A title is at most ${MAX_TITLE_LENGTH} characters; this one has ${title.length}. Say more in \`description\`.`);
+  if (WORK_ITEM_ID_PATTERN.test(title)) throw new InvalidKey("A title may not hold work_item_id and a colon: that is how a result names a work item.");
+  if (builtInKey(title) !== void 0 || key !== void 0 && sameKey(title, key)) throw new InvalidKey(`"${title}" is a key: it goes in \`key\`, and the title says what the work item is.`);
+  const firstWord = title.split(/[\s:]/)[0] ?? "";
+  if (key !== void 0 && sameKey(firstWord, key)) throw new InvalidKey(`The title starts with the key ${key}: a title says what the work item is, without its key.`);
+  return title;
+}
+var nameOf = (item) => item.key && item.title ? `${item.key}: ${item.title}` : item.key || item.title;
+var namedOf = (event) => event.title !== void 0 ? { key: event.key ?? null, title: event.title } : splitOldIssue(event.issue);
+function splitOldIssue(issue2) {
+  const text = issue2.trim();
+  if (TRACKER_KEY.test(text) || GITHUB_KEY.test(text) || REPO_KEY.test(text)) return { key: text, title: "" };
+  const github = /^(#[1-9]\d*)(?:\s*:\s*|\s+)(\S.*)$/.exec(text);
+  if (github) return { key: github[1], title: github[2].trim() };
+  const tracker = /^([A-Z][A-Z0-9_]*-[1-9]\d*)\s*:\s*(\S.*)$/.exec(text);
+  if (tracker) return { key: tracker[1], title: tracker[2].trim() };
+  return { key: null, title: text };
+}
+var startKeyOf = (start) => namedOf(start).key ?? start.issue.trim();
+
+// src/core/closing.ts
+function firstClosingOf(events) {
+  const closings = /* @__PURE__ */ new Map();
+  for (const event of events) {
+    if ((event.type === "work_item_delivered" || event.type === "work_item_abandoned") && !closings.has(event.work_item_id)) closings.set(event.work_item_id, event);
+  }
+  return closings;
+}
+var deliveryCounts = (closings, delivery) => closings.get(delivery.work_item_id)?.id === delivery.id;
+var ITEM_MOVES = /* @__PURE__ */ new Set([
+  "work_item_started",
+  "work_item_resumed",
+  "work_reported",
+  "gate_submitted",
+  "step_skip_requested",
+  "labels_reported",
+  "work_item_edited",
+  "input_set"
+]);
+function lastMoveOf(events, workItemId) {
+  return events.findLast((event) => ITEM_MOVES.has(event.type) && "work_item_id" in event && event.work_item_id === workItemId)?.id;
+}
 
 // src/core/toolNames.ts
 var OLD_TOOL_NAMES = {
@@ -51,7 +128,333 @@ var TAKE_UP_TOOLS = ["work_item_start", "work_item_resume"];
 var READ_ONLY_TOOLS = ["workflow_get", "workflow_find", "work_item_status", "work_item_find"];
 var GATE_TOOL = "work_item_gate";
 
+// src/core/ownerInputs.ts
+var TAKE_UP_TOOL = tracedToolPattern(TAKE_UP_TOOLS);
+var RETROSPECTIVE_TOOL = tracedToolPattern(["workflow_setup", "workflow_retrospective", "workflow_stage"]);
+var READ_ONLY_TOOL = tracedToolPattern(READ_ONLY_TOOLS);
+var isActingDrillmasterTool = (tool) => /(?:^|__)(work_\w+|workflow_\w+)$/.test(tool) && !READ_ONLY_TOOL.test(tool);
+var STOP_TOOL = tracedToolPattern(["work_item_stop"]);
+var WORK_CHANGING_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell)$/;
+function ownerInputsOf(events) {
+  const decisionWords = new Set(events.flatMap((event) => "owner_words" in event && typeof event.owner_words === "string" ? [event.owner_words] : []));
+  const inputs = [];
+  const openBySession = /* @__PURE__ */ new Map();
+  const deliveredItems = /* @__PURE__ */ new Set();
+  const closings = firstClosingOf(events);
+  const settle2 = (sessionId) => openBySession.delete(sessionId);
+  const latestBySession = /* @__PURE__ */ new Map();
+  const takenUpBy = /* @__PURE__ */ new Map();
+  const lastOfSession = /* @__PURE__ */ new Map();
+  for (const event of events) {
+    if (event.type === "work_item_delivered" && deliveryCounts(closings, event)) deliveredItems.add(event.work_item_id);
+    if ((event.type === "work_item_started" || event.type === "work_item_resumed") && event.session_id) takenUpBy.set(event.work_item_id, event.session_id);
+    if (event.type === "work_item_stopped" && !event.implicit) {
+      const sessionId = event.session_id ?? takenUpBy.get(event.work_item_id);
+      const open4 = sessionId === void 0 ? void 0 : openBySession.get(sessionId);
+      if (open4 && !open4.takesUp) {
+        open4.stopped = true;
+        Object.assign(open4.input, { role: "stop", work_item_id: null, after_delivery: false });
+      }
+      continue;
+    }
+    const before = "session_id" in event && typeof event.session_id === "string" ? lastOfSession.get(event.session_id) : void 0;
+    if (event.type === "session_bound" || event.type === "work_trace") lastOfSession.set(event.session_id, event);
+    if (event.type === "session_bound") {
+      takenUpBy.set(event.work_item_id, event.session_id);
+      const open4 = openBySession.get(event.session_id);
+      if (open4?.takesUp) {
+        open4.input.work_item_id = event.work_item_id;
+        open4.input.after_delivery = deliveredItems.has(event.work_item_id);
+        settle2(event.session_id);
+      }
+      continue;
+    }
+    if (event.type !== "work_trace") continue;
+    if (event.hook === "UserPromptSubmit") {
+      const input2 = {
+        event_id: event.id,
+        at: event.at,
+        session_id: event.session_id,
+        prompt: event.prompt ?? "",
+        role: decisionWords.has(event.id) ? "decision" : "input",
+        work_item_id: event.work_item_id,
+        stage: event.stage,
+        step_guid: event.step_guid ?? null,
+        after_delivery: event.work_item_id !== null && deliveredItems.has(event.work_item_id),
+        changed_work_after: false
+      };
+      inputs.push(input2);
+      if (input2.role === "decision") settle2(event.session_id);
+      else openBySession.set(event.session_id, { input: input2 });
+      latestBySession.set(event.session_id, input2);
+      continue;
+    }
+    if (event.hook === "PostToolUse" && WORK_CHANGING_TOOLS.test(event.tool ?? "")) {
+      const latest = latestBySession.get(event.session_id);
+      if (latest) latest.changed_work_after = true;
+    }
+    const open3 = openBySession.get(event.session_id);
+    const tookUpNothing = (event.hook === "PostToolUse" || event.hook === "PostToolUseFailure") && !(before?.type === "session_bound");
+    if (open3?.takesUp && TAKE_UP_TOOL.test(event.tool ?? "") && tookUpNothing) {
+      delete open3.takesUp;
+      open3.input.role = open3.stopped ? "stop" : "input";
+      continue;
+    }
+    if (!open3 || open3.takesUp || !event.tool || !isActingDrillmasterTool(event.tool) || STOP_TOOL.test(event.tool)) continue;
+    const takeUp2 = TAKE_UP_TOOL.exec(event.tool)?.[1];
+    if (takeUp2) {
+      open3.input.role = currentToolName(takeUp2) === "work_item_start" ? "start" : "resume";
+      open3.takesUp = open3.input.role;
+      if (event.hook === "PostToolUse" && event.work_item_id && !tookUpNothing) {
+        open3.input.work_item_id = event.work_item_id;
+        open3.input.after_delivery = deliveredItems.has(event.work_item_id);
+        settle2(event.session_id);
+      }
+    } else {
+      if (RETROSPECTIVE_TOOL.test(event.tool)) Object.assign(open3.input, { role: "retrospective", work_item_id: null, after_delivery: false });
+      settle2(event.session_id);
+    }
+  }
+  return inputs;
+}
+function isFriction(input2, judgements) {
+  const judged = judgements.get(input2.event_id);
+  if (judged) return judged.friction;
+  if (input2.role !== "input") return false;
+  return !input2.after_delivery || input2.changed_work_after;
+}
+function frictionJudgementsOf(events) {
+  const judgements = /* @__PURE__ */ new Map();
+  for (const event of events) if (event.type === "owner_inputs_judged") for (const judgement of event.inputs) judgements.set(judgement.event, judgement);
+  return judgements;
+}
+function frictionPlacementsOf(events) {
+  const placementByEventId = /* @__PURE__ */ new Map();
+  for (const event of events) if (event.type === "friction_placed") for (const placement of event.inputs) placementByEventId.set(placement.event, placement);
+  return placementByEventId;
+}
+function takeUpsOf(events, workItemId) {
+  const lastOfSession = /* @__PURE__ */ new Map();
+  const takeUps = [];
+  for (const event of events) {
+    if (event.type !== "work_trace" && event.type !== "session_bound") continue;
+    const before = lastOfSession.get(event.session_id);
+    lastOfSession.set(event.session_id, event);
+    if (event.type !== "work_trace" || event.hook !== "PostToolUse" || event.work_item_id !== workItemId || event.error || !TAKE_UP_TOOL.test(event.tool ?? "")) continue;
+    if (before?.type === "session_bound" && before.work_item_id === workItemId) takeUps.push(event);
+  }
+  return takeUps;
+}
+function ownerKeyCandidates(events, takeUp2) {
+  const before = events.slice(0, events.indexOf(takeUp2)).filter((event) => event.type === "work_trace" && event.session_id === takeUp2.session_id);
+  const role = currentToolName(TAKE_UP_TOOL.exec(takeUp2.tool ?? "")?.[1] ?? "") === "work_item_start" ? "start" : "resume";
+  const promptIndex = before.findLastIndex((trace) => trace.hook === "UserPromptSubmit");
+  const prompt = before[promptIndex];
+  const candidates = [];
+  const input2 = prompt && ownerInputsOf(events).find((candidate) => candidate.event_id === prompt.id);
+  if (prompt && (input2?.role === "start" || input2?.role === "resume")) {
+    const asked = before.slice(0, promptIndex).findLast((trace) => trace.hook === "Stop" && trace.agent_message);
+    candidates.push({ event: prompt, kind: "chat", asked_in: asked ?? null, take_up: role });
+  }
+  const answered = before.slice(promptIndex + 1).findLast((trace) => trace.hook === "PostToolUse" && /(?:^|__)AskUserQuestion$/.test(trace.tool ?? "") && trace.answers?.length);
+  if (answered) {
+    const asked = before.findLast((trace) => trace.hook === "PreToolUse" && trace.tool_use_id !== void 0 && trace.tool_use_id === answered.tool_use_id);
+    candidates.push({ event: answered, kind: "answer", asked_in: asked ?? null, take_up: role });
+  }
+  return candidates;
+}
+var ownerKeyCandidatesOf = (events, workItemId) => takeUpsOf(events, workItemId).flatMap((takeUp2) => ownerKeyCandidates(events, takeUp2));
+
+// src/core/versions.ts
+var toSemver = (version2) => typeof version2 === "number" ? `${version2}.0.0` : String(version2);
+function bumpVersion(version2, level) {
+  const [major, minor, patch] = version2.split(".").map(Number);
+  if (level === "major") return `${major + 1}.0.0`;
+  if (level === "minor") return `${major}.${minor + 1}.0`;
+  return `${major}.${minor}.${patch + 1}`;
+}
+function compareVersions(a, b) {
+  const left = a.split(".").map(Number);
+  const right = b.split(".").map(Number);
+  for (let part = 0; part < 3; part++) {
+    const difference = (left[part] ?? 0) - (right[part] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+function refusesPinMove(from, to) {
+  if (from && /^\d+\.\d+\.\d+$/.test(from) && compareVersions(to, from) < 0) return `The project is pinned to Drillmaster ${from}; a pin never moves back, so not to ${to}.`;
+  return void 0;
+}
+
+// src/core/measures.ts
+var COUNTED_MEASURES = {
+  gate_rejections_per_item: "Work gate rejections per work item",
+  review_rounds_per_item: "Drillmaster and Owner gate hand-ins per work item",
+  minutes_per_item: "Minutes from start to delivery",
+  tool_calls_per_item: "Tool calls per work item"
+};
+var COUNTED_MEASURE_NAMES = Object.keys(COUNTED_MEASURES);
+var isCountedMeasure = (name) => Object.hasOwn(COUNTED_MEASURES, name);
+var OWNER_FRICTION = {
+  name: "owner_friction_per_item",
+  short: "OF",
+  color: "orange",
+  definition: "Owner's inputs on a work item that were friction: Owner had to correct, redirect or add to the work, rather than approve it or answer a question Agent asked. An Owner gate Owner rejected counts too.",
+  show: true
+};
+var FIRST_VERSION_JUDGING_MEASURES = "0.4.0";
+var OLD_MEASURE_NAMES = { owner_corrections_per_item: OWNER_FRICTION.name };
+var currentMeasureName = (name) => OLD_MEASURE_NAMES[name] ?? name;
+var isOldMeasureName = (name) => name in OLD_MEASURE_NAMES;
+var STEP_NOT_RECORDED = "step not recorded";
+var zeroCounts = () => ({
+  gate_rejections_per_item: 0,
+  review_rounds_per_item: 0,
+  minutes_per_item: 0,
+  tool_calls_per_item: 0
+});
+var judgedValues = (judgements) => Object.fromEntries(judgements.map((judgement) => [judgement.measure, judgement.occurrences.length]));
+var writtenBeforeMeasuresWereJudged = (drillmasterVersion) => drillmasterVersion === void 0 || compareVersions(drillmasterVersion, FIRST_VERSION_JUDGING_MEASURES) < 0;
+var eventsOfWorkItem = (events, workItemId) => events.filter((event) => "work_item_id" in event && event.work_item_id === workItemId);
+var measureJudgementEventsOf = (events) => events.filter(
+  (event) => event.type === "post_mortem_written" && event.author === "drillmaster" && event.measured !== void 0 || event.type === "late_measures_judged" || event.type === "measures_judged" && event.measured !== void 0
+);
+function judgedMeasuresOf(events) {
+  const judgementsByItemId = /* @__PURE__ */ new Map();
+  for (const event of measureJudgementEventsOf(events)) {
+    if (event.type !== "late_measures_judged") {
+      judgementsByItemId.set(event.work_item_id, event.measured);
+      continue;
+    }
+    const judgements = judgementsByItemId.get(event.work_item_id);
+    if (!judgements) continue;
+    const merged = judgements.map((judgement) => ({ ...judgement, occurrences: [...judgement.occurrences, ...event.measured.find((late) => late.measure === judgement.measure)?.occurrences ?? []] }));
+    const newlyJudged = event.measured.filter((late) => !judgements.some((judgement) => judgement.measure === late.measure));
+    judgementsByItemId.set(event.work_item_id, [...merged, ...newlyJudged]);
+  }
+  return judgementsByItemId;
+}
+function measureDeliveredItems(events) {
+  const items = /* @__PURE__ */ new Map();
+  const closings = firstClosingOf(events);
+  for (const event of events) {
+    if (event.type === "work_item_started") {
+      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, counts: zeroCounts(), oldFriction: 0, inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {}, rejectionsByStep: {} });
+      continue;
+    }
+    if (event.type === "work_item_updated") {
+      const updated = items.get(event.work_item_id);
+      if (updated) updated.workflowVersion = event.to_version;
+      continue;
+    }
+    if (event.type === "work_item_edited") {
+      const edited = items.get(event.work_item_id);
+      if (edited) {
+        if (event.changes.key) edited.named.key = event.changes.key.to;
+        if (event.changes.title) edited.named.title = event.changes.title.to;
+        edited.issue = nameOf(edited.named);
+      }
+      continue;
+    }
+    if (event.type === "input_set") {
+      const measured = items.get(event.work_item_id);
+      if (measured) measured.inputs[event.name] = event.value;
+      continue;
+    }
+    if (event.type === "labels_reported") {
+      const measured = items.get(event.work_item_id);
+      if (measured) for (const label of event.labels) measured.labels[label.guid] = label.value;
+      continue;
+    }
+    if (!("work_item_id" in event) || !event.work_item_id) continue;
+    const item = items.get(event.work_item_id);
+    if (!item) continue;
+    if (item.deliveredAt) continue;
+    switch (event.type) {
+      case "work_trace":
+        if (event.hook === "PostToolUse" || event.hook === "PostToolUseFailure") item.counts.tool_calls_per_item++;
+        break;
+      case "gate_submitted":
+        if (event.gate !== "self") item.counts.review_rounds_per_item++;
+        break;
+      case "gate_verdict":
+        if (event.accepted && event.step_guid) item.passedSteps.push(event.step_guid);
+        if (!event.accepted) item.counts.gate_rejections_per_item++;
+        if (!event.accepted) item.rejectionsByStep[event.step_guid ?? STEP_NOT_RECORDED] = (item.rejectionsByStep[event.step_guid ?? STEP_NOT_RECORDED] ?? 0) + 1;
+        if (!event.accepted && event.rule) for (const rule of event.rule.split(", ")) item.rejectionsByRule[rule] = (item.rejectionsByRule[rule] ?? 0) + 1;
+        if (event.by === "owner" && !event.accepted) item.oldFriction++;
+        break;
+      case "work_item_delivered":
+        if (!deliveryCounts(closings, event)) break;
+        item.deliveredAt = event.at;
+        item.deliveredBy = event.drillmaster_version;
+        item.counts.minutes_per_item = Math.round((Date.parse(event.at) - Date.parse(item.startedAt)) / 6e4 * 10) / 10;
+        break;
+    }
+  }
+  const judgedByItemId = judgedMeasuresOf(events);
+  const frictionJudgements = frictionJudgementsOf(events);
+  for (const input2 of ownerInputsOf(events)) {
+    const item = input2.work_item_id ? items.get(input2.work_item_id) : void 0;
+    if (item && isFriction(input2, frictionJudgements)) item.oldFriction++;
+  }
+  return [...items.entries()].filter(([, item]) => item.deliveredAt).map(([workItemId, item]) => ({
+    work_item_id: workItemId,
+    issue: item.issue,
+    workflow_version: item.workflowVersion,
+    delivered_at: item.deliveredAt,
+    values: {
+      ...!judgedByItemId.has(workItemId) && writtenBeforeMeasuresWereJudged(item.deliveredBy) ? { [OWNER_FRICTION.name]: item.oldFriction } : {},
+      ...judgedValues(judgedByItemId.get(workItemId) ?? []),
+      ...item.counts
+    },
+    inputs: item.inputs,
+    labels: item.labels,
+    passed_step_guids: item.passedSteps,
+    rejections_by_rule: item.rejectionsByRule,
+    rejections_by_step: item.rejectionsByStep
+  })).sort((a, b) => a.delivered_at.localeCompare(b.delivered_at));
+}
+function rejectionsByRule(items) {
+  const counts = {};
+  for (const item of items) for (const [rule, count] of Object.entries(item.rejections_by_rule)) counts[rule] = (counts[rule] ?? 0) + count;
+  return counts;
+}
+var itemsWithMeasure = (items, measure) => items.filter((item) => item.values[measure] !== void 0);
+function averageMeasure(items, measure) {
+  const values = itemsWithMeasure(items, measure).map((item) => item.values[measure]);
+  if (values.length === 0) return null;
+  return Math.round(values.reduce((sum, value) => sum + value, 0) / values.length * 100) / 100;
+}
+var BASELINE_WINDOW = 5;
+var lastItemsWithMeasure = (items, measure) => itemsWithMeasure(items, measure).slice(-BASELINE_WINDOW);
+var measureBaseline = (items, measure) => averageMeasure(lastItemsWithMeasure(items, measure), measure) ?? 0;
+function standardDeviation(values) {
+  if (values.length === 0) return 0;
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+  const variance = values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length;
+  return Math.round(Math.sqrt(variance) * 100) / 100;
+}
+var measureBaselineSd = (items, measure) => standardDeviation(lastItemsWithMeasure(items, measure).map((item) => item.values[measure]));
+function labelOfItem(item, label) {
+  if (label.guid in item.labels) return item.labels[label.guid];
+  const value = label.from_input ? item.inputs[label.from_input.name] : void 0;
+  if (value === void 0) return void 0;
+  return label.from_input.option !== void 0 ? value === label.from_input.option : value === "yes";
+}
+function splitMeasureByLabel(items, measure, label) {
+  const itemsByOption = /* @__PURE__ */ new Map();
+  for (const item of itemsWithMeasure(items, measure)) {
+    const value = labelOfItem(item, label);
+    const option = value === void 0 ? "not reported" : String(value);
+    itemsByOption.set(option, [...itemsByOption.get(option) ?? [], item]);
+  }
+  return [...itemsByOption.entries()].map(([option, optionItems]) => ({ option, items: optionItems.length, mean: averageMeasure(optionItems, measure) }));
+}
+
 // src/core/refs.ts
+import { createHash, randomUUID } from "node:crypto";
 var REF_KINDS = ["step", "stage", "rule", "policy", "label", "capture", "tool"];
 var InvalidReference = class extends Error {
 };
@@ -147,63 +550,6 @@ function guidFromSeed(seed) {
   const hex3 = createHash("sha256").update(seed).digest("hex");
   return `${hex3.slice(0, 8)}-${hex3.slice(8, 12)}-5${hex3.slice(13, 16)}-${(parseInt(hex3.slice(16, 17), 16) & 3 | 8).toString(16)}${hex3.slice(17, 20)}-${hex3.slice(20, 32)}`;
 }
-
-// src/core/issueKey.ts
-var TRACKER_KEY = /^[A-Z][A-Z0-9_]*-[1-9]\d*$/;
-var GITHUB_KEY = /^#[1-9]\d*$/;
-var REPO_KEY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}#[1-9]\d*$/;
-var MAX_TITLE_LENGTH = 80;
-var KEY_FORMATS = "a tracker key such as `KEE-2132` (Linear, Jira), a GitHub issue `#12`, or `owner/repo#12`";
-var WORK_ITEM_ID_PATTERN = /work_item_id\\?"?\s*:/;
-var withoutWorkItemId = (text) => text.replace(new RegExp(WORK_ITEM_ID_PATTERN.source, "g"), (found) => found.replace("work_item_id", "work item id"));
-var InvalidKey = class extends Error {
-};
-function builtInKey(text) {
-  const trimmed = text.trim();
-  if (TRACKER_KEY.test(trimmed.toUpperCase()) && !trimmed.includes("#")) return trimmed.toUpperCase();
-  if (GITHUB_KEY.test(trimmed) || REPO_KEY.test(trimmed)) return trimmed;
-  return void 0;
-}
-var keyPatternRegExp = (pattern) => new RegExp(`^(?:${pattern})$`);
-function parseKey(text, keyPattern) {
-  const trimmed = text.trim();
-  if (keyPattern !== void 0) {
-    if (keyPatternRegExp(keyPattern).test(trimmed)) return trimmed;
-    throw new InvalidKey(refusalOfKey(text, `a key matching this project's pattern \`${keyPattern}\``));
-  }
-  const key = builtInKey(trimmed);
-  if (key !== void 0) return key;
-  throw new InvalidKey(refusalOfKey(text, KEY_FORMATS));
-}
-var refusalOfKey = (text, formats) => [
-  `"${text}" is not a key. A work item's key is ${formats}.`,
-  "What the work item is goes in `title`, and what it is about in `description`.",
-  "When there is no ticket yet, create it first, or ask Owner for its key, then start with that key. Never make a key up."
-].join(" ");
-var sameKey = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
-function parseTitle(text, key) {
-  const title = text.trim();
-  if (!title) throw new InvalidKey('A work item needs a title: a short name of what it is, such as "CI runner speed switch".');
-  if (/[\r\n]/.test(title)) throw new InvalidKey("A title is one line; what the work item is about goes in `description`.");
-  if (title.length > MAX_TITLE_LENGTH) throw new InvalidKey(`A title is at most ${MAX_TITLE_LENGTH} characters; this one has ${title.length}. Say more in \`description\`.`);
-  if (WORK_ITEM_ID_PATTERN.test(title)) throw new InvalidKey("A title may not hold work_item_id and a colon: that is how a result names a work item.");
-  if (builtInKey(title) !== void 0 || key !== void 0 && sameKey(title, key)) throw new InvalidKey(`"${title}" is a key: it goes in \`key\`, and the title says what the work item is.`);
-  const firstWord = title.split(/[\s:]/)[0] ?? "";
-  if (key !== void 0 && sameKey(firstWord, key)) throw new InvalidKey(`The title starts with the key ${key}: a title says what the work item is, without its key.`);
-  return title;
-}
-var nameOf = (item) => item.key && item.title ? `${item.key}: ${item.title}` : item.key || item.title;
-var namedOf = (event) => event.title !== void 0 ? { key: event.key ?? null, title: event.title } : splitOldIssue(event.issue);
-function splitOldIssue(issue2) {
-  const text = issue2.trim();
-  if (TRACKER_KEY.test(text) || GITHUB_KEY.test(text) || REPO_KEY.test(text)) return { key: text, title: "" };
-  const github = /^(#[1-9]\d*)(?:\s*:\s*|\s+)(\S.*)$/.exec(text);
-  if (github) return { key: github[1], title: github[2].trim() };
-  const tracker = /^([A-Z][A-Z0-9_]*-[1-9]\d*)\s*:\s*(\S.*)$/.exec(text);
-  if (tracker) return { key: tracker[1], title: tracker[2].trim() };
-  return { key: null, title: text };
-}
-var startKeyOf = (start) => namedOf(start).key ?? start.issue.trim();
 
 // src/core/conditions.ts
 var InvalidCondition = class extends Error {
@@ -20375,346 +20721,6 @@ function runPipeline(stages, output2) {
   return entries;
 }
 
-// src/core/closing.ts
-function firstClosingOf(events) {
-  const closings = /* @__PURE__ */ new Map();
-  for (const event of events) {
-    if ((event.type === "work_item_delivered" || event.type === "work_item_abandoned") && !closings.has(event.work_item_id)) closings.set(event.work_item_id, event);
-  }
-  return closings;
-}
-var deliveryCounts = (closings, delivery) => closings.get(delivery.work_item_id)?.id === delivery.id;
-var ITEM_MOVES = /* @__PURE__ */ new Set([
-  "work_item_started",
-  "work_item_resumed",
-  "work_reported",
-  "gate_submitted",
-  "step_skip_requested",
-  "labels_reported",
-  "work_item_edited",
-  "input_set"
-]);
-function lastMoveOf(events, workItemId) {
-  return events.findLast((event) => ITEM_MOVES.has(event.type) && "work_item_id" in event && event.work_item_id === workItemId)?.id;
-}
-
-// src/core/ownerInputs.ts
-var TAKE_UP_TOOL = tracedToolPattern(TAKE_UP_TOOLS);
-var RETROSPECTIVE_TOOL = tracedToolPattern(["workflow_setup", "workflow_retrospective", "workflow_stage"]);
-var READ_ONLY_TOOL = tracedToolPattern(READ_ONLY_TOOLS);
-var isActingDrillmasterTool = (tool) => /(?:^|__)(work_\w+|workflow_\w+)$/.test(tool) && !READ_ONLY_TOOL.test(tool);
-var STOP_TOOL = tracedToolPattern(["work_item_stop"]);
-var WORK_CHANGING_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell)$/;
-function ownerInputsOf(events) {
-  const decisionWords = new Set(events.flatMap((event) => "owner_words" in event && typeof event.owner_words === "string" ? [event.owner_words] : []));
-  const inputs = [];
-  const openBySession = /* @__PURE__ */ new Map();
-  const deliveredItems = /* @__PURE__ */ new Set();
-  const closings = firstClosingOf(events);
-  const settle2 = (sessionId) => openBySession.delete(sessionId);
-  const latestBySession = /* @__PURE__ */ new Map();
-  const takenUpBy = /* @__PURE__ */ new Map();
-  const lastOfSession = /* @__PURE__ */ new Map();
-  for (const event of events) {
-    if (event.type === "work_item_delivered" && deliveryCounts(closings, event)) deliveredItems.add(event.work_item_id);
-    if ((event.type === "work_item_started" || event.type === "work_item_resumed") && event.session_id) takenUpBy.set(event.work_item_id, event.session_id);
-    if (event.type === "work_item_stopped" && !event.implicit) {
-      const sessionId = event.session_id ?? takenUpBy.get(event.work_item_id);
-      const open4 = sessionId === void 0 ? void 0 : openBySession.get(sessionId);
-      if (open4 && !open4.takesUp) {
-        open4.stopped = true;
-        Object.assign(open4.input, { role: "stop", work_item_id: null, after_delivery: false });
-      }
-      continue;
-    }
-    const before = "session_id" in event && typeof event.session_id === "string" ? lastOfSession.get(event.session_id) : void 0;
-    if (event.type === "session_bound" || event.type === "work_trace") lastOfSession.set(event.session_id, event);
-    if (event.type === "session_bound") {
-      takenUpBy.set(event.work_item_id, event.session_id);
-      const open4 = openBySession.get(event.session_id);
-      if (open4?.takesUp) {
-        open4.input.work_item_id = event.work_item_id;
-        open4.input.after_delivery = deliveredItems.has(event.work_item_id);
-        settle2(event.session_id);
-      }
-      continue;
-    }
-    if (event.type !== "work_trace") continue;
-    if (event.hook === "UserPromptSubmit") {
-      const input2 = {
-        event_id: event.id,
-        at: event.at,
-        session_id: event.session_id,
-        prompt: event.prompt ?? "",
-        role: decisionWords.has(event.id) ? "decision" : "input",
-        work_item_id: event.work_item_id,
-        stage: event.stage,
-        step_guid: event.step_guid ?? null,
-        after_delivery: event.work_item_id !== null && deliveredItems.has(event.work_item_id),
-        changed_work_after: false
-      };
-      inputs.push(input2);
-      if (input2.role === "decision") settle2(event.session_id);
-      else openBySession.set(event.session_id, { input: input2 });
-      latestBySession.set(event.session_id, input2);
-      continue;
-    }
-    if (event.hook === "PostToolUse" && WORK_CHANGING_TOOLS.test(event.tool ?? "")) {
-      const latest = latestBySession.get(event.session_id);
-      if (latest) latest.changed_work_after = true;
-    }
-    const open3 = openBySession.get(event.session_id);
-    const tookUpNothing = (event.hook === "PostToolUse" || event.hook === "PostToolUseFailure") && !(before?.type === "session_bound");
-    if (open3?.takesUp && TAKE_UP_TOOL.test(event.tool ?? "") && tookUpNothing) {
-      delete open3.takesUp;
-      open3.input.role = open3.stopped ? "stop" : "input";
-      continue;
-    }
-    if (!open3 || open3.takesUp || !event.tool || !isActingDrillmasterTool(event.tool) || STOP_TOOL.test(event.tool)) continue;
-    const takeUp2 = TAKE_UP_TOOL.exec(event.tool)?.[1];
-    if (takeUp2) {
-      open3.input.role = currentToolName(takeUp2) === "work_item_start" ? "start" : "resume";
-      open3.takesUp = open3.input.role;
-      if (event.hook === "PostToolUse" && event.work_item_id && !tookUpNothing) {
-        open3.input.work_item_id = event.work_item_id;
-        open3.input.after_delivery = deliveredItems.has(event.work_item_id);
-        settle2(event.session_id);
-      }
-    } else {
-      if (RETROSPECTIVE_TOOL.test(event.tool)) Object.assign(open3.input, { role: "retrospective", work_item_id: null, after_delivery: false });
-      settle2(event.session_id);
-    }
-  }
-  return inputs;
-}
-function isFriction(input2, judgements) {
-  const judged = judgements.get(input2.event_id);
-  if (judged) return judged.friction;
-  if (input2.role !== "input") return false;
-  return !input2.after_delivery || input2.changed_work_after;
-}
-function frictionJudgementsOf(events) {
-  const judgements = /* @__PURE__ */ new Map();
-  for (const event of events) if (event.type === "owner_inputs_judged") for (const judgement of event.inputs) judgements.set(judgement.event, judgement);
-  return judgements;
-}
-function frictionPlacementsOf(events) {
-  const placementByEventId = /* @__PURE__ */ new Map();
-  for (const event of events) if (event.type === "friction_placed") for (const placement of event.inputs) placementByEventId.set(placement.event, placement);
-  return placementByEventId;
-}
-function takeUpsOf(events, workItemId) {
-  const lastOfSession = /* @__PURE__ */ new Map();
-  const takeUps = [];
-  for (const event of events) {
-    if (event.type !== "work_trace" && event.type !== "session_bound") continue;
-    const before = lastOfSession.get(event.session_id);
-    lastOfSession.set(event.session_id, event);
-    if (event.type !== "work_trace" || event.hook !== "PostToolUse" || event.work_item_id !== workItemId || event.error || !TAKE_UP_TOOL.test(event.tool ?? "")) continue;
-    if (before?.type === "session_bound" && before.work_item_id === workItemId) takeUps.push(event);
-  }
-  return takeUps;
-}
-function ownerKeyCandidates(events, takeUp2) {
-  const before = events.slice(0, events.indexOf(takeUp2)).filter((event) => event.type === "work_trace" && event.session_id === takeUp2.session_id);
-  const role = currentToolName(TAKE_UP_TOOL.exec(takeUp2.tool ?? "")?.[1] ?? "") === "work_item_start" ? "start" : "resume";
-  const promptIndex = before.findLastIndex((trace) => trace.hook === "UserPromptSubmit");
-  const prompt = before[promptIndex];
-  const candidates = [];
-  const input2 = prompt && ownerInputsOf(events).find((candidate) => candidate.event_id === prompt.id);
-  if (prompt && (input2?.role === "start" || input2?.role === "resume")) {
-    const asked = before.slice(0, promptIndex).findLast((trace) => trace.hook === "Stop" && trace.agent_message);
-    candidates.push({ event: prompt, kind: "chat", asked_in: asked ?? null, take_up: role });
-  }
-  const answered = before.slice(promptIndex + 1).findLast((trace) => trace.hook === "PostToolUse" && /(?:^|__)AskUserQuestion$/.test(trace.tool ?? "") && trace.answers?.length);
-  if (answered) {
-    const asked = before.findLast((trace) => trace.hook === "PreToolUse" && trace.tool_use_id !== void 0 && trace.tool_use_id === answered.tool_use_id);
-    candidates.push({ event: answered, kind: "answer", asked_in: asked ?? null, take_up: role });
-  }
-  return candidates;
-}
-var ownerKeyCandidatesOf = (events, workItemId) => takeUpsOf(events, workItemId).flatMap((takeUp2) => ownerKeyCandidates(events, takeUp2));
-
-// src/core/versions.ts
-var toSemver = (version2) => typeof version2 === "number" ? `${version2}.0.0` : String(version2);
-function bumpVersion(version2, level) {
-  const [major, minor, patch] = version2.split(".").map(Number);
-  if (level === "major") return `${major + 1}.0.0`;
-  if (level === "minor") return `${major}.${minor + 1}.0`;
-  return `${major}.${minor}.${patch + 1}`;
-}
-function compareVersions(a, b) {
-  const left = a.split(".").map(Number);
-  const right = b.split(".").map(Number);
-  for (let part = 0; part < 3; part++) {
-    const difference = (left[part] ?? 0) - (right[part] ?? 0);
-    if (difference !== 0) return difference;
-  }
-  return 0;
-}
-function refusesPinMove(from, to) {
-  if (from && /^\d+\.\d+\.\d+$/.test(from) && compareVersions(to, from) < 0) return `The project is pinned to Drillmaster ${from}; a pin never moves back, so not to ${to}.`;
-  return void 0;
-}
-
-// src/core/measures.ts
-var COUNTED_MEASURES = {
-  gate_rejections_per_item: "Work gate rejections per work item",
-  review_rounds_per_item: "Drillmaster and Owner gate hand-ins per work item",
-  minutes_per_item: "Minutes from start to delivery",
-  tool_calls_per_item: "Tool calls per work item"
-};
-var COUNTED_MEASURE_NAMES = Object.keys(COUNTED_MEASURES);
-var isCountedMeasure = (name) => Object.hasOwn(COUNTED_MEASURES, name);
-var OWNER_FRICTION = {
-  name: "owner_friction_per_item",
-  short: "OF",
-  color: "orange",
-  definition: "Owner's inputs on a work item that were friction: Owner had to correct, redirect or add to the work, rather than approve it or answer a question Agent asked. An Owner gate Owner rejected counts too.",
-  show: true
-};
-var FIRST_VERSION_JUDGING_MEASURES = "0.4.0";
-var OLD_MEASURE_NAMES = { owner_corrections_per_item: OWNER_FRICTION.name };
-var currentMeasureName = (name) => OLD_MEASURE_NAMES[name] ?? name;
-var isOldMeasureName = (name) => name in OLD_MEASURE_NAMES;
-var zeroCounts = () => ({
-  gate_rejections_per_item: 0,
-  review_rounds_per_item: 0,
-  minutes_per_item: 0,
-  tool_calls_per_item: 0
-});
-var judgedValues = (judgements) => Object.fromEntries(judgements.map((judgement) => [judgement.measure, judgement.occurrences.length]));
-var writtenBeforeMeasuresWereJudged = (drillmasterVersion) => drillmasterVersion === void 0 || compareVersions(drillmasterVersion, FIRST_VERSION_JUDGING_MEASURES) < 0;
-var eventsOfWorkItem = (events, workItemId) => events.filter((event) => "work_item_id" in event && event.work_item_id === workItemId);
-function judgedMeasuresOf(events) {
-  const judgementsByItemId = /* @__PURE__ */ new Map();
-  for (const event of events) {
-    if (event.type === "post_mortem_written" && event.author === "drillmaster" && event.measured) judgementsByItemId.set(event.work_item_id, event.measured);
-    if (event.type !== "late_measures_judged") continue;
-    const judgements = judgementsByItemId.get(event.work_item_id);
-    if (!judgements) continue;
-    const merged = judgements.map((judgement) => ({ ...judgement, occurrences: [...judgement.occurrences, ...event.measured.find((late) => late.measure === judgement.measure)?.occurrences ?? []] }));
-    const newlyJudged = event.measured.filter((late) => !judgements.some((judgement) => judgement.measure === late.measure));
-    judgementsByItemId.set(event.work_item_id, [...merged, ...newlyJudged]);
-  }
-  return judgementsByItemId;
-}
-function measureDeliveredItems(events) {
-  const items = /* @__PURE__ */ new Map();
-  const closings = firstClosingOf(events);
-  for (const event of events) {
-    if (event.type === "work_item_started") {
-      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, counts: zeroCounts(), oldFriction: 0, inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {} });
-      continue;
-    }
-    if (event.type === "work_item_updated") {
-      const updated = items.get(event.work_item_id);
-      if (updated) updated.workflowVersion = event.to_version;
-      continue;
-    }
-    if (event.type === "work_item_edited") {
-      const edited = items.get(event.work_item_id);
-      if (edited) {
-        if (event.changes.key) edited.named.key = event.changes.key.to;
-        if (event.changes.title) edited.named.title = event.changes.title.to;
-        edited.issue = nameOf(edited.named);
-      }
-      continue;
-    }
-    if (event.type === "input_set") {
-      const measured = items.get(event.work_item_id);
-      if (measured) measured.inputs[event.name] = event.value;
-      continue;
-    }
-    if (event.type === "labels_reported") {
-      const measured = items.get(event.work_item_id);
-      if (measured) for (const label of event.labels) measured.labels[label.guid] = label.value;
-      continue;
-    }
-    if (!("work_item_id" in event) || !event.work_item_id) continue;
-    const item = items.get(event.work_item_id);
-    if (!item) continue;
-    if (item.deliveredAt) continue;
-    switch (event.type) {
-      case "work_trace":
-        if (event.hook === "PostToolUse" || event.hook === "PostToolUseFailure") item.counts.tool_calls_per_item++;
-        break;
-      case "gate_submitted":
-        if (event.gate !== "self") item.counts.review_rounds_per_item++;
-        break;
-      case "gate_verdict":
-        if (event.accepted && event.step_guid) item.passedSteps.push(event.step_guid);
-        if (!event.accepted) item.counts.gate_rejections_per_item++;
-        if (!event.accepted && event.rule) for (const rule of event.rule.split(", ")) item.rejectionsByRule[rule] = (item.rejectionsByRule[rule] ?? 0) + 1;
-        if (event.by === "owner" && !event.accepted) item.oldFriction++;
-        break;
-      case "work_item_delivered":
-        if (!deliveryCounts(closings, event)) break;
-        item.deliveredAt = event.at;
-        item.deliveredBy = event.drillmaster_version;
-        item.counts.minutes_per_item = Math.round((Date.parse(event.at) - Date.parse(item.startedAt)) / 6e4 * 10) / 10;
-        break;
-    }
-  }
-  const judgedByItemId = judgedMeasuresOf(events);
-  const frictionJudgements = frictionJudgementsOf(events);
-  for (const input2 of ownerInputsOf(events)) {
-    const item = input2.work_item_id ? items.get(input2.work_item_id) : void 0;
-    if (item && isFriction(input2, frictionJudgements)) item.oldFriction++;
-  }
-  return [...items.entries()].filter(([, item]) => item.deliveredAt).map(([workItemId, item]) => ({
-    work_item_id: workItemId,
-    issue: item.issue,
-    workflow_version: item.workflowVersion,
-    delivered_at: item.deliveredAt,
-    values: {
-      ...!judgedByItemId.has(workItemId) && writtenBeforeMeasuresWereJudged(item.deliveredBy) ? { [OWNER_FRICTION.name]: item.oldFriction } : {},
-      ...judgedValues(judgedByItemId.get(workItemId) ?? []),
-      ...item.counts
-    },
-    inputs: item.inputs,
-    labels: item.labels,
-    passed_step_guids: item.passedSteps,
-    rejections_by_rule: item.rejectionsByRule
-  })).sort((a, b) => a.delivered_at.localeCompare(b.delivered_at));
-}
-function rejectionsByRule(items) {
-  const counts = {};
-  for (const item of items) for (const [rule, count] of Object.entries(item.rejections_by_rule)) counts[rule] = (counts[rule] ?? 0) + count;
-  return counts;
-}
-var itemsWithMeasure = (items, measure) => items.filter((item) => item.values[measure] !== void 0);
-function averageMeasure(items, measure) {
-  const values = itemsWithMeasure(items, measure).map((item) => item.values[measure]);
-  if (values.length === 0) return null;
-  return Math.round(values.reduce((sum, value) => sum + value, 0) / values.length * 100) / 100;
-}
-var BASELINE_WINDOW = 5;
-var lastItemsWithMeasure = (items, measure) => itemsWithMeasure(items, measure).slice(-BASELINE_WINDOW);
-var measureBaseline = (items, measure) => averageMeasure(lastItemsWithMeasure(items, measure), measure) ?? 0;
-function standardDeviation(values) {
-  if (values.length === 0) return 0;
-  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
-  const variance = values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length;
-  return Math.round(Math.sqrt(variance) * 100) / 100;
-}
-var measureBaselineSd = (items, measure) => standardDeviation(lastItemsWithMeasure(items, measure).map((item) => item.values[measure]));
-function labelOfItem(item, label) {
-  if (label.guid in item.labels) return item.labels[label.guid];
-  const value = label.from_input ? item.inputs[label.from_input.name] : void 0;
-  if (value === void 0) return void 0;
-  return label.from_input.option !== void 0 ? value === label.from_input.option : value === "yes";
-}
-function splitMeasureByLabel(items, measure, label) {
-  const itemsByOption = /* @__PURE__ */ new Map();
-  for (const item of itemsWithMeasure(items, measure)) {
-    const value = labelOfItem(item, label);
-    const option = value === void 0 ? "not reported" : String(value);
-    itemsByOption.set(option, [...itemsByOption.get(option) ?? [], item]);
-  }
-  return [...itemsByOption.entries()].map(([option, optionItems]) => ({ option, items: optionItems.length, mean: averageMeasure(optionItems, measure) }));
-}
-
 // src/core/workflow.ts
 var GateKind = external_exports.enum(["self", "drillmaster", "owner"]);
 var SkipDecider = external_exports.enum(["self", "drillmaster", "owner"]);
@@ -20903,7 +20909,7 @@ var FIRST_VERSION = "0.0.0";
 var emptyWorkflow = (objective, measures) => ({ version: FIRST_VERSION, objective, stages: [], policies: [], labels: [], tool_captures: [], measures, experiments: [] });
 var parseWorkflowZero = (objective, measures) => WorkflowDocument.safeParse(emptyWorkflow(objective, measures));
 var isMeasureOf = (workflow, name) => isCountedMeasure(name) || workflow.measures.some((measure) => measure.name === name);
-var workflowForReading = (workflow) => JSON.stringify(workflow, (key, value) => key === "guid" || key === "from_input" ? void 0 : value, 2);
+var workflowForReading = (workflow) => JSON.stringify(workflow, (key, value) => key === "guid" || key === "from_input" || key === "experiments" ? void 0 : value, 2);
 function findRule(workflow, ruleRef) {
   const [policyName, ruleId] = ruleRef.split(" ");
   const policy = workflow.policies.find((candidate) => candidate.name === policyName);
@@ -21086,6 +21092,7 @@ function applyEvent(state, event) {
     case "stage_handed_in":
     case "stage_decided":
     case "stage_dropped":
+    case "stage_noted":
       foldStaging(state, event);
       break;
     case "project_initialized": {
@@ -21116,7 +21123,7 @@ function applyEvent(state, event) {
       break;
     }
     case "retrospective_ran":
-      state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null };
+      state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null, noted: null };
       state.latestRetroId = event.retro_id;
       break;
     case "owner_decided": {
@@ -21210,7 +21217,8 @@ function applyEvent(state, event) {
         last_update: null,
         owner_approved_step_guids: [],
         owner_gates_for_drillmaster: [],
-        post_mortems: []
+        post_mortems: [],
+        measures_judged: false
       };
       if (event.session_id) takeUp(state, state.workItems[event.work_item_id], event.session_id, event.at, true);
       break;
@@ -21371,6 +21379,16 @@ function applyEvent(state, event) {
       if (item) item.post_mortems.push(event.author);
       break;
     }
+    case "measures_judged": {
+      const item = state.workItems[event.work_item_id];
+      if (item) item.measures_judged = true;
+      break;
+    }
+    case "retrospective_noted": {
+      const retro = state.retros[event.retro_id];
+      if (retro) retro.noted = { at: event.at, analysis: event.analysis, proposals: event.proposals };
+      break;
+    }
     case "session_bound": {
       const item = state.workItems[event.work_item_id];
       if (item?.taken_up_in_call) break;
@@ -21395,7 +21413,7 @@ function withTrace(state, event) {
   if (item) next.workItems = { ...state.workItems, [item.work_item_id]: { ...item, traces: item.traces + 1 } };
   return next;
 }
-var STAGING_TYPES = /* @__PURE__ */ new Set(["change_staged", "stage_rebased", "stage_handed_in", "stage_decided", "stage_dropped"]);
+var STAGING_TYPES = /* @__PURE__ */ new Set(["change_staged", "stage_rebased", "stage_handed_in", "stage_decided", "stage_dropped", "stage_noted"]);
 var isStagingEvent = (event) => STAGING_TYPES.has(event.type);
 function foldStaging(state, event) {
   if (event.base !== state.latestStagingEvent) {
@@ -21448,13 +21466,18 @@ function foldStaging(state, event) {
       event: event.id,
       at: event.at,
       review: event.review,
-      experiment: event.experiment,
+      ...event.experiment ? { experiment: event.experiment } : {},
       ...event.experiment_problem ? { experiment_problem: event.experiment_problem } : {},
       ...event.version ? { version: event.version } : {},
       decided: null
     };
   } else if (event.type === "stage_decided") {
     if (staged?.hand_in?.n === event.hand_in) Object.assign(staged.hand_in, { decided: event.approved ? "approved" : "declined", quote: event.quote });
+  } else if (event.type === "stage_noted") {
+    if (!staged) return;
+    if (event.note.trim()) staged.note = event.note;
+    else delete staged.note;
+    staged.hand_in = null;
   } else {
     state.staged = null;
   }
@@ -21575,7 +21598,6 @@ function viewWorkflow(state, query) {
     // Where a label came from (an input before 0.15) is left out, as workflowForReading leaves it out.
     labels: workflow.labels.map(({ from_input: _origin, ...label }) => label),
     tool_captures: workflow.tool_captures,
-    experiments: workflow.experiments,
     ...workflow.key_pattern !== void 0 ? { key_pattern: workflow.key_pattern } : {}
   };
 }
@@ -21602,7 +21624,7 @@ var versionOfFile = (folder, filePath) => {
   return /^\d+\.\d+\.\d+$/.test(version2) ? version2 : void 0;
 };
 var highestVersion = (folder, paths) => paths.map((filePath) => versionOfFile(folder, filePath)).filter((version2) => version2 !== void 0).sort(compareVersions).at(-1);
-var RETROSPECTIVE_TYPES = /* @__PURE__ */ new Set(["retrospective_ran", "retrospective_planned", "plan_decided", "owner_decided"]);
+var RETROSPECTIVE_TYPES = /* @__PURE__ */ new Set(["retrospective_ran", "retrospective_noted", "retrospective_planned", "plan_decided", "owner_decided"]);
 var OWNER_TYPES = /* @__PURE__ */ new Set(["owner_asked", "owner_commented", "owner_words_judged"]);
 var workItemOf = (event) => "work_item_id" in event && event.work_item_id ? event.work_item_id : void 0;
 var dayOf = (at) => {
@@ -21621,7 +21643,8 @@ function eventFolder(event) {
   return "drillmaster";
 }
 var eventFile = (folder, writer, event) => `${folder}/${eventFolder(event)}/${writer}.jsonl`;
-var isComplete = (item) => item.status !== "active" && item.post_mortems.includes("agent") && item.post_mortems.includes("drillmaster");
+var isComplete = (item, deliveredBeforeJudging = /* @__PURE__ */ new Set()) => item.status !== "active" && item.post_mortems.includes("agent") && (item.status === "abandoned" || item.measures_judged || item.post_mortems.includes("drillmaster") || deliveredBeforeJudging.has(item.work_item_id));
+var deliveredBeforeJudgingOf = (events) => new Set(events.flatMap((event) => event.type === "work_item_delivered" && writtenBeforeMeasuresWereJudged(event.drillmaster_version) ? [event.work_item_id] : []));
 var toJsonl = (lines) => lines.map((line) => JSON.stringify(line)).join("\n") + (lines.length ? "\n" : "");
 var holdsWorkflow = (event) => (event.type === "project_initialized" || event.type === "workflow_changed") && Boolean(event.workflow);
 function versionFilesOf(events, folder, versionBlobs) {
@@ -21651,13 +21674,14 @@ function filesOfWriter(events, state, folder, writer, versionBlobs = /* @__PURE_
   }
   const filesUnder = (prefix) => Object.fromEntries([...linesByFile].filter(([filePath]) => filePath.startsWith(prefix)).map(([filePath, lines]) => [filePath, toJsonl(lines)]));
   const project = Object.fromEntries([...linesByFile].filter(([filePath]) => !filePath.startsWith(`${folder}/items/`)).map(([filePath, lines]) => [filePath, toJsonl(lines)]));
+  const deliveredBeforeJudging = deliveredBeforeJudgingOf(events);
   const items = Object.values(state.workItems).map((item) => ({
     item,
     branch: itemBranch(item.work_item_id),
     folder: itemFolder(folder, item.work_item_id),
     files: filesUnder(`${itemFolder(folder, item.work_item_id)}/`),
     artifacts: artifactsOf(ours, item.work_item_id),
-    complete: isComplete(item)
+    complete: isComplete(item, deliveredBeforeJudging)
   }));
   return { project, versions, items: items.filter((entry) => Object.keys(entry.files).length > 0) };
 }
@@ -21681,6 +21705,9 @@ function isPublishMoment(event) {
     case "work_item_abandoned":
     case "work_item_stopped":
     case "post_mortem_written":
+    case "measures_judged":
+    case "retrospective_noted":
+    case "stage_noted":
     case "work_item_updated":
     case "work_item_edited":
     case "change_staged":
@@ -22918,6 +22945,18 @@ export {
   ACCEPTED_ARTIFACTS,
   InvalidArtifact,
   readArtifactFromWorkFolder,
+  WORK_ITEM_ID_PATTERN,
+  withoutWorkItemId,
+  InvalidKey,
+  parseKey,
+  sameKey,
+  parseTitle,
+  nameOf,
+  startKeyOf,
+  firstClosingOf,
+  deliveryCounts,
+  ITEM_MOVES,
+  lastMoveOf,
   OLD_TOOL_NAMES,
   isOldToolName,
   currentToolName,
@@ -22925,6 +22964,34 @@ export {
   tracedToolPattern,
   TAKE_UP_TOOLS,
   GATE_TOOL,
+  ownerInputsOf,
+  isFriction,
+  frictionJudgementsOf,
+  frictionPlacementsOf,
+  ownerKeyCandidatesOf,
+  toSemver,
+  bumpVersion,
+  compareVersions,
+  refusesPinMove,
+  COUNTED_MEASURES,
+  COUNTED_MEASURE_NAMES,
+  isCountedMeasure,
+  OWNER_FRICTION,
+  currentMeasureName,
+  STEP_NOT_RECORDED,
+  writtenBeforeMeasuresWereJudged,
+  eventsOfWorkItem,
+  measureJudgementEventsOf,
+  judgedMeasuresOf,
+  measureDeliveredItems,
+  rejectionsByRule,
+  itemsWithMeasure,
+  averageMeasure,
+  BASELINE_WINDOW,
+  lastItemsWithMeasure,
+  measureBaseline,
+  measureBaselineSd,
+  splitMeasureByLabel,
   InvalidReference,
   stepName,
   parseRef,
@@ -22934,14 +23001,6 @@ export {
   stepGuidAt,
   newGuid,
   guidFromSeed,
-  WORK_ITEM_ID_PATTERN,
-  withoutWorkItemId,
-  InvalidKey,
-  parseKey,
-  sameKey,
-  parseTitle,
-  nameOf,
-  startKeyOf,
   parseCondition,
   labelsOf,
   evaluateCondition,
@@ -22955,33 +23014,6 @@ export {
   labelConditionOf,
   parsePipeline,
   runPipeline,
-  ITEM_MOVES,
-  lastMoveOf,
-  ownerInputsOf,
-  isFriction,
-  frictionJudgementsOf,
-  frictionPlacementsOf,
-  ownerKeyCandidatesOf,
-  toSemver,
-  bumpVersion,
-  compareVersions,
-  refusesPinMove,
-  COUNTED_MEASURES,
-  isCountedMeasure,
-  OWNER_FRICTION,
-  currentMeasureName,
-  writtenBeforeMeasuresWereJudged,
-  eventsOfWorkItem,
-  judgedMeasuresOf,
-  measureDeliveredItems,
-  rejectionsByRule,
-  itemsWithMeasure,
-  averageMeasure,
-  BASELINE_WINDOW,
-  lastItemsWithMeasure,
-  measureBaseline,
-  measureBaselineSd,
-  splitMeasureByLabel,
   GateKind,
   SkipDecider,
   UpdateLevel,
@@ -22992,7 +23024,6 @@ export {
   JudgedMeasure,
   WorkflowDocument,
   parseWorkflowZero,
-  isMeasureOf,
   workflowForReading,
   findRule,
   questionKeyOf,

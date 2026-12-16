@@ -3,7 +3,7 @@ import type { DrillmasterEvent } from '../../src/core/events.js'
 import { ownerInputsOf, isFriction } from '../../src/core/ownerInputs.js'
 import { toolUseIdOf } from '../../src/mcp/shim.js'
 import { findWorkItems } from '../../src/core/find.js'
-import { buildRetroPrompt } from '../../src/core/retro.js'
+import { retroSummary } from '../../src/core/retroSummary.js'
 import { workItemPageView, workItemsListView } from '../../src/core/workItemPage.js'
 import { workflowPageView } from '../../src/core/workflowPage.js'
 import { foldState, heldItemOf } from '../../src/core/state.js'
@@ -242,15 +242,15 @@ describe('how a stop and a hold show (issue #54)', () => {
     expect(row('KEE-2').stopped).toBeUndefined()
   })
 
-  it('the retrospective lists the stops since the last one, the implicit ones marked, and counts refused take-ups', () => {
+  it("the retrospective's summary lists the stops since the last one, the implicit ones marked, and counts refused take-ups", () => {
     const events = history()
-    const prompt = buildRetroPrompt(foldState(events), events, [])
-    expect(prompt).toContain('Work items stopped since the last retrospective and still open')
-    expect(prompt).toContain(`wi_a (KEE-1: t) at step 1.1, ${at(4)}: "waiting on the API team"`)
-    expect(prompt).toContain('wi_c (KEE-4: t) at step 1.1, left without a stop')
-    expect(prompt).toContain('Take-ups refused because the session held another open work item: 1')
-    expect(prompt).toMatch(/wi_a \(KEE-1: t\) at step 1\.1 \(stopped\)/)
-    expect(prompt).toMatch(/wi_b \(KEE-2: t\) at step 1\.1 \(held by a session, last active [^)]+\)/)
+    const prompt = retroSummary(foldState(events), events, [])
+    expect(prompt).toContain('## Work items stopped and still open')
+    expect(prompt).toContain(`- KEE-1: t (wi_a) at step 1.1, ${at(4)}: waiting on the API team`)
+    expect(prompt).toContain('- KEE-4: t (wi_c) at step 1.1, left without a stop')
+    expect(prompt).toContain('- take-ups refused because the session held another open work item: 1')
+    expect(prompt).toMatch(/KEE-1: t \(wi_a\) at step 1\.1, on workflow [^ ]+ \(stopped\)/)
+    expect(prompt).toMatch(/KEE-2: t \(wi_b\) at step 1\.1, on workflow [^ ]+ \(held by a session, last active [^)]+\)/)
   })
 })
 

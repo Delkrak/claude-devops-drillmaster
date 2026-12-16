@@ -243,6 +243,34 @@ function normalizeFinding(item: RetroFindingItem | string): RetroFindingItem {
   return typeof item === 'string' ? { text: item, refs: [] } : item
 }
 
+/** Findings or proposals, each with what it is about: a step links to the process page. */
+function FindingList({ items, projectId, testId }: { items: readonly RetroFindingItem[]; projectId: string; testId?: string }) {
+  return (
+    <ul {...stylex.props(styles.list)} data-testid={testId}>
+      {items.map((item, idx) => (
+        <li key={idx} {...stylex.props(styles.finding)}>
+          <Markdown text={item.text} fullWidth />
+          {item.refs.length > 0 && (
+            <div {...stylex.props(styles.refs)}>
+              {item.refs.map((ref, refIdx) =>
+                ref.guid && ref.ref.startsWith('step ') ? (
+                  <a key={refIdx} href={href.process(projectId, null, ref.guid)} {...stylex.props(styles.refLink)}>
+                    {ref.ref} ›
+                  </a>
+                ) : (
+                  <span key={refIdx} {...stylex.props(styles.refLink)}>
+                    {ref.ref}
+                  </span>
+                ),
+              )}
+            </div>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function RetroCard({
   retro,
   projectId,
@@ -255,11 +283,17 @@ function RetroCard({
   defaultOpen: boolean
 }) {
   const [open, setOpen] = useState(defaultOpen)
-  const keep = (retro.findings.keep ?? []).map(normalizeFinding)
-  const improve = (retro.findings.improve ?? []).map(normalizeFinding)
-  const hasNarrative = Boolean(retro.findings.opening || retro.findings.should || retro.findings.did || retro.findings.why)
+  // Before 0.24 Drillmaster's findings; since then a summary built from the log, and Agent's analysis and proposals (issue #66).
+  const findings = retro.findings ?? {}
+  const keep = (findings.keep ?? []).map(normalizeFinding)
+  const improve = (findings.improve ?? []).map(normalizeFinding)
+  const hasNarrative = Boolean(findings.opening || findings.should || findings.did || findings.why)
+  const notedProposals = retro.noted_proposals ?? []
 
   const [showSummary, setShowSummary] = useState(true)
+  const [showAnalysis, setShowAnalysis] = useState(true)
+  const [showLogSummary, setShowLogSummary] = useState(!retro.analysis)
+  const [showNoted, setShowNoted] = useState(true)
   const [showKeep, setShowKeep] = useState(false)
   const [showImprove, setShowImprove] = useState(true)
   const [showProposals, setShowProposals] = useState(retro.proposals.length > 0 && !hasNarrative)
@@ -292,6 +326,21 @@ function RetroCard({
       {open && (
         <div {...stylex.props(styles.body)}>
           <div {...stylex.props(styles.toggles)}>
+            {retro.analysis !== undefined && (
+              <button type="button" aria-pressed={showAnalysis} onClick={() => setShowAnalysis((v) => !v)} {...stylex.props(styles.toggle, showAnalysis && styles.toggleActive)}>
+                analysis
+              </button>
+            )}
+            {notedProposals.length > 0 && (
+              <button type="button" aria-pressed={showNoted} onClick={() => setShowNoted((v) => !v)} {...stylex.props(styles.toggle, showNoted && styles.toggleActive)}>
+                proposals · {notedProposals.length} ›
+              </button>
+            )}
+            {retro.summary !== undefined && (
+              <button type="button" aria-pressed={showLogSummary} onClick={() => setShowLogSummary((v) => !v)} {...stylex.props(styles.toggle, showLogSummary && styles.toggleActive)}>
+                what happened
+              </button>
+            )}
             {hasNarrative && (
               <button type="button" aria-pressed={showSummary} onClick={() => setShowSummary((v) => !v)} {...stylex.props(styles.toggle, showSummary && styles.toggleActive)}>
                 summary
@@ -319,30 +368,55 @@ function RetroCard({
             )}
           </div>
 
+          {retro.analysis !== undefined && showAnalysis && (
+            <div {...stylex.props(styles.section)} data-testid="retro-analysis">
+              <div {...stylex.props(styles.box)}>
+                <p {...stylex.props(styles.label)}>Agent's analysis, with Owner</p>
+                <Markdown text={retro.analysis} fullWidth />
+              </div>
+            </div>
+          )}
+
+          {notedProposals.length > 0 && showNoted && (
+            <div {...stylex.props(styles.section)}>
+              <p {...stylex.props(styles.label, styles.labelSand)}>Proposals</p>
+              <FindingList items={notedProposals} projectId={projectId} testId="retro-proposals" />
+            </div>
+          )}
+
+          {retro.summary !== undefined && showLogSummary && (
+            <div {...stylex.props(styles.section)} data-testid="retro-summary">
+              <div {...stylex.props(styles.box)}>
+                <p {...stylex.props(styles.label)}>What happened, from the log</p>
+                <Markdown text={retro.summary} fullWidth />
+              </div>
+            </div>
+          )}
+
           {hasNarrative && showSummary && (
             <div {...stylex.props(styles.section)}>
-              {retro.findings.opening && (
+              {findings.opening && (
                 <div {...stylex.props(styles.box)}>
                   <p {...stylex.props(styles.label)}>Retrospective opening</p>
-                  <Markdown text={retro.findings.opening} fullWidth />
+                  <Markdown text={findings.opening} fullWidth />
                 </div>
               )}
-              {retro.findings.should && (
+              {findings.should && (
                 <div {...stylex.props(styles.box)}>
                   <p {...stylex.props(styles.label)}>What should have happened</p>
-                  <Markdown text={retro.findings.should} fullWidth />
+                  <Markdown text={findings.should} fullWidth />
                 </div>
               )}
-              {retro.findings.did && (
+              {findings.did && (
                 <div {...stylex.props(styles.box)}>
                   <p {...stylex.props(styles.label)}>What actually happened</p>
-                  <Markdown text={retro.findings.did} fullWidth />
+                  <Markdown text={findings.did} fullWidth />
                 </div>
               )}
-              {retro.findings.why && (
+              {findings.why && (
                 <div {...stylex.props(styles.box)}>
                   <p {...stylex.props(styles.label)}>Why</p>
-                  <Markdown text={retro.findings.why} fullWidth />
+                  <Markdown text={findings.why} fullWidth />
                 </div>
               )}
             </div>
@@ -351,56 +425,14 @@ function RetroCard({
           {improve.length > 0 && showImprove && (
             <div {...stylex.props(styles.section)}>
               <p {...stylex.props(styles.label, styles.labelSand)}>Improve</p>
-              <ul {...stylex.props(styles.list)}>
-                {improve.map((item, idx) => (
-                  <li key={idx} {...stylex.props(styles.finding)}>
-                    <Markdown text={item.text} fullWidth />
-                    {item.refs.length > 0 && (
-                      <div {...stylex.props(styles.refs)}>
-                        {item.refs.map((ref, refIdx) =>
-                          ref.guid && ref.ref.startsWith('step ') ? (
-                            <a key={refIdx} href={href.process(projectId, null, ref.guid)} {...stylex.props(styles.refLink)}>
-                              {ref.ref} ›
-                            </a>
-                          ) : (
-                            <span key={refIdx} {...stylex.props(styles.refLink)}>
-                              {ref.ref}
-                            </span>
-                          ),
-                        )}
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
+              <FindingList items={improve} projectId={projectId} />
             </div>
           )}
 
           {keep.length > 0 && showKeep && (
             <div {...stylex.props(styles.section)}>
               <p {...stylex.props(styles.label)}>Keep</p>
-              <ul {...stylex.props(styles.list)}>
-                {keep.map((item, idx) => (
-                  <li key={idx} {...stylex.props(styles.finding)}>
-                    <Markdown text={item.text} fullWidth />
-                    {item.refs.length > 0 && (
-                      <div {...stylex.props(styles.refs)}>
-                        {item.refs.map((ref, refIdx) =>
-                          ref.guid && ref.ref.startsWith('step ') ? (
-                            <a key={refIdx} href={href.process(projectId, null, ref.guid)} {...stylex.props(styles.refLink)}>
-                              {ref.ref} ›
-                            </a>
-                          ) : (
-                            <span key={refIdx} {...stylex.props(styles.refLink)}>
-                              {ref.ref}
-                            </span>
-                          ),
-                        )}
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
+              <FindingList items={keep} projectId={projectId} />
             </div>
           )}
 

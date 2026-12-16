@@ -66,7 +66,13 @@ what matters. Names, references and values stay plain.
      new workflow, the rebase is refused: take that change out and add it again, each with Owner's
      yes.
    - Any edit withdraws a hand-in.
-4. **When Owner is happy with it**, or says to hand it in or commit it, load
+4. **The note on the version** (optional): ask Owner what to expect from the version, or what to
+   watch, and stage it in Owner's words: `workflow_stage({action: "note", text})`. There is one
+   note per staged change; `text: ""` removes it. It shows with the version's scoreboard on the
+   viewer's changes page and in the next retrospective. Starting from a retrospective's proposal,
+   `workflow_retrospective({retro_id})` reads that retrospective's analysis and proposals again.
+   The note withdraws a hand-in too.
+5. **When Owner is happy with it**, or says to hand it in or commit it, load
    `/drillmaster:commit-workflow-changes`. Don't call `hand_in` or `apply` from here.
 
 ## Dropping it

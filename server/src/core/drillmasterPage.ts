@@ -1,10 +1,7 @@
 import type { ComplaintsGrouped, DrillmasterEvent, PostMortemWritten, WorkReported } from './events.js'
 import { marksOf, OLD_FRICTION } from './marks.js'
-import { extractFirstJsonObject } from './review.js'
 import { foldState } from './state.js'
 import { currentToolName, namesOfTool, OLD_TOOL_NAMES } from './toolNames.js'
-
-export const COMPLAINT_GROUPING_REVIEW_KIND = 'complaint_grouping'
 
 export interface Complaint {
   id: string
@@ -93,30 +90,4 @@ export function drillmasterPageView(events: readonly DrillmasterEvent[], toolNam
         : { id: `uncovered#${index}`, at: mark.at, source: 'a measure', work_item_id: mark.work_item_id, issue: issueOf(mark.work_item_id), text: `${mark.measure}: ${said}${mark.why}` }
     })
   return { tools, uncovered: uncovered.sort(newestFirst) }
-}
-
-export function buildComplaintGroupingPrompt(complaintsOfTool: ReadonlyMap<string, readonly Complaint[]>) {
-  return [
-    "You are Drillmaster. Below are the complaints about Drillmaster's own tools, from post mortems and from Agent's reports.",
-    'For each tool, group its complaints by the problem they describe: complaints that point at the same underlying problem go in one group, even when worded differently. A complaint about two problems goes in the group of its main one.',
-    "Give each group a summary for Owner, a CEO who is not a developer: one line, at most 70 characters, the problem and its consequence, in plain words, no step numbers or event ids.",
-    '',
-    ...[...complaintsOfTool].flatMap(([tool, complaints]) => [`Tool ${tool}:`, ...complaints.map((complaint) => `- ${complaint.id} (${complaint.source}, ${complaint.issue}): ${complaint.text}`), '']),
-    'Answer with JSON only:',
-    '{"groups": [{"tool": "<tool>", "summary": "<one line>", "complaints": ["<complaint id>", ...]}]}',
-  ].join('\n')
-}
-
-export function readComplaintGroupingAnswer(complaintsOfTool: ReadonlyMap<string, readonly Complaint[]>, answer: unknown): ComplaintsGrouped['groups'] {
-  const parsedAnswer = (typeof answer === 'string' ? extractFirstJsonObject(answer) : answer) as { groups?: unknown } | undefined
-  if (!parsedAnswer || !Array.isArray(parsedAnswer.groups)) return []
-  const groupedIds = new Set<string>()
-  return parsedAnswer.groups.flatMap((group: { tool?: unknown; summary?: unknown; complaints?: unknown }) => {
-    const askedComplaints = typeof group.tool === 'string' ? complaintsOfTool.get(group.tool) : undefined
-    if (!askedComplaints || typeof group.summary !== 'string' || !Array.isArray(group.complaints)) return []
-    const askedIds = new Set(askedComplaints.map((complaint) => complaint.id))
-    const complaintIds = group.complaints.filter((id): id is string => typeof id === 'string' && askedIds.has(id) && !groupedIds.has(id))
-    complaintIds.forEach((id) => groupedIds.add(id))
-    return complaintIds.length > 0 ? [{ tool: group.tool as string, summary: group.summary.trim(), complaints: complaintIds }] : []
-  })
 }

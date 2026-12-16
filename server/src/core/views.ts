@@ -1,5 +1,4 @@
 import type { DrillmasterEvent } from './events.js'
-import { judgeExperiments } from './experiments.js'
 import { feedbackOnDrillmaster } from './feedback.js'
 import { refOfGuid } from './refs.js'
 import { averageMeasure, lastItemsWithMeasure, measureDeliveredItems, splitMeasureByLabel, type ItemMeasures } from './measures.js'
@@ -61,7 +60,10 @@ function retrospectiveViewsNewestFirst(state: ProjectState, events: readonly Dri
         retro_id: retroEvent.retro_id,
         at: retroEvent.at,
         work_items: retroEvent.work_items,
-        findings: retroEvent.findings,
+        // Before 0.24 Drillmaster's findings; since then the summary, and Agent's analysis and proposals (issue #66).
+        ...(retroEvent.findings ? { findings: retroEvent.findings } : {}),
+        ...(retroEvent.summary !== undefined ? { summary: retroEvent.summary } : {}),
+        ...(retro.noted ? { analysis: retro.noted.analysis, noted_proposals: retro.noted.proposals } : {}),
         proposals: retroEvent.proposals.map((proposal) => ({ ...proposal, status: proposalStatus(proposal.id) })),
         applied,
         decisions,
@@ -115,12 +117,12 @@ export function projectView(projectId: string, events: readonly DrillmasterEvent
         traces: item.traces,
         rejections: item.rejections,
         post_mortems: item.post_mortems,
+        measures_judged: item.measures_judged,
         added_steps: addedSteps.get(item.work_item_id) ?? 0,
         measures: measuresByItemId.get(item.work_item_id)?.values ?? null,
       })),
     retrospectives: retrospectiveViewsNewestFirst(state, events),
     sessions: Object.values(state.sessions),
-    experiment_verdicts: judgeExperiments(state.workflow!, delivered),
     drillmaster_feedback: feedbackOnDrillmaster(events),
   }
 }

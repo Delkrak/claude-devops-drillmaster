@@ -5,8 +5,7 @@ description: Sets up Drillmaster for a project - Owner states the objective and 
 
 # Setting up Drillmaster
 
-The first workflow holds only Owner's objective: no work stages, work policies or workflow
-experiments yet. Agent does its best, Owner steps in where needed, and the workflow grows from that
+The first workflow holds only Owner's objective: no work stages or work policies yet. Agent does its best, Owner steps in where needed, and the workflow grows from that
 as Owner changes it, often from a workflow retrospective's proposals. Nothing is copied from another
 workflow.
 

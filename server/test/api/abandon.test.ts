@@ -4,7 +4,6 @@ import { Drillmaster } from '../../src/app.js'
 import { listen, type RunningServer } from '../../src/daemon/http.js'
 import { folderKey } from '../../src/adapters/projects.js'
 import { foldState } from '../../src/core/state.js'
-import { POST_MORTEM_REVIEW_KIND } from '../../src/core/retro.js'
 import { OWNER_WORDS_REVIEW_KIND } from '../../src/core/review.js'
 import type { WorkflowDocument } from '../../src/core/workflow.js'
 import type { ReviewRequest } from '../../src/ports.js'
@@ -97,17 +96,10 @@ beforeEach(async () => {
 })
 
 describe('work_item_abandon: Owner has a work item abandoned (issue #44)', () => {
-  it('closes the work item when Owner said to drop it in its session, and Drillmaster writes its post mortem without judging measures', async () => {
+  it('closes the work item when Owner said to drop it in its session, and Drillmaster makes no call on it: it counts in no measure (issue #66)', async () => {
     const item = await start('s1', 'KEE-1')
     await ownerSays('s1', "drop it, we're not doing this")
     rules.push({ key: /^item_abandon /, phrase: 'drop it' })
-    scripted.enqueue(POST_MORTEM_REVIEW_KIND, {
-      keep: [],
-      change: [{ refs: ['step 1.1'], text: 'the work was not wanted' }],
-      experiment_reflections: [],
-      measured: [{ measure: 'owner corrections', occurrences: [] }],
-    })
-
     const abandoned = await abandon({ key: 'KEE-1', why: 'Owner chose another approach' })
     expect(abandoned.error).toBe(false)
     expect(abandoned.value).toMatchObject({ abandoned: item.id, key: 'KEE-1', why: 'Owner chose another approach', at: '1.1', post_mortem: 'recorded' })
@@ -117,19 +109,9 @@ describe('work_item_abandon: Owner has a work item abandoned (issue #44)', () =>
     const now = (await state()).workItems[item.id]!
     expect(now.status).toBe('abandoned')
     expect(now.abandoned).toMatchObject({ why: 'Owner chose another approach', quote: 'drop it', stage: 1, step: 1 })
-    expect(now.post_mortems).toEqual(expect.arrayContaining(['agent', 'drillmaster']))
-    const drillmasterPostMortem = (await events()).find((event) => event.type === 'post_mortem_written' && event.author === 'drillmaster')
-    expect(drillmasterPostMortem).not.toHaveProperty('measured')
-    expect(drillmasterPostMortem).not.toHaveProperty('judged_through')
-    const prompt = scripted.requests.find((request) => request.kind === POST_MORTEM_REVIEW_KIND)!.prompt
-    expect(prompt).toContain('was abandoned at step 1.1')
-    expect(prompt).toContain('Owner chose another approach')
-    expect(prompt).not.toContain('"owner corrections": Owner corrects the work')
-
-    // Owner speaking on it afterwards triggers no late judging of measures.
-    await ownerSays('s1', 'that was the right call')
-    await tool('workflow_retrospective', {}).catch(() => undefined)
-    expect(scripted.requests.filter((request) => request.kind === 'late_measures')).toEqual([])
+    expect(now.post_mortems).toEqual(['agent'])
+    expect((await events()).some((event) => event.type === 'measures_judged')).toBe(false)
+    expect(scripted.requests.map((request) => request.kind)).not.toContain('measures')
   })
 
   it('refuses when Owner did not say it, and the work item stays open', async () => {
@@ -169,7 +151,6 @@ describe('work_item_abandon: Owner has a work item abandoned (issue #44)', () =>
     expect((await state()).workItems[item.id]!.pending_gate).not.toBeNull()
     await ownerSays('s1', 'abandon it, the customer left')
     rules.push({ key: /^item_abandon /, phrase: 'abandon it' })
-    scripted.enqueue(POST_MORTEM_REVIEW_KIND, EMPTY_POST_MORTEM)
 
     expect((await abandon({ key: 'KEE-4' })).error).toBe(false)
     await app.idle()
@@ -192,7 +173,6 @@ describe('work_item_abandon: Owner has a work item abandoned (issue #44)', () =>
 
     await ownerSays('dispatcher', 'drop KEE-5, it is done elsewhere')
     rules = [{ key: /^item_abandon /, phrase: 'drop KEE-5' }]
-    scripted.enqueue(POST_MORTEM_REVIEW_KIND, EMPTY_POST_MORTEM)
     expect((await abandon({ key: 'KEE-5', why: 'done elsewhere' })).error).toBe(false)
     await app.idle()
     expect((await state()).workItems[item.id]!.status).toBe('abandoned')
@@ -217,8 +197,6 @@ describe('work_item_abandon: Owner has a work item abandoned (issue #44)', () =>
     expect(bad.error).toBe(true)
     expect(scripted.requests.filter((request) => request.kind === OWNER_WORDS_REVIEW_KIND).length).toBe(readingsBefore)
     expect((await abandon({ key: 'KEE-7', why: '' })).error).toBe(true)
-
-    scripted.enqueue(POST_MORTEM_REVIEW_KIND, EMPTY_POST_MORTEM)
     expect((await abandon({ key: 'KEE-7' })).error).toBe(false)
     await app.idle()
     expect((await state()).workItems[item.id]!.status).toBe('abandoned')
@@ -234,7 +212,6 @@ describe('work_item_abandon: Owner has a work item abandoned (issue #44)', () =>
     const item = await start('s1', 'KEE-9')
     await ownerSays('s1', 'drop it')
     rules.push({ key: /^item_abandon /, phrase: 'drop it' })
-    scripted.enqueue(POST_MORTEM_REVIEW_KIND, EMPTY_POST_MORTEM)
     expect((await abandon({ key: 'KEE-9' })).error).toBe(false)
     await app.idle()
 
@@ -259,7 +236,6 @@ describe('work_item_abandon: Owner has a work item abandoned (issue #44)', () =>
     const dropped = await start('s1', 'KEE-10')
     await ownerSays('s1', 'drop it')
     rules.push({ key: /^item_abandon /, phrase: 'drop it' })
-    scripted.enqueue(POST_MORTEM_REVIEW_KIND, EMPTY_POST_MORTEM)
     expect((await abandon({ key: 'KEE-10' })).error).toBe(false)
     await app.idle()
     const s = await state()

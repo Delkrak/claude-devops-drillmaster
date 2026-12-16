@@ -1,13 +1,11 @@
 import { z } from 'zod'
+import { deliveryCounts, firstClosingOf } from './closing.js'
 import type { DrillmasterEvent, MeasureJudgement } from './events.js'
-import { eventsOfWorkItem, judgedMeasuresOf } from './measures.js'
-import { ownerInputsOf } from './ownerInputs.js'
+import { writtenBeforeMeasuresWereJudged } from './measures.js'
 import { stepGuidAt } from './refs.js'
-import { extractFirstJsonObject } from './review.js'
-import type { WorkItemState } from './state.js'
-import { workflowForReading, type WorkflowDocument } from './workflow.js'
+import type { WorkflowDocument } from './workflow.js'
 
-/** What Drillmaster's post mortem is told about the measures it judges for the work item. */
+/** What Drillmaster is told about the measures it judges for a delivered work item. */
 export function measuresToJudge(workflow: WorkflowDocument): string[] {
   if (workflow.measures.length === 0) return []
   return [
@@ -47,53 +45,39 @@ export function readMeasuredAnswer(workflow: WorkflowDocument, itemEventIds: Rea
   }))
 }
 
-export const LATE_MEASURES_REVIEW_KIND = 'late_measures'
-
 /** One recorded event as Drillmaster reads it, by its id: a trace in a line, anything else as JSON. */
 export const eventLine = (event: DrillmasterEvent) =>
   event.type === 'work_trace'
     ? `- ${event.id} ${event.hook}${event.tool ? ` ${event.tool}` : ''}${event.input ? ` ${event.input}` : ''}${event.prompt ? ` Owner: "${event.prompt}"` : ''}`
     : `- ${JSON.stringify(event)}`
 
+/** How often Drillmaster tries to judge a delivered work item's measures before it leaves them unjudged (issue #66). */
+export const MEASURES_ATTEMPTS = 2
+
 /**
- * The work items whose measures were judged and that Owner has said something on since, each with
- * the events Drillmaster has not judged yet: the ones after the last event a judgement read.
+ * The delivered work items whose measures Drillmaster has still to judge (issue #66), oldest
+ * delivery first: delivered by a Drillmaster that judges measures (one before 0.4 judged friction
+ * apart, and judging it now would wipe that), with no judgement yet (an old Drillmaster post mortem,
+ * written or failed, is one), and fewer failed tries than MEASURES_ATTEMPTS. An abandoned item
+ * counts in no measure, so it never waits.
  */
-export function itemsToJudgeLate(events: readonly DrillmasterEvent[]) {
-  const ownerInputIds = new Set(ownerInputsOf(events).flatMap((input) => (input.role === 'input' && input.work_item_id ? [`${input.work_item_id} ${input.event_id}`] : [])))
-  return [...judgedMeasuresOf(events).keys()].flatMap((workItemId) => {
-    const itemEvents = eventsOfWorkItem(events, workItemId)
-    const lastJudgedIndex = Math.max(
-      ...itemEvents.map((event, index) => {
-        if (event.type === 'late_measures_judged') return itemEvents.findIndex((candidate) => candidate.id === event.through)
-        if (event.type !== 'post_mortem_written' || event.author !== 'drillmaster') return -1
-        return event.judged_through ? itemEvents.findIndex((candidate) => candidate.id === event.judged_through) : index
-      }),
-    )
-    const unjudged = itemEvents.slice(lastJudgedIndex + 1).filter((event) => event.type !== 'post_mortem_written' && event.type !== 'late_measures_judged')
-    const ownerSpoke = unjudged.some((event) => ownerInputIds.has(`${workItemId} ${event.id}`))
-    return ownerSpoke ? [{ workItemId, unjudged }] : []
-  })
-}
-
-export function buildLateMeasuresPrompt(item: WorkItemState, workflow: WorkflowDocument, unjudged: readonly DrillmasterEvent[]) {
-  return [
-    `You are Drillmaster. You wrote your post mortem on work item ${item.work_item_id} (${item.issue}) when it was delivered, and judged the workflow's measures then. Since then, this happened on it, oldest first:`,
-    ...unjudged.map(eventLine),
-    '',
-    `The workflow it ran on (version ${workflow.version}):`,
-    workflowForReading(workflow),
-    '',
-    ...measuresToJudge(workflow),
-    'Judge only what happened since your post mortem, listed above.',
-    '',
-    'Answer with JSON only:',
-    `{${MEASURED_ANSWER_EXAMPLE}}`,
-  ].join('\n')
-}
-
-/** Undefined when the answer holds no judgement to read; the events are judged again at the next retrospective. */
-export function readLateMeasuresAnswer(workflow: WorkflowDocument, unjudged: readonly DrillmasterEvent[], answer: unknown) {
-  const answered = (typeof answer === 'string' ? extractFirstJsonObject(answer) : answer) as { measured?: unknown } | undefined
-  return readMeasuredAnswer(workflow, new Set(unjudged.map((event) => event.id)), answered?.measured)
+export function itemsWaitingForMeasures(events: readonly DrillmasterEvent[]): string[] {
+  const closings = firstClosingOf(events)
+  const judged = new Set<string>()
+  const failures = new Map<string, number>()
+  for (const event of events) {
+    if (event.type === 'post_mortem_written' && event.author === 'drillmaster') judged.add(event.work_item_id)
+    if (event.type !== 'measures_judged') continue
+    if (event.measured) judged.add(event.work_item_id)
+    else failures.set(event.work_item_id, (failures.get(event.work_item_id) ?? 0) + 1)
+  }
+  return events.flatMap((event) =>
+    event.type === 'work_item_delivered' &&
+    deliveryCounts(closings, event) &&
+    !writtenBeforeMeasuresWereJudged(event.drillmaster_version) &&
+    !judged.has(event.work_item_id) &&
+    (failures.get(event.work_item_id) ?? 0) < MEASURES_ATTEMPTS
+      ? [event.work_item_id]
+      : [],
+  )
 }

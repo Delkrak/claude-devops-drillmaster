@@ -228,16 +228,16 @@ export function itemAbandonQuestion(state: ProjectState, args: { work_item_id: s
   }
 }
 
-/** What Owner approves in a hand-in: each change, what it means for open work items, Drillmaster's review, and the experiment. */
+/** What Owner approves in a hand-in: each change, what it means for open work items, Owner's note, and Drillmaster's review (and before 0.24, its experiment). */
 export function stagedPreview(staged: NonNullable<ProjectState['staged']>, handIn: NonNullable<NonNullable<ProjectState['staged']>['hand_in']> | null, version?: string) {
   return [
     `## The changes (${staged.changes.length})${version ? `, making workflow ${version}` : ''}`,
     ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || 'no purpose given'} (open work items: ${change.open_items === 'go_through' ? 'go through' : 'redo'})`),
-    ...(handIn
+    ...(staged.note ? ['', '## Your note', staged.note] : []),
+    ...(handIn ? ['', "## Drillmaster's review", handIn.review || 'Nothing to add.'] : []),
+    // A hand-in from before 0.24 planned an experiment (issue #66).
+    ...(handIn?.experiment
       ? [
-          '',
-          "## Drillmaster's review",
-          handIn.review || 'Nothing to add.',
           '',
           '## How it is judged',
           handIn.experiment_problem

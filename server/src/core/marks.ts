@@ -2,7 +2,7 @@
 // measure the workflow shows, and the friction Drillmaster 0.3 judged apart, as "friction (old)".
 
 import type { DrillmasterEvent } from './events.js'
-import { judgedMeasuresOf, writtenBeforeMeasuresWereJudged } from './measures.js'
+import { judgedMeasuresOf, measureJudgementEventsOf, writtenBeforeMeasuresWereJudged } from './measures.js'
 import { frictionJudgementsOf, frictionPlacementsOf, isFriction, ownerInputsOf } from './ownerInputs.js'
 import type { WorkflowDocument } from './workflow.js'
 
@@ -47,10 +47,9 @@ export function marksOf(events: readonly DrillmasterEvent[], workflow: WorkflowD
   const atByEventId = new Map(events.map((event) => [event.id, event.at]))
   const occurrenceMarks: Mark[] = []
 
-  for (const event of events) {
-    if (event.type !== 'post_mortem_written' && event.type !== 'late_measures_judged') continue
-    if ((event.type === 'post_mortem_written' && event.author !== 'drillmaster') || !isOfTheWorkItem(event.work_item_id)) continue
-    for (const judgement of event.measured ?? []) {
+  for (const event of measureJudgementEventsOf(events)) {
+    if (!isOfTheWorkItem(event.work_item_id)) continue
+    for (const judgement of event.measured) {
       if (!shown.some((measure) => measure.name === judgement.measure)) continue
       for (const occurrence of judgement.occurrences) {
         occurrenceMarks.push({

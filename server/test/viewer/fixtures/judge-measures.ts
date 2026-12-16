@@ -6,10 +6,9 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { ClaudeReviewer } from '../../../src/adapters/claudeReviewer.js'
 import type { DrillmasterEvent } from '../../../src/core/events.js'
 import { OWNER_FRICTION } from '../../../src/core/measures.js'
-import { buildPostMortemPrompt, readPostMortemAnswer } from '../../../src/core/retro.js'
+import { buildMeasuresPrompt, MEASURES_REVIEW_KIND, readMeasuresAnswer } from '../../../src/core/retro.js'
 import { foldState } from '../../../src/core/state.js'
 import { workflowOfWorkItem } from '../../../src/core/work.js'
-import { TOOLS } from '../../../src/app.js'
 
 const MEASURES = [
   { ...OWNER_FRICTION, show: false },
@@ -27,13 +26,9 @@ for (const issue of issues) {
   const item = Object.values(state.workItems).find((candidate) => candidate.issue === issue)!
   const workflow = workflowOfWorkItem(state, item)
   const itemEvents = events.filter((event) => 'work_item_id' in event && event.work_item_id === item.work_item_id)
-  const { answer } = await reviewer.review({ kind: 'post_mortem', prompt: buildPostMortemPrompt(item, workflow, events), minTimeoutMs: 180_000 })
-  const { measured } = readPostMortemAnswer(
-    answer,
-    workflow,
-    TOOLS.map((tool) => tool.name),
-    new Set(itemEvents.map((event) => event.id)),
-  )
+  // Since 0.24 Drillmaster judges the measures in one call of their own (issue #66); this recorded run keeps them on its old post mortems.
+  const { answer } = await reviewer.review({ kind: MEASURES_REVIEW_KIND, prompt: buildMeasuresPrompt(item, workflow, events), minTimeoutMs: 180_000 })
+  const measured = readMeasuresAnswer(answer, workflow, new Set(itemEvents.map((event) => event.id)))
   const postMortem = itemEvents.find((event) => event.type === 'post_mortem_written' && event.author === 'drillmaster')
   if (postMortem?.type !== 'post_mortem_written') throw new Error(`${issue} has no post mortem by Drillmaster`)
   postMortem.measured = measured

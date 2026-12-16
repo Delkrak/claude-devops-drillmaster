@@ -74,12 +74,15 @@ export interface StagedBand {
   does_not_apply: string | null
   workflow_moved: { from: string; to: string } | null
   changes: { n: number; change: string; purpose: string; open_items: 'redo' | 'go_through'; level: string }[]
+  /** What Owner expects from the version it makes, or what to watch (issue #66). */
+  note: string | null
   hand_in: {
     n: number
     /** The workflow version it makes, which Owner approves by naming (issue #64); null when it can't be told. */
     version: string | null
     review: string
-    experiment: { measure: string; purpose: string; hypothesis?: string; target?: number | null; judge_after?: number }
+    /** A hand-in before 0.24 planned an experiment; none since (issue #66). */
+    experiment: { measure: string; purpose: string; hypothesis?: string; target?: number | null; judge_after?: number } | null
     experiment_problem: string | null
     decided: 'approved' | 'declined' | null
     waiting_for_owner: boolean
@@ -271,9 +274,24 @@ export interface ChangeRow {
   counted: number
   judge_after: number | null
   outcome: 'significant' | 'below target' | 'not significant' | 'insufficient data' | null
+  /** The version opened an experiment, before 0.24; otherwise measure, before and after are its scoreboard's (issue #66). */
+  experiment: boolean
+  scoreboard: Scoreboard | null
+  note: string | null
   edits: WorkflowEdit[]
   /** The hand-in it applied, and its changes; no retrospective (issue #64). */
   staged: { hand_in: number; changes: { change: string; purpose: string; open_items: 'redo' | 'go_through' }[] } | null
+}
+
+/** How work went on a workflow version (issue #66). */
+export interface Scoreboard {
+  version: string
+  at: string | null
+  note: string | null
+  delivered: { work_item_id: string; issue: string }[]
+  abandoned: number
+  measures: { name: string; kind: 'counted' | 'judged'; average: number | null; items: number; before: { version: string; average: number; items: number } | null; definition_changed?: boolean }[]
+  steps: { step: string; rejections: number; occurrences: Record<string, number> }[]
 }
 
 export interface Complaint {
@@ -312,7 +330,12 @@ export interface RetrospectiveView {
   retro_id: string
   at: string
   work_items: string[]
-  findings: {
+  /** Since 0.24: the summary built from the log, and Agent's analysis and proposals once recorded (issue #66). */
+  summary?: string
+  analysis?: string
+  noted_proposals?: RetroFindingItem[]
+  /** Before 0.24: Drillmaster's findings. */
+  findings?: {
     opening?: string
     should?: string
     did?: string

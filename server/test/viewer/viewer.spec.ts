@@ -437,6 +437,8 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     ops: [{ op: 'remove_step', step: '1.3' }],
     open_items: 'go_through',
   })
+  // The note on the version (issue #66).
+  await stage({ action: 'note', text: 'fewer lint fixes by hand' })
   try {
     const band = page.getByTestId('staged-band')
     await expect(band).toContainText('Staged: 3 changes to workflow 1.0.1, making 2.0.0 (major)')
@@ -450,6 +452,7 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     await band.getByRole('button', { name: 'the changes' }).click()
     await expect(band.getByTestId('staged-change')).toHaveCount(3)
     await expect(band.getByTestId('staged-change').first()).toHaveText('lint first: Owner fixed lint by hand (major; open work items go through)')
+    await expect(band.getByTestId('staged-note')).toContainText('fewer lint fixes by hand')
     // Changing the workflow keeps no link to a retrospective, so the band names none (issue #64).
     await expect(band).not.toContainText(/retrospective|retro_/)
 
@@ -870,4 +873,33 @@ test('opens the gathered timeline from the work item popup modal and Escape clos
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('timeline-modal')).toHaveCount(0)
   await expect(itemPopup).toBeVisible()
+})
+
+test("a retrospective of 0.24 shows Agent's analysis and proposals, and the summary from the log on demand (issue #66)", async ({ page }) => {
+  const stageless = `http://127.0.0.1:${STAGELESS_VIEWER_PORT}`
+  const project = await servedProject(page, stageless)
+  await page.goto(`${stageless}/#/p/${project}/changes`)
+  await page.getByTestId('changes-tabs').getByRole('tab', { name: /retrospectives/ }).click()
+  const card = page.getByTestId('retro-card').first()
+  await expect(card.getByTestId('retro-analysis')).toContainText('KEE-2 was abandoned: Owner went another way.')
+  await expect(card.getByTestId('retro-proposals')).toContainText('ask Owner before starting')
+  await expect(card.getByTestId('retro-proposals')).toContainText('tool work_item_start')
+  await expect(card.getByTestId('retro-summary')).toHaveCount(0)
+  await card.getByRole('button', { name: 'what happened' }).click()
+  await expect(card.getByTestId('retro-summary')).toContainText('Work items abandoned (1)')
+  await expect(card.getByTestId('retro-summary')).toContainText('waiting on the API team')
+})
+
+test('a workflow version since 0.24 shows its scoreboard, not an experiment (issue #66)', async ({ page }) => {
+  const project = await servedProject(page, `http://127.0.0.1:${VIEWER_PORT}`)
+  await page.goto(`/#/p/${project}/changes`)
+  // The demo's 1.0.1 sets the key pattern on 1.0.0, which ran an old experiment: 1.0.1 has a scoreboard and a note.
+  const change = page.getByTestId('change').filter({ hasText: '1.0.1' })
+  await expect(change.getByTestId('verdict')).toHaveText(/^(\d+ items? so far|no items yet)$/)
+  await change.getByRole('button').click()
+  const detail = page.getByTestId('change-detail')
+  await expect(detail).toContainText('note on the version')
+  await expect(detail).toContainText('no more refused keys')
+  await expect(detail.getByTestId('scoreboard-measure').first()).toBeVisible()
+  await expect(detail).not.toContainText('experiment (before 0.24)')
 })

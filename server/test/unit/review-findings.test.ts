@@ -29,6 +29,7 @@ describe('an experiment whose measure was defined differently when it started', 
     labels: {},
     passed_step_guids: [],
     rejections_by_rule: {},
+    rejections_by_step: {},
     values: { owner_friction_per_item: friction, gate_rejections_per_item: 0, review_rounds_per_item: 0, minutes_per_item: 1, tool_calls_per_item: 1 },
   })
 

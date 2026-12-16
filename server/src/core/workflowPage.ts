@@ -94,7 +94,10 @@ export interface StagedBand {
   workflow_moved: { from: string; to: string } | null
   changes: { n: number; change: string; purpose: string; open_items: 'redo' | 'go_through'; level: string }[]
   /** version: the workflow version Owner approves the hand-in by naming (issue #64); null when it can't be told. */
-  hand_in: { n: number; version: string | null; review: string; experiment: PlanExperiment; experiment_problem: string | null; decided: 'approved' | 'declined' | null; waiting_for_owner: boolean } | null
+  /** experiment: before 0.24 only (issue #66); null since. */
+  hand_in: { n: number; version: string | null; review: string; experiment: PlanExperiment | null; experiment_problem: string | null; decided: 'approved' | 'declined' | null; waiting_for_owner: boolean } | null
+  /** What Owner expects from the version, or what to watch (issue #66). */
+  note: string | null
 }
 
 /** Agent's question that waits for Owner: an edit Agent wanted to stage, which Owner's yes stages. */
@@ -295,8 +298,9 @@ function stagedViews(state: ProjectState): Pick<WorkflowPage, 'staged' | 'after'
         })(),
       })),
       hand_in: handIn
-        ? { n: handIn.n, version: handInVersion(state) ?? null, review: handIn.review, experiment: handIn.experiment, experiment_problem: handIn.experiment_problem ?? null, decided: handIn.decided, waiting_for_owner: waiting }
+        ? { n: handIn.n, version: handInVersion(state) ?? null, review: handIn.review, experiment: handIn.experiment ?? null, experiment_problem: handIn.experiment_problem ?? null, decided: handIn.decided, waiting_for_owner: waiting }
         : null,
+      note: staged.note ?? null,
     },
     after: applied ? afterView(base, applied.workflow) : null,
   }

@@ -262,6 +262,12 @@ export function StagedBand({ band, showing, show }: { band: Band; showing: 'now'
               </li>
             ))}
           </ol>
+          {band.note && (
+            <div {...stylex.props(styles.reviewBlock)} data-testid="staged-note">
+              <p {...stylex.props(styles.reviewLabel)}>Note on the version</p>
+              <Markdown text={band.note} />
+            </div>
+          )}
           {approval.note && <p {...stylex.props(styles.dim)}>{approval.note}</p>}
           {hasWarnings && (
             <>
@@ -285,6 +291,7 @@ export function StagedBand({ band, showing, show }: { band: Band; showing: 'now'
                 {experiment ? ', and how it is measured' : ''}
               </p>
               <Markdown text={band.hand_in.review} />
+              {/* An experiment only a hand-in before 0.24 planned (issue #66). */}
               {experiment && (
                 <div {...stylex.props(styles.reviewText)}>
                   <span {...stylex.props(styles.dim)}>Measured: </span>

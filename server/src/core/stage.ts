@@ -163,7 +163,7 @@ function placedParts(workflow: WorkflowDocument) {
   parts.set('objective', { objective: workflow.objective })
   if (workflow.key_pattern !== undefined) parts.set(KEY_PATTERN_PART, { key_pattern: workflow.key_pattern })
   for (const measure of workflow.measures ?? []) parts.set(`measure ${typeof measure === 'string' ? measure : (measure as { name: string }).name}`, typeof measure === 'string' ? { measure } : { ...(measure as object) })
-  for (const experiment of workflow.experiments ?? []) parts.set(`experiment ${(experiment as { id?: number }).id ?? canonicalJson(experiment)}`, { ...(experiment as object) })
+  // Experiments are left out (issue #66): since 0.24 every change empties them, which is not what the change did.
   return parts
 }
 
