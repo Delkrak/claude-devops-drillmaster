@@ -12,10 +12,13 @@ import {
   CHARS_PER_TOKEN,
   formatExactTokens,
   formatTokens,
+  producerLabel,
   TIMELINE_CATEGORIES,
+  TIMELINE_PRODUCERS,
   type TimelineBlock,
   type TimelineCategory,
   type TimelineEntry,
+  type TimelineProducer,
 } from './timeline'
 
 const NARROW = '@media (max-width: 720px)'
@@ -127,6 +130,20 @@ const styles = stylex.create({
   controls: {
     display: 'grid',
     rowGap: space.sm,
+  },
+  filterRow: {
+    display: 'grid',
+    gridTemplateColumns: '52px minmax(0, 1fr)',
+    alignItems: 'baseline',
+    columnGap: '8px',
+  },
+  filterLabel: {
+    fontFamily: font.mono,
+    fontSize: '10.5px',
+    fontWeight: font.weightHeavy,
+    letterSpacing: '0.07em',
+    textTransform: 'uppercase',
+    color: colors.dim,
   },
   pills: {
     display: 'flex',
@@ -708,7 +725,7 @@ function TimelineRow({
   const tokenTip = `${formatExactTokens(entry.tokens)} (${entry.chars.toLocaleString('en-US')} chars · ~${CHARS_PER_TOKEN} chars/token) · ${share.toFixed(1)}% of total · cumulative ${formatExactTokens(entry.cumulativeTokens)}`
 
   return (
-    <li data-testid="timeline-entry" data-event-type={entry.type} data-category={entry.category} {...stylex.props(styles.item)}>
+    <li data-testid="timeline-entry" data-event-type={entry.type} data-category={entry.category} data-producer={entry.producer} {...stylex.props(styles.item)}>
       <span aria-hidden {...stylex.props(styles.rail)} />
       <span
         aria-hidden
@@ -755,6 +772,7 @@ function TimelineRow({
         <div data-testid="timeline-entry-detail" {...stylex.props(styles.detail)}>
           <div {...stylex.props(styles.detailHead)}>
             <div {...stylex.props(styles.detailStats)}>
+              <span {...stylex.props(styles.fieldChip)}>{producerLabel(entry.producer)}</span>
               <span>
                 {formatExactTokens(entry.tokens)} ({entry.chars.toLocaleString('en-US')} chars)
               </span>
@@ -803,6 +821,7 @@ export function WorkItemTimelineModal({
   onClose: () => void
 }) {
   const loaded = usePolled(() => api.workItemDetail(projectId, page.work_item_id), `${projectId}/${page.work_item_id}:timeline`, at ? null : undefined, projectId)
+  const [producer, setProducer] = useState<TimelineProducer | 'all'>('all')
   const [category, setCategory] = useState<TimelineCategory | 'all'>('all')
   const [query, setQuery] = useState('')
   const [newestFirst, setNewestFirst] = useState(false)
@@ -848,16 +867,45 @@ export function WorkItemTimelineModal({
     })
   }, [loaded, at, stepNames, page.label_records])
 
+  const producerEntries = useMemo(() => {
+    if (!timeline) return []
+    return producer === 'all' ? timeline.entries : timeline.entries.filter((entry) => entry.producer === producer)
+  }, [timeline, producer])
+
+  const categoryStatsForProducer = useMemo(() => {
+    const stats: Record<TimelineCategory, { count: number; tokens: number }> = {
+      traces: { count: 0, tokens: 0 },
+      reports: { count: 0, tokens: 0 },
+      conversation: { count: 0, tokens: 0 },
+      lifecycle: { count: 0, tokens: 0 },
+      reviews: { count: 0, tokens: 0 },
+    }
+    let totalTokens = 0
+    for (const entry of producerEntries) {
+      stats[entry.category].count += 1
+      stats[entry.category].tokens += entry.tokens
+      totalTokens += entry.tokens
+    }
+    return { stats, totalCount: producerEntries.length, totalTokens }
+  }, [producerEntries])
+
+  const selectProducer = (next: TimelineProducer | 'all') => {
+    setProducer(next)
+    if (category !== 'all' && timeline) {
+      const hasMatch = timeline.entries.some((entry) => (next === 'all' || entry.producer === next) && entry.category === category)
+      if (!hasMatch) setCategory('all')
+    }
+  }
+
   const needle = query.trim().toLowerCase()
   const visibleEntries = useMemo(() => {
-    if (!timeline) return []
-    const filtered = timeline.entries.filter((entry) => {
+    const filtered = producerEntries.filter((entry) => {
       if (category !== 'all' && entry.category !== category) return false
       if (needle && !entry.searchText.includes(needle)) return false
       return true
     })
     return newestFirst ? [...filtered].reverse() : filtered
-  }, [timeline, category, needle, newestFirst])
+  }, [producerEntries, category, needle, newestFirst])
 
   const visibleTokens = useMemo(() => visibleEntries.reduce((sum, entry) => sum + entry.tokens, 0), [visibleEntries])
   const visibleMaxTokens = useMemo(() => visibleEntries.reduce((max, entry) => (entry.tokens > max ? entry.tokens : max), 0), [visibleEntries])
@@ -929,36 +977,74 @@ export function WorkItemTimelineModal({
 
           {timeline && (
             <div {...stylex.props(styles.controls)}>
-              <div role="group" aria-label="filter timeline by category" {...stylex.props(styles.pills)}>
-                <button
-                  type="button"
-                  aria-pressed={category === 'all'}
-                  onClick={() => setCategory('all')}
-                  {...stylex.props(styles.pill, category === 'all' && styles.pillActive)}
-                >
-                  <span>all</span>
-                  <span {...stylex.props(styles.pillMeta, category === 'all' && styles.pillMetaActive)}>
-                    {timeline.entries.length} · {formatTokens(timeline.totalTokens)}
-                  </span>
-                </button>
-                {TIMELINE_CATEGORIES.filter((cat) => timeline.byCategory[cat.id].count > 0).map((cat) => {
-                  const stats = timeline.byCategory[cat.id]
-                  const active = category === cat.id
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setCategory(cat.id)}
-                      {...stylex.props(styles.pill, active && styles.pillActive)}
-                    >
-                      <span>{cat.label}</span>
-                      <span {...stylex.props(styles.pillMeta, active && styles.pillMetaActive)}>
-                        {stats.count} · {formatTokens(stats.tokens)}
-                      </span>
-                    </button>
-                  )
-                })}
+              <div {...stylex.props(styles.filterRow)}>
+                <span {...stylex.props(styles.filterLabel)}>source</span>
+                <div role="group" aria-label="filter timeline by source" data-testid="timeline-source-filter" {...stylex.props(styles.pills)}>
+                  <button
+                    type="button"
+                    aria-pressed={producer === 'all'}
+                    onClick={() => selectProducer('all')}
+                    {...stylex.props(styles.pill, producer === 'all' && styles.pillActive)}
+                  >
+                    <span>all</span>
+                    <span {...stylex.props(styles.pillMeta, producer === 'all' && styles.pillMetaActive)}>
+                      {timeline.entries.length} · {formatTokens(timeline.totalTokens)}
+                    </span>
+                  </button>
+                  {TIMELINE_PRODUCERS.filter((item) => timeline.byProducer[item.id].count > 0).map((item) => {
+                    const stats = timeline.byProducer[item.id]
+                    const active = producer === item.id
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => selectProducer(item.id)}
+                        {...stylex.props(styles.pill, active && styles.pillActive)}
+                      >
+                        <span>{item.label}</span>
+                        <span {...stylex.props(styles.pillMeta, active && styles.pillMetaActive)}>
+                          {stats.count} · {formatTokens(stats.tokens)}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div {...stylex.props(styles.filterRow)}>
+                <span {...stylex.props(styles.filterLabel)}>kind</span>
+                <div role="group" aria-label="filter timeline by category" data-testid="timeline-category-filter" {...stylex.props(styles.pills)}>
+                  <button
+                    type="button"
+                    aria-pressed={category === 'all'}
+                    onClick={() => setCategory('all')}
+                    {...stylex.props(styles.pill, category === 'all' && styles.pillActive)}
+                  >
+                    <span>all</span>
+                    <span {...stylex.props(styles.pillMeta, category === 'all' && styles.pillMetaActive)}>
+                      {categoryStatsForProducer.totalCount} · {formatTokens(categoryStatsForProducer.totalTokens)}
+                    </span>
+                  </button>
+                  {TIMELINE_CATEGORIES.filter((cat) => categoryStatsForProducer.stats[cat.id].count > 0).map((cat) => {
+                    const stats = categoryStatsForProducer.stats[cat.id]
+                    const active = category === cat.id
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setCategory(cat.id)}
+                        {...stylex.props(styles.pill, active && styles.pillActive)}
+                      >
+                        <span>{cat.label}</span>
+                        <span {...stylex.props(styles.pillMeta, active && styles.pillMetaActive)}>
+                          {stats.count} · {formatTokens(stats.tokens)}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
 
               <div {...stylex.props(styles.toolbar)}>

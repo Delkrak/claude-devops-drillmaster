@@ -828,8 +828,27 @@ test('opens a work item gathered timeline with approximate token usage, filterin
   await entryDetail.getByRole('button', { name: 'raw json' }).click()
   await expect(entryDetail.getByTestId('timeline-raw-json')).toContainText('"work_item_id"')
 
+  // Filter by source (Drillmaster only, then Agent only, keeping hooks separate)
+  const sourceFilter = modal.getByTestId('timeline-source-filter')
+  await sourceFilter.getByRole('button', { name: /^Drillmaster/ }).click()
+  const dmCount = await entries.count()
+  expect(dmCount).toBeGreaterThan(0)
+  expect(dmCount).toBeLessThan(totalCount)
+  for (let i = 0; i < dmCount; i++) {
+    await expect(entries.nth(i)).toHaveAttribute('data-producer', 'drillmaster')
+  }
+
+  await sourceFilter.getByRole('button', { name: /^Agent/ }).click()
+  const agentCount = await entries.count()
+  expect(agentCount).toBeGreaterThan(0)
+  expect(agentCount).toBeLessThan(totalCount)
+  await expect(entries.first()).toHaveAttribute('data-producer', 'agent')
+
+  await sourceFilter.getByRole('button', { name: /^all/ }).click()
+  await expect(entries).toHaveCount(totalCount)
+
   // Filter by category and search
-  await modal.getByRole('button', { name: /reports & gates/ }).click()
+  await modal.getByTestId('timeline-category-filter').getByRole('button', { name: /reports & gates/ }).click()
   const filteredCount = await entries.count()
   expect(filteredCount).toBeGreaterThan(0)
   expect(filteredCount).toBeLessThan(totalCount)

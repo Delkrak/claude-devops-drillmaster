@@ -2,6 +2,15 @@ import type { ItemLabelRecord, WorkItemArtifact, WorkItemTimelineEvent } from '.
 
 export type TimelineCategory = 'traces' | 'reports' | 'conversation' | 'lifecycle' | 'reviews'
 
+export type TimelineProducer = 'drillmaster' | 'agent' | 'owner' | 'hooks'
+
+export const TIMELINE_PRODUCERS: readonly { id: TimelineProducer; label: string }[] = [
+  { id: 'drillmaster', label: 'Drillmaster' },
+  { id: 'agent', label: 'Agent' },
+  { id: 'owner', label: 'Owner' },
+  { id: 'hooks', label: 'hooks' },
+]
+
 export const TIMELINE_CATEGORIES: readonly { id: TimelineCategory; label: string }[] = [
   { id: 'traces', label: 'tool traces' },
   { id: 'reports', label: 'reports & gates' },
@@ -29,6 +38,7 @@ export interface TimelineEntry {
   at: string
   type: string
   category: TimelineCategory
+  producer: TimelineProducer
   badge: string
   /** 'sand' only when something was refused, sent back, failed, or waits on / came from Owner rejection. */
   tone: 'neutral' | 'sand'
@@ -50,6 +60,7 @@ export interface TimelineSummary {
   totalChars: number
   maxTokens: number
   byCategory: Record<TimelineCategory, { count: number; tokens: number }>
+  byProducer: Record<TimelineProducer, { count: number; tokens: number }>
 }
 
 /** Standard BPE approximation (~4 characters per token for mixed English prose, code, and JSON). */
@@ -845,6 +856,48 @@ function describeEvent(event: WorkItemTimelineEvent): {
   }
 }
 
+/** Classifies who generated a timeline event: Drillmaster, Agent, Owner, or raw Claude Code hooks. */
+export function producerOfEvent(event: WorkItemTimelineEvent): TimelineProducer {
+  switch (event.type) {
+    case 'gate_verdict':
+    case 'step_skip_decided':
+      return event.by === 'owner' ? 'owner' : event.by === 'agent' ? 'agent' : 'drillmaster'
+    case 'post_mortem_written':
+      return event.author === 'drillmaster' ? 'drillmaster' : 'agent'
+    case 'input_set':
+      return event.by === 'owner' ? 'owner' : event.by === 'drillmaster' ? 'drillmaster' : 'agent'
+    case 'review_failed':
+    case 'labels_checked':
+    case 'labels_needed':
+    case 'take_up_refused':
+    case 'owner_inputs_judged':
+    case 'friction_placed':
+    case 'late_measures_judged':
+    case 'work_item_updated':
+      return 'drillmaster'
+    case 'work_item_stopped':
+      return asString(event.implicit) ? 'drillmaster' : 'agent'
+    case 'owner_commented':
+    case 'work_item_abandoned':
+      return 'owner'
+    case 'session_bound':
+      return 'hooks'
+    case 'work_trace': {
+      const hasOwnerWords = Boolean(asString(event.prompt) || asArray(event.answers).length > 0)
+      if (hasOwnerWords) return 'owner'
+      const hasAgentWords = Boolean(asString(event.agent_message) || asArray(event.asked).length > 0 || asArray(event.agent_answers).length > 0)
+      if (hasAgentWords) return 'agent'
+      return 'hooks'
+    }
+    default:
+      return 'agent'
+  }
+}
+
+export function producerLabel(producer: TimelineProducer): string {
+  return TIMELINE_PRODUCERS.find((p) => p.id === producer)?.label ?? producer
+}
+
 function startLabelRecordToEvent(record: ItemLabelRecord, index: number): WorkItemTimelineEvent {
   if (record.type === 'labels_checked') {
     return {
@@ -902,6 +955,12 @@ export function buildTimeline(
     lifecycle: { count: 0, tokens: 0 },
     reviews: { count: 0, tokens: 0 },
   }
+  const byProducer: Record<TimelineProducer, { count: number; tokens: number }> = {
+    drillmaster: { count: 0, tokens: 0 },
+    agent: { count: 0, tokens: 0 },
+    owner: { count: 0, tokens: 0 },
+    hooks: { count: 0, tokens: 0 },
+  }
 
   let totalTokens = 0
   let totalChars = 0
@@ -915,13 +974,17 @@ export function buildTimeline(
     if (tokens > maxTokens) maxTokens = tokens
 
     const described = describeEvent(event)
+    const producer = producerOfEvent(event)
     byCategory[described.category].count += 1
     byCategory[described.category].tokens += tokens
+    byProducer[producer].count += 1
+    byProducer[producer].tokens += tokens
 
     const stepRef = typeof event.stage === 'number' && typeof event.step === 'number' ? `${event.stage}.${event.step}` : null
     const stepName = (event.step_guid && stepNames?.get(event.step_guid)) || (stepRef && stepNames?.get(stepRef)) || null
 
     const searchText = [
+      producerLabel(producer),
       described.badge,
       described.summary,
       stepRef ?? '',
@@ -943,6 +1006,7 @@ export function buildTimeline(
       at: event.at,
       type: event.type,
       category: described.category,
+      producer,
       badge: described.badge,
       tone: described.tone,
       stepRef,
@@ -958,5 +1022,5 @@ export function buildTimeline(
     })
   }
 
-  return { entries, totalTokens, totalChars, maxTokens, byCategory }
+  return { entries, totalTokens, totalChars, maxTokens, byCategory, byProducer }
 }

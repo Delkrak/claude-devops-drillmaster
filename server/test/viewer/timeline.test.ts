@@ -83,6 +83,16 @@ describe('work item timeline & approximate token usage', () => {
     expect(catCount).toBe(summary.entries.length)
     expect(catTokens).toBe(summary.totalTokens)
 
+    // Producer sums equal overall totals, with hooks kept separate from Agent
+    const prodCount = Object.values(summary.byProducer).reduce((sum, p) => sum + p.count, 0)
+    const prodTokens = Object.values(summary.byProducer).reduce((sum, p) => sum + p.tokens, 0)
+    expect(prodCount).toBe(summary.entries.length)
+    expect(prodTokens).toBe(summary.totalTokens)
+    expect(summary.byProducer.drillmaster.count).toBeGreaterThan(0)
+    expect(summary.byProducer.agent.count).toBeGreaterThan(0)
+    expect(summary.byProducer.owner.count).toBeGreaterThan(0)
+    expect(summary.byProducer.hooks.count).toBeGreaterThan(0)
+
     // Classifies owner prompts under conversation and tool traces under traces
     expect(summary.byCategory.conversation.count).toBeGreaterThan(0)
     expect(summary.byCategory.traces.count).toBeGreaterThan(0)
@@ -136,5 +146,31 @@ describe('work item timeline & approximate token usage', () => {
     expect(timeline.entries[0]!.badge).toBe('future event')
     expect(timeline.entries[0]!.tokens).toBeGreaterThan(0)
     expect(timeline.entries[0]!.blocks[0]!.kind).toBe('code')
+  })
+
+  it('classifies Drillmaster, Agent, Owner, and hooks events accurately without folding hooks into Agent', () => {
+    const events: WorkItemTimelineEvent[] = [
+      { id: 'e1', at: '2026-12-01T10:00:00.000Z', type: 'work_item_started', issue: '#1', description: 'Start' },
+      { id: 'e2', at: '2026-12-01T10:00:01.000Z', type: 'work_trace', hook: 'PostToolUse', tool: 'Bash', input: '{"command":"npm test"}' },
+      { id: 'e3', at: '2026-12-01T10:00:02.000Z', type: 'gate_submitted', stage: 1, step: 1, gate: 'drillmaster', text: 'Done', self_check: [] },
+      { id: 'e4', at: '2026-12-01T10:00:03.000Z', type: 'gate_verdict', stage: 1, step: 1, accepted: true, by: 'drillmaster', why: 'Looks good', rule: null, next: { stage: 2, step: 1 }, done: false },
+      { id: 'e5', at: '2026-12-01T10:00:04.000Z', type: 'work_trace', hook: 'UserPromptSubmit', prompt: 'Please check edge cases' },
+      { id: 'e6', at: '2026-12-01T10:00:05.000Z', type: 'post_mortem_written', author: 'drillmaster', keep: [], change: [], experiment_reflections: [] },
+      { id: 'e7', at: '2026-12-01T10:00:06.000Z', type: 'post_mortem_written', author: 'agent', keep: [], change: [], experiment_reflections: [] },
+      { id: 'e8', at: '2026-12-01T10:00:07.000Z', type: 'work_item_stopped', stage: 2, step: 1, why: 'Paused' },
+      { id: 'e9', at: '2026-12-01T10:00:08.000Z', type: 'work_item_stopped', stage: 2, step: 1, why: 'Switched', implicit: 'switched' },
+    ]
+    const timeline = buildTimeline(events)
+    expect(timeline.entries.map((e) => [e.id, e.producer])).toEqual([
+      ['e1', 'agent'],
+      ['e2', 'hooks'],
+      ['e3', 'agent'],
+      ['e4', 'drillmaster'],
+      ['e5', 'owner'],
+      ['e6', 'drillmaster'],
+      ['e7', 'agent'],
+      ['e8', 'agent'],
+      ['e9', 'drillmaster'],
+    ])
   })
 })

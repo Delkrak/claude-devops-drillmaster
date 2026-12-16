@@ -836,6 +836,10 @@
   column-gap: 7px;
 }
 
+.xfex06f:not(#\#):not(#\#):not(#\#) {
+  column-gap: 8px;
+}
+
 .x9uirj5:not(#\#):not(#\#):not(#\#) {
   column-gap: var(--x1b86v6h);
 }
@@ -1134,6 +1138,10 @@
 
 .x1fb5yka:not(#\#):not(#\#):not(#\#) {
   grid-template-columns: 50px 132px minmax(0, 1fr);
+}
+
+.xl3z6kh:not(#\#):not(#\#):not(#\#) {
+  grid-template-columns: 52px minmax(0, 1fr);
 }
 
 .x1xv761s:not(#\#):not(#\#):not(#\#) {
