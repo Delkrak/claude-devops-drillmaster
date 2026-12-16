@@ -167,6 +167,7 @@ export function isPublishMoment(event: DrillmasterEvent) {
     case 'owner_decided':
     case 'work_item_delivered':
     case 'work_item_abandoned':
+    case 'work_item_stopped':
     case 'post_mortem_written':
     case 'work_item_updated':
     case 'work_item_edited':

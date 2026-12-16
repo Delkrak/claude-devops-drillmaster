@@ -50,7 +50,7 @@ export function WorkItemsPage({ projectId, at }: { projectId: string; at: string
                   title={item.title}
                   labels={item.kind}
                   summary={item.summary}
-                  where={item.status === 'delivered' ? 'delivered' : item.status === 'abandoned' ? (item.at_step ? `abandoned at ${item.at_step}` : 'abandoned') : item.at_step ? `at ${item.at_step}` : `started ${dayAndTime(item.started_at)}`}
+                  where={item.status === 'delivered' ? 'delivered' : item.status === 'abandoned' ? (item.at_step ? `abandoned at ${item.at_step}` : 'abandoned') : item.stopped_at ? `stopped at ${item.stopped_at}` : item.at_step ? `at ${item.at_step}` : `started ${dayAndTime(item.started_at)}`}
                   delivered={item.status === 'delivered'}
                   abandoned={item.status === 'abandoned'}
                   pills={item.marks.map((mark) => ({

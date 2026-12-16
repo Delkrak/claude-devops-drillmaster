@@ -51,6 +51,12 @@ export interface WorkItemState {
    */
   labels: Record<string, { name: string; value: boolean }>
   sessions: string[]
+  /** The session that holds the work item (issue #54): the one that took it up last, until a stop, a delivery or an abandon. */
+  held_by: string | null
+  /** Whether the latest take-up was made by a call whose session was found; a later session_bound then changes nothing. */
+  taken_up_in_call: boolean
+  /** Work on it stopped, and why (issue #54); the next resume clears it, a delivery or abandon keeps it as history. */
+  stopped: { at: string; why: string; stage: number | null; step: number | null; implicit: 'switched' | null } | null
   started_at: string
   traces: number
   reports: number
@@ -82,7 +88,10 @@ export interface WorkItemState {
 
 export interface SessionState {
   session_id: string
+  /** The work item the session's traces go on: the one it took up last, until it stops work on it or is taken over. */
   work_item_id: string | null
+  /** The work item the session left by a stop or a take-over (issue #54), until it takes up another. */
+  left: { work_item_id: string; how: 'stopped' | 'taken_over'; at: string } | null
 }
 
 /** A retrospective's latest plan: what Owner agreed, and whether Owner approved it and it was applied. */
@@ -363,7 +372,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       state.ownerAsked[event.tool_use_id] = event.questions
       break
     case 'session_registered':
-      state.sessions[event.session_id] ??= { session_id: event.session_id, work_item_id: null }
+      state.sessions[event.session_id] ??= newSession(event.session_id)
       break
     case 'work_item_started': {
       const named = namedOf(event)
@@ -385,6 +394,9 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         artifacts: [],
         labels: {},
         sessions: [],
+        held_by: null,
+        taken_up_in_call: false,
+        stopped: null,
         started_at: event.at,
         traces: 0,
         reports: 0,
@@ -402,6 +414,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         owner_gates_for_drillmaster: [],
         post_mortems: [],
       }
+      if (event.session_id) takeUp(state, state.workItems[event.work_item_id]!, event.session_id, event.at, true)
       break
     }
     case 'work_item_edited': {
@@ -463,6 +476,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         item.summary = event.summary ?? null
         item.artifacts.push(...(event.artifacts ?? []))
       }
+      if (item) item.held_by = null
       break
     }
     case 'work_item_abandoned': {
@@ -473,11 +487,23 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         item.pending_gate = null
         item.pending_skip = null
       }
+      if (item) item.held_by = null
       break
     }
     case 'work_item_resumed': {
       const item = state.workItems[event.work_item_id]
-      if (item) Object.assign(item, { token_hash: event.token_hash, target_stage_guid: event.target_stage_guid ?? null, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1 })
+      if (item) {
+        Object.assign(item, { token_hash: event.token_hash, target_stage_guid: event.target_stage_guid ?? null, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1, stopped: null })
+        if (event.session_id) takeUp(state, item, event.session_id, event.at, true)
+      }
+      break
+    }
+    case 'work_item_stopped': {
+      const item = state.workItems[event.work_item_id]
+      if (item) {
+        release(state, item, 'stopped', event.at)
+        item.stopped = { at: event.at, why: event.why, stage: event.stage, step: event.step, implicit: event.implicit ?? null }
+      }
       break
     }
     case 'work_item_updated': {
@@ -552,10 +578,11 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       break
     }
     case 'session_bound': {
-      const session = (state.sessions[event.session_id] ??= { session_id: event.session_id, work_item_id: null })
-      session.work_item_id = event.work_item_id
       const item = state.workItems[event.work_item_id]
-      if (item && !item.sessions.includes(event.session_id)) item.sessions.push(event.session_id)
+      // A call that knew its session took it up already: its hook, maybe late, changes nothing (issue #54).
+      if (item?.taken_up_in_call) break
+      if (item) takeUp(state, item, event.session_id, event.at, false)
+      else (state.sessions[event.session_id] ??= newSession(event.session_id)).work_item_id = event.work_item_id
       break
     }
     case 'work_trace':
@@ -677,6 +704,41 @@ export function firstPosition(workflow: WorkflowDocument): { stage: number | nul
   const firstStage = workflow.stages.find((stage) => stage.steps.length > 0)
   return firstStage ? { stage: firstStage.n, step: 1 } : { stage: null, step: null }
 }
+
+const newSession = (sessionId: string): SessionState => ({ session_id: sessionId, work_item_id: null, left: null })
+
+/**
+ * Session `sessionId` takes up `item` (issue #54): it holds it and its traces go on it. The session
+ * holding it before is taken over and moved off it, only while it is still on it; an item the
+ * session held before is released, only while it still held it.
+ */
+function takeUp(state: ProjectState, item: WorkItemState, sessionId: string, at: string, inCall: boolean) {
+  const session = (state.sessions[sessionId] ??= newSession(sessionId))
+  item.taken_up_in_call = inCall
+  if (item.held_by && item.held_by !== sessionId) moveOff(state, item, item.held_by, 'taken_over', at)
+  for (const other of Object.values(state.workItems)) if (other !== item && other.held_by === sessionId) other.held_by = null
+  if (item.status === 'active') item.held_by = sessionId
+  session.work_item_id = item.work_item_id
+  session.left = null
+  if (!item.sessions.includes(sessionId)) item.sessions.push(sessionId)
+}
+
+/** A stop: the session holding the item no longer does, and its traces go on no item. */
+function release(state: ProjectState, item: WorkItemState, how: 'stopped', at: string) {
+  if (item.held_by) moveOff(state, item, item.held_by, how, at)
+  item.held_by = null
+}
+
+function moveOff(state: ProjectState, item: WorkItemState, sessionId: string, how: 'stopped' | 'taken_over', at: string) {
+  const session = state.sessions[sessionId]
+  if (session?.work_item_id !== item.work_item_id) return
+  session.work_item_id = null
+  session.left = { work_item_id: item.work_item_id, how, at }
+}
+
+/** The open work item session `sessionId` holds (issue #54), if any. */
+export const heldItemOf = (state: ProjectState, sessionId: string): WorkItemState | undefined =>
+  Object.values(state.workItems).find((item) => item.held_by === sessionId && item.status === 'active')
 
 export const findWorkItemByTokenHash = (state: ProjectState, tokenHash: string) =>
   Object.values(state.workItems).find((item) => item.token_hash === tokenHash)

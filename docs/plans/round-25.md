@@ -380,7 +380,7 @@ Tests first in each phase; each phase leaves the suite green.
 4. 🟩 `ProjectLog`, `size`, the check and its queue, the checking mode and freezing in the vitest
    setup; app.ts reads and folds through it, imports and publishing too. The guards pass.
 5. 🟩 The page cache; the project view's one-pass count; the coalesced `stored` push (Q1).
-6. 🟥 Version (from the Dispatcher, by the PR's place in the stack), typecheck, full suite, viewer
+6. 🟩 Version (from the Dispatcher, by the PR's place in the stack), typecheck, full suite, viewer
    tests, `npm run bundle` (SOURCES.sha256 matches). The before and after tables from
    `bench.mjs` in the PR.
 7. 🟥 Sandbox (`sandbox-test` skill) with `--reviewer claude`, and a test guide: use a project
@@ -443,10 +443,11 @@ Asked one at a time, each with a recommendation.
 
 ## Stacking
 
-- 🟥 Cut from `main` (0.20.0). #54 (round 24) is about to be built against `main` as 0.21.0 and
-  also changes app.ts and hooks.ts. Before the PR opens, the Dispatcher says where it goes in the
-  stack and which version it gets; it is linked with `gh stack link`. Never rebased: bases are
-  merged up.
+- 🟩 Cut from `main` (0.20.0). #54 (round 24) was built against `main` as 0.21.0 and also changes
+  app.ts and state.ts. The Dispatcher's answer: stack on PR #60 (#54, `claude/issue-54-one-item-7894c7`)
+  as 0.22.0. Its branch was merged in (no rebase); #54's new reads in app.ts (`resumeWorkItem` and
+  two more) go through the in-memory log too, and the `applyEvent` split was made again on its
+  state.ts. Linked with `gh stack link`.
 
 ## Done when
 
@@ -456,4 +457,4 @@ Asked one at a time, each with a recommendation.
 - 🟩 The cached events and state equal a fresh read and fold after every step, in the randomized
   test and in every existing test.
 - 🟩 The counted and timed guards pass, and fail when a full read per call is put back.
-- 🟥 The suite, viewer tests, typecheck and bundle pass.
+- 🟩 The suite, viewer tests, typecheck and bundle pass.

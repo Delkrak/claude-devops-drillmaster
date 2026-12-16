@@ -199,7 +199,7 @@ export function createRequestHandler(app: Drillmaster, servedProject?: string, s
         case 'POST /tools/call': {
           const body = await readJsonBody(request)
           if (typeof body.name !== 'string') throw new UserError('`name` (the tool name) is required')
-          return sendJson(response, 200, await app.callTool(requireServedProjectDir(body.project), body.name, body.arguments))
+          return sendJson(response, 200, await app.callTool(requireServedProjectDir(body.project), body.name, body.arguments, typeof body.tool_use_id === 'string' ? body.tool_use_id : undefined))
         }
         default:
           return sendJson(response, 404, { error: `No route for ${route}` })

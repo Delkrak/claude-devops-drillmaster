@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { z } from 'zod'
@@ -166,6 +167,7 @@ const WorkItemGateArgs = z
   .strict()
 const PostMortemArg = z.object({ keep: z.array(FeedbackInput), change: z.array(FeedbackInput), experiment_reflections: z.array(ReflectionInput) }).strict()
 const WorkItemDeliverArgs = z.object({ token: tokenField, post_mortem: PostMortemArg }).strict()
+const WorkItemStopArgs = z.object({ token: tokenField, why: z.string() }).strict()
 const WorkItemAbandonArgs = z.object({ key: z.string().optional(), work_item_id: z.string().min(1).optional(), why: z.string(), post_mortem: PostMortemArg }).strict()
 
 const SetupArgs = z
@@ -236,6 +238,7 @@ const WORK_CALLS: Record<string, string> = {
   work_item_gate: 'work_item_gate({token, step, text, self_check_report?, labels?, artifacts?})',
   work_item_deliver: 'work_item_deliver({token, post_mortem: {keep, change, experiment_reflections}})',
   work_item_abandon: 'work_item_abandon({key} or {work_item_id}, with why and post_mortem beside it)',
+  work_item_stop: 'work_item_stop({token, why})',
   work_item_status: 'work_item_status({token} or {key} or {work_item_id}, with stage? or step? beside it)',
 }
 
@@ -573,6 +576,23 @@ export const TOOLS: ToolDefinition[] = [
     },
   },
   {
+    name: 'work_item_stop',
+    description: [
+      'Stops work on your work item (issue #54): this session no longer holds it, and it stays open at its step, with any gate or skip that waits on Owner. One session works on one work item at a time, so stop work on one before you start or resume another, when Owner switches you to other work or you are blocked and Owner agrees to park it.',
+      "You decide it, as you decide a report: no Owner words are needed. It is not work_item_abandon, which closes the work item and needs Owner's words.",
+      "After it, the token takes only work_item_status and work_item_update; any session resumes the work item with work_item_resume, which issues a new token. Owner's words on a waiting Owner gate count only in a session on the work item, so Owner decides it after the work item is resumed.",
+      `why: why work stops here and what is left. ${MARKDOWN_FIELDS}`,
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...tokenProperty,
+        why: { type: 'string', description: `Why work stops here, and what is left (what is done, what isn't). ${MARKDOWN}` },
+      },
+      required: ['token', 'why'],
+    },
+  },
+  {
     name: 'work_item_abandon',
     description: [
       "Abandons a work item Owner said to abandon (issue #44): it ends early, closed, not delivered, at the step it is at. Owner decides it in Owner's own words, which Drillmaster reads; Drillmaster can't dispute an abandon Owner approved, and doesn't weigh your reason. Ask Owner first, naming the work item; Owner's words count since the item's last move, and when said in a session not on the item, only when they show which item they mean.",
@@ -668,6 +688,8 @@ export class Drillmaster {
   private readonly importProblemByProject = new Map<string, string>()
   private readonly projectDirsSeen = new Set<string>()
   private readonly backgroundWork = new Set<Promise<unknown>>()
+  /** The Drillmaster tool call running, with the Claude Code session found for it (issue #54); none outside a call. */
+  private readonly callContext = new AsyncLocalStorage<{ sessionId?: string }>()
 
   private readonly ports: Ports
 
@@ -749,6 +771,7 @@ export class Drillmaster {
       ...(madeUnder ? { workflow_version: madeUnder } : {}),
       drillmaster_version: VERSION,
       ...(this.options.repositories ? { writer: this.options.repositories.writer } : {}),
+      ...(this.sessionOfCall() ? { session_id: this.sessionOfCall() } : {}),
       ...newEvent,
     } as DrillmasterEvent
     await this.logOf(project.key).append(storedEvent)
@@ -807,11 +830,12 @@ export class Drillmaster {
     if (!publisher) return undefined
     // Read afresh at each session start, in the repository chain: the read runs git on the project's
     // clone, as publishes do.
-    const read = this.inRepositoryChain(project, () => {
-      this.pinByProject.delete(project.key)
-      return this.repositoryHoldOf(project, publisher)
-    })
-    this.runInBackground(read)
+    const read = this.runInBackground(() =>
+      this.inRepositoryChain(project, () => {
+        this.pinByProject.delete(project.key)
+        return this.repositoryHoldOf(project, publisher)
+      }),
+    )
     await Promise.race([read, new Promise((resolve) => setTimeout(resolve, PIN_READ_AT_SESSION_START_MS).unref())])
     const pin = this.pinByProject.get(project.key)
     return pin && heldBecause(pin) ? pinNotice(pin) : undefined
@@ -821,7 +845,7 @@ export class Drillmaster {
   private publishInBackground(project: ProjectRef) {
     const publisher = this.publisherFor(project)
     if (!publisher) return
-    this.runInBackground(
+    this.runInBackground(() =>
       this.inRepositoryChain(project, async () => {
         const hold = await this.repositoryHoldOf(project, publisher)
         if (hold) {
@@ -878,7 +902,7 @@ export class Drillmaster {
   /** Fetches what other machines pushed, for every project this server has seen, every `intervalMs`. */
   syncRepositoriesEvery(intervalMs: number) {
     const timer = setInterval(() => {
-      for (const projectDir of this.projectDirsSeen) this.runInBackground(this.importFromRepository(projectDir))
+      for (const projectDir of this.projectDirsSeen) this.runInBackground(() => this.importFromRepository(projectDir))
     }, intervalMs)
     timer.unref()
     return () => clearInterval(timer)
@@ -914,10 +938,17 @@ export class Drillmaster {
     return problems.length ? [...new Set(problems)].join('; ') : undefined
   }
 
-  private runInBackground(task: Promise<unknown>) {
-    const tracked = task.catch((error: unknown) => console.error('Drillmaster background work failed:', error))
+  /** Runs `task` in the background, outside any tool call, so what it stores names no session (issue #54). */
+  private runInBackground(task: () => Promise<unknown>) {
+    const tracked = this.callContext.exit(task).catch((error: unknown) => console.error('Drillmaster background work failed:', error))
     this.backgroundWork.add(tracked)
     void tracked.finally(() => this.backgroundWork.delete(tracked))
+    return tracked
+  }
+
+  /** The session of the Drillmaster tool call running, when one was found for it. */
+  private sessionOfCall() {
+    return this.callContext.getStore()?.sessionId
   }
 
   async idle() {
@@ -1035,7 +1066,7 @@ export class Drillmaster {
       const events = await this.logOf(projectId).events()
       const state = foldState(events)
       const context = hookEvent === 'SessionStart' ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemOf(projectId), pinNotice: notice } : {}
-      if (hookEvent === 'SessionStart') this.runInBackground(this.importFromRepository(projectDir))
+      if (hookEvent === 'SessionStart') this.runInBackground(() => this.importFromRepository(projectDir))
       this.projectDirsSeen.add(projectDir)
       const outcome = handleHook(state, hookEvent, payload as HookPayload, this.options.recordRawHookPayloads ?? false, context)
       for (const event of outcome.events) await this.appendEvent(project, event)
@@ -1049,7 +1080,31 @@ export class Drillmaster {
     return TOOLS
   }
 
-  async callTool(projectDir: string, toolName: string, toolArgs: unknown): Promise<ToolResult> {
+  /**
+   * Runs a Drillmaster tool call. `toolUseId`: Claude Code's id of the call, which the shim forwards;
+   * the call's session is the one whose PreToolUse trace has it (issue #54), and every event the call
+   * writes names it. A call with none found goes ahead without a session.
+   */
+  async callTool(projectDir: string, toolName: string, toolArgs: unknown, toolUseId?: string): Promise<ToolResult> {
+    const sessionId = toolUseId ? await this.sessionOfToolUse(projectDir, toolUseId) : undefined
+    return this.callContext.run(sessionId ? { sessionId } : {}, () => this.runToolCall(projectDir, toolName, toolArgs))
+  }
+
+  /**
+   * The session of the PreToolUse trace with this tool use id, read in one turn of the project lock:
+   * the hook's request came first and asked for the lock first. None in a folder that is no project yet.
+   */
+  private async sessionOfToolUse(projectDir: string, toolUseId: string): Promise<string | undefined> {
+    const project = this.ports.projects.resolve(projectDir)
+    if (!project) return undefined
+    return this.withLockOn(project, async (projectId) => {
+      const events = await this.logOf(projectId).events()
+      const trace = events.findLast((event) => event.type === 'work_trace' && event.hook === 'PreToolUse' && event.tool_use_id === toolUseId)
+      return trace?.type === 'work_trace' ? trace.session_id : undefined
+    })
+  }
+
+  private async runToolCall(projectDir: string, toolName: string, toolArgs: unknown): Promise<ToolResult> {
     try {
       const oldCall = refusalOfOldCall(toolName, toolArgs)
       if (oldCall) throw new UserError(oldCall)
@@ -1072,6 +1127,8 @@ export class Drillmaster {
           return await this.deliver(projectDir, parseToolArgs(WorkItemDeliverArgs, toolArgs))
         case 'work_item_abandon':
           return await this.abandon(projectDir, parseToolArgs(WorkItemAbandonArgs, toolArgs))
+        case 'work_item_stop':
+          return await this.stopWork(projectDir, parseToolArgs(WorkItemStopArgs, toolArgs))
         case 'work_item_status': {
           const statusArgs = parseToolArgs(WorkItemStatusArgs, toolArgs)
           const statusItem = statusItemOf(await this.state(projectDir), statusArgs)
@@ -1134,6 +1191,8 @@ export class Drillmaster {
 
   private async startWorkItem(projectDir: string, args: z.infer<typeof WorkItemStartArgs>): Promise<ToolResult> {
     const started = await this.runLabelled(projectDir, (state, events) => {
+      // First: a session holding another item is told so before anything else is checked (issue #54).
+      work.refuseIfSessionHolds(state, this.sessionOfCall(), 'work_item_start', { key: args.key })
       if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
       const workflow = work.withBuiltInStep(state.workflow)
       const key = work.parseNewKey(state, args.key)
@@ -1183,7 +1242,10 @@ export class Drillmaster {
           this.publishInBackground(project)
           const move = work.describeMove(moved)
           const answer = { work_item_id: workItemId, key, title, agent_token: agentToken, workflow_version: workflow.version, ...moved.next, ...move }
-          const markdown = render.renderStarted({ workItemId, agentToken, name, key, workflow, move, sessionStages: target ? work.sessionStagesOf(workflow, item) : undefined, inSession: work.inSession(workflow, item) })
+          const markdown = this.withHoldLine(
+            render.renderStarted({ workItemId, agentToken, name, key, workflow, move, sessionStages: target ? work.sessionStagesOf(workflow, item) : undefined, inSession: work.inSession(workflow, item) }),
+            item,
+          )
           return { markdown, answer, workItemId }
         },
       }
@@ -1196,8 +1258,19 @@ export class Drillmaster {
       throw new UserError('Name the work item to resume by exactly one of `key` and `work_item_id`: work_item_resume({key: "KEE-12"}), or with its work item id instead.')
     }
     const resumed = await this.withProjectLock(projectDir, async (projectId, project) => {
-      const state = foldState(await this.logOf(projectId).events())
+      const { events, state } = await this.logOf(projectId).snapshot()
+      // A session holding another item is told so before an unknown or closed item is (issue #54).
+      const sessionId = this.sessionOfCall()
+      try {
+        work.refuseIfSessionHolds(state, sessionId, 'work_item_resume', { key: args.key, work_item_id: namedItemOf(state, args)?.work_item_id }, (held) =>
+          args.work_item_id !== undefined ? held.work_item_id === args.work_item_id.trim() : held.key !== null && sameKey(held.key, args.key!),
+        )
+      } catch (refusal) {
+        if (refusal instanceof work.SessionHoldsItem) await this.appendEvent(project, refusal.event)
+        throw refusal
+      }
       const item = openItemOf(state, args)
+      const takenOverFrom = sessionId && item.held_by && item.held_by !== sessionId ? item.held_by : undefined
       const workflow = work.workflowOfWorkItem(state, item)
       const canMoveOn = item.status === 'active' && !item.pending_gate && !item.pending_skip && item.stage !== null
       const moved = canMoveOn ? work.moveOn(state, { ...item, target_stage_guid: null, stage_guids: null }, workflow, { next: { stage: item.stage, step: item.step }, done: item.gates_done }) : undefined
@@ -1211,7 +1284,7 @@ export class Drillmaster {
       }
       const session = target ? { target_stage_guid: target.guid, stage_guids: targetWorkflow.stages.filter((stage) => stage.n <= target.n).map((stage) => stage.guid) } : {}
       const agentToken = this.ports.ids.secret()
-      await this.appendEvent(project, { type: 'work_item_resumed', work_item_id: item.work_item_id, token_hash: hashToken(agentToken), ...session })
+      await this.appendEvent(project, { type: 'work_item_resumed', work_item_id: item.work_item_id, token_hash: hashToken(agentToken), ...session, ...(takenOverFrom ? { took_over_from: takenOverFrom } : {}) })
       for (const movedEvent of moved?.events ?? []) await this.appendEvent(project, movedEvent)
       const update = moved?.update
       const after = foldState(await this.logOf(projectId).events())
@@ -1235,7 +1308,8 @@ export class Drillmaster {
         update: update && work.describeUpdate(update),
         move,
       })
-      return { markdown, answer, workItemId: current.work_item_id }
+      const takeOver = takenOverFrom ? `${work.heldNameOf(current)} was held by another session, last active ${lastActiveOf(events, takenOverFrom) ?? 'at an unknown time'}; its token is now void.` : undefined
+      return { markdown: this.withHoldLine(takeOver ? `${markdown}\n\n${takeOver}` : markdown, current), answer, workItemId: current.work_item_id }
     })
     return this.withOwnerQuestions(projectDir, resumed.workItemId, resumed.markdown, resumed.answer)
   }
@@ -1390,7 +1464,7 @@ export class Drillmaster {
       const postMortem = { keep: resolveFeedback(workflow, keep, TOOL_NAMES, 'refuse'), change: resolveFeedback(workflow, change, TOOL_NAMES, 'refuse'), experiment_reflections: experimentReflections }
       const decision = work.deliverWorkItem(item, { summary: work.summaryOf(events, item.work_item_id), postMortem })
       for (const newEvent of decision.events) await this.appendEvent(project, newEvent)
-      if (!item.post_mortems.includes('drillmaster')) this.runInBackground(this.writeDrillmasterPostMortem(projectDir, item.work_item_id, 'retry at the retrospective'))
+      if (!item.post_mortems.includes('drillmaster')) this.runInBackground(() => this.writeDrillmasterPostMortem(projectDir, item.work_item_id, 'retry at the retrospective'))
       return { answer: decision.answer, workItemId: item.work_item_id }
     })
     let markdown = render.renderDelivered(delivered.answer as Parameters<typeof render.renderDelivered>[0])
@@ -1398,6 +1472,35 @@ export class Drillmaster {
     const due = retrospectiveDue(foldState(events), events)
     if (due) markdown += `\n\nA workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retrospective); Owner decides when.`
     return this.withOwnerQuestions(projectDir, delivered.workItemId, markdown, delivered.answer, false)
+  }
+
+  /**
+   * Stops work on a work item (issue #54): the session holding it no longer does, and it stays open
+   * at its step. Agent's call, as a report is; Owner's words read in it are read as deliver's are.
+   */
+  private async stopWork(projectDir: string, args: z.infer<typeof WorkItemStopArgs>): Promise<ToolResult> {
+    if (!args.why.trim()) throw new UserError('A stop needs `why`: why work stops here, and what is left.')
+    const workItemId = await this.withProjectLock(projectDir, async (projectId, project) => {
+      const state = foldState(await this.logOf(projectId).events())
+      const item = findWorkItemByTokenHash(state, hashToken(args.token))
+      if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+      const name = work.heldNameOf(item)
+      if (item.status === 'abandoned') throw new work.Refused(`${work.abandonedLine(item)} It holds no session.`)
+      if (item.status === 'delivered') throw new work.Refused(`Work item ${name} is delivered: it is closed and holds no session.`)
+      if (item.stopped) throw new work.Refused(`Work on ${name} is already stopped, at ${item.stopped.at}: ${item.stopped.why}`)
+      await this.appendEvent(project, { type: 'work_item_stopped', work_item_id: item.work_item_id, why: args.why, stage: item.stage, step: item.step })
+      return item.work_item_id
+    })
+    const answerOf = (item: WorkItemState) => ({ stopped: item.key ?? item.work_item_id, stage: item.stage, step: item.step, why: args.why })
+    const markdownOf = (state: ProjectState) => {
+      const item = state.workItems[workItemId]!
+      const name = work.heldNameOf(item)
+      const at = item.stage === null ? 'past its last work step' : `at step ${item.stage}.${item.step}`
+      const resumeCall = item.key ? `work_item_resume({key: "${item.key}"})` : 'work_item_resume, by its work item id'
+      const waits = item.status === 'active' && work.waitsOnOwner(item) ? ` Owner's words on it count only in a session on ${name}: Owner decides it after ${name} is resumed.` : ''
+      return `Work item ${name} is stopped ${at}. This session holds no work item now: start or resume one. ${name} stays open; any session resumes it with ${resumeCall}.${waits}`
+    }
+    return this.withOwnerQuestions(projectDir, workItemId, markdownOf, answerOf((await this.state(projectDir)).workItems[workItemId]!), false)
   }
 
   /**
@@ -1449,7 +1552,7 @@ export class Drillmaster {
             : "Drillmaster did not find Owner saying to abandon it since its last move. Words Drillmaster already read without finding it don't count twice: Owner says it again, naming the work item."
       throw new UserError(`Work item ${now.issue} stays open. ${reason} Owner decides an abandon in Owner's own words.`, 403)
     }
-    if (!now.post_mortems.includes('drillmaster')) this.runInBackground(this.writeDrillmasterPostMortem(projectDir, workItemId, 'retry at the retrospective'))
+    if (!now.post_mortems.includes('drillmaster')) this.runInBackground(() => this.writeDrillmasterPostMortem(projectDir, workItemId, 'retry at the retrospective'))
     const answer = { abandoned: workItemId, key: now.key, why: now.abandoned!.why, at: now.abandoned!.stage === null ? null : `${now.abandoned!.stage}.${now.abandoned!.step}`, post_mortem: 'recorded', decided_in_chat: read.lines }
     const markdown = render.renderAbandoned(now)
     return this.withOwnerQuestions(projectDir, workItemId, markdown, answer, false)
@@ -1459,7 +1562,13 @@ export class Drillmaster {
    * The result, with what waits for Owner on the work item: first Drillmaster reads what Owner already
    * said and decides what Owner accepted or rejected; what still waits is shown as information.
    */
-  private async withOwnerQuestions(projectDir: string, workItemId: string, markdown: string, answer: Record<string, unknown>, showsLabels = true): Promise<ToolResult> {
+  /** A take-up's answer: the session now holds the item (issue #54). */
+  private withHoldLine(markdown: string, item: WorkItemState) {
+    return `${markdown}\n\nThis session now holds ${work.heldNameOf(item)}: stop work on it (work_item_stop) before taking up another. ${work.ONE_ITEM_PER_SESSION}`
+  }
+
+  /** `markdown`: the call's answer, or how to word it from the state after Owner's words were read. */
+  private async withOwnerQuestions(projectDir: string, workItemId: string, markdownOrWording: string | ((state: ProjectState) => string), answer: Record<string, unknown>, showsLabels = true): Promise<ToolResult> {
     const ofWorkItem = (question: OwnerQuestion) => 'work_item_id' in question && question.work_item_id === workItemId
     const decidedInChat: string[] = []
     // Read again while a reading decides something: what it decided can bear on another question of the work item.
@@ -1472,6 +1581,7 @@ export class Drillmaster {
     const questions = pendingOwnerQuestions(state).filter(ofWorkItem)
     const waiting = questions.length ? waitingForOwner(state, questions) : undefined
     const item = state.workItems[workItemId]!
+    const markdown = typeof markdownOrWording === 'string' ? markdownOrWording : markdownOrWording(state)
     // The gate or skip this call left waiting for Owner, which Owner had already decided in chat.
     const settledInChat = decidedInChat.length > 0 && ((answer.verdict === 'pending' && !item.pending_gate) || (answer.skip === 'pending' && !item.pending_skip))
     const settlement = settledInChat ? (await this.events(projectDir)).findLast((event) => (event.type === 'gate_verdict' || event.type === 'step_skip_decided') && event.work_item_id === workItemId) : undefined
@@ -1574,7 +1684,7 @@ export class Drillmaster {
           stagedOne = true
         }
         const decided = decideOwnerQuestion(current, question, chat)
-        for (const newEvent of decided.events) await this.appendEvent(project, newEvent)
+        for (const newEvent of decided.events) await this.appendEvent(project, withOwnerSession(currentEvents, newEvent))
         lines.push(...decided.lines)
         if (decision.decision === 'rejected') rejected.push(decision.key)
       }
@@ -1660,7 +1770,7 @@ export class Drillmaster {
     const withoutPostMortem = Object.values(foldState(await this.events(projectDir)).workItems).filter((item) => item.status !== 'active' && !item.post_mortems.includes('drillmaster'))
     await Promise.all(withoutPostMortem.map((item) => this.writeDrillmasterPostMortem(projectDir, item.work_item_id, 'record it')))
     await Promise.all(itemsToJudgeLate(await this.events(projectDir)).map(({ workItemId, unjudged }) => this.judgeLateMeasures(projectDir, workItemId, unjudged)))
-    this.runInBackground(this.groupComplaints(projectDir))
+    this.runInBackground(() => this.groupComplaints(projectDir))
     const events = await this.events(projectDir)
     const state = foldState(events)
     if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
@@ -1981,7 +2091,7 @@ export class Drillmaster {
       try {
         return plan(foldState(events), events)
       } catch (refusal) {
-        if (refusal instanceof work.LabelsNeeded) await this.appendEvent(project, refusal.event)
+        if (refusal instanceof work.LabelsNeeded || refusal instanceof work.SessionHoldsItem) await this.appendEvent(project, refusal.event)
         throw refusal
       }
     }
@@ -2124,6 +2234,7 @@ export class Drillmaster {
       workflow_version: item.workflow_version,
       status: item.status,
       ...(item.abandoned ? { abandoned: item.abandoned } : {}),
+      ...work.holdingOf(item, work.sessionsLastActive(events)),
       stage: item.stage,
       step: item.step,
       pending_gate: item.pending_gate,
@@ -2238,6 +2349,28 @@ function refuseTitleOfKey(title: string, key: string) {
  * format-checked) or by id. With the events, the list of open items says when each last moved, to
  * help find old abandoned work (issue #44).
  */
+/** The open work item a resume names, when it names exactly one, without refusing. */
+function namedItemOf(state: ProjectState, args: { key?: string; work_item_id?: string }): WorkItemState | undefined {
+  if (args.work_item_id !== undefined) {
+    const item = state.workItems[args.work_item_id.trim()]
+    return item && work.isOpen(item) ? item : undefined
+  }
+  const matching = args.key === undefined ? [] : work.openItemsWithKey(state, args.key)
+  return matching.length === 1 ? matching[0] : undefined
+}
+
+/** A record made from Owner's words, with the session Owner said them in (issue #54), when its trace has one. */
+function withOwnerSession(events: readonly DrillmasterEvent[], newEvent: NewEvent): NewEvent {
+  if (!('owner_words' in newEvent) || typeof newEvent.owner_words !== 'string' || newEvent.owner_session_id) return newEvent
+  const trace = events.find((event) => event.id === newEvent.owner_words)
+  return trace?.type === 'work_trace' ? { ...newEvent, owner_session_id: trace.session_id } : newEvent
+}
+
+/** When a session was last active: the time of its latest work trace. */
+function lastActiveOf(events: readonly DrillmasterEvent[], sessionId: string) {
+  return events.findLast((event) => event.type === 'work_trace' && event.session_id === sessionId)?.at
+}
+
 function openItemOf(state: ProjectState, args: { key?: string; work_item_id?: string }, options: { events?: readonly DrillmasterEvent[]; action?: 'resume' | 'abandon' } = {}): WorkItemState {
   const action = options.action ?? 'resume'
   const open = Object.values(state.workItems).filter(work.isOpen)

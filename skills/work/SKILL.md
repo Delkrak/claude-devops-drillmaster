@@ -173,6 +173,25 @@ waits for Owner, each with `decides_on`, what Owner decides on.
 2. If the result says a workflow retrospective is due, tell Owner and suggest
    `/drillmaster:retrospective`. Owner decides when.
 
+## One work item per session
+
+One session works on one work item at a time; its subagents share the session. While yours holds
+a work item, `work_item_start` and `work_item_resume` of another are refused, naming the one it
+holds. To take up other work, first end your hold on it: deliver it, ask Owner whether to abandon
+it, or stop work on it.
+
+- **Stop work on it** (`work_item_stop({token, why})`) when Owner switches you to other work, or
+  you are blocked and Owner agrees to park it. You decide it, as you decide a report. `why` says
+  why work stops here and what is left. The work item stays open at its step; afterwards your
+  token takes only `work_item_status` and `work_item_update`, and any session resumes it with
+  `work_item_resume`.
+- **Abandon** is different: Owner ends the work item, and it is closed (below).
+- **An Owner gate or skip waiting** needs a session on the work item: Owner's words count only
+  there. Stop work on it only when Owner wants other work done meanwhile; Owner decides the gate
+  after it is resumed.
+- **Resuming a work item another session holds** takes it over: that session's token is void, and
+  the answer says so.
+
 ## When Owner says to abandon a work item
 
 Owner may end a work item early: "drop it", "abandon KEE-12", or work that shipped but was never
