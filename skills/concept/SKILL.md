@@ -108,6 +108,11 @@ A work item ends delivered, or abandoned when Owner says to end it early: closed
 stopped at, with Agent's reason and both post mortems. An abandoned work item keeps its key and
 counts in no measure.
 
+A session **holds** the work item it took up last (with `work_item_start` or `work_item_resume`):
+one session works on one work item at a time, its subagents included. Agent **stops work on** a
+work item (`work_item_stop`, with why) to release the session: the item stays open at its step,
+and any session resumes it. Stopping is Agent's call; abandoning is Owner's, and closes the item.
+
 #### Work stage
 
 A work stage is made of work steps, and serves a measure in Owner's objective. It adheres to work

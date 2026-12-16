@@ -3,6 +3,8 @@
 export interface WorkItemRef {
   work_item_id: string
   issue: string
+  /** An open work item whose work was stopped (issue #54): it stays at its step, marked so. */
+  stopped?: true
 }
 
 export interface WorkflowPageStep {
@@ -214,6 +216,10 @@ export interface WorkItemPage {
   delivered: { at: string; summary: string | null; artifacts: WorkItemArtifact[]; added_steps: { at: string; text: string; why: string }[]; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
   /** A work item Owner had abandoned (issue #44): its route's step marked `here` is where it stopped. */
   abandoned: { at: string; why: string; quote: string; step: string | null; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
+  /** An open work item whose work was stopped (issue #54), until it is resumed. */
+  stopped: { at: string; why: string; step: string | null; implicit: boolean } | null
+  /** Each stop and take-over of the work item, oldest first (issue #54). */
+  holding: { at: string; kind: 'stopped' | 'left' | 'taken_over'; step: string | null; why: string }[]
   measures: ShownMeasure[]
   marks_no_step: ItemMark[]
   /** Each label of its workflow version, then any other it reported; value null for one not reported yet. */
@@ -236,6 +242,8 @@ export interface WorkItemsEntry {
   status: 'active' | 'delivered' | 'abandoned'
   started_at: string
   at_step: string | null
+  /** Where an open item's work was stopped (issue #54), until it is resumed. */
+  stopped_at: string | null
   marks: { measure: string; count: number }[]
 }
 

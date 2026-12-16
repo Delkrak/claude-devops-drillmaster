@@ -200,6 +200,9 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
    **Agent** calls `work_item_abandon` instead when **Owner** says to end the work item early, with
    a reason and its post mortem: **Drillmaster** reads only whether Owner said it, and the work item
    is closed where it stopped. It keeps its key and counts in no measure.
+   One session works on one work item at a time: to take up another, **Agent** delivers it, asks
+   **Owner** whether to abandon it, or stops work on it with `work_item_stop`, which keeps it open
+   for any session to resume.
 9. With both post mortems written (delivered or abandoned), the work item's branch is
    squash-merged into the Drillmaster repository's main branch as one commit.
 
@@ -360,6 +363,7 @@ on different versions run side by side and know nothing of each other.
 | `work_item_report` | A work report in real time, with files that show it: impediment, better way, decision, question, assumption, required, or an added step after delivery. |
 | `work_item_gate` | Hands in the current step's gate, with one self check per rule, the labels Agent reports and files that show the result. Returns the verdict and the next step in full. |
 | `work_item_deliver` | Delivers the work item with Agent's workflow post mortem, once every gate has passed. Its summary is the last accepted gate hand-in. |
+| `work_item_stop` | Stops work on the work item, with why: the session no longer holds it, and it stays open at its step for any session to resume. Agent decides it; no Owner words are needed. One session works on one work item at a time. |
 | `work_item_abandon` | Closes a work item early, by its key or its work item id, once Owner said in Owner's own words to abandon it, with Agent's reason and workflow post mortem. It keeps its key, counts in no measure and can't be resumed. |
 | `work_item_status` | Shows where a work item is, its labels and the labels it waits for, with its work reports, work traces, and what waits for Owner; reads Owner's words and records Owner's decisions. Names the work item by Agent's token, or by a key or work item id for any work item of the project, without taking it over. |
 | `work_item_find` | Lists the project's work items and finds them by `text`, `keys`, `states`, where they are (`at`), what they wait for (`waiting`) and `labels`, up to `limit`, without a token: the item Owner names by words, a ticket's earlier work, what waits for Owner. |

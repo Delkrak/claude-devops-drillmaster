@@ -50,14 +50,14 @@ This round builds on round 21 (#46, PR #53, 0.18.0), which adds `work_item_find`
 
 ## What changes for Owner
 
-- 🟥 A session works on at most one open work item at a time. Agent can't start or resume another
+- 🟩 A session works on at most one open work item at a time. Agent can't start or resume another
   while its session holds one: the call is refused, saying to deliver it, have Owner abandon it, or
   stop it first.
-- 🟥 New `work_item_stop({token, why})`: Agent stops work on its item, with a reason. The item stays
+- 🟩 New `work_item_stop({token, why})`: Agent stops work on its item, with a reason. The item stays
   open where it was, and any session resumes it later. A stop shows on the item's page, in the
   viewer's list, in `work_item_status` and `work_item_find`, and in the retrospective, so "paused
   on purpose" and "left behind" are told apart.
-- 🟥 Work left without a stop is recorded too, when a session switches anyway (the refusal was
+- 🟩 Work left without a stop is recorded too, when a session switches anyway (the refusal was
   missed). A session that ends while it holds an item records nothing (Q3).
 
 ## The model: which session holds an item
@@ -316,45 +316,45 @@ work_item_stop({token, why})
 
 ## How a stop shows (issue question 3)
 
-- 🟥 **Item page** (workItemPage.ts, viewer WorkItemPage): the timeline shows each stop ("stopped at
+- 🟩 **Item page** (workItemPage.ts, viewer WorkItemPage): the timeline shows each stop ("stopped at
   2.1: why"; implicit ones as "left without a stop: the session took up Y"),
   and each take-over recorded with `took_over_from` (a take-over by a call with no session found,
   which the fold derives from `session_bound`, is not shown). While stopped, the header shows "Stopped <when>: <why>" next to the status,
   which stays `active`. `WorkItemPage` gains `stopped`.
-- 🟥 **Viewer list** (List.tsx, WorkItemsPage.tsx): an open stopped item's `where` reads "stopped at
+- 🟩 **Viewer list** (List.tsx, WorkItemsPage.tsx): an open stopped item's `where` reads "stopped at
   2.1"; `WorkItemsEntry` gains `stopped`. No new filter tab: a stopped item is active.
-- 🟥 **Process page** (workflowPage.ts): a stopped item stays at its step, marked stopped.
-- 🟥 **`work_item_status`** (by token, key or id) and **`work_item_find`'s lines** say "stopped
+- 🟩 **Process page** (workflowPage.ts): a stopped item stays at its step, marked stopped.
+- 🟩 **`work_item_status`** (by token, key or id) and **`work_item_find`'s lines** say "stopped
   <when>: <why>" for a stopped item, and "held by a session, last active <when>" for a held one
   (next to `sessions`, app.ts:2116), which helps before a take-over. `work_item_find` gets no new
   filter.
-- 🟥 **Retrospective** (retro.ts): a new line, "Work items stopped since the last retrospective and
+- 🟩 **Retrospective** (retro.ts): a new line, "Work items stopped since the last retrospective and
   still open", each with id, name, step, when and why, the implicit ones marked "left without a
   stop"; and a count of take-ups refused because the session held another item. The open items
   line shows which are stopped, and for held ones when their session was last active. The stop
   events join the report lines as the item's other events do.
-- 🟥 **Friction:** a stop is not friction. Friction is Owner's input, and a stop is Agent's call;
+- 🟩 **Friction:** a stop is not friction. Friction is Owner's input, and a stop is Agent's call;
   Owner's words that led to it settle on the next take-up, or, with none, end as role `stop`, which
   is not friction (see "Not an acting call"): a deliberate
   change, since by today's rule the stop, an acting `work_*` call, would settle them as `input` on
   the stopped item, which is friction (ownerInputs.ts:39). After a stop,
   Owner's words in that session go on no item. A stop is not counted in any measure.
-- 🟥 **Wording:** the texts say "stop work on X" or "stopped", never bare "stop", which is also
+- 🟩 **Wording:** the texts say "stop work on X" or "stopped", never bare "stop", which is also
   Claude Code's `Stop` hook (traced as `hook: 'Stop'`).
-- 🟥 **Measures:** unchanged. A stopped period still counts in an item's minutes when it is
+- 🟩 **Measures:** unchanged. A stopped period still counts in an item's minutes when it is
   delivered (start to delivery, measures.ts:162); the stop shows why it took long.
 
 ## Sessions that already hold an item at upgrade (issue question 4)
 
-- 🟥 **Nothing is migrated.** `held_by` is folded from the events already there: each open item is
+- 🟩 **Nothing is migrated.** `held_by` is folded from the events already there: each open item is
   held by the session that last took it up, and a session that switched before the upgrade holds
   only its latest item (its `session_bound` to the second cleared the first's `held_by`). No stop is
   recorded for switches before the upgrade: the retrospective's stopped line starts
   empty, and its open items line shows how long each holding session has been quiet.
-- 🟥 **A session that is open across the upgrade** holds its current item and is refused a second
+- 🟩 **A session that is open across the upgrade** holds its current item and is refused a second
   take-up from the next call, as any session. Sessions from before that are gone hold their items
   only on paper: any session resumes those (take-over), and a new session holds nothing.
-- 🟥 **A server before this round** ignores `work_item_stopped` and `take_up_refused` (the fold has
+- 🟩 **A server before this round** ignores `work_item_stopped` and `take_up_refused` (the fold has
   no default case) and doesn't refuse. Owner upgrades every machine first, as the README's
   "Upgrading" says. The repository layout doesn't change. `session_bound` is not a publish moment,
   so `held_by` on another machine is behind until its next import; it only informs there.
@@ -372,7 +372,7 @@ work_item_stop({token, why})
 - 🟩 **`work_item_start`'s and `work_item_resume`'s answers** add: "This session now holds X: stop
   work on it (work_item_stop) before taking up another." Delivered and abandoned stay as round 20
   has them.
-- 🟥 **Skills:** `work` says one item per session, when to stop work on an item (Owner switches you
+- 🟩 **Skills:** `work` says one item per session, when to stop work on an item (Owner switches you
   to other work, or you are blocked and Owner agrees to park it) versus abandon (Owner ends it),
   that a waiting Owner gate needs a session on the item, and that subagents share the session.
   `concept` gets "stop" and "hold".
@@ -387,7 +387,7 @@ work_item_stop({token, why})
   Owner's, closes it. An item can be stopped and later abandoned; a closed item can't be stopped.
 - 🟩 **Abandoning doesn't need the item held,** and a session that holds one item may still abandon
   another (it takes nothing up).
-- 🟥 **Reopening (#49, not built):** a reopened item is held by no session until it is resumed;
+- 🟩 **Reopening (#49, not built):** a reopened item is held by no session until it is resumed;
   reopening must not bind. `held_by` is null on every closed item, so #49 only has to leave it so.
   A note goes on #49.
 
@@ -419,7 +419,7 @@ work_item_stop({token, why})
 
 ## Stacking and version
 
-- 🟥 From the Dispatcher: #53, #55 and #52's PR #58 are merged, and main is 0.20.0. When building,
+- 🟩 From the Dispatcher: #53, #55 and #52's PR #58 are merged, and main is 0.20.0. When building,
   `origin/main` is merged into this branch (never rebased), the version is 0.21.0, and the PR goes
   against `main`, with no stack below it.
 
@@ -432,7 +432,7 @@ Tests first in each phase; each phase leaves the suite green.
    `/tools/call`, and that Owner is still asked as before. Done: auto mode refuses it, so Owner
    chose matching the call's tool use id instead (see "Where it is enforced"); also checked that
    `_meta["claudecode/toolUseId"]` matches the hook's `tool_use_id`.
-2. 🟥 Core: `owner_session_id` on every record made from Owner's words, `held_by`, `stopped`,
+2. 🟩 Core: `owner_session_id` on every record made from Owner's words, `held_by`, `stopped`,
    `left`, the fold of `work_item_stopped`, of `session_bound`, and of `work_item_started` and
    `work_item_resumed` carrying `session_id` (holder, the session's item, `left`, `stopped`, the
    take-over), `refuseIfStopped`, `isPublishMoment`, stop not settling Owner's input,
@@ -443,7 +443,7 @@ Tests first in each phase; each phase leaves the suite green.
    -> refused start -> stop -> start are starts of the new item, and prompt -> refused start ->
    report is input on the held item, prompt -> stop -> nothing is role `stop`; a take-up's
    PostToolUse not preceded by its `session_bound` reopening the input.
-3. 🟧 Hook and calls: the shim forwarding `_meta`'s tool use id, `callTool`'s lookup in one lock
+3. 🟩 Hook and calls: the shim forwarding `_meta`'s tool use id, `callTool`'s lookup in one lock
    turn, `session_id` on every event a Drillmaster call writes, the
    take-ups' check and bind in the lock (`SessionHoldsItem`, `take_up_refused`, start's check in
    `plan()`), the held item's resume let through, an item waiting on Owner, the safety net, the
@@ -451,17 +451,17 @@ Tests first in each phase; each phase leaves the suite green.
    subagent's trace landing between a take-up's call and its PostToolUse, and a session resuming
    its own item still counted as a take-up; a call whose id has no trace goes ahead without a
    session; `workflow_setup` with a tool use id in a new folder still sets up.
-4. 🟥 Tool: `work_item_stop` in app.ts with schema, description and refusals; token calls on a
+4. 🟩 Tool: `work_item_stop` in app.ts with schema, description and refusals; token calls on a
    stopped item; start's and resume's answers, the take-over line. API tests: stop then resume in
    another session; stop with an Owner gate pending, Owner's "yes" after the stop in that session
    doesn't decide it, and does after resume; Owner's words before the stop decide the gate during
    the stop's own reading, and the answer says so; stop then abandon with Owner's words from before
    the stop.
-5. 🟥 Readers: `work_item_status`, `work_item_find`, retrospective lines, item page, process page.
-6. 🟥 Viewer: types, list row, item page header and timeline; fixtures and specs, and the global
+5. 🟩 Readers: `work_item_status`, `work_item_find`, retrospective lines, item page, process page.
+6. 🟩 Viewer: types, list row, item page header and timeline; fixtures and specs, and the global
    setup's `ownerDecides` calls.
-7. 🟥 Skills (`work`, `concept`), README tools table, PRODUCT.md.
-8. 🟥 Version (from the Dispatcher), typecheck, full suite, viewer tests, `npm run bundle`
+7. 🟩 Skills (`work`, `concept`), README tools table, PRODUCT.md.
+8. 🟩 Version (from the Dispatcher), typecheck, full suite, viewer tests, `npm run bundle`
    (SOURCES.sha256 matches).
 9. 🟥 Sandbox (`sandbox-test` skill) and a test guide: start KEE-1; start KEE-2 is refused naming
    KEE-1; stop work on KEE-1 with a reason; start KEE-2; in a second session resume KEE-1 (and the
@@ -472,41 +472,41 @@ Tests first in each phase; each phase leaves the suite green.
 
 Asked one at a time, each with a recommendation.
 
-- 🟧 Q1 (answered): enforced by the server's tools, which know the session of every Drillmaster
+- 🟩 Q1 (answered): enforced by the server's tools, which know the session of every Drillmaster
   tool call. (While building, how they learn it changed from the hook rewriting the call to the
   call's tool use id; see "Where it is enforced".) Owner: the server receives `work_item_start(hook(payload,
   environment))`, and "we might as well log session_id for all commands while we are at it",
   meaning the Drillmaster tools.
-- 🟥 Q2 (answered): a stop doesn't need Owner's words. Owner chose "Agent alone": Agent stops with
+- 🟩 Q2 (answered): a stop doesn't need Owner's words. Owner chose "Agent alone": Agent stops with
   a reason, and Owner sees every stop on the item page and in the retrospective.
-- 🟥 Q3 (answered): a session that ends is not recorded. Owner: "this is too much book keeping. i
+- 🟩 Q3 (answered): a session that ends is not recorded. Owner: "this is too much book keeping. i
   just don't want one session to have more than one work item".
-- 🟥 Q4 (answered): a session may take over an item another session holds. Owner chose "Allow, say
+- 🟩 Q4 (answered): a session may take over an item another session holds. Owner chose "Allow, say
   so": as today, with the resume's answer saying when the other session was last active and that
   its token is void, and the item's timeline showing it.
-- 🟥 Q5 (answered): a session and its subagents count as one session, by `session_id` alone.
+- 🟩 Q5 (answered): a session and its subagents count as one session, by `session_id` alone.
   Checked in Claude Code 2.1.346: a subagent's hook payloads carry the parent's `session_id`, plus
   `agent_id` and `agent_type`, which the main agent's lack. Owner first weighed a key of
   `session_id` + `agent_id`, then, since Owner only talks to the main agent and Owner's words on a
   subagent's item would never be read: "then we only need session_id".
-- 🟥 Q6 (answered): an item waiting for Owner's gate keeps the session on it. Owner: "yes it stays
+- 🟩 Q6 (answered): an item waiting for Owner's gate keeps the session on it. Owner: "yes it stays
   on until someone takes it": until another session resumes it (take-over), or Agent stops work on
   it, or it is delivered or abandoned.
-- 🟥 Q7 (answered): a stop is not friction. Owner chose "Not friction": stops are listed with their
+- 🟩 Q7 (answered): a stop is not friction. Owner chose "Not friction": stops are listed with their
   reasons. Owner's words that led to a stop are settled by the next take-up, not by the stop, which
   today's rule would make friction on the stopped item (see "Friction").
 
 ## Done when
 
-- 🟧 Every Drillmaster tool call is matched to its session (setup before the project exists aside),
+- 🟩 Every Drillmaster tool call is matched to its session (setup before the project exists aside),
   and the events those calls write store it;
   every record made from Owner's words stores the session Owner said them in.
-- 🟥 A second start or resume in a session that holds an open item is refused, and the refusal says
+- 🟩 A second start or resume in a session that holds an open item is refused, and the refusal says
   how to release it.
-- 🟥 `work_item_stop` releases the session and records why; the item stays open and any session
+- 🟩 `work_item_stop` releases the session and records why; the item stays open and any session
   resumes it; a take-over says so.
-- 🟥 Stops show on the item page, in the viewer's list, in status and find, and in the
+- 🟩 Stops show on the item page, in the viewer's list, in status and find, and in the
   retrospective; a switch the refusal missed is recorded as left without a stop.
-- 🟥 The session brief and start's and resume's answers say which item the session holds; the
+- 🟩 The session brief and start's and resume's answers say which item the session holds; the
   retrospective counts refused take-ups; the skills and README describe stops.
 - 🟥 The suite, viewer tests, typecheck and bundle pass, and the sandbox shows the guide's steps.

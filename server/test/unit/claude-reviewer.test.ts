@@ -35,7 +35,9 @@ describe('ClaudeReviewer', () => {
   const reviewer = (timeoutMs = 10_000, attempts = 1) => new ClaudeReviewer({ command: process.execPath, prefixArgs: [fake], timeoutPerAttemptMs: timeoutMs, attempts })
 
   it('answers on the second attempt when the first stalls', async () => {
-    const { answer } = await reviewer(800, 2).review({ kind: 'gate', prompt: 'STALL_ONCE' })
+    // Each attempt's time includes starting Node for the fake claude, which under a full test run on
+    // Windows can take longer than a second: the first attempt stalls whatever the limit is.
+    const { answer } = await reviewer(4000, 2).review({ kind: 'gate', prompt: 'STALL_ONCE' })
     expect(JSON.parse(answer as string).prompt).toBe('STALL_ONCE')
   })
 
