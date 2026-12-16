@@ -463,7 +463,7 @@ Tests first in each phase; each phase leaves the suite green.
 7. 🟩 Skills (`work`, `concept`), README tools table, PRODUCT.md.
 8. 🟩 Version (from the Dispatcher), typecheck, full suite, viewer tests, `npm run bundle`
    (SOURCES.sha256 matches).
-9. 🟥 Sandbox (`sandbox-test` skill) and a test guide: start KEE-1; start KEE-2 is refused naming
+9. 🟩 Sandbox (`sandbox-test` skill) and a test guide: start KEE-1; start KEE-2 is refused naming
    KEE-1; stop work on KEE-1 with a reason; start KEE-2; in a second session resume KEE-1 (and the
    first session's brief says it was taken over); a subagent's start while the session holds an item
    is refused; the viewer and retrospective show the stops.
