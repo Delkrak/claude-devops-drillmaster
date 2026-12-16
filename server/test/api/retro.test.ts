@@ -108,7 +108,9 @@ describe('the improvement loop', () => {
     const retro = await tool('workflow_retrospective', {})
     expect(retro.value.findings.improve).toEqual([{ refs: [], text: 'add a test step' }])
     expect(retro.value).not.toHaveProperty('proposals')
-    expect(retro.value.note).toMatch(/discuss them with Owner.*stage it: workflow_stage\(\{action: 'add'/)
+    // The retrospective proposes and changes nothing; it offers staging, its own flow (issue #64).
+    expect(retro.value.note).toMatch(/discuss them with Owner.*This retrospective changes nothing.*"Shall I open staging\?".*\/drillmaster:stage-workflow-change, and stages no change by itself/)
+    expect(retro.value.note).not.toMatch(/workflow_stage/)
     const prompt = reviewer.requests.find((r) => r.kind === 'retrospective')!.prompt
     expect(prompt).toContain('"you never ran the tests"')
     expect(prompt).toContain('Owner had to ask for the tests')
@@ -118,7 +120,9 @@ describe('the improvement loop', () => {
   it('stages what Owner agrees change by change, refusing one that does not apply', async () => {
     await hook('UserPromptSubmit', { prompt: 'change the workflow so' })
     const build = await tool('workflow_stage', { action: 'add', change: 'add a build stage whose first step runs the tests', purpose: 'Owner corrected missing test runs', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }, BUILD_STAGE], open_items: 'redo' })
-    expect(build.value).toMatchObject({ changes: [{ n: 1, level: 'major', open_items: 'redo' }], staged_on: '0.0.0', after_version: '1.0.0', retrospectives: [expect.any(String)] })
+    expect(build.value).toMatchObject({ changes: [{ n: 1, level: 'major', open_items: 'redo' }], staged_on: '0.0.0', after_version: '1.0.0' })
+    // Staged right after a retrospective, it names none: the two flows keep no link (issue #64).
+    expect(build.value).not.toHaveProperty('retrospectives')
     // A yes stages one change: Owner asks for each.
     await hook('UserPromptSubmit', { prompt: 'change the workflow so' })
     await tool('workflow_stage', { action: 'add', change: 'measure time too', purpose: 'see speed', ops: [{ op: 'set_objective', measures: ['owner friction', 'minutes_per_item'] }], open_items: 'go_through' })
@@ -130,17 +134,24 @@ describe('the improvement loop', () => {
   it('hands it in for review, and applies it only once Owner approved that hand-in', async () => {
     expect((await tool('workflow_stage', { action: 'apply' })).value).toMatch(/not handed in/)
     const handedIn = await tool('workflow_stage', { action: 'hand_in' })
-    expect(handedIn.value).toMatchObject({ hand_in: { n: 1, review: 'Nothing to add.', experiment: { measure: 'tool_calls_per_item' }, decided: null } })
-    expect(handedIn.value.waiting_for_owner).toEqual([expect.objectContaining({ header: 'Hand-in 1', question: expect.stringMatching(/^Hand-in 1 of the staged change: 2 changes/) })])
-    expect(reviewer.requests.find((r) => r.kind === 'stage_review')!.prompt).toContain('measure time too (go through)')
-    expect((await tool('workflow_stage', { action: 'apply' })).value).toMatch(/has not approved hand-in 1/)
+    expect(handedIn.value).toMatchObject({ hand_in: { n: 1, version: '1.0.0', review: 'Nothing to add.', experiment: { measure: 'tool_calls_per_item' }, decided: null } })
+    // Owner approves it by naming the workflow version it makes (issue #64).
+    expect(handedIn.value.note).toContain('"Approve workflow 1.0.0 (hand-in 1)" or "Send it back"')
+    expect(handedIn.value.waiting_for_owner).toEqual([
+      expect.objectContaining({ header: 'Workflow 1.0.0', question: expect.stringMatching(/^Hand-in 1 of the staged change, which makes workflow 1\.0\.0: 2 changes.*Does Owner approve workflow 1\.0\.0 \(hand-in 1\)\?/) }),
+    ])
+    const reviewPrompt = reviewer.requests.find((r) => r.kind === 'stage_review')!.prompt
+    expect(reviewPrompt).toContain('measure time too (go through)')
+    // The stage review sees the changes on their own, not a retrospective's findings (issue #64).
+    expect(reviewPrompt).not.toMatch(/retrospective findings|outside a retrospective/)
+    expect((await tool('workflow_stage', { action: 'apply' })).value).toMatch(/has not approved workflow 1\.0\.0 \(hand-in 1\)/)
     expect((await hook('UserPromptSubmit', { prompt: 'approve it' })).output.hookSpecificOutput.additionalContext).toMatch(/when workflow_stage show is called\.$/)
-    expect(await ownerDecides(app, PROJECT, () => 'Reject', SESSION)).toMatch(/Owner sent hand-in 1 back in chat/)
+    expect(await ownerDecides(app, PROJECT, () => 'Reject', SESSION)).toMatch(/Owner sent workflow 1\.0\.0 \(hand-in 1\) back in chat.*\/drillmaster:stage-workflow-change/)
     await hook('UserPromptSubmit', { prompt: 'change the workflow so' })
     const removed = await tool('workflow_stage', { action: 'remove', n: 2 })
     expect(removed.value).toMatchObject({ changes: [{ change: 'add a build stage whose first step runs the tests' }], hand_in: null })
     expect((await tool('workflow_stage', { action: 'hand_in' })).value).toMatchObject({ hand_in: { n: 2 } })
-    expect(await ownerDecides(app, PROJECT, () => 'Approve', SESSION)).toMatch(/Owner approved hand-in 2 in chat/)
+    expect(await ownerDecides(app, PROJECT, () => 'Approve', SESSION)).toMatch(/Owner approved workflow 1\.0\.0 \(hand-in 2\) in chat/)
   })
 
   it('applies the approved hand-in as one workflow version, with one experiment and its baseline', async () => {

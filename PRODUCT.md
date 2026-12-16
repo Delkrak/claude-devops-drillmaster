@@ -10,7 +10,7 @@ web
 
 Owner: the CEO who runs a project with Agent (Claude Code) under Drillmaster. Owner needs clarity
 of the process, and the ability to drill down and solve problems. Owner opens the viewer after a
-work item, around a workflow retrospective, and when something feels off. Owner is easily
+work item, around a workflow retrospective or a workflow change, and when something feels off. Owner is easily
 overloaded by a lot of information at once.
 
 ## Product Purpose
@@ -41,7 +41,8 @@ experiment and measured.
   `workflow_find`, and reads any work item with `work_item_status` by its key.
 - Solving a problem from the viewer means one of three things:
   - finding the cause: the step, rule or moment where it went wrong, and why;
-  - taking it to a retrospective, so the workflow changes;
+  - changing the workflow (staged, then committed by Owner's approval of the version it makes),
+    often from a retrospective's proposal;
   - seeing what to fix in Drillmaster itself.
 
 ## Capabilities and Constraints
@@ -55,11 +56,13 @@ experiment and measured.
     and why, and where Owner stepped in; for one Owner had abandoned, where it stopped and why;
     for an open one whose work was stopped, when and why, and which sessions took it over.
   - What does Agent do? The steps a bug goes through, and the steps a feature goes through.
-  - Did the change help? What the last retrospective changed, and whether that worked.
+  - Did the change help? What changed in the workflow since the last retrospective, and whether
+    that worked.
   - What is wrong in Drillmaster? The complaint about Drillmaster itself that is heard most.
 - Terms: Owner, Agent, Drillmaster, work item (found by its key, such as KEE-12, and named by its
   title), work stage, work step, work gate, work policy and rule, work item label, Owner input,
-  friction, workflow retrospective, workflow experiment.
+  friction, workflow retrospective (findings and proposals), workflow change (staged, then
+  committed), workflow experiment.
 - Undecided: when the viewer starts letting Owner act.
 
 ## Evidence on Hand

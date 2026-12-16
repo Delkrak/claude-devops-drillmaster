@@ -34,7 +34,8 @@ export interface ChangeRow {
   outcome: 'significant' | 'below target' | 'not significant' | 'insufficient data' | null
   edits: WorkflowEdit[]
   /** The staged change it applied: each change with its purpose, and what it meant for open work items. Null for a version from before staging. */
-  staged: { hand_in: number; retro_ids: string[]; changes: { change: string; purpose: string; open_items: 'redo' | 'go_through' }[] } | null
+  /** The hand-in it applied, and its changes; no retrospective (issue #64). */
+  staged: { hand_in: number; changes: { change: string; purpose: string; open_items: 'redo' | 'go_through' }[] } | null
 }
 
 const stepsOf = (workflow: WorkflowDocument) => workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ ref: stepName(stage.n, step.n), step })))
@@ -103,7 +104,7 @@ export function changesView(events: readonly DrillmasterEvent[], at?: string): C
         judge_after: verdict?.judge_after ?? null,
         outcome: !verdict ? null : verdict.status === 'running' ? 'insufficient data' : !verdict.null_rejected ? 'not significant' : verdict.target_met ? 'significant' : 'below target',
         edits: workflowEdits(from, to),
-        staged: change.staged ? { hand_in: change.staged.hand_in, retro_ids: change.staged.retro_ids, changes: change.staged.changes } : null,
+        staged: change.staged ? { hand_in: change.staged.hand_in, changes: change.staged.changes } : null,
       }]
     })
     .reverse()

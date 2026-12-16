@@ -73,11 +73,32 @@ describe('the texts that tell Agent to stage', () => {
     expect(unnamed([props.change!.description!])).toEqual([])
   })
 
-  it('names it in the retrospective skill, its description and each of its steps about staging', () => {
-    const skill = readFileSync(new URL('../../../skills/retrospective/SKILL.md', import.meta.url), 'utf8')
+  it('names it in the staging skill, its description and each of its steps about staging (issue #64)', () => {
+    const skill = readFileSync(new URL('../../../skills/stage-workflow-change/SKILL.md', import.meta.url), 'utf8')
     const description = /^description: (.*)$/m.exec(skill)![1]!
     const steps = skill.split(/\n(?=\d+\. \*\*)/).slice(1).map((step) => step.split('\n## ')[0]!)
-    expect(steps.length).toBeGreaterThan(5)
+    expect(steps.length).toBeGreaterThanOrEqual(4)
     expect(unnamed([description, ...steps.filter((step) => /workflow_stage\(\{action: "(add|patch|remove|rebase)"|\*\*Stage|\*\*Keep shaping/.test(step))])).toEqual([])
+  })
+
+  it('keeps the three flows apart: the retrospective stages nothing, staging hands nothing in, committing asks Owner (issue #64)', () => {
+    const skill = (name: string) => readFileSync(new URL(`../../../skills/${name}/SKILL.md`, import.meta.url), 'utf8')
+    const retrospective = skill('retrospective')
+    const staging = skill('stage-workflow-change')
+    const committing = skill('commit-workflow-changes')
+    expect(retrospective).not.toMatch(/workflow_stage\(/)
+    expect(retrospective).toContain('/drillmaster:stage-workflow-change')
+    expect(retrospective).toContain('"Shall I open staging?"')
+    for (const action of ['add', 'patch', 'remove', 'show']) expect(staging).toMatch(new RegExp(`workflow_stage\\(\\{action: "${action}"|\`${action}`))
+    expect(staging).not.toMatch(/workflow_stage\(\{action: "(hand_in|apply)"/)
+    expect(staging).toContain('/drillmaster:commit-workflow-changes')
+    expect(committing).toContain('workflow_stage({action: "hand_in"})')
+    expect(committing).toContain('workflow_stage({action: "apply"})')
+    expect(committing).toContain('Approve workflow x.y.z (hand-in N)')
+    expect(committing).toContain("don't fill in `answers`")
+    for (const text of [staging, committing]) {
+      expect(/^description: (.*)$/m.exec(text)![1]).toContain('Not for git')
+      expect(text).not.toMatch(/disable-model-invocation/)
+    }
   })
 })

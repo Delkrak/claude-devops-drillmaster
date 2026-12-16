@@ -58,7 +58,8 @@ describe('the changes page', () => {
         version: '3.1.0',
         change: 'staged in retro_1: 2 changes',
         purpose: 'fewer lint fixes',
-        staged: { hand_in: 2, retro_ids: ['retro_1'], changes: [{ change: 'lint', purpose: 'Owner fixed lint', open_items: 'redo' }, { change: 'time it', purpose: 'see speed', open_items: 'go_through' }] },
+        // An old event's retro_ids still renders, and the page names no retrospective (issue #64).
+        staged: { hand_in: 2, changes: [{ change: 'lint', purpose: 'Owner fixed lint', open_items: 'redo' }, { change: 'time it', purpose: 'see speed', open_items: 'go_through' }] },
       }),
     ])
   })

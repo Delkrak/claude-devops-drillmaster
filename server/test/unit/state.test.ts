@@ -34,7 +34,6 @@ describe('folding events', () => {
       latestStagingEvent: null,
       ignoredStaging: [],
       handIns: 0,
-      openRetroId: null,
       goThrough: {},
       goThroughVersions: [],
     })

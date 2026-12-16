@@ -359,14 +359,46 @@ describe("Owner's approval of a hand-in of the staged change", () => {
     accepting.unshift({ key: /^staged_change /, phrase: 'yes, apply it' })
     await ownerSays('yes, apply it')
     const unnamed = await tool('workflow_stage', { action: 'apply' })
-    expect(unnamed.value).toMatch(/has not approved hand-in 1.*did not name hand-in 1/)
+    expect(unnamed.value).toMatch(/has not approved workflow 1\.1\.0 \(hand-in 1\).*did not name workflow 1\.1\.0 \(or hand-in 1\)/)
 
     accepting.unshift({ key: /^staged_change /, phrase: 'yes to hand-in 1.' })
     await post('/hooks/UserPromptSubmit', { project: PROJECT, payload: { session_id: 'another-session', prompt: 'yes to hand-in 1.' } })
     const applied = (await tool('workflow_stage', { action: 'apply' })).value
-    expect(applied).toMatchObject({ decided_in_chat: [expect.stringMatching(/^Owner approved hand-in 1 in chat \("yes to hand-in 1\."\)/)], hand_in: 1, workflow_version: '1.1.0' })
+    // Naming the hand-in's number still counts, next to its workflow version (issue #64).
+    expect(applied).toMatchObject({ decided_in_chat: [expect.stringMatching(/^Owner approved workflow 1\.1\.0 \(hand-in 1\) in chat \("yes to hand-in 1\."\)/)], hand_in: 1, workflow_version: '1.1.0' })
     expect((await events()).find((event) => event.type === 'stage_decided')).toMatchObject({ approved: true, via: 'chat', quote: 'yes to hand-in 1.', owner_words: expect.any(String) })
     expect((await events()).findLast((event) => event.type === 'workflow_changed')).toMatchObject({ staged: { hand_in: 1 } })
+  })
+
+  it("applies a hand-in Owner approved in Agent's own question by its workflow version, and keeps an approval it hasn't applied yet (issue #64)", async () => {
+    const STYLE = { op: 'add_policy', name: 'style', rules: [{ id: '1.1', rule: 'names follow the style guide', verified_by: 'the review' }] }
+    const ask = async (id: string, question: string, answer: string) => {
+      const questions = [{ question, header: 'Workflow', options: [{ label: answer, description: '' }, { label: 'Send it back', description: '' }], multiSelect: false }]
+      await hook('PreToolUse', { tool_name: 'AskUserQuestion', tool_use_id: id, tool_input: { questions } })
+      await hook('PostToolUse', { tool_name: 'AskUserQuestion', tool_use_id: id, tool_input: { questions }, tool_response: { answers: { [question]: answer }, annotations: {} } })
+    }
+    accepting.unshift({ key: /^staged_edit /, phrase: 'add a style policy to the workflow' })
+    await ownerSays('add a style policy to the workflow')
+    await tool('workflow_stage', { action: 'add', change: 'add a style policy', purpose: 'Owner fixed names', ops: [STYLE], open_items: 'go_through' })
+    scripted.enqueue('stage_review', { review: 'Nothing to add.', experiment: { measure: 'gate_rejections_per_item', purpose: 'fewer fixes' } })
+    const handedIn = (await tool('workflow_stage', { action: 'hand_in' })).value
+    const version: string = handedIn.hand_in.version
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/)
+
+    // "Send it back" in Agent's question declines the hand-in, at the next show.
+    accepting.unshift({ key: /^staged_change /, phrase: 'Send it back', decision: 'rejected' })
+    await ask('ask_back', `Approve workflow ${version} (hand-in ${handedIn.hand_in.n})?`, 'Send it back')
+    expect((await tool('workflow_stage', { action: 'show' })).value.hand_in).toMatchObject({ decided: 'declined' })
+
+    // Handed in again, Owner picks the option that names the workflow version only.
+    scripted.enqueue('stage_review', { review: 'Nothing to add.', experiment: { measure: 'gate_rejections_per_item', purpose: 'fewer fixes' } })
+    const again = (await tool('workflow_stage', { action: 'hand_in' })).value.hand_in
+    accepting.unshift({ key: /^staged_change /, phrase: `Approve workflow ${version}` })
+    await ask('ask_yes', `Hand-in ${again.n}: which do you choose?`, `Approve workflow ${version}`)
+    expect((await tool('workflow_stage', { action: 'show' })).value.hand_in).toMatchObject({ n: again.n, version, decided: 'approved' })
+    // Not applied yet (a session ended): it is applied, not handed in again, and nothing asks Owner twice.
+    expect((await tool('workflow_stage', { action: 'hand_in' })).value).toMatch(new RegExp(`^Owner approved workflow ${version.replace(/\./g, '\\.')} \\(hand-in ${again.n}\\): apply it`))
+    expect((await tool('workflow_stage', { action: 'apply' })).value).toMatchObject({ hand_in: again.n, workflow_version: version })
   })
 
   it("drops the staged change only when Owner said so since its last edit", async () => {

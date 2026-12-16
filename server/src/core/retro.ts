@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { wordsOfTrace } from './ownerWords.js'
-import type { DrillmasterEvent, MeasureJudgement, PlanChange, PlanExperiment, Proposal, RetroFindings, RetrospectiveRan } from './events.js'
+import type { DrillmasterEvent, MeasureJudgement, PlanChange, PlanExperiment, Proposal, RetroFindings, RetrospectiveRan, WorkflowChanged } from './events.js'
 import { eventLine, MEASURED_ANSWER_EXAMPLE, measuresToJudge, readMeasuredAnswer } from './judgedMeasures.js'
 import { FEEDBACK_REFS_HELP, FeedbackInput, ReflectionInput, resolveFeedback } from './feedback.js'
 import { itemsCountedFor, judgeExperiments } from './experiments.js'
@@ -488,9 +488,8 @@ export function withExperiment(current: WorkflowDocument, next: WorkflowDocument
   return WorkflowDocument.parse(result)
 }
 
-/** What a staged version is called: the retrospectives it spans, or outside one, and its change or how many it holds. */
-export const stagedTitle = (retroIds: readonly string[], changes: readonly { change: string }[]) =>
-  `${retroIds.length ? `staged in ${retroIds.join(', ')}` : 'staged outside a retrospective'}: ${changes.length === 1 ? changes[0]!.change : `${changes.length} changes`}`
+/** What a staged version is called: its change, or how many it holds. */
+export const stagedTitle = (changes: readonly { change: string }[]) => (changes.length === 1 ? changes[0]!.change : `${changes.length} changes`)
 
 const noDifference = (change: string, measure: string) => `"${change}" makes no difference to ${measure}.`
 
@@ -535,19 +534,36 @@ export function retrospectiveDue(state: ProjectState, events: readonly Drillmast
   return sinceLast >= BASELINE_WINDOW ? `${sinceLast} work items were delivered since the last retrospective` : null
 }
 
-function lastRetrospectiveLines(state: ProjectState, events: readonly DrillmasterEvent[]) {
+/**
+ * What changed since the last retrospective, by time (issue #64): the workflow versions applied
+ * after it in the log, and what is staged now. The retrospective and the change flow keep no link.
+ */
+function sinceLastRetrospectiveLines(state: ProjectState, events: readonly DrillmasterEvent[]) {
   const retroId = state.latestRetroId
   if (!retroId) return ['- none: this is the first retrospective']
-  const applied = events.filter((event): event is Extract<DrillmasterEvent, { type: 'workflow_changed' }> => event.type === 'workflow_changed' && (event.staged?.retro_ids.includes(retroId) ?? false))
-  const lines = applied.flatMap((version) => [
-    `- applied as workflow ${version.workflow.version}${version.staged!.experiment_purpose ? ` (its experiment's purpose: ${version.staged!.experiment_purpose})` : ''}:`,
-    ...version.staged!.changes.map((change) => `  - "${change.change}" (purpose: ${change.purpose}; open work items: ${change.open_items === 'redo' ? 'redo' : 'go through'})`),
-  ])
-  const staged = state.staged?.retro_ids.includes(retroId) ? state.staged : null
+  let lastRetro = -1
+  events.forEach((event, index) => {
+    if (event.type === 'retrospective_ran' && event.retro_id === retroId) lastRetro = index
+  })
+  const applied = events.slice(lastRetro + 1).filter((event): event is WorkflowChanged => event.type === 'workflow_changed')
+  const lines = applied.flatMap((version) =>
+    version.staged
+      ? [
+          `- applied as workflow ${version.workflow.version}${version.staged.experiment_purpose ? ` (its experiment's purpose: ${version.staged.experiment_purpose})` : ''}:`,
+          ...version.staged.changes.map((change) => `  - "${change.change}" (purpose: ${change.purpose}; open work items: ${change.open_items === 'redo' ? 'redo' : 'go through'})`),
+        ]
+      : // A version of the flows before the staged change (round 7) carries only its reason.
+        [`- applied as workflow ${version.workflow.version}: ${version.reason}`],
+  )
+  const staged = state.staged
   if (staged) {
-    lines.push(`- staged, not applied yet (${staged.hand_in ? `hand-in ${staged.hand_in.n}, ${staged.hand_in.decided ?? 'undecided'}` : 'not handed in'}):`, ...staged.changes.map((change) => `  - "${change.change}" (purpose: ${change.purpose})`))
+    const handIn = staged.hand_in
+    lines.push(
+      `- staged, not applied yet (${handIn ? `hand-in ${handIn.n}${handIn.version ? ` for workflow ${handIn.version}` : ''}, ${handIn.decided ?? 'undecided'}` : 'not handed in'}):`,
+      ...staged.changes.map((change) => `  - "${change.change}" (purpose: ${change.purpose})`),
+    )
   }
-  return lines.length ? lines : [`- no change: Owner agreed none after ${retroId}`]
+  return lines.length ? lines : ['- no workflow version since the last retrospective, and nothing staged']
 }
 
 /** A Drillmaster tool as the retrospective is told about it: the contract the workflow works within. */
@@ -626,10 +642,10 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
   })
 
   return [
-    'You are Drillmaster, carrying out a workflow retrospective that Owner called for. It opens the dialogue in which Owner and Agent agree how the workflow changes.',
-    "Open by judging the last retrospective's actions (findings.opening): for each change it applied, did it do what it was meant to, judged by its experiment's verdict and what happened since? Say plainly which ones did not.",
+    'You are Drillmaster, carrying out a workflow retrospective that Owner called for. It looks at what has happened since the last one and proposes changes to the workflow; it changes nothing.',
+    "Open by judging what changed since the last retrospective (findings.opening): for each workflow version applied since, did it do what it was meant to, judged by its experiment's verdict and what happened since? Say plainly which ones did not.",
     "Then answer: what should have happened, what happened, why, what to keep and what to improve. Base it on the workflow post mortems, the work reports, the verdicts and Owner's inputs, above all the occurrences of the measures Drillmaster judged: what the workflow counts as going wrong, at the step that should have caught it.",
-    'Every impediment is rust: say in improve what would remove it or deliver a better way, as a workflow change Owner can agree to. Make no changes yourself: Owner and Agent discuss your findings, and Agent stages each change Owner agrees; you review the staged change when it is handed in.',
+    'Every impediment is rust: say in improve what would remove it or deliver a better way, as a proposal for changing the workflow that Owner can take up on its own. Make no changes yourself: Owner and Agent discuss your findings and proposals, and Owner changes the workflow apart from the retrospective, when Owner wants.',
     'Work stages hold the work: the work Agent must do (a step with an instruction), not only checks on it. Say where a stage or step lacks a purpose or an instruction.',
     "Say for every running workflow experiment what the server's verdict below means: end it 'kept' when the verdict is keep, and 'rethought' when it is rethink; leave running ones alone.",
     `Write keep and improve as lists. In each entry, ${FEEDBACK_REFS_HELP} An entry about a tool is feedback on Drillmaster itself, which the workflow can't change; say so.`,
@@ -646,8 +662,8 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
     ...(definedMeasureLines.length ? definedMeasureLines : ['- none']),
     `Gate rejections per rule, over the work items delivered since the last retrospective: ${Object.entries(rejectionsByRule(recentDelivered)).map(([rule, count]) => `${rule}: ${count}`).join(', ') || 'none'}`,
     '',
-    "The last retrospective's actions:",
-    ...lastRetrospectiveLines(state, events),
+    'Workflow versions applied since the last retrospective, and what is staged now:',
+    ...sinceLastRetrospectiveLines(state, events),
     '',
     'Running workflow experiments:',
     ...(experimentLines.length ? experimentLines : ['- none']),
@@ -674,7 +690,7 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
     ...(reportLines.length ? reportLines : ['- none']),
     '',
     'Answer with JSON only:',
-    '{"findings":{"opening":"<how the last retrospective\'s actions did>","should":"...","did":"...","why":"...","keep":[{"refs":["step 1.2"],"text":"..."}],"improve":[{"refs":["rule pr 1.1"],"text":"..."}]}}',
+    '{"findings":{"opening":"<how the workflow versions applied since the last retrospective did>","should":"...","did":"...","why":"...","keep":[{"refs":["step 1.2"],"text":"..."}],"improve":[{"refs":["rule pr 1.1"],"text":"..."}]}}',
   ].join('\n')
 }
 
@@ -692,7 +708,6 @@ export function buildStageReviewPrompt(state: ProjectState, events: readonly Dri
   const experimentLines = judgeExperiments(workflow, allDelivered).map(
     (verdict) => `- experiment ${verdict.id} on ${verdict.measure}: ${verdict.status === 'running' ? 'still running' : verdict.status}${verdict.overlapping.length ? `, alongside experiment ${verdict.overlapping.join(', ')} on the same measure` : ''}`,
   )
-  const findings = events.filter((event): event is RetrospectiveRan => event.type === 'retrospective_ran' && staged.retro_ids.includes(event.retro_id))
   const openItems = Object.values(state.workItems).filter((item) => item.status === 'active')
   return [
     "You are Drillmaster. Owner and Agent staged the changes below to the workflow, in a dialogue, and Agent hands them in for Owner's approval. They apply together as one workflow version, measured as one workflow experiment.",
@@ -701,8 +716,6 @@ export function buildStageReviewPrompt(state: ProjectState, events: readonly Dri
     '',
     'The staged changes, in order:',
     ...staged.changes.map((change, index) => `${index + 1}. ${change.change} (${change.open_items === 'go_through' ? 'go through' : 'redo'}): ${change.purpose || 'no purpose given'}\n   ${JSON.stringify(change.ops)}`),
-    '',
-    ...(findings.length ? ['The retrospective findings they were staged from:', ...findings.map((event) => `${event.retro_id}: ${JSON.stringify(event.findings)}`)] : ['They were staged outside a retrospective.']),
     '',
     "Drillmaster's tools, and what each accepts (the workflow works within these; it can't change them):",
     ...tools.map((tool) => `- ${tool.name}: ${tool.description.replace(/\n/g, ' ')}`),

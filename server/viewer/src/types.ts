@@ -73,10 +73,11 @@ export interface StagedBand {
   level: string | null
   does_not_apply: string | null
   workflow_moved: { from: string; to: string } | null
-  retro_ids: string[]
   changes: { n: number; change: string; purpose: string; open_items: 'redo' | 'go_through'; level: string }[]
   hand_in: {
     n: number
+    /** The workflow version it makes, which Owner approves by naming (issue #64); null when it can't be told. */
+    version: string | null
     review: string
     experiment: { measure: string; purpose: string; hypothesis?: string; target?: number | null; judge_after?: number }
     experiment_problem: string | null
@@ -271,7 +272,8 @@ export interface ChangeRow {
   judge_after: number | null
   outcome: 'significant' | 'below target' | 'not significant' | 'insufficient data' | null
   edits: WorkflowEdit[]
-  staged: { hand_in: number; retro_ids: string[]; changes: { change: string; purpose: string; open_items: 'redo' | 'go_through' }[] } | null
+  /** The hand-in it applied, and its changes; no retrospective (issue #64). */
+  staged: { hand_in: number; changes: { change: string; purpose: string; open_items: 'redo' | 'go_through' }[] } | null
 }
 
 export interface Complaint {
@@ -325,11 +327,12 @@ export interface RetrospectiveView {
     hypothesis?: string
     status: 'applied' | 'approved' | 'declined' | 'open'
   }[]
+  /** The versions applied after it until the next retrospective, by time (issue #64). */
   applied: {
     version: string
     at: string
-    hand_in: number
-    changes: { change: string; purpose: string }[]
+    hand_in?: number
+    changes?: { change: string; purpose: string }[]
   }[]
   decisions: {
     at: string

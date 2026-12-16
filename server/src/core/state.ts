@@ -125,6 +125,8 @@ export interface HandIn {
   review: string
   experiment: PlanExperiment
   experiment_problem?: string
+  /** The workflow version it makes: what Owner approves by naming (issue #64). Absent on hand-ins before 0.23. */
+  version?: string
   decided: 'approved' | 'declined' | null
   /** Owner's words it was decided on. */
   quote?: string
@@ -135,8 +137,6 @@ export interface StagedState {
   changes: StagedChange[]
   /** The workflow version the changes are checked against. */
   base_version: string
-  /** The retrospectives whose findings were open while it was staged; empty when it began outside one. */
-  retro_ids: string[]
   began_at: string
   /** The last edit (add, amend, remove or rebase): Owner's words on dropping it count from there. */
   last_edit: { event: string; at: string }
@@ -178,8 +178,6 @@ export interface ProjectState {
   ignoredStaging: { event: string; at: string; type: string; why: string }[]
   /** How many hand-ins there have been: the next is numbered one more. */
   handIns: number
-  /** The retrospective whose findings are open: from run until a staged change is applied or dropped, or the next run. */
-  openRetroId: string | null
   /** For each workflow version, the steps its changes let open work items go through. */
   goThrough: Record<string, string[]>
   /** The workflow versions whose every change lets open work items go through: they update at their next step. */
@@ -265,7 +263,6 @@ function emptyState(): ProjectState {
     stageAsk: null,
     ignoredStaging: [],
     handIns: 0,
-    openRetroId: null,
     goThrough: {},
     goThroughVersions: [],
   }
@@ -305,7 +302,6 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       if (event.staged) {
         state.staged = null
         state.latestStagingEvent = event.id
-        state.openRetroId = null
       }
       if (event.retro_id && event.proposal !== undefined) state.retros[event.retro_id]?.applied.push(event.proposal)
       if (event.retro_id && event.plan !== undefined) {
@@ -317,8 +313,6 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
     case 'retrospective_ran':
       state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null }
       state.latestRetroId = event.retro_id
-      state.openRetroId = event.retro_id
-      if (state.staged && !state.staged.retro_ids.includes(event.retro_id)) state.staged.retro_ids.push(event.retro_id)
       break
     case 'owner_decided': {
       const retro = state.retros[event.retro_id]
@@ -628,7 +622,7 @@ function foldStaging(state: ProjectState, event: StagingEventOf) {
   const staged = state.staged
   if (event.type === 'change_staged') {
     const named = event.edit === 'add' ? (event.change ?? '') : (staged?.changes[(event.n ?? 0) - 1]?.change ?? '')
-    const edited = staged ?? { changes: [], base_version: event.on_version, retro_ids: state.openRetroId ? [state.openRetroId] : [], began_at: event.at, last_edit: { event: event.id, at: event.at }, hand_in: null }
+    const edited = staged ?? { changes: [], base_version: event.on_version, began_at: event.at, last_edit: { event: event.id, at: event.at }, hand_in: null }
     if (event.edit === 'add') {
       edited.changes.push({ change: event.change ?? '', purpose: event.purpose ?? '', ops: event.ops ?? [], open_items: event.open_items ?? 'redo', added_by: event.id })
     } else {
@@ -668,13 +662,13 @@ function foldStaging(state: ProjectState, event: StagingEventOf) {
       review: event.review,
       experiment: event.experiment,
       ...(event.experiment_problem ? { experiment_problem: event.experiment_problem } : {}),
+      ...(event.version ? { version: event.version } : {}),
       decided: null,
     }
   } else if (event.type === 'stage_decided') {
     if (staged?.hand_in?.n === event.hand_in) Object.assign(staged.hand_in, { decided: event.approved ? 'approved' : 'declined', quote: event.quote })
   } else {
     state.staged = null
-    state.openRetroId = null
   }
   state.latestStagingEvent = event.id
 }

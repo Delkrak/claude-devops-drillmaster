@@ -44,9 +44,10 @@ Every decision belongs to one level of the chain. Work goes up the chain, never 
 - *Agent*: does the work, and answers for it. It sends work reports to Drillmaster in real time,
   and writes a workflow post mortem.
 - *Drillmaster*: confirms the work, enforces the workflow, collects the work traces, writes a
-  workflow post mortem, carries out workflow retrospectives, and updates the workflow.
-- *Owner*: approves the work, sets the objective, calls for workflow retrospectives, and approves
-  every workflow change. Owner may provide direct instructions to Agent. Owner has the last word.
+  workflow post mortem, carries out workflow retrospectives, reviews workflow changes, and updates
+  the workflow.
+- *Owner*: approves the work, sets the objective, calls for workflow retrospectives, changes the
+  workflow, and approves every workflow change by the version it makes. Owner may provide direct instructions to Agent. Owner has the last word.
 
 A question goes up one level at a time: Agent asks Drillmaster, and Drillmaster takes to
 Owner only what Owner must decide.
@@ -74,7 +75,8 @@ does its best, Owner steps in where it falls short, and the workflow grows from 
 >     (work_2, workflow_2) = f(work item_2 | workflow_1, "the PR doesn't say what it changes")
 >     (work_3, workflow_3) = f(work item_3 | workflow_2, Owner never steps in)
 >
-> Each time Owner steps in, that becomes a workflow change at the next workflow retrospective.
+> Each time Owner steps in, that can become a workflow change: a retrospective proposes it, and Owner
+> stages and commits it.
 > `workflow_1` adds work stage **1** with work step **1.1**, *run the tests*. `workflow_2` adds work
 > step **1.2**, *say what the pull request changes*. `workflow_3` is `workflow_2`: Owner didn't need
 > to step in.
@@ -203,32 +205,38 @@ Drillmaster then writes its own. They may discuss it first, but each writes its 
 
 ### 4. Workflow retrospective
 
-A workflow retrospective opens the dialogue in which the workflow changes. Owner calls for it, and
-Drillmaster carries it out from the workflow post mortems and work reports. It answers: what should
-have happened, what happened, why, what to keep and what to improve. Drillmaster may look at the
-work traces for further investigation.
+A workflow retrospective looks at what has happened since the last one and proposes changes. Owner
+calls for it, and Drillmaster carries it out from the workflow post mortems and work reports. It
+answers: what should have happened, what happened, why, what to keep and what to improve. What to
+improve are its *proposals*. Drillmaster may look at the work traces for further investigation.
+Owner and Agent talk the findings through. The retrospective changes nothing: changing the workflow
+is a flow of its own (see *Changing the workflow*).
 
-Owner and Agent then talk the findings through, and Agent stages each change to the Drillmaster
-workflow that Owner asks for or says yes to, one yes per change: the *staged change*, one per
-project, which Owner watches on the viewer's process page. Each change
-says what it means for open work items: they **redo** the steps it touched, or they **go through**
-it, taking it at their next step and keeping the steps they passed. When Owner is happy with it,
-Agent hands it in. Drillmaster reviews the hand-in and plans its experiment, and Owner approves it
-in Owner's own words by naming its number ("yes to hand-in 3"). Its outcome is one workflow
-version, and one workflow experiment for its changes together. Staging can also happen outside a
-retrospective, and is recorded so.
+## Changing the workflow
 
-> *Example:* five work items in a row reported *"the spec never named what to reuse"*. At the
-> workflow retrospective, Owner and Agent discuss it, and Owner agrees to one new rule in the issue
-> work policy (*the spec names the parts it reuses*). Agent stages it, hands it in as hand-in 1,
-> Drillmaster plans it as a workflow experiment, and Owner says "yes to hand-in 1", so the workflow
-> now holds
+Owner changes the workflow whenever Owner wants, from a retrospective's proposal or from Owner's own
+idea. It is apart from the retrospective, and keeps no link to one. It has two steps:
+
+1. **Staging** (`/drillmaster:stage-workflow-change`): Agent stages each change to the Drillmaster
+   workflow that Owner asks for or says yes to, one yes per change: the *staged change*, one per
+   project, which Owner watches on the viewer's process page. Each change says what it means for
+   open work items: they **redo** the steps it touched, or they **go through** it, taking it at
+   their next step and keeping the steps they passed.
+2. **Committing** (`/drillmaster:commit-workflow-changes`): when Owner is happy with it, Agent hands
+   it in. Drillmaster reviews the hand-in and plans its experiment, and Owner approves it in Owner's
+   own words by naming the workflow version it makes ("approve workflow 0.4.0"). Its outcome is one
+   workflow version, and one workflow experiment for its changes together.
+
+> *Example:* five work items in a row reported *"the spec never named what to reuse"*. The workflow
+> retrospective proposes a rule for it, and Owner and Agent discuss it. Owner stages one new rule in
+> the issue work policy (*the spec names the parts it reuses*), and commits it: Drillmaster plans it
+> as a workflow experiment, and Owner says "approve workflow 0.4.0", so the workflow now holds
 > Owner's objective, the work stages and their work steps, the work policies with the new rule, and
 > this workflow experiment. Drillmaster watches the next work items. At the next workflow
 > retrospective, the impediment is gone and Owner steps in less, without slowing delivery: keep the
 > rule. Otherwise: rethink it.
 
-#### Workflow experiment
+### Workflow experiment
 
 A workflow experiment is a workflow change on trial: a staged change Owner approved, all its
 changes together. It names its purpose (the impediment it removes or the better way it delivers), the
@@ -249,8 +257,10 @@ flowchart LR
         work -->|work item delivered| pm
         pm -->|next work item| work
         pm -->|Owner calls for it| retro
-        retro -->|workflow changes| work
     end
+    retro -->|proposals| owner(["Owner"])
+    owner -->|stages, then commits| change["Changing the workflow"]
+    change -->|new workflow version| work
 ```
 
 ```mermaid
@@ -276,7 +286,13 @@ flowchart LR
         pms["Workflow post mortems"] --> retro
         rep["Work reports"] --> retro
         trace[("Work traces")] -. further investigation .-> retro
-        retro --> chg["Workflow changes"]
-        chg -->|Owner approves| wf(["Workflow"])
+        retro --> prop["Findings and proposals"]
     end
+    subgraph chg["Changing the workflow"]
+        idea(["A proposal, or Owner's own idea"]) --> staged["Staged change<br/>/drillmaster:stage-workflow-change"]
+        staged --> handin{"Hand-in<br/>/drillmaster:commit-workflow-changes"}
+        handin -->|Owner approves workflow x.y.z| wf(["New workflow version"])
+        handin -->|sent back| staged
+    end
+    prop -. Owner may take one up .-> idea
 ```

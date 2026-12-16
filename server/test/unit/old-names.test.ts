@@ -76,7 +76,7 @@ describe('the names and operators before 0.15, in the source', () => {
 
 describe('the names, calls and operators before 0.15, in the skills', () => {
   it('reads every skill', () => {
-    expect(skillFiles().map((file) => path.basename(path.dirname(file))).sort()).toEqual(['concept', 'open-viewer', 'retrospective', 'setup', 'upgrade', 'work'])
+    expect(skillFiles().map((file) => path.basename(path.dirname(file))).sort()).toEqual(['commit-workflow-changes', 'concept', 'open-viewer', 'retrospective', 'setup', 'stage-workflow-change', 'upgrade', 'work'])
   })
 
   it('names no work tool by its name before 0.15', () => {

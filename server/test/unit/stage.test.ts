@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent, StagedChange } from '../../src/core/events.js'
-import { applyStagedChanges, checkEdit, checkRebase, goThroughSteps } from '../../src/core/stage.js'
+import { applyStagedChanges, checkEdit, checkRebase, goThroughSteps, handInName, handInVersion, namesVersion } from '../../src/core/stage.js'
 import { applyWorkflowOps, WorkflowOp } from '../../src/core/retro.js'
 import { foldState } from '../../src/core/state.js'
 import { WORKFLOW_3 } from '../helpers.js'
@@ -59,13 +59,15 @@ describe('folding the staged change', () => {
     { id: 'ev_1', at: at(2), type: 'change_staged', base: null, edit: 'add', change: 'lint', purpose: 'catch style', ops: [addStep('lint', '1.1')], open_items: 'go_through', on_version: '3.0.0' },
   ]
 
-  it('keeps the changes, the retrospective they began in, and the hand-in', () => {
+  it('keeps the changes and the hand-in, and no retrospective, though one ran just before (issue #64)', () => {
     const state = foldState([
       ...base,
       { id: 'ev_2', at: at(3), type: 'stage_handed_in', base: 'ev_1', hand_in: 1, review: 'fine', experiment: { measure: 'm', purpose: 'p' } },
       { id: 'ev_3', at: at(4), type: 'stage_decided', base: 'ev_2', hand_in: 1, approved: true, by: 'owner', via: 'chat', quote: 'yes to hand-in 1' },
     ])
-    expect(state.staged).toMatchObject({ base_version: '3.0.0', retro_ids: ['retro_1'], changes: [{ change: 'lint', open_items: 'go_through', added_by: 'ev_1' }], hand_in: { n: 1, decided: 'approved' } })
+    expect(state.staged).not.toHaveProperty('retro_ids')
+    expect(state).not.toHaveProperty('openRetroId')
+    expect(state.staged).toMatchObject({ base_version: '3.0.0', changes: [{ change: 'lint', open_items: 'go_through', added_by: 'ev_1' }], hand_in: { n: 1, decided: 'approved' } })
     expect(state.handIns).toBe(1)
   })
 
@@ -90,12 +92,23 @@ describe('folding the staged change', () => {
     expect(state.staged).toMatchObject({ changes: [{ purpose: 'catch more' }] })
   })
 
-  it('records every retrospective it spans, and is gone once dropped', () => {
-    const spanned = foldState([...base, { id: 'ev_r2', at: at(3), type: 'retrospective_ran', retro_id: 'retro_2', work_items: [], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] }])
-    expect(spanned.staged?.retro_ids).toEqual(['retro_1', 'retro_2'])
+  it('is left as it is by a retrospective that runs while it is staged, and is gone once dropped (issue #64)', () => {
+    const before = foldState(base)
+    const after = foldState([...base, { id: 'ev_r2', at: at(3), type: 'retrospective_ran', retro_id: 'retro_2', work_items: [], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] }])
+    expect(after.staged).toEqual(before.staged)
     const dropped = foldState([...base, { id: 'ev_2', at: at(3), type: 'stage_dropped', base: 'ev_1', quote: 'drop the staged change' }])
     expect(dropped.staged).toBeNull()
-    expect(dropped.openRetroId).toBeNull()
+  })
+
+  it('keeps the version a hand-in stored, and computes it for a hand-in from before 0.23 (issue #64)', () => {
+    const handedIn = (version?: string): DrillmasterEvent => ({ id: 'ev_2', at: at(3), type: 'stage_handed_in', base: 'ev_1', hand_in: 1, review: 'fine', experiment: { measure: 'm', purpose: 'p' }, ...(version ? { version } : {}) })
+    const stored = foldState([...base, handedIn('9.9.9')])
+    expect(stored.staged?.hand_in?.version).toBe('9.9.9')
+    expect(handInVersion(stored)).toBe('9.9.9')
+    expect(handInName(stored)).toBe('workflow 9.9.9 (hand-in 1)')
+    const old = foldState([...base, handedIn()])
+    expect(old.staged?.hand_in).not.toHaveProperty('version')
+    expect(handInVersion(old)).toBe(applyStagedChanges(WORKFLOW_3, old.staged!.changes).workflow.version)
   })
 
   it('keeps a version\'s go-through steps, and clears the staged change it applied', () => {
@@ -103,6 +116,15 @@ describe('folding the staged change', () => {
     expect(state.staged).toBeNull()
     expect(state.goThrough['3.1.0']).toEqual(['g1'])
     expect(state.latestStagingEvent).toBe('ev_2')
+  })
+})
+
+describe('naming a workflow version (issue #64)', () => {
+  it('names the exact version, and no version it is part of', () => {
+    expect(namesVersion('approve workflow 1.1.0', '1.1.0')).toBe(true)
+    expect(namesVersion('In AskUserQuestion "...", Owner answered "Approve workflow 1.1.0 (hand-in 4)"', '1.1.0')).toBe(true)
+    expect(namesVersion('yes, 1.1.0.', '1.1.0')).toBe(true)
+    for (const other of ['approve 11.1.0', 'approve 0.1.1.0', 'approve 1.1.01', 'approve 1.1.0.1', 'approve 1.1', 'approve 1x1x0']) expect(namesVersion(other, '1.1.0')).toBe(false)
   })
 })
 

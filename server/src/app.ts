@@ -33,7 +33,7 @@ import {
   WORKFLOW_OP_REFERENCE,
   WorkflowOp,
 } from './core/retro.js'
-import { applyStagedChanges, checkEdit, checkRebase, goThroughSteps, stagedAskEffect } from './core/stage.js'
+import { applyStagedChanges, checkEdit, checkRebase, goThroughSteps, handInName, handInVersion, namesVersion, stagedAskEffect } from './core/stage.js'
 import { ownerWordsIn, wordsOfTrace, type OwnerWords } from './core/ownerWords.js'
 import { placeOfQuote } from './core/stagingWords.js'
 import { callOfEdit, decideOwnerQuestion, itemAbandonQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditOf, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
@@ -403,22 +403,22 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'workflow_retrospective',
     description:
-      "Owner calls for it, and Drillmaster carries it out: Drillmaster's findings (should, did, why, and keep and improve as lists that name what each is about), from the post mortems, work reports, Owner's inputs, the measures and the experiments' verdicts. A retrospective opens the dialogue in which Owner and Agent agree what to change. No changes: show the findings to Owner as they are, and discuss them with Owner. Stage what Owner agrees, change by change, with workflow_stage, which is where the workflow changes. It can run at any time; a staged change stays, and the new findings join the dialogue. It takes no arguments.",
+      "Owner calls for it, and Drillmaster carries it out: it looks at what has happened since the last retrospective and proposes changes. Drillmaster's findings: should, did, why, and keep and improve as lists that name what each is about; the improve entries are its proposals. From the post mortems, work reports, Owner's inputs, the measures and the experiments' verdicts. It changes nothing: show the findings to Owner as they are, and discuss them with Owner. Changing the workflow is its own flow, apart from the retrospective: /drillmaster:stage-workflow-change stages the changes Owner wants, and /drillmaster:commit-workflow-changes hands them in for Owner's approval. It can run at any time, and leaves a staged change as it is. It takes no arguments.",
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'workflow_stage',
     description: [
       "Only for changes to the Drillmaster workflow (its stages, steps, gates, policies, rules, labels). When Owner says \"stage\" about files, code or a commit, Owner means git: use git, not this tool. When it is unclear which Owner means, ask.",
-      "The staged change: the changes to the Drillmaster workflow that Owner asked for or said yes to, staged one by one in a dialogue (usually after a retrospective's findings, but at any time), then applied together as one workflow version measured as one workflow experiment. One staged change per project, kept between sessions and machines; Owner sees the Drillmaster workflow after it, marked, on the viewer's process page.",
+      "The staged change: the changes to the Drillmaster workflow that Owner asked for or said yes to, staged one by one in a dialogue at any time (/drillmaster:stage-workflow-change), then handed in, approved by Owner and applied together as one workflow version measured as one workflow experiment (/drillmaster:commit-workflow-changes). It is apart from any retrospective: a retrospective's proposals are only what Owner may ask for. One staged change per project, kept between sessions and machines; Owner sees the Drillmaster workflow after it, marked, on the viewer's process page.",
       '- add {change, purpose, ops, open_items}: stage one change to the Drillmaster workflow, in Owner\'s words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), its workflow operations, and what it means for open work items: "redo" (they go back through the steps it touched, at a step that allows the update) or "go_through" (they take it at their next step and keep the steps they passed). Ask Owner which, when it is not clear.',
       "  A change to the Drillmaster workflow is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change, or said yes when you asked (\"Do you want to change the Drillmaster workflow: <change>?\"). A yes stages one change; a line of Owner's that names several changes stages each. Without that, add, patch and remove are refused, and the edit waits as your question: ask it, and Owner's yes stages it at your next workflow_stage call (any action); Owner's no ends it. Never stage a change to the Drillmaster workflow you thought of yourself before Owner said yes to it. Operations over 10000 characters are refused: split the change.",
       '- patch {n, patch: {change?, purpose?, ops?, open_items?}}: change staged change n of the Drillmaster workflow: only what patch gives changes, and the other changes stay exactly as they are. remove {n}: take staged change n out. Each needs Owner\'s words, as add does.',
       '  Each change\'s operations see the workflow as the changes before it leave it. An edit that makes a later change point at another stage, step or rule than before is refused, naming the changes to fix.',
       '- show: the staged change to the Drillmaster workflow, each change with its level, the hand-in, where Owner\'s approval stands, and your question that waits for Owner. It reads Owner\'s words on them first.',
-      "- hand_in: when Owner is happy with it, hand it to Owner as hand-in N. Drillmaster reviews it (what it sees wrong or missing, the open work items it makes wait) and plans the experiment. Show Owner both. Owner approves it in Owner's own words by naming it (\"yes to hand-in 3\"); a no or a change request sends it back. Any edit after it withdraws it.",
+      "- hand_in: when Owner is happy with it, hand it to Owner as hand-in N, which makes workflow x.y.z (as /drillmaster:commit-workflow-changes does). Drillmaster reviews it (what it sees wrong or missing, the open work items it makes wait) and plans the experiment. Show Owner both. Owner approves it in Owner's own words by naming the version it makes (\"approve workflow 0.4.0\") or its number (\"yes to hand-in 3\"); a no or a change request sends it back. Any edit after it withdraws it. Refused while Owner's approval of the last hand-in waits to be applied.",
       '- rebase {changes?: [{n, ops}]}: when the Drillmaster workflow changed under the staged change (another machine applied a version first), give the operations of every change whose references moved. A rebase only moves references: each change must do on the new workflow exactly what it did before, or the rebase is refused; then take that change out and add it again, each with Owner\'s yes.',
-      '- apply: applies the hand-in Owner approved as one workflow version, and opens its workflow experiment.',
+      '- apply: applies the hand-in Owner approved as one workflow version (the version it names), and opens its workflow experiment.',
       '- drop: throws the staged change to the Drillmaster workflow away, once Owner said so in Owner\'s own words since its last edit.',
       MARKDOWN_FIELDS,
       '',
@@ -1036,7 +1036,7 @@ export class Drillmaster {
       throw new UserError(`This folder belongs to the project in ${existing.repository.url} (folder ${existing.repository.folder}), as its .drillmaster says. Setup doesn't move it to another one.`, 409)
     }
     if (existing && foldState(await this.logOf(existing.key).events()).initialized) {
-      throw new UserError('This project already has a workflow. It changes only at a workflow retrospective.', 409)
+      throw new UserError('This project already has a workflow. It changes only through a staged change Owner approves: /drillmaster:stage-workflow-change, then /drillmaster:commit-workflow-changes.', 409)
     }
     // Checked before anything is pushed, so a folder that can't be linked leaves no half-set-up project behind.
     const linkProblem = this.ports.projects.linkProblem(projectDir)
@@ -1653,9 +1653,12 @@ export class Drillmaster {
           continue
         }
         if (decision.decision === 'rejected' && saidBeforeHandIn(events, question, decision.owner_words)) continue
-        // Owner approves a hand-in by naming it, so a yes about something else can't approve it.
-        if (question.kind === 'staged_change' && decision.decision === 'accepted' && !namesHandIn(toRead, decision, question.hand_in)) {
-          undecided[decision.key] = `Owner's yes ("${decision.quote}") did not name hand-in ${question.hand_in}; it counts only when it does ("yes to hand-in ${question.hand_in}").`
+        // Owner approves a hand-in by naming the workflow version it makes, or its number, so a yes about something else can't approve it (issue #64).
+        const version = question.kind === 'staged_change' ? handInVersion(current) : undefined
+        if (question.kind === 'staged_change' && decision.decision === 'accepted' && !namesHandIn(toRead, decision, question.hand_in, version)) {
+          undecided[decision.key] = version
+            ? `Owner's yes ("${decision.quote}") did not name workflow ${version} (or hand-in ${question.hand_in}); it counts only when it does ("approve workflow ${version}").`
+            : `Owner's yes ("${decision.quote}") did not name hand-in ${question.hand_in}; it counts only when it does ("yes to hand-in ${question.hand_in}").`
           continue
         }
         // Words said outside the work item's sessions abandon it only when they show they mean it (issue #44): which item, never whether to.
@@ -1791,7 +1794,7 @@ export class Drillmaster {
       })
       return {
         ...toRetroView(storedEvent as Extract<DrillmasterEvent, { type: 'retrospective_ran' }>),
-        note: "Show Owner the findings as they are. Then discuss them with Owner: what to change, and what not. As Owner agrees a change, stage it: workflow_stage({action: 'add', ...}). Owner sees the workflow after the staged changes on the viewer's process page. When Owner is happy with it, hand it in (workflow_stage hand_in).",
+        note: "Show Owner the findings as they are; the improve entries are Drillmaster's proposals. Then discuss them with Owner: what Owner sees, and what Owner would change. This retrospective changes nothing. When the talk is done, ask Owner \"Shall I open staging?\": a yes loads /drillmaster:stage-workflow-change, and stages no change by itself.",
       }
     })
   }
@@ -1851,7 +1854,6 @@ export class Drillmaster {
       changes: staged.changes.map((change, index) => ({ n: index + 1, change: change.change, purpose: change.purpose, open_items: change.open_items, level: levelOf(change.ops), ops: change.ops })),
       staged_on: staged.base_version,
       ...('error' in after ? { does_not_apply: after.error } : { after_version: after.version, level: after.level }),
-      retrospectives: staged.retro_ids.length ? staged.retro_ids : 'staged outside a retrospective',
       ...(moved
         ? {
             workflow_moved: {
@@ -1862,7 +1864,7 @@ export class Drillmaster {
             },
           }
         : {}),
-      hand_in: staged.hand_in ? { n: staged.hand_in.n, review: staged.hand_in.review, experiment: staged.hand_in.experiment, ...(staged.hand_in.experiment_problem ? { experiment_problem: staged.hand_in.experiment_problem } : {}), decided: staged.hand_in.decided } : null,
+      hand_in: staged.hand_in ? { n: staged.hand_in.n, ...(handInVersion(state) ? { version: handInVersion(state) } : {}), review: staged.hand_in.review, experiment: staged.hand_in.experiment, ...(staged.hand_in.experiment_problem ? { experiment_problem: staged.hand_in.experiment_problem } : {}), decided: staged.hand_in.decided } : null,
       ...(waiting.length ? { waiting_for_owner: waitingForOwner(state, waiting) } : {}),
       ...asking,
       ...ignored,
@@ -1949,11 +1951,11 @@ export class Drillmaster {
         403,
       )
     }
-    const withdrawn = before.handIn ? ` Hand-in ${before.handIn} is withdrawn: hand it in again when Owner is happy with it.` : ''
+    const withdrawn = before.handIn ? ` Hand-in ${before.handIn} is withdrawn.` : ''
     return {
       ...this.stagedView(events),
       decided_in_chat: decided,
-      note: `Staged. Owner sees the Drillmaster workflow after the staged changes on the viewer's process page.${withdrawn} When Owner is happy with it, hand it in (workflow_stage hand_in). A yes stages one change: ask Owner about the next.`,
+      note: `Staged. Owner sees the Drillmaster workflow after the staged changes on the viewer's process page.${withdrawn} A yes stages one change: ask Owner about the next. When Owner is happy with it, /drillmaster:commit-workflow-changes hands it in and asks Owner.`,
     }
   }
 
@@ -1968,7 +1970,7 @@ export class Drillmaster {
       // Every rebase is checked, also on the version it is on: it may move references, never change what a change does.
       checkRebase(findVersion(state, staged.base_version) ?? state.workflow, staged.changes, state.workflow, changes)
       await this.appendEvent(project, { type: 'stage_rebased', base: state.latestStagingEvent, version: state.workflow.version, ...(rewritten.length ? { ops: rewritten.map((change) => ({ n: change.n, ops: change.ops })) } : {}) })
-      return { ...this.stagedView(await this.events(projectDir)), note: `The staged change is now on workflow ${state.workflow.version}. Hand it in again when Owner is happy with it.` }
+      return { ...this.stagedView(await this.events(projectDir)), note: `The staged change is now on workflow ${state.workflow.version}. When Owner is happy with it, /drillmaster:commit-workflow-changes hands it in again and asks Owner.` }
     })
   }
 
@@ -1978,6 +1980,8 @@ export class Drillmaster {
     const staged = state.staged
     if (!staged || !state.workflow) throw new UserError('Nothing is staged. Stage what Owner agrees first (workflow_stage add).')
     if (staged.base_version !== state.workflow.version) throw new UserError(`The workflow changed under the staged change (${staged.base_version} to ${state.workflow.version}). Check each change's references, and rebase first (workflow_stage show says what changed).`, 409)
+    // A new hand-in would throw Owner's approval away: an approved one is applied, not handed in again (issue #64).
+    if (staged.hand_in?.decided === 'approved') throw new UserError(`Owner approved ${handInName(state)}: apply it (workflow_stage apply), as /drillmaster:commit-workflow-changes does. It is not handed in again.`, 409)
     const after = applyStagedChanges(state.workflow, staged.changes)
     const ops = staged.changes.flatMap((change) => z.array(WorkflowOp).parse(change.ops))
     const { answer } = await this.ports.reviewer
@@ -1990,10 +1994,11 @@ export class Drillmaster {
       const now = foldState(await this.events(projectDir))
       if (now.latestStagingEvent !== state.latestStagingEvent) throw new UserError('The staged change changed while Drillmaster reviewed it. Show it to Owner again (workflow_stage show), and hand it in again.', 409)
       const handIn = now.handIns + 1
-      await this.appendEvent(project, { type: 'stage_handed_in', base: now.latestStagingEvent, hand_in: handIn, ...reviewed })
+      const version = after.workflow.version
+      await this.appendEvent(project, { type: 'stage_handed_in', base: now.latestStagingEvent, hand_in: handIn, ...reviewed, version })
       return {
         ...this.stagedView(await this.events(projectDir)),
-        note: `Handed in as hand-in ${handIn}. Show Owner every change, Drillmaster's review and how it is measured, and say it is hand-in ${handIn}. Owner decides in Owner's own words: a yes counts only when it names hand-in ${handIn}. workflow_stage show or apply reads Owner's answer.`,
+        note: `Handed in as hand-in ${handIn}, which makes workflow ${version}. Show Owner every change, Drillmaster's review and how it is measured, and ask Owner in your own question (nothing filled in): "Approve workflow ${version} (hand-in ${handIn})" or "Send it back". A yes counts only when it names workflow ${version} or hand-in ${handIn}. workflow_stage show or apply reads Owner's answer.`,
       }
     })
   }
@@ -2006,13 +2011,13 @@ export class Drillmaster {
       const staged = state.staged
       if (!staged || !state.workflow) throw new UserError('Nothing is staged.', 409)
       const handIn = staged.hand_in
-      if (!handIn) throw new UserError('The staged change is not handed in. Hand it in first (workflow_stage hand_in), and let Owner decide it.', 409)
+      if (!handIn) throw new UserError('The staged change is not handed in. /drillmaster:commit-workflow-changes hands it in and asks Owner.', 409)
       if (handIn.decided !== 'approved') {
         const undecidedWhy = state.ownerWordsUndecided[`staged_change hand-in ${handIn.n}`]
         throw new UserError(
           handIn.decided === 'declined'
-            ? `Owner sent hand-in ${handIn.n} back. Change what Owner asks, and hand it in again.`
-            : `Owner has not approved hand-in ${handIn.n}. Owner decides it in Owner's own words, naming it ("yes to hand-in ${handIn.n}"); apply reads Owner's answer.${undecidedWhy ? ` Drillmaster read Owner's latest words and did not decide it: ${undecidedWhy}` : ''}`,
+            ? `Owner sent ${handInName(state)} back. Stage what Owner asks (/drillmaster:stage-workflow-change), then run /drillmaster:commit-workflow-changes again.`
+            : `Owner has not approved ${handInName(state)}. Owner decides it in Owner's own words, naming it ("${handInVersion(state) ? `approve workflow ${handInVersion(state)}` : `yes to hand-in ${handIn.n}`}"); apply reads Owner's answer.${undecidedWhy ? ` Drillmaster read Owner's latest words and did not decide it: ${undecidedWhy}` : ''}`,
           403,
         )
       }
@@ -2020,7 +2025,7 @@ export class Drillmaster {
       if (staged.base_version !== workflow.version) throw new UserError(`The workflow changed under the staged change (${staged.base_version} to ${workflow.version}). Check each change's references, rebase, and hand it in again.`, 409)
       const after = applyStagedChanges(workflow, staged.changes)
       const ops = staged.changes.flatMap((change) => z.array(WorkflowOp).parse(change.ops))
-      const title = stagedTitle(staged.retro_ids, staged.changes)
+      const title = stagedTitle(staged.changes)
       const next = withExperiment(workflow, after.workflow, ops, handIn, measureDeliveredItems(events), this.ports.clock.now().slice(0, 10), title)
       const goThrough = goThroughSteps(staged.changes, after.effects)
       const openedExperiment = next.experiments.find((experiment) => !workflow.experiments.some((earlier) => earlier.id === experiment.id))
@@ -2032,7 +2037,8 @@ export class Drillmaster {
         level: after.level,
         staged: {
           hand_in: handIn.n,
-          retro_ids: staged.retro_ids,
+          // Kept for older machines that import this event (issue #64); nothing reads it now.
+          retro_ids: [],
           changes: staged.changes.map((change) => ({ change: change.change, purpose: change.purpose, open_items: change.open_items })),
           ...(openedExperiment ? { experiment_purpose: openedExperiment.purpose } : {}),
         },
@@ -2459,9 +2465,9 @@ function showsItem(read: readonly { key: string; words: readonly OwnerWords[] }[
   return [item.key, item.work_item_id, item.title].some((name) => name && plain(name).trim() !== '' && said.includes(plain(name)))
 }
 
-function namesHandIn(read: readonly { key: string; words: readonly { event_id: string; by: string; words: string }[] }[], decision: { key: string; owner_words: string }, handIn: number) {
+function namesHandIn(read: readonly { key: string; words: readonly { event_id: string; by: string; words: string }[] }[], decision: { key: string; owner_words: string }, handIn: number, version?: string) {
   const words = read.find((question) => question.key === decision.key)?.words.find((line) => line.by === 'owner' && line.event_id === decision.owner_words)?.words ?? ''
-  return new RegExp(`hand[\\s-]?in\\s*(?:#|no\\.?\\s*|number\\s*)?${handIn}(?!\\d|\\.\\d)`, 'i').test(words)
+  return new RegExp(`hand[\\s-]?in\\s*(?:#|no\\.?\\s*|number\\s*)?${handIn}(?!\\d|\\.\\d)`, 'i').test(words) || (version !== undefined && namesVersion(words, version))
 }
 
 const jsonResult = (value: unknown): ToolResult => ({

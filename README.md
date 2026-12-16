@@ -2,7 +2,8 @@
 
 Drillmaster is a drill sergeant trained in agile, who runs your agentic development workflow like a
 bootcamp: every work item runs through your workflow step by step and gate by gate, and the work
-traces and work reports feed the workflow retrospectives that keep it improving.
+traces and work reports feed the workflow retrospectives, whose proposals Owner takes up to keep the
+workflow improving.
 
 ## Install
 
@@ -206,32 +207,41 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
 9. With both post mortems written (delivered or abandoned), the work item's branch is
    squash-merged into the Drillmaster repository's main branch as one commit.
 
-**When Owner calls for it**
+**When Owner calls for a retrospective**
 
 10. **Owner** runs `/drillmaster:retrospective`.
-11. **Agent** calls `workflow_retrospective`. **Drillmaster** first judges the last
-    retrospective's actions, then reads the post mortems, the work reports, Owner's inputs, the
-    measures, and where each defined measure happened. It returns its findings only, with the
-    server's verdicts on the running experiments: no changes yet.
-12. **Owner** and **Agent** talk the findings through, as long as Owner wants: a large change is a
-    dialogue over many turns, not one decision.
-13. **Agent** stages each change to the Drillmaster workflow that **Owner** asks for or says yes to
-    with `workflow_stage(add)`: one line in Owner's words,
-    its purpose, its workflow operations, and what it means for open work items (**redo** the steps
-    it touched, or **go through** it at the next step). `patch`, `remove` and `show` shape it. There is
-    one staged change per project, shared by every machine, and **Owner** watches the workflow after
-    it, marked, on the viewer's process page. Staging works outside a retrospective too.
+11. **Agent** calls `workflow_retrospective`. **Drillmaster** first judges the workflow versions
+    applied since the last retrospective, then reads the post mortems, the work reports, Owner's
+    inputs, the measures, and where each defined measure happened. It returns its findings, whose
+    improve entries are its proposals, with the server's verdicts on the running experiments. It
+    changes nothing, and leaves a staged change as it is.
+12. **Owner** and **Agent** talk the findings through, as long as Owner wants. Then **Agent** asks
+    "Shall I open staging?": a yes opens `/drillmaster:stage-workflow-change`, and stages no change
+    by itself.
+
+**When Owner changes the workflow**, from a retrospective's proposal or from Owner's own idea, at
+any time. It keeps no link to a retrospective.
+
+13. **Owner** runs `/drillmaster:stage-workflow-change`. **Agent** stages each change to the
+    Drillmaster workflow that **Owner** asks for or says yes to with `workflow_stage(add)`: one line
+    in Owner's words, its purpose, its workflow operations, and what it means for open work items
+    (**redo** the steps it touched, or **go through** it at the next step). `patch`, `remove` and
+    `show` shape it. There is one staged change per project, shared by every machine, and
+    **Owner** watches the workflow after it, marked, on the viewer's process page.
     **Drillmaster** stages a change only when it finds **Owner** asking for that change to the
     Drillmaster workflow, or saying yes when **Agent** asked ("Do you want to change the Drillmaster
     workflow: ...?"), in Owner's own words; "stage my changes" about files is git's, and stages
     nothing here. A yes stages one change; a line that names several stages each. A refused edit
     waits as Agent's question, on `show` and the process page, until Owner answers. A `rebase` only
     moves references: a change that would do something else is taken out and added again.
-14. **Agent** hands it in with `workflow_stage(hand_in)`. **Drillmaster** reviews it (what it sees
-    wrong or missing, the open work items it makes wait) and plans one workflow experiment for all
-    its changes. **Owner** approves the hand-in in Owner's own words by naming it ("yes to hand-in
-    3"); a no or a change request sends it back. Any edit after a hand-in withdraws it.
-15. **Agent** calls `workflow_stage(apply)`. The server applies the approved hand-in as one workflow
+14. **Owner** runs `/drillmaster:commit-workflow-changes` when happy with it. **Agent** hands it in
+    with `workflow_stage(hand_in)`. **Drillmaster** reviews it (what it sees wrong or missing, the
+    open work items it makes wait) and plans one workflow experiment for all its changes. **Agent**
+    lists every change with the review and asks **Owner** in its own question: "Approve workflow
+    0.4.0 (hand-in 4)" or "Send it back". **Owner** approves it by naming the workflow version it
+    makes (or its number); a no or a change request sends it back to staging. Any edit after a
+    hand-in withdraws it, and an approved hand-in is applied, never handed in again.
+15. **Agent** calls `workflow_stage(apply)`. The server applies the approved hand-in as that workflow
     version (major, minor or patch, set by what changed) and opens its one workflow experiment with
     the measure's baseline. It refuses a hand-in Owner hasn't approved, and one the workflow moved
     under until Agent rebases it. Open work items take it as each change says (below).
@@ -280,23 +290,26 @@ sequenceDiagram
     Owner->>Agent: /retrospective
     Agent->>DM: workflow_retrospective
     DM->>Rev: post mortems + work reports + measures
-    Rev-->>DM: findings
-    Agent->>Owner: the findings
-    loop the dialogue, over many turns
+    Rev-->>DM: findings and proposals
+    Agent->>Owner: the findings and proposals
+    Agent->>Owner: Shall I open staging?
+    Owner->>Agent: /stage-workflow-change (any time, any session)
+    loop staging, over many turns
         Agent->>Owner: Do you want to change the workflow: ...?
         Owner->>Agent: a change Owner agrees
         Agent->>DM: workflow_stage(add, change, purpose, ops, open_items)
         DM->>Rev: did Owner ask for it, in Owner's own words?
         DM-->>Owner: the workflow after it, marked, live on the process page
     end
+    Owner->>Agent: /commit-workflow-changes
     Agent->>DM: workflow_stage(hand_in)
     DM->>Rev: the staged change + workflow + measures
     Rev-->>DM: review + one experiment
-    Agent->>Owner: hand-in n, in Agent's own words
-    Owner->>Agent: yes to hand-in n
-    Hooks->>DM: UserPromptSubmit: Owner's words
-    Agent->>DM: workflow_stage(apply)
-    DM->>Rev: Owner's words: was hand-in n approved?
+    Agent->>Owner: the changes and review; Approve workflow x.y.z (hand-in n)?
+    Owner->>Agent: Approve workflow x.y.z (hand-in n)
+    Hooks->>DM: PostToolUse: Owner's answer
+    Agent->>DM: workflow_stage(show), then apply
+    DM->>Rev: Owner's words: was workflow x.y.z approved?
     DM-->>Agent: workflow n+1 + one experiment with baseline
 ```
 
@@ -309,7 +322,9 @@ sequenceDiagram
 | `/drillmaster:open-viewer` | Opens this project's viewer and gives its address as a link, starting the project's server when it isn't running. In the Claude desktop app's Code tab it opens in Claude's own browser pane; elsewhere in your browser. Works in the work folder or a worktree of it. |
 | `/drillmaster:work` | How Agent runs a work item with the drillmaster tools: start it by its ticket's key, do each step, report, report its labels, hand in each gate, ask Owner, and deliver it with the post mortem. |
 | `/drillmaster:upgrade` | Owner types it to move the project's pin to the version of the plugin the session runs, after updating the plugin everywhere (see Upgrading). |
-| `/drillmaster:retrospective` | Drillmaster's findings, talked through with Owner; each change Owner agrees is staged, handed in, approved by its hand-in number in Owner's own words, and applied as one workflow version with one workflow experiment. |
+| `/drillmaster:retrospective` | What has happened since the last retrospective: Drillmaster's findings and proposals, talked through with Owner. It changes nothing, and ends by offering staging. |
+| `/drillmaster:stage-workflow-change` | Stages the changes to the Drillmaster workflow that Owner asks for, one yes per change, at any time: from a retrospective's proposal or Owner's own idea. It hands nothing in. |
+| `/drillmaster:commit-workflow-changes` | Hands the staged change in, lists every change with Drillmaster's review and the planned experiment, and asks Owner to approve the workflow version it makes ("Approve workflow 0.4.0 (hand-in 4)"). Owner's yes applies it as one workflow version with one workflow experiment. |
 
 The concept lives in [`skills/concept/SKILL.md`](skills/concept/SKILL.md). Everything else in
 Drillmaster is built on it.
@@ -354,8 +369,8 @@ on different versions run side by side and know nothing of each other.
 | `workflow_get` | Describes the workflow: the objective, the work stages and work steps, the rules, the work item labels, the project's key pattern and the experiments with their verdicts. |
 | `workflow_find` | Returns the parts of the workflow that refs name (`rule pr 1.1`, `step 2.1`, `label ui`, ...) or words find, each with its full text and its links both ways: the steps that check a rule, what reads a label, a step's rules with their text. Takes `refs`, `text` and `version`. |
 | `workflow_setup` | Creates workflow `0.0.0`, once per project: the objective, its measures and the Drillmaster repository. |
-| `workflow_retrospective` | Returns Drillmaster's findings, at any time. It takes no arguments. |
-| `workflow_stage` | The staged change to the Drillmaster workflow: `add`, `patch`, `remove` (each only on Owner's own words asking for that change, one yes per change) and `show` its changes, `hand_in` for Drillmaster's review and Owner's approval, `rebase` onto a workflow that moved, `apply` the approved hand-in, `drop` it once Owner says so. |
+| `workflow_retrospective` | Returns Drillmaster's findings and proposals, at any time. It changes nothing, and takes no arguments. |
+| `workflow_stage` | The staged change to the Drillmaster workflow: `add`, `patch`, `remove` (each only on Owner's own words asking for that change, one yes per change) and `show` its changes, `hand_in` for Drillmaster's review and Owner's approval by the workflow version it makes, `rebase` onto a workflow that moved, `apply` the approved hand-in, `drop` it once Owner says so. |
 | `work_item_start` | Starts a work item by its ticket's key, with a title, a description, the labels Agent reports at start and the last stage this session works on (`target_stage`). Returns the token and the first step in full. |
 | `work_item_resume` | Takes up an open work item in a later session, by its key or its work item id, through the stage that session works on. Returns a new token and the step to do. |
 | `work_item_update` | Changes the work item's key, title or description, saying why. |
@@ -379,7 +394,7 @@ call to a tool or a field the tools had before 0.15 is refused with the call to 
 - `minutes_per_item`;
 - `tool_calls_per_item`.
 
-The workflow defines the others in words, at setup or at a retrospective (`add_measure`,
+The workflow defines the others in words, at setup or in a workflow change (`add_measure`,
 `change_measure`, `remove_measure`): a name, a definition of what counts as one occurrence, a short
 name and a colour for the viewer, and whether the viewer shows it. For example *policy friction*
 (PF): Owner caught what a rule should have caught. Drillmaster judges each one in its post mortem of
@@ -390,14 +405,14 @@ is never judged on work items delivered before it was defined, so history stays 
 A workflow experiment's baseline is its measure's mean over the last 5 delivered work items judged
 on it, with its standard deviation. A defined measure judged on fewer items so far gives a baseline
 from those, and the experiment says how many (the changes page shows it), so a new project can change
-its workflow from its first retrospective. Every measure is lower-is-better. Once `judge_after` items have run on the
+its workflow from its first delivered work items. Every measure is lower-is-better. Once `judge_after` items have run on the
 experiment's version, the server judges it: the null hypothesis is rejected when the mean beats the
 baseline by more than the standard deviation, and the experiment is kept only if that holds and the
 target is met.
 
 **Keys.** A work item is found by its ticket's key: a tracker key such as `KEE-2132` (stored in
 capitals), a GitHub issue `#12`, or `owner/repo#12`. A project whose keys look different sets its
-own pattern at a retrospective (`set_key_pattern`); a new key must then match it whole. A key is
+own pattern in a workflow change (`set_key_pattern`); a new key must then match it whole. A key is
 unique among open work items, and its title says what the work item is. Work items started before
 0.15 keep the issue they were started with, read as key and title.
 
@@ -458,13 +473,13 @@ command (Bash or PowerShell) instead: `{"name": "tests", "command": "npm (run )?
 parsers `json`, `logfmt`, `pattern` and `regexp`, field filters (`| count > 0`) and `line_format`.
 When a rule keeps nothing, the trace keeps the last 20 lines and says the rule found nothing. A
 gate's record links the traces at its step whose captures kept output, and a Drillmaster gate
-review sees them. Agent keeps full agency: nothing is run for it. A retrospective adds, changes and
-removes the rules, which start empty.
+review sees them. Agent keeps full agency: nothing is run for it. A workflow change adds, changes
+and removes the rules, which start empty.
 
 **Owner inputs.** Owner's chat prompts are Owner inputs. Each belongs to what it leads to: one after
 which Agent calls `work_item_start` or `work_item_resume` starts or resumes that work item, one
 after which Agent calls `workflow_setup`, `workflow_retrospective` or `workflow_stage` belongs to the
-retrospective, and any other to the work item
+dialogue about the workflow, and any other to the work item
 the session is on. One that Drillmaster read as Owner accepting a question is a decision, not
 friction. The measures the workflow defines are judged from them, with the rest of the
 work item's trace.

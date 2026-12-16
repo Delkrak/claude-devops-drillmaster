@@ -2,6 +2,7 @@ import type { NewEvent } from './events.js'
 import { WORK_ITEM_ID_PATTERN } from './issueKey.js'
 import { pendingOwnerQuestions } from './questions.js'
 import { heldItemOf, type ProjectState, type WorkItemState } from './state.js'
+import { handInName } from './stage.js'
 import { captureToolOutput } from './toolCapture.js'
 import { TAKE_UP_TOOLS, tracedToolPattern } from './toolNames.js'
 import { atStep, heldNameOf, ONE_ITEM_PER_SESSION, workflowOfWorkItem } from './work.js'
@@ -213,7 +214,7 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
 }
 
 const OWNER_DECIDES =
-  "Owner decides Owner gates, skips and hand-ins of the staged change in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_item_status is called (for a hand-in, workflow_stage show or apply; for your question to stage a change, any workflow_stage call)."
+  "Owner decides Owner gates, skips and hand-ins of the staged change (a hand-in by the workflow version it makes, or its number) in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_item_status is called (for a hand-in, workflow_stage show or apply; for your question to stage a change, any workflow_stage call)."
 
 /** A reminder, while decisions wait for Owner: Owner's message may decide one, and Drillmaster reads it when asked to. */
 function questionsWaiting(state: ProjectState, workItemId: string | null) {
@@ -267,26 +268,22 @@ interface AskUserQuestionInput {
   answers?: Record<string, unknown>
 }
 
-/** Where the retrospective's dialogue stands: the findings open, the staged change, its hand-in. */
+/** Where the staged change stands, and its hand-in: apart from any retrospective (issue #64). */
 function stagingLine(state: ProjectState) {
   const staged = state.staged
-  if (!staged) {
-    return state.openRetroId
-      ? `The findings of ${state.openRetroId} are open: stage each change to the Drillmaster workflow that Owner asked for or said yes to with workflow_stage add, and hand it in when Owner is happy with it.`
-      : undefined
-  }
+  if (!staged) return undefined
   const count = `${staged.changes.length} change${staged.changes.length === 1 ? '' : 's'}`
-  const where = staged.retro_ids.length ? `staged in ${staged.retro_ids.join(', ')}` : 'staged outside a retrospective'
   const handIn = staged.hand_in
+  const named = handIn ? handInName(state) : ''
   const stands = !handIn
-    ? 'not handed in yet'
+    ? 'not handed in yet: when Owner is happy with it, /drillmaster:commit-workflow-changes hands it in and asks Owner'
     : handIn.decided === 'approved'
-      ? `Owner approved hand-in ${handIn.n}: apply it (workflow_stage apply)`
+      ? `Owner approved ${named}: apply it (/drillmaster:commit-workflow-changes does)`
       : handIn.decided === 'declined'
-        ? `Owner sent hand-in ${handIn.n} back`
-        : `hand-in ${handIn.n} waits for Owner`
+        ? `Owner sent ${named} back: stage what Owner asks (/drillmaster:stage-workflow-change)`
+        : `${named} waits for Owner (/drillmaster:commit-workflow-changes asks)`
   const moved = staged.base_version !== state.workflow?.version ? ` The workflow changed under it (${staged.base_version} to ${state.workflow?.version}): rebase it.` : ''
-  return `A staged change of ${count} to workflow ${staged.base_version} is open (${where}), ${stands}. workflow_stage show shows it; Owner sees the workflow after it on the viewer's process page.${moved}`
+  return `A staged change of ${count} to workflow ${staged.base_version} is open, ${stands}. workflow_stage show shows it; Owner sees the workflow after it on the viewer's process page.${moved}`
 }
 
 /** What the brief says of the work item the session holds or left (issue #54), after the line on its item. */
