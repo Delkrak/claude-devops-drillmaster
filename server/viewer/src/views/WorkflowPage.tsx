@@ -50,7 +50,7 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
         title,
         point,
         items: distinctItems.map((item) => ({
-          label: item.issue,
+          label: item.stopped ? `${item.issue} (stopped)` : item.issue,
           to: href.workItem(projectId, item.work_item_id, at),
           onSelect: () => setOpenWorkItemId(item.work_item_id),
         })),

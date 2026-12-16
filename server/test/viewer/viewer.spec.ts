@@ -767,6 +767,19 @@ test('a work item of a workflow with no stages yet is at the built-in step, by i
   await expect(page.getByTestId('step-detail')).toContainText('Agent is working on this step')
 })
 
+test('a work item whose work was stopped stays active, says where it stopped, and lists the stop (issue #54)', async ({ page }) => {
+  const stageless = `http://127.0.0.1:${STAGELESS_VIEWER_PORT}`
+  const project = await servedProject(page, stageless)
+  await page.goto(`${stageless}/#/p/${project}/items`)
+  const row = page.getByTestId('item-row').filter({ hasText: 'KEE-3' })
+  await expect(row).toContainText('stopped at 0.1')
+  const items = ((await (await page.request.get(`${stageless}/api/projects/${project}/work-items`)).json()) as { items: { key: string; work_item_id: string }[] }).items
+  await page.goto(`${stageless}/#/p/${project}/items/${items.find((item) => item.key === 'KEE-3')!.work_item_id}`)
+  await expect(page.getByTestId('item-state')).toContainText('stopped')
+  await expect(page.getByTestId('item-state')).toContainText('waiting on the API team')
+  await expect(page.getByTestId('item-holding')).toContainText('stopped at 0.1: waiting on the API team')
+})
+
 test('an abandoned work item has its own filter tab, says where it stopped, and shows why with its post mortems', async ({ page }) => {
   const stageless = `http://127.0.0.1:${STAGELESS_VIEWER_PORT}`
   const project = await servedProject(page, stageless)
@@ -779,8 +792,9 @@ test('an abandoned work item has its own filter tab, says where it stopped, and 
   await expect(page.getByTestId('item-row')).toContainText('Owner went another way')
   await expect(page.getByTestId('item-row')).toContainText('abandoned')
   await filter.getByRole('button', { name: /active/ }).click()
-  await expect(page.getByTestId('item-row')).toHaveCount(1)
-  await expect(page.getByTestId('item-row')).toContainText('KEE-1')
+  // KEE-3's work was stopped (issue #54): it is still active.
+  await expect(page.getByTestId('item-row')).toHaveCount(2)
+  await expect(page.getByTestId('item-row').filter({ hasText: 'KEE-1' })).toHaveCount(1)
 
   const items = ((await (await page.request.get(`${stageless}/api/projects/${project}/work-items`)).json()) as { items: { key: string; work_item_id: string }[] }).items
   await page.goto(`${stageless}/#/p/${project}/items/${items.find((item) => item.key === 'KEE-2')!.work_item_id}`)

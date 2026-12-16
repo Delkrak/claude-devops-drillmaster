@@ -215,6 +215,11 @@ export default async function setup() {
   await app.hook(STAGELESS_DIR, 'UserPromptSubmit', { session_id: 'stageless', prompt: `decide item_abandon ${secondId} ${lastMove}: accepted, because drop KEE-2, we went another way` })
   const abandoned = await app.callTool(STAGELESS_DIR, 'work_item_abandon', { key: 'KEE-2', why: 'Owner went another way', post_mortem: { keep: [], change: [{ refs: [], text: 'ask Owner before starting' }], experiment_reflections: [] } })
   if (abandoned.isError) throw new Error(`work_item_abandon was refused: ${abandoned.content[0]?.text}`)
+  // A work item whose work Agent stopped (issue #54): open, at its step, held by no session.
+  const third = await app.callTool(STAGELESS_DIR, 'work_item_start', { key: 'KEE-3', title: 'third thing', description: 'Parked.' })
+  if (third.isError) throw new Error(`work_item_start was refused: ${third.content[0]?.text}`)
+  const stopped = await app.callTool(STAGELESS_DIR, 'work_item_stop', { token: (third.structuredContent as { agent_token: string }).agent_token, why: 'waiting on the API team' })
+  if (stopped.isError) throw new Error(`work_item_stop was refused: ${stopped.content[0]?.text}`)
   await app.idle()
 
   const server = await listen(app, VIEWER_PORT, projectId(DEMO_DIR))

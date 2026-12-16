@@ -56,6 +56,7 @@ import {
   frictionPlacementsOf,
   guidFromSeed,
   heldBecause,
+  heldItemOf,
   intersection,
   isCountedMeasure,
   isFriction,
@@ -131,7 +132,7 @@ import {
   workTracesOf,
   workflowForReading,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-KMH7ARNU.js";
+} from "./chunk-AIFTTFU6.js";
 import {
   VERSION,
   __commonJS,
@@ -143,7 +144,7 @@ import {
   requestJson,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-HJJSHL32.js";
+} from "./chunk-KZAEOL52.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -7375,6 +7376,7 @@ import { mkdir } from "node:fs/promises";
 import path3 from "node:path";
 
 // src/app.ts
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -7534,6 +7536,52 @@ function describeWorkflowChange(from, to) {
 // src/core/work.ts
 var Refused = class extends Error {
 };
+var SessionHoldsItem = class extends Refused {
+  constructor(message, event) {
+    super(message);
+    this.event = event;
+  }
+  event;
+};
+var ONE_ITEM_PER_SESSION = "One session works on one work item at a time.";
+function sessionsLastActive(events) {
+  const last = /* @__PURE__ */ new Map();
+  for (const event of events) if (event.type === "work_trace" && event.at > (last.get(event.session_id) ?? "")) last.set(event.session_id, event.at);
+  return last;
+}
+function holdingOf(item, lastActive) {
+  if (item.status !== "active") return {};
+  if (item.stopped) return { stopped: `stopped ${item.stopped.at}: ${item.stopped.why.trim().split("\n")[0].trim()}` };
+  if (item.held_by) return { held: `held by a session, last active ${lastActive.get(item.held_by) ?? "at an unknown time"}` };
+  return {};
+}
+var heldNameOf = (item) => item.key ? item.key : `"${item.title}"`;
+function waitsOnOwner(item) {
+  if (item.pending_gate?.gate === "owner") return "Owner's gate";
+  if (item.pending_skip?.decided_by === "owner") return "Owner's decision on a skip";
+  return void 0;
+}
+function refuseIfSessionHolds(state, sessionId, tool, named, namesHeld = () => false) {
+  if (!sessionId) return;
+  const held = heldItemOf(state, sessionId);
+  if (!held || namesHeld(held)) return;
+  const name = heldNameOf(held);
+  const at = held.stage === null ? "past its last work step" : `at work step ${held.stage}.${held.step}`;
+  const waits = waitsOnOwner(held);
+  const message = [
+    `This session holds work item ${name}${held.key ? ` "${held.title}"` : ""}, ${at}.`,
+    ...waits ? [`${name} waits for ${waits}; Owner can decide it here now, or stop ${name} first to work on something else and decide it after ${name} is resumed.`] : [],
+    `${ONE_ITEM_PER_SESSION} Deliver it (work_item_deliver), ask Owner whether to abandon it (work_item_abandon), or stop it (work_item_stop, with why) first. Then start or resume.`
+  ].join("\n");
+  throw new SessionHoldsItem(message, {
+    type: "take_up_refused",
+    session_id: sessionId,
+    tool,
+    ...named.key !== void 0 ? { key: named.key.trim() } : {},
+    ...named.work_item_id !== void 0 ? { work_item_id: named.work_item_id } : {},
+    held: { work_item_id: held.work_item_id, key: held.key }
+  });
+}
 var parseNewKey = (state, text) => parseKey(text, state.workflow?.key_pattern);
 var BUILT_IN_STEP = { stage: 0, step: 1, name: "do the work" };
 var BUILT_IN_STAGE = {
@@ -7764,6 +7812,10 @@ var firstLine = (text) => text.trim().split("\n")[0].trim();
 function refuseIfClosed(item) {
   if (item.status === "abandoned") throw new Refused(abandonedLine(item));
   if (item.status === "delivered") throw new Refused(`Work item ${item.work_item_id} is delivered: only an added_step report, a fix Owner asked for, goes on it now.`);
+  refuseIfStopped(item);
+}
+function refuseIfStopped(item) {
+  if (item.status === "active" && item.stopped) throw new Refused(`You stopped work item ${heldNameOf(item)} (${firstLine(item.stopped.why)}). Resume it (work_item_resume) to go on.`);
 }
 function recordReport(workflow, item, args) {
   if (args.kind === "added_step") {
@@ -9315,6 +9367,9 @@ function buildRetroPrompt(state, events, tools) {
   const lastRetroAt = state.latestRetroId ? state.retros[state.latestRetroId].at : "";
   const recentAbandoned = Object.values(state.workItems).filter((item) => item.status === "abandoned" && item.abandoned.at > lastRetroAt);
   const recentItemIds = new Set([...recentDelivered, ...openItems, ...recentAbandoned].map((item) => item.work_item_id));
+  const lastActive = sessionsLastActive(events);
+  const recentlyStopped = openItems.filter((item) => item.stopped && item.stopped.at > lastRetroAt);
+  const refusedTakeUps = events.filter((event) => event.type === "take_up_refused" && event.at > lastRetroAt).length;
   const recentItemEvents = events.filter((event) => "work_item_id" in event && event.work_item_id && recentItemIds.has(event.work_item_id));
   const frictionJudgements = frictionJudgementsOf(events);
   const ownerInputLines = ownerInputsOf(events).filter((input) => input.at > lastRetroAt || input.work_item_id !== null && recentItemIds.has(input.work_item_id)).map((input) => ownerInputLine(input, frictionJudgements.get(input.event_id)));
@@ -9340,7 +9395,7 @@ function buildRetroPrompt(state, events, tools) {
   const startRecordLines = [...recentItemIds].flatMap((workItemId) => labelRecordsOf(events, workItemId).filter((record2) => !record2.work_item_id).map((record2) => `- ${JSON.stringify({ ...record2, joins: workItemId })}`));
   const refusedStartLines = recordsOfNoItem(events).filter((record2) => record2.at > lastRetroAt).map((record2) => `- start refused, no work item: ${JSON.stringify(record2)}`);
   const reportLines = [
-    ...recentItemEvents.filter((event) => ["work_reported", "gate_verdict", "review_failed", "post_mortem_written", "work_item_abandoned", "labels_checked", "labels_needed"].includes(event.type)).map((event) => `- ${JSON.stringify(event)}`),
+    ...recentItemEvents.filter((event) => ["work_reported", "gate_verdict", "review_failed", "post_mortem_written", "work_item_abandoned", "work_item_stopped", "labels_checked", "labels_needed"].includes(event.type)).map((event) => `- ${JSON.stringify(event)}`),
     ...startRecordLines,
     ...refusedStartLines
   ];
@@ -9386,7 +9441,9 @@ function buildRetroPrompt(state, events, tools) {
     "",
     `Delivered work items since the last retrospective: ${recentDelivered.map((item) => `${item.work_item_id} (${item.issue})`).join(", ") || "none"}`,
     `Work items abandoned since the last retrospective, ended early as Owner said, each with the step it stopped at and the reason (a reason may say the work shipped but was never closed out: that is not abandonment; they count in no measure, their reports, post mortems and Owner's words below count): ${recentAbandoned.map((item) => `${item.work_item_id} (${item.issue}) at ${item.abandoned.stage === null ? "delivery" : `step ${item.abandoned.stage}.${item.abandoned.step}`}: ${JSON.stringify(item.abandoned.why)}`).join(", ") || "none"}`,
-    `Open work items, partly done (their reports and Owner's words below count too): ${openItems.map((item) => `${item.work_item_id} (${item.issue}) at ${item.stage === null ? "delivery" : `step ${item.stage}.${item.step}`}`).join(", ") || "none"}`,
+    `Open work items, partly done (their reports and Owner's words below count too): ${openItems.map((item) => `${item.work_item_id} (${item.issue}) at ${item.stage === null ? "delivery" : `step ${item.stage}.${item.step}`}${holdingNote(item, lastActive)}`).join(", ") || "none"}`,
+    `Work items stopped since the last retrospective and still open (issue #54: Agent stopped work on them, or its session took up another without stopping, "left without a stop"): ${recentlyStopped.map(stoppedLine).join(", ") || "none"}`,
+    `Take-ups refused because the session held another open work item: ${refusedTakeUps}`,
     "",
     "Owner's inputs (chat prompts) since the last retrospective, each where it belongs; a prompt Drillmaster read as Owner's decision on a gate, skip, hand-in or (before labels) an input is marked so:",
     ...ownerInputLines.length ? ownerInputLines : ["- none"],
@@ -9450,7 +9507,17 @@ function buildStageReviewPrompt(state, events, staged, after, tools) {
     '{"review":"<what you see wrong or missing, and the open work items that will wait for an input; "Nothing to add." if nothing>","experiment":{"measure":"<one of the objective measures>","purpose":"<what the staged change as a whole is for>","hypothesis":"<what will improve, and why>","null_hypothesis":"<it makes no difference to the measure>","target":<the measure value that counts as success>,"judge_after":<delivered items to judge it after, e.g. 3>}}'
   ].join("\n");
 }
-var ROLE_LABELS = { start: "started it", resume: "took it up again", retrospective: "called a retrospective", decision: "decided in chat", input: "input" };
+function holdingNote(item, lastActive) {
+  const holding = holdingOf(item, lastActive);
+  if (holding.stopped) return " (stopped)";
+  return holding.held ? ` (${holding.held})` : "";
+}
+function stoppedLine(item) {
+  const stopped = item.stopped;
+  const at = stopped.stage === null ? "delivery" : `step ${stopped.stage}.${stopped.step}`;
+  return `${item.work_item_id} (${item.issue}) at ${at}, ${stopped.implicit ? `left without a stop, ${stopped.at}` : stopped.at}: ${JSON.stringify(stopped.why)}`;
+}
+var ROLE_LABELS = { start: "started it", resume: "took it up again", retrospective: "called a retrospective", decision: "decided in chat", stop: "Agent stopped work on its work item after it", input: "input" };
 function ownerInputLine(input, frictionJudgement) {
   const where = input.work_item_id ? `${input.work_item_id}, ${ROLE_LABELS[input.role]}${input.after_delivery ? ", after delivery" : ""}` : ROLE_LABELS[input.role];
   const verdict = frictionJudgement ? ` (${frictionJudgement.friction ? "friction" : "no friction"}: ${frictionJudgement.why})` : "";
@@ -10001,7 +10068,7 @@ function workflowPageView(events, at) {
       abandonedCount++;
       continue;
     }
-    const itemRef = { work_item_id: item.work_item_id, issue: item.issue };
+    const itemRef = { work_item_id: item.work_item_id, issue: item.issue, ...item.stopped ? { stopped: true } : {} };
     const itemWorkflow = workflowOfWorkItem(state, item);
     const currentPosition = item.stage === null ? item : firstApplyingPosition(itemWorkflow, item, labelValuesOf(itemWorkflow, item.labels));
     if (currentPosition.stage === null || currentPosition.step === null) {
@@ -10183,7 +10250,7 @@ function workItemPageView(events, workItemId, at) {
           self_check: (lastSubmission?.self_check ?? []).map((check) => ({ rule: check.rule, accepted: check.accepted, evidence: check.evidence })),
           kept_output: itemEvents.filter((event) => event.type === "work_trace" && keptTraceIds.has(event.id)).flatMap((trace) => (trace.captures ?? []).map((capture) => ({ tool: shownToolName(trace.tool ?? ""), name: capture.name, lines: [...new Set(capture.lines)] })))
         },
-        calls: calls.map((call) => ({ at: call.at, tool: shownToolName(call.tool ?? ""), did: whatCallDid(call.input, projectDir), failed: call.error === true || call.hook === "PostToolUseFailure" })),
+        calls: calls.map((call) => ({ at: call.at, tool: shownToolName(call.tool ?? ""), did: whatCallDid(call.input, projectDir), failed: call.error === true || call.hook === "PostToolUseFailure", session: call.session_id })),
         marks: marks.filter((mark) => mark.step_guid === step.guid).map(itemMark)
       };
     })
@@ -10210,6 +10277,8 @@ function workItemPageView(events, workItemId, at) {
       post_mortems: postMortems
     } : null,
     abandoned: item.abandoned ? { at: item.abandoned.at, why: item.abandoned.why, quote: item.abandoned.quote, step: item.abandoned.stage === null ? null : `${item.abandoned.stage}.${item.abandoned.step}`, post_mortems: postMortems } : null,
+    stopped: item.status === "active" && item.stopped ? { at: item.stopped.at, why: item.stopped.why, step: stepOf(item.stopped), implicit: item.stopped.implicit !== null } : null,
+    holding: holdingOfItem(eventsUntilAt, workItemId),
     measures,
     marks_no_step: marks.filter((mark) => mark.step_guid == null || !stepGuidsOnRoute.has(mark.step_guid)).map(itemMark),
     labels: labelDictionaryOf(state, item, workflow),
@@ -10219,6 +10288,19 @@ function workItemPageView(events, workItemId, at) {
       return record2.type === "labels_checked" ? { type: record2.type, ...common, labels: record2.labels.map((label) => ({ name: nameOf2(label), value: label.value })), accepted: record2.accepted, why: record2.why, error: record2.error ?? null } : { type: record2.type, ...common, labels: record2.labels.map((label) => ({ name: nameOf2(label) })), needed_by: { kind: record2.needed_by.kind, name: record2.needed_by.name } };
     })
   };
+}
+var stepOf = (at) => at.stage === null ? null : `${at.stage}.${at.step}`;
+function holdingOfItem(events, workItemId) {
+  const holding = [];
+  for (const [index, event] of events.entries()) {
+    if (!("work_item_id" in event) || event.work_item_id !== workItemId) continue;
+    if (event.type === "work_item_stopped") holding.push({ at: event.at, kind: event.implicit ? "left" : "stopped", step: stepOf(event), why: event.why });
+    if (event.type === "work_item_resumed" && event.took_over_from) {
+      const item = foldState(events.slice(0, index + 1)).workItems[workItemId];
+      holding.push({ at: event.at, kind: "taken_over", step: stepOf(item), why: "" });
+    }
+  }
+  return holding;
 }
 var SUMMARY_LENGTH = 90;
 var oneLineSummaryOf = (description) => shortened(
@@ -10245,6 +10327,8 @@ function workItemsListView(events, at) {
       status: item.status,
       started_at: item.started_at,
       at_step: currentStep ? currentStep.name : null,
+      /** Where an open item's work was stopped (issue #54), until it is resumed. */
+      stopped_at: item.status === "active" && item.stopped ? stepOf(item) ?? "delivery" : null,
       marks: countsByMeasure(measures, marksByItemId.get(item.work_item_id) ?? [])
     };
   });
@@ -10282,7 +10366,7 @@ function activityOf(events) {
     const counts = ITEM_MOVES.has(event.type) || DECISIONS.has(event.type) || event.type === "work_trace" && !(event.tool && DRILLMASTER_TOOL.test(event.tool));
     if (counts && event.at > (last.get(id) ?? "")) last.set(id, event.at);
   }
-  return { last, deliveredAt };
+  return { last, deliveredAt, sessions: sessionsLastActive(events) };
 }
 var words = (text) => (text ?? "").toLowerCase().split(/\s+/).filter(Boolean);
 var stepLabel = (stage, step, name) => `${stage}.${step} ${name}`;
@@ -10336,7 +10420,7 @@ function candidateOf(state, item, activity) {
   let row;
   if (item.status === "active") {
     const shown = position ? named(position.stage, position.step) : { stage: null, step: null };
-    row = { ...common, ...shown, at: place?.at ?? null, waiting, ...labelWaits.length ? { waiting_for_labels: labelWaits } : {}, ...tail };
+    row = { ...common, ...shown, at: place?.at ?? null, waiting, ...labelWaits.length ? { waiting_for_labels: labelWaits } : {}, ...holdingOf(item, activity.sessions), ...tail };
   } else if (item.status === "delivered") {
     row = { ...common, ...waiting ? { waiting } : {}, ...tail, delivered_at: activity.deliveredAt.get(item.work_item_id) ?? tail.last_activity };
   } else {
@@ -10657,6 +10741,11 @@ function handleHook(state, hookEvent, payload, recordRaw, context = {}) {
   let workItemId = knownSession?.work_item_id ?? null;
   const takenUpId = takenUpWorkItemId({ ...payload, hook_event_name: hookEvent });
   if (takenUpId && state.workItems[takenUpId]) {
+    const held = heldItemOf(state, sessionId);
+    if (held && held.work_item_id !== takenUpId) {
+      const name = heldNameOf(state.workItems[takenUpId]);
+      events.push({ type: "work_item_stopped", work_item_id: held.work_item_id, why: `This session took up ${name} without stopping it`, stage: held.stage, step: held.step, implicit: "switched", session_id: sessionId });
+    }
     events.push({ type: "session_bound", session_id: sessionId, work_item_id: takenUpId });
     workItemId = takenUpId;
   }
@@ -10706,7 +10795,7 @@ function handleHook(state, hookEvent, payload, recordRaw, context = {}) {
   if (recordRaw) trace.raw = redactTokens(payload);
   if (typeof payload.tool_use_id === "string") trace.tool_use_id = payload.tool_use_id;
   events.push(trace);
-  if (hookEvent === "SessionStart") return { events, output: briefSession(state, item, context) };
+  if (hookEvent === "SessionStart") return { events, output: briefSession(state, item, context, sessionId) };
   if (hookEvent === "UserPromptSubmit") return { events, output: questionsWaiting(state, workItemId) };
   return { events };
 }
@@ -10761,12 +10850,28 @@ function stagingLine(state) {
   const moved = staged.base_version !== state.workflow?.version ? ` The workflow changed under it (${staged.base_version} to ${state.workflow?.version}): rebase it.` : "";
   return `A staged change of ${count} to workflow ${staged.base_version} is open (${where}), ${stands}. workflow_stage show shows it; Owner sees the workflow after it on the viewer's process page.${moved}`;
 }
-function briefSession(state, item, context) {
+function holdingLine(state, item, sessionId) {
+  const takeUp = "Start or resume one (work_item_start, work_item_resume).";
+  if (item && item.status === "active" && item.held_by === sessionId) {
+    return `This session holds it: ${ONE_ITEM_PER_SESSION.toLowerCase().replace(/\.$/, "")}. Deliver it, ask Owner whether to abandon it, or stop work on it (work_item_stop, with why) before taking up another.`;
+  }
+  const left = state.sessions[sessionId]?.left;
+  const leftItem = left ? state.workItems[left.work_item_id] : void 0;
+  if (left && leftItem && !item) {
+    const name = heldNameOf(leftItem);
+    if (left.how === "stopped") return `You stopped work on ${name} (${leftItem.stopped?.why ?? "no reason kept"}); it stays open. ${takeUp}`;
+    return `${name} was taken up in another session; this session holds no work item. ${takeUp}`;
+  }
+  return item ? void 0 : ONE_ITEM_PER_SESSION;
+}
+function briefSession(state, item, context, sessionId) {
   const workflow = state.workflow;
+  const holding = holdingLine(state, item, sessionId);
   const lines = [
     `Drillmaster runs this project (workflow version ${workflow.version}). Owner's objective: "${workflow.objective.text}".`,
     "Every action you take is recorded in the work traces. Load the /drillmaster:concept skill if any Drillmaster term is unclear.",
-    item?.status === "abandoned" ? `Your last work item, ${item.work_item_id} (${item.issue}), was abandoned, as Owner said: it is closed. Start new work with work_item_start, or take up one from an earlier session with work_item_resume.` : item?.status === "delivered" ? `Your last work item, ${item.work_item_id} (${item.issue}), is delivered. What Owner asks for on it still counts on it; start new work with work_item_start, or take up one from an earlier session with work_item_resume.` : item ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? "no work stage yet" : `work step ${item.stage}.${item.step}`}.` : "Start every work item with the work_item_start tool, with its ticket's key (create the ticket first, or ask Owner for its key), or take up one from an earlier session with work_item_resume, and report to Drillmaster as you go. The /drillmaster:work skill shows how."
+    item?.status === "abandoned" ? `Your last work item, ${item.work_item_id} (${item.issue}), was abandoned, as Owner said: it is closed. Start new work with work_item_start, or take up one from an earlier session with work_item_resume.` : item?.status === "delivered" ? `Your last work item, ${item.work_item_id} (${item.issue}), is delivered. What Owner asks for on it still counts on it; start new work with work_item_start, or take up one from an earlier session with work_item_resume.` : item ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? "no work stage yet" : `work step ${item.stage}.${item.step}`}.` : "Start every work item with the work_item_start tool, with its ticket's key (create the ticket first, or ask Owner for its key), or take up one from an earlier session with work_item_resume, and report to Drillmaster as you go. The /drillmaster:work skill shows how.",
+    ...holding ? [holding] : []
   ];
   if (item?.pending_gate) {
     lines.push(`The ${item.pending_gate.gate} gate of work step ${item.pending_gate.stage}.${item.pending_gate.step} is pending.`);
@@ -11339,6 +11444,7 @@ var WorkItemGateArgs = external_exports.object({
 }).strict();
 var PostMortemArg = external_exports.object({ keep: external_exports.array(FeedbackInput), change: external_exports.array(FeedbackInput), experiment_reflections: external_exports.array(ReflectionInput) }).strict();
 var WorkItemDeliverArgs = external_exports.object({ token: tokenField, post_mortem: PostMortemArg }).strict();
+var WorkItemStopArgs = external_exports.object({ token: tokenField, why: external_exports.string() }).strict();
 var WorkItemAbandonArgs = external_exports.object({ key: external_exports.string().optional(), work_item_id: external_exports.string().min(1).optional(), why: external_exports.string(), post_mortem: PostMortemArg }).strict();
 var SetupArgs = external_exports.object({
   objective: external_exports.string().min(1),
@@ -11389,6 +11495,7 @@ var WORK_CALLS = {
   work_item_gate: "work_item_gate({token, step, text, self_check_report?, labels?, artifacts?})",
   work_item_deliver: "work_item_deliver({token, post_mortem: {keep, change, experiment_reflections}})",
   work_item_abandon: "work_item_abandon({key} or {work_item_id}, with why and post_mortem beside it)",
+  work_item_stop: "work_item_stop({token, why})",
   work_item_status: "work_item_status({token} or {key} or {work_item_id}, with stage? or step? beside it)"
 };
 var KEY_AND_TITLE = "the work item's key goes in `key` (its ticket's, such as KEE-12 or #12) and what it is in `title`";
@@ -11701,6 +11808,23 @@ var TOOLS = [
     }
   },
   {
+    name: "work_item_stop",
+    description: [
+      "Stops work on your work item (issue #54): this session no longer holds it, and it stays open at its step, with any gate or skip that waits on Owner. One session works on one work item at a time, so stop work on one before you start or resume another, when Owner switches you to other work or you are blocked and Owner agrees to park it.",
+      "You decide it, as you decide a report: no Owner words are needed. It is not work_item_abandon, which closes the work item and needs Owner's words.",
+      "After it, the token takes only work_item_status and work_item_update; any session resumes the work item with work_item_resume, which issues a new token. Owner's words on a waiting Owner gate count only in a session on the work item, so Owner decides it after the work item is resumed.",
+      `why: why work stops here and what is left. ${MARKDOWN_FIELDS}`
+    ].join(" "),
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...tokenProperty,
+        why: { type: "string", description: `Why work stops here, and what is left (what is done, what isn't). ${MARKDOWN}` }
+      },
+      required: ["token", "why"]
+    }
+  },
+  {
     name: "work_item_abandon",
     description: [
       "Abandons a work item Owner said to abandon (issue #44): it ends early, closed, not delivered, at the step it is at. Owner decides it in Owner's own words, which Drillmaster reads; Drillmaster can't dispute an abandon Owner approved, and doesn't weigh your reason. Ask Owner first, naming the work item; Owner's words count since the item's last move, and when said in a session not on the item, only when they show which item they mean.",
@@ -11788,6 +11912,8 @@ var Drillmaster = class {
   importProblemByProject = /* @__PURE__ */ new Map();
   projectDirsSeen = /* @__PURE__ */ new Set();
   backgroundWork = /* @__PURE__ */ new Set();
+  /** The Drillmaster tool call running, with the Claude Code session found for it (issue #54); none outside a call. */
+  callContext = new AsyncLocalStorage();
   ports;
   projectKeyOf(projectDir) {
     return this.ports.projects.resolve(projectDir)?.key;
@@ -11840,6 +11966,7 @@ var Drillmaster = class {
       ...madeUnder ? { workflow_version: madeUnder } : {},
       drillmaster_version: VERSION,
       ...this.options.repositories ? { writer: this.options.repositories.writer } : {},
+      ...this.sessionOfCall() ? { session_id: this.sessionOfCall() } : {},
       ...newEvent
     };
     await this.ports.store.append(project.key, storedEvent);
@@ -11894,11 +12021,12 @@ var Drillmaster = class {
   async pinNoticeOf(project) {
     const publisher = this.publisherFor(project);
     if (!publisher) return void 0;
-    const read = this.inRepositoryChain(project, () => {
-      this.pinByProject.delete(project.key);
-      return this.repositoryHoldOf(project, publisher);
-    });
-    this.runInBackground(read);
+    const read = this.runInBackground(
+      () => this.inRepositoryChain(project, () => {
+        this.pinByProject.delete(project.key);
+        return this.repositoryHoldOf(project, publisher);
+      })
+    );
     await Promise.race([read, new Promise((resolve) => setTimeout(resolve, PIN_READ_AT_SESSION_START_MS).unref())]);
     const pin = this.pinByProject.get(project.key);
     return pin && heldBecause(pin) ? pinNotice(pin) : void 0;
@@ -11908,7 +12036,7 @@ var Drillmaster = class {
     const publisher = this.publisherFor(project);
     if (!publisher) return;
     this.runInBackground(
-      this.inRepositoryChain(project, async () => {
+      () => this.inRepositoryChain(project, async () => {
         const hold = await this.repositoryHoldOf(project, publisher);
         if (hold) {
           if (hold.problem) this.repositoryProblemByProject.set(project.key, hold.reason);
@@ -11961,7 +12089,7 @@ var Drillmaster = class {
   /** Fetches what other machines pushed, for every project this server has seen, every `intervalMs`. */
   syncRepositoriesEvery(intervalMs) {
     const timer = setInterval(() => {
-      for (const projectDir of this.projectDirsSeen) this.runInBackground(this.importFromRepository(projectDir));
+      for (const projectDir of this.projectDirsSeen) this.runInBackground(() => this.importFromRepository(projectDir));
     }, intervalMs);
     timer.unref();
     return () => clearInterval(timer);
@@ -11995,10 +12123,16 @@ var Drillmaster = class {
     const problems = [this.repositoryProblemByProject.get(projectId), this.importProblemByProject.get(projectId)].filter((problem) => problem !== void 0);
     return problems.length ? [...new Set(problems)].join("; ") : void 0;
   }
+  /** Runs `task` in the background, outside any tool call, so what it stores names no session (issue #54). */
   runInBackground(task) {
-    const tracked = task.catch((error) => console.error("Drillmaster background work failed:", error));
+    const tracked = this.callContext.exit(task).catch((error) => console.error("Drillmaster background work failed:", error));
     this.backgroundWork.add(tracked);
     void tracked.finally(() => this.backgroundWork.delete(tracked));
+    return tracked;
+  }
+  /** The session of the Drillmaster tool call running, when one was found for it. */
+  sessionOfCall() {
+    return this.callContext.getStore()?.sessionId;
   }
   async idle() {
     while (this.backgroundWork.size > 0) await Promise.all([...this.backgroundWork]);
@@ -12095,7 +12229,7 @@ var Drillmaster = class {
       const events = await this.ports.store.read(projectId);
       const state = foldState(events);
       const context = hookEvent === "SessionStart" ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemOf(projectId), pinNotice: notice } : {};
-      if (hookEvent === "SessionStart") this.runInBackground(this.importFromRepository(projectDir));
+      if (hookEvent === "SessionStart") this.runInBackground(() => this.importFromRepository(projectDir));
       this.projectDirsSeen.add(projectDir);
       const outcome = handleHook(state, hookEvent, payload, this.options.recordRawHookPayloads ?? false, context);
       for (const event of outcome.events) await this.appendEvent(project, event);
@@ -12106,7 +12240,29 @@ var Drillmaster = class {
   tools() {
     return TOOLS;
   }
-  async callTool(projectDir, toolName, toolArgs) {
+  /**
+   * Runs a Drillmaster tool call. `toolUseId`: Claude Code's id of the call, which the shim forwards;
+   * the call's session is the one whose PreToolUse trace has it (issue #54), and every event the call
+   * writes names it. A call with none found goes ahead without a session.
+   */
+  async callTool(projectDir, toolName, toolArgs, toolUseId) {
+    const sessionId = toolUseId ? await this.sessionOfToolUse(projectDir, toolUseId) : void 0;
+    return this.callContext.run(sessionId ? { sessionId } : {}, () => this.runToolCall(projectDir, toolName, toolArgs));
+  }
+  /**
+   * The session of the PreToolUse trace with this tool use id, read in one turn of the project lock:
+   * the hook's request came first and asked for the lock first. None in a folder that is no project yet.
+   */
+  async sessionOfToolUse(projectDir, toolUseId) {
+    const project = this.ports.projects.resolve(projectDir);
+    if (!project) return void 0;
+    return this.withLockOn(project, async (projectId) => {
+      const events = await this.ports.store.read(projectId);
+      const trace = events.findLast((event) => event.type === "work_trace" && event.hook === "PreToolUse" && event.tool_use_id === toolUseId);
+      return trace?.type === "work_trace" ? trace.session_id : void 0;
+    });
+  }
+  async runToolCall(projectDir, toolName, toolArgs) {
     try {
       const oldCall = refusalOfOldCall(toolName, toolArgs);
       if (oldCall) throw new UserError(oldCall);
@@ -12129,6 +12285,8 @@ var Drillmaster = class {
           return await this.deliver(projectDir, parseToolArgs(WorkItemDeliverArgs, toolArgs));
         case "work_item_abandon":
           return await this.abandon(projectDir, parseToolArgs(WorkItemAbandonArgs, toolArgs));
+        case "work_item_stop":
+          return await this.stopWork(projectDir, parseToolArgs(WorkItemStopArgs, toolArgs));
         case "work_item_status": {
           const statusArgs = parseToolArgs(WorkItemStatusArgs, toolArgs);
           const statusItem = statusItemOf(await this.state(projectDir), statusArgs);
@@ -12181,6 +12339,7 @@ var Drillmaster = class {
   }
   async startWorkItem(projectDir, args) {
     const started = await this.runLabelled(projectDir, (state, events) => {
+      refuseIfSessionHolds(state, this.sessionOfCall(), "work_item_start", { key: args.key });
       if (!state.workflow) throw new UserError(NO_WORKFLOW_YET);
       const workflow = withBuiltInStep(state.workflow);
       const key = parseNewKey(state, args.key);
@@ -12227,7 +12386,10 @@ var Drillmaster = class {
           this.publishInBackground(project);
           const move = describeMove(moved);
           const answer = { work_item_id: workItemId, key, title, agent_token: agentToken, workflow_version: workflow.version, ...moved.next, ...move };
-          const markdown = renderStarted({ workItemId, agentToken, name, key, workflow, move, sessionStages: target ? sessionStagesOf(workflow, item) : void 0, inSession: inSession(workflow, item) });
+          const markdown = this.withHoldLine(
+            renderStarted({ workItemId, agentToken, name, key, workflow, move, sessionStages: target ? sessionStagesOf(workflow, item) : void 0, inSession: inSession(workflow, item) }),
+            item
+          );
           return { markdown, answer, workItemId };
         }
       };
@@ -12239,8 +12401,23 @@ var Drillmaster = class {
       throw new UserError('Name the work item to resume by exactly one of `key` and `work_item_id`: work_item_resume({key: "KEE-12"}), or with its work item id instead.');
     }
     const resumed = await this.withProjectLock(projectDir, async (projectId, project) => {
-      const state = foldState(await this.ports.store.read(projectId));
+      const events = await this.ports.store.read(projectId);
+      const state = foldState(events);
+      const sessionId = this.sessionOfCall();
+      try {
+        refuseIfSessionHolds(
+          state,
+          sessionId,
+          "work_item_resume",
+          { key: args.key, work_item_id: namedItemOf(state, args)?.work_item_id },
+          (held) => args.work_item_id !== void 0 ? held.work_item_id === args.work_item_id.trim() : held.key !== null && sameKey(held.key, args.key)
+        );
+      } catch (refusal) {
+        if (refusal instanceof SessionHoldsItem) await this.appendEvent(project, refusal.event);
+        throw refusal;
+      }
       const item = openItemOf(state, args);
+      const takenOverFrom = sessionId && item.held_by && item.held_by !== sessionId ? item.held_by : void 0;
       const workflow = workflowOfWorkItem(state, item);
       const canMoveOn = item.status === "active" && !item.pending_gate && !item.pending_skip && item.stage !== null;
       const moved = canMoveOn ? moveOn(state, { ...item, target_stage_guid: null, stage_guids: null }, workflow, { next: { stage: item.stage, step: item.step }, done: item.gates_done }) : void 0;
@@ -12252,7 +12429,7 @@ var Drillmaster = class {
       }
       const session = target ? { target_stage_guid: target.guid, stage_guids: targetWorkflow.stages.filter((stage) => stage.n <= target.n).map((stage) => stage.guid) } : {};
       const agentToken = this.ports.ids.secret();
-      await this.appendEvent(project, { type: "work_item_resumed", work_item_id: item.work_item_id, token_hash: hashToken(agentToken), ...session });
+      await this.appendEvent(project, { type: "work_item_resumed", work_item_id: item.work_item_id, token_hash: hashToken(agentToken), ...session, ...takenOverFrom ? { took_over_from: takenOverFrom } : {} });
       for (const movedEvent of moved?.events ?? []) await this.appendEvent(project, movedEvent);
       const update = moved?.update;
       const after = foldState(await this.ports.store.read(projectId));
@@ -12276,7 +12453,10 @@ var Drillmaster = class {
         update: update && describeUpdate(update),
         move
       });
-      return { markdown, answer, workItemId: current.work_item_id };
+      const takeOver = takenOverFrom ? `${heldNameOf(current)} was held by another session, last active ${lastActiveOf(events, takenOverFrom) ?? "at an unknown time"}; its token is now void.` : void 0;
+      return { markdown: this.withHoldLine(takeOver ? `${markdown}
+
+${takeOver}` : markdown, current), answer, workItemId: current.work_item_id };
     });
     return this.withOwnerQuestions(projectDir, resumed.workItemId, resumed.markdown, resumed.answer);
   }
@@ -12422,7 +12602,7 @@ var Drillmaster = class {
       const postMortem = { keep: resolveFeedback(workflow, keep, TOOL_NAMES, "refuse"), change: resolveFeedback(workflow, change, TOOL_NAMES, "refuse"), experiment_reflections: experimentReflections };
       const decision = deliverWorkItem(item, { summary: summaryOf(events2, item.work_item_id), postMortem });
       for (const newEvent of decision.events) await this.appendEvent(project, newEvent);
-      if (!item.post_mortems.includes("drillmaster")) this.runInBackground(this.writeDrillmasterPostMortem(projectDir, item.work_item_id, "retry at the retrospective"));
+      if (!item.post_mortems.includes("drillmaster")) this.runInBackground(() => this.writeDrillmasterPostMortem(projectDir, item.work_item_id, "retry at the retrospective"));
       return { answer: decision.answer, workItemId: item.work_item_id };
     });
     let markdown = renderDelivered(delivered.answer);
@@ -12432,6 +12612,34 @@ var Drillmaster = class {
 
 A workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retrospective); Owner decides when.`;
     return this.withOwnerQuestions(projectDir, delivered.workItemId, markdown, delivered.answer, false);
+  }
+  /**
+   * Stops work on a work item (issue #54): the session holding it no longer does, and it stays open
+   * at its step. Agent's call, as a report is; Owner's words read in it are read as deliver's are.
+   */
+  async stopWork(projectDir, args) {
+    if (!args.why.trim()) throw new UserError("A stop needs `why`: why work stops here, and what is left.");
+    const workItemId = await this.withProjectLock(projectDir, async (projectId, project) => {
+      const state = foldState(await this.ports.store.read(projectId));
+      const item = findWorkItemByTokenHash(state, hashToken(args.token));
+      if (!item) throw new UserError(UNKNOWN_TOKEN, 403);
+      const name = heldNameOf(item);
+      if (item.status === "abandoned") throw new Refused(`${abandonedLine(item)} It holds no session.`);
+      if (item.status === "delivered") throw new Refused(`Work item ${name} is delivered: it is closed and holds no session.`);
+      if (item.stopped) throw new Refused(`Work on ${name} is already stopped, at ${item.stopped.at}: ${item.stopped.why}`);
+      await this.appendEvent(project, { type: "work_item_stopped", work_item_id: item.work_item_id, why: args.why, stage: item.stage, step: item.step });
+      return item.work_item_id;
+    });
+    const answerOf = (item) => ({ stopped: item.key ?? item.work_item_id, stage: item.stage, step: item.step, why: args.why });
+    const markdownOf = (state) => {
+      const item = state.workItems[workItemId];
+      const name = heldNameOf(item);
+      const at = item.stage === null ? "past its last work step" : `at step ${item.stage}.${item.step}`;
+      const resumeCall = item.key ? `work_item_resume({key: "${item.key}"})` : "work_item_resume, by its work item id";
+      const waits = item.status === "active" && waitsOnOwner(item) ? ` Owner's words on it count only in a session on ${name}: Owner decides it after ${name} is resumed.` : "";
+      return `Work item ${name} is stopped ${at}. This session holds no work item now: start or resume one. ${name} stays open; any session resumes it with ${resumeCall}.${waits}`;
+    };
+    return this.withOwnerQuestions(projectDir, workItemId, markdownOf, answerOf((await this.state(projectDir)).workItems[workItemId]), false);
   }
   /**
    * Abandons a work item Owner said to abandon (issue #44): it ends early, closed, with Agent's reason
@@ -12474,7 +12682,7 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retro
       const reason = this.ports.reviewer instanceof UnavailableReviewer ? "Drillmaster's reviewer is off, so it reads none of Owner's words: turn it on with DRILLMASTER_REVIEWER=claude, or in a sandbox start it with --reviewer claude. Nothing is stored." : read.error ? `Drillmaster could not read Owner's words: ${read.error}${/[.!?]$/.test(read.error) ? "" : "."} Nothing is stored.` : read.rejected.length ? "Owner's words say not to abandon it." : undecidedWhy ? undecidedWhy : "Drillmaster did not find Owner saying to abandon it since its last move. Words Drillmaster already read without finding it don't count twice: Owner says it again, naming the work item.";
       throw new UserError(`Work item ${now.issue} stays open. ${reason} Owner decides an abandon in Owner's own words.`, 403);
     }
-    if (!now.post_mortems.includes("drillmaster")) this.runInBackground(this.writeDrillmasterPostMortem(projectDir, workItemId, "retry at the retrospective"));
+    if (!now.post_mortems.includes("drillmaster")) this.runInBackground(() => this.writeDrillmasterPostMortem(projectDir, workItemId, "retry at the retrospective"));
     const answer = { abandoned: workItemId, key: now.key, why: now.abandoned.why, at: now.abandoned.stage === null ? null : `${now.abandoned.stage}.${now.abandoned.step}`, post_mortem: "recorded", decided_in_chat: read.lines };
     const markdown = renderAbandoned(now);
     return this.withOwnerQuestions(projectDir, workItemId, markdown, answer, false);
@@ -12483,7 +12691,14 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retro
    * The result, with what waits for Owner on the work item: first Drillmaster reads what Owner already
    * said and decides what Owner accepted or rejected; what still waits is shown as information.
    */
-  async withOwnerQuestions(projectDir, workItemId, markdown, answer, showsLabels = true) {
+  /** A take-up's answer: the session now holds the item (issue #54). */
+  withHoldLine(markdown, item) {
+    return `${markdown}
+
+This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) before taking up another. ${ONE_ITEM_PER_SESSION}`;
+  }
+  /** `markdown`: the call's answer, or how to word it from the state after Owner's words were read. */
+  async withOwnerQuestions(projectDir, workItemId, markdownOrWording, answer, showsLabels = true) {
     const ofWorkItem = (question) => "work_item_id" in question && question.work_item_id === workItemId;
     const decidedInChat = [];
     for (let reading = 0; reading < MAX_OWNER_WORDS_READINGS; reading++) {
@@ -12495,6 +12710,7 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retro
     const questions = pendingOwnerQuestions(state).filter(ofWorkItem);
     const waiting = questions.length ? waitingForOwner(state, questions) : void 0;
     const item = state.workItems[workItemId];
+    const markdown = typeof markdownOrWording === "string" ? markdownOrWording : markdownOrWording(state);
     const settledInChat = decidedInChat.length > 0 && (answer.verdict === "pending" && !item.pending_gate || answer.skip === "pending" && !item.pending_skip);
     const settlement = settledInChat ? (await this.events(projectDir)).findLast((event) => (event.type === "gate_verdict" || event.type === "step_skip_decided") && event.work_item_id === workItemId) : void 0;
     const outcome = settlement && "accepted" in settlement && settlement.accepted ? "accepted" : "rejected";
@@ -12586,7 +12802,7 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retro
           stagedOne = true;
         }
         const decided = decideOwnerQuestion(current, question, chat);
-        for (const newEvent of decided.events) await this.appendEvent(project, newEvent);
+        for (const newEvent of decided.events) await this.appendEvent(project, withOwnerSession(currentEvents, newEvent));
         lines.push(...decided.lines);
         if (decision.decision === "rejected") rejected.push(decision.key);
       }
@@ -12664,7 +12880,7 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retro
     const withoutPostMortem = Object.values(foldState(await this.events(projectDir)).workItems).filter((item) => item.status !== "active" && !item.post_mortems.includes("drillmaster"));
     await Promise.all(withoutPostMortem.map((item) => this.writeDrillmasterPostMortem(projectDir, item.work_item_id, "record it")));
     await Promise.all(itemsToJudgeLate(await this.events(projectDir)).map(({ workItemId, unjudged }) => this.judgeLateMeasures(projectDir, workItemId, unjudged)));
-    this.runInBackground(this.groupComplaints(projectDir));
+    this.runInBackground(() => this.groupComplaints(projectDir));
     const events = await this.events(projectDir);
     const state = foldState(events);
     if (!state.workflow) throw new UserError(NO_WORKFLOW_YET);
@@ -12951,7 +13167,7 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retro
       try {
         return plan(foldState(events), events);
       } catch (refusal) {
-        if (refusal instanceof LabelsNeeded) await this.appendEvent(project, refusal.event);
+        if (refusal instanceof LabelsNeeded || refusal instanceof SessionHoldsItem) await this.appendEvent(project, refusal.event);
         throw refusal;
       }
     };
@@ -13083,6 +13299,7 @@ A workflow retrospective is due: ${due}. Suggest it to Owner (/drillmaster:retro
       workflow_version: item.workflow_version,
       status: item.status,
       ...item.abandoned ? { abandoned: item.abandoned } : {},
+      ...holdingOf(item, sessionsLastActive(events)),
       stage: item.stage,
       step: item.step,
       pending_gate: item.pending_gate,
@@ -13172,6 +13389,22 @@ function refuseKeyOfOpenItem(state, key, except) {
 function refuseTitleOfKey(title, key) {
   if (sameKey(title, key)) throw new InvalidKey(`The title "${title}" is the new key ${key}: give a title that says what the work item is, in \`patch.title\`.`);
   if (sameKey(title.split(/[\s:]/)[0] ?? "", key)) throw new InvalidKey(`The title starts with the new key ${key}: give it without the key, in \`patch.title\`.`);
+}
+function namedItemOf(state, args) {
+  if (args.work_item_id !== void 0) {
+    const item = state.workItems[args.work_item_id.trim()];
+    return item && isOpen(item) ? item : void 0;
+  }
+  const matching = args.key === void 0 ? [] : openItemsWithKey(state, args.key);
+  return matching.length === 1 ? matching[0] : void 0;
+}
+function withOwnerSession(events, newEvent) {
+  if (!("owner_words" in newEvent) || typeof newEvent.owner_words !== "string" || newEvent.owner_session_id) return newEvent;
+  const trace = events.find((event) => event.id === newEvent.owner_words);
+  return trace?.type === "work_trace" ? { ...newEvent, owner_session_id: trace.session_id } : newEvent;
+}
+function lastActiveOf(events, sessionId) {
+  return events.findLast((event) => event.type === "work_trace" && event.session_id === sessionId)?.at;
 }
 function openItemOf(state, args, options = {}) {
   const action = options.action ?? "resume";
@@ -13443,7 +13676,7 @@ function createRequestHandler(app, servedProject, streams = /* @__PURE__ */ new 
         case "POST /tools/call": {
           const body = await readJsonBody(request);
           if (typeof body.name !== "string") throw new UserError("`name` (the tool name) is required");
-          return sendJson(response, 200, await app.callTool(requireServedProjectDir(body.project), body.name, body.arguments));
+          return sendJson(response, 200, await app.callTool(requireServedProjectDir(body.project), body.name, body.arguments, typeof body.tool_use_id === "string" ? body.tool_use_id : void 0));
         }
         default:
           return sendJson(response, 404, { error: `No route for ${route}` });
@@ -17040,7 +17273,8 @@ async function runShim(env = process.env) {
       const { structuredContent: _structured, ...result } = await requestJson(await serverUrlOf(project), "POST", "/tools/call", {
         project: projectDir,
         name: request.params.name,
-        arguments: toolArgs
+        arguments: toolArgs,
+        ...toolUseIdOf(request.params._meta)
       });
       return result;
     } catch (error) {
@@ -17049,6 +17283,10 @@ async function runShim(env = process.env) {
     }
   });
   await mcp.connect(new StdioServerTransport());
+}
+function toolUseIdOf(meta) {
+  const id = meta?.["claudecode/toolUseId"];
+  return typeof id === "string" && id ? { tool_use_id: id } : {};
 }
 
 // src/cli.ts

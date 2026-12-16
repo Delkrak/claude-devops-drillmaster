@@ -3,13 +3,83 @@ import type { DrillmasterEvent, NewEvent, Position, ReportedLabel, ReportKind, S
 import type { ExperimentReflection, Feedback } from './feedback.js'
 import { parseKey, sameKey } from './issueKey.js'
 import { stepGuidAt, stepName } from './refs.js'
-import { findVersion, type ProjectState, type WorkItemState } from './state.js'
+import { findVersion, heldItemOf, type ProjectState, type WorkItemState } from './state.js'
 import { updateOnReaching, type ItemUpdate } from './updates.js'
 import type { WorkflowDocument, WorkStage, WorkStep } from './workflow.js'
 
 export { firstClosingOf, ITEM_MOVES, lastMoveOf } from './closing.js'
 
 export class Refused extends Error {}
+
+/** A start or resume refused because its session holds another open work item (issue #54), with the event that records it. */
+export class SessionHoldsItem extends Refused {
+  constructor(
+    message: string,
+    readonly event: NewEvent,
+  ) {
+    super(message)
+  }
+}
+
+export const ONE_ITEM_PER_SESSION = 'One session works on one work item at a time.'
+
+/** When each session was last active: the time of its latest work trace. */
+export function sessionsLastActive(events: readonly DrillmasterEvent[]) {
+  const last = new Map<string, string>()
+  for (const event of events) if (event.type === 'work_trace' && event.at > (last.get(event.session_id) ?? '')) last.set(event.session_id, event.at)
+  return last
+}
+
+/** Whether an open work item is stopped or held, in words (issue #54): `stopped <when>: <why>`, or `held by a session, last active <when>`. */
+export function holdingOf(item: WorkItemState, lastActive: ReadonlyMap<string, string>): { stopped?: string; held?: string } {
+  if (item.status !== 'active') return {}
+  if (item.stopped) return { stopped: `stopped ${item.stopped.at}: ${item.stopped.why.trim().split('\n')[0]!.trim()}` }
+  if (item.held_by) return { held: `held by a session, last active ${lastActive.get(item.held_by) ?? 'at an unknown time'}` }
+  return {}
+}
+
+/** A work item as the texts about holding name it: by key and title, never by its work item id. */
+export const heldNameOf = (item: WorkItemState) => (item.key ? item.key : `"${item.title}"`)
+
+/** What of the work item waits on Owner, if anything: its Owner gate, or Owner's decision on a skip. */
+export function waitsOnOwner(item: WorkItemState) {
+  if (item.pending_gate?.gate === 'owner') return "Owner's gate"
+  if (item.pending_skip?.decided_by === 'owner') return "Owner's decision on a skip"
+  return undefined
+}
+
+/**
+ * Refuses a start or resume in a session that holds another open work item (issue #54). `named`:
+ * what the call named, for the record; `namesHeld`: whether it names the item the session holds,
+ * which a resume may take up again.
+ */
+export function refuseIfSessionHolds(
+  state: ProjectState,
+  sessionId: string | undefined,
+  tool: 'work_item_start' | 'work_item_resume',
+  named: { key?: string; work_item_id?: string },
+  namesHeld: (held: WorkItemState) => boolean = () => false,
+) {
+  if (!sessionId) return
+  const held = heldItemOf(state, sessionId)
+  if (!held || namesHeld(held)) return
+  const name = heldNameOf(held)
+  const at = held.stage === null ? 'past its last work step' : `at work step ${held.stage}.${held.step}`
+  const waits = waitsOnOwner(held)
+  const message = [
+    `This session holds work item ${name}${held.key ? ` "${held.title}"` : ''}, ${at}.`,
+    ...(waits ? [`${name} waits for ${waits}; Owner can decide it here now, or stop ${name} first to work on something else and decide it after ${name} is resumed.`] : []),
+    `${ONE_ITEM_PER_SESSION} Deliver it (work_item_deliver), ask Owner whether to abandon it (work_item_abandon), or stop it (work_item_stop, with why) first. Then start or resume.`,
+  ].join('\n')
+  throw new SessionHoldsItem(message, {
+    type: 'take_up_refused',
+    session_id: sessionId,
+    tool,
+    ...(named.key !== undefined ? { key: named.key.trim() } : {}),
+    ...(named.work_item_id !== undefined ? { work_item_id: named.work_item_id } : {}),
+    held: { work_item_id: held.work_item_id, key: held.key },
+  })
+}
 
 /**
  * A new work item's key as it is stored (issue #39): in the pattern of the project's latest
@@ -426,6 +496,12 @@ const firstLine = (text: string) => text.trim().split('\n')[0]!.trim()
 function refuseIfClosed(item: WorkItemState) {
   if (item.status === 'abandoned') throw new Refused(abandonedLine(item))
   if (item.status === 'delivered') throw new Refused(`Work item ${item.work_item_id} is delivered: only an added_step report, a fix Owner asked for, goes on it now.`)
+  refuseIfStopped(item)
+}
+
+/** Work on an open item that was stopped takes nothing until it is resumed (issue #54); a closed one gets the closed message. */
+function refuseIfStopped(item: WorkItemState) {
+  if (item.status === 'active' && item.stopped) throw new Refused(`You stopped work item ${heldNameOf(item)} (${firstLine(item.stopped.why)}). Resume it (work_item_resume) to go on.`)
 }
 
 export function recordReport(workflow: WorkflowDocument, item: WorkItemState, args: ReportArgs): Decision {

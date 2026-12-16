@@ -10,7 +10,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-HJJSHL32.js";
+} from "./chunk-KZAEOL52.js";
 
 // src/projectServer.ts
 import { spawn as spawn2 } from "node:child_process";
@@ -20403,6 +20403,7 @@ var TAKE_UP_TOOL = tracedToolPattern(TAKE_UP_TOOLS);
 var RETROSPECTIVE_TOOL = tracedToolPattern(["workflow_setup", "workflow_retrospective", "workflow_stage"]);
 var READ_ONLY_TOOL = tracedToolPattern(READ_ONLY_TOOLS);
 var isActingDrillmasterTool = (tool) => /(?:^|__)(work_\w+|workflow_\w+)$/.test(tool) && !READ_ONLY_TOOL.test(tool);
+var STOP_TOOL = tracedToolPattern(["work_item_stop"]);
 var WORK_CHANGING_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell)$/;
 function ownerInputsOf(events) {
   const decisionWords = new Set(events.flatMap((event) => "owner_words" in event && typeof event.owner_words === "string" ? [event.owner_words] : []));
@@ -20412,9 +20413,24 @@ function ownerInputsOf(events) {
   const closings = firstClosingOf(events);
   const settle2 = (sessionId) => openBySession.delete(sessionId);
   const latestBySession = /* @__PURE__ */ new Map();
+  const takenUpBy = /* @__PURE__ */ new Map();
+  const lastOfSession = /* @__PURE__ */ new Map();
   for (const event of events) {
     if (event.type === "work_item_delivered" && deliveryCounts(closings, event)) deliveredItems.add(event.work_item_id);
+    if ((event.type === "work_item_started" || event.type === "work_item_resumed") && event.session_id) takenUpBy.set(event.work_item_id, event.session_id);
+    if (event.type === "work_item_stopped" && !event.implicit) {
+      const sessionId = event.session_id ?? takenUpBy.get(event.work_item_id);
+      const open4 = sessionId === void 0 ? void 0 : openBySession.get(sessionId);
+      if (open4 && !open4.takesUp) {
+        open4.stopped = true;
+        Object.assign(open4.input, { role: "stop", work_item_id: null, after_delivery: false });
+      }
+      continue;
+    }
+    const before = "session_id" in event && typeof event.session_id === "string" ? lastOfSession.get(event.session_id) : void 0;
+    if (event.type === "session_bound" || event.type === "work_trace") lastOfSession.set(event.session_id, event);
     if (event.type === "session_bound") {
+      takenUpBy.set(event.work_item_id, event.session_id);
       const open4 = openBySession.get(event.session_id);
       if (open4?.takesUp) {
         open4.input.work_item_id = event.work_item_id;
@@ -20448,12 +20464,18 @@ function ownerInputsOf(events) {
       if (latest) latest.changed_work_after = true;
     }
     const open3 = openBySession.get(event.session_id);
-    if (!open3 || open3.takesUp || !event.tool || !isActingDrillmasterTool(event.tool)) continue;
-    const takeUp = TAKE_UP_TOOL.exec(event.tool)?.[1];
-    if (takeUp) {
-      open3.input.role = currentToolName(takeUp) === "work_item_start" ? "start" : "resume";
+    const tookUpNothing = (event.hook === "PostToolUse" || event.hook === "PostToolUseFailure") && !(before?.type === "session_bound");
+    if (open3?.takesUp && TAKE_UP_TOOL.test(event.tool ?? "") && tookUpNothing) {
+      delete open3.takesUp;
+      open3.input.role = open3.stopped ? "stop" : "input";
+      continue;
+    }
+    if (!open3 || open3.takesUp || !event.tool || !isActingDrillmasterTool(event.tool) || STOP_TOOL.test(event.tool)) continue;
+    const takeUp2 = TAKE_UP_TOOL.exec(event.tool)?.[1];
+    if (takeUp2) {
+      open3.input.role = currentToolName(takeUp2) === "work_item_start" ? "start" : "resume";
       open3.takesUp = open3.input.role;
-      if (event.hook === "PostToolUse" && event.work_item_id) {
+      if (event.hook === "PostToolUse" && event.work_item_id && !tookUpNothing) {
         open3.input.work_item_id = event.work_item_id;
         open3.input.after_delivery = deliveredItems.has(event.work_item_id);
         settle2(event.session_id);
@@ -20493,9 +20515,9 @@ function takeUpsOf(events, workItemId) {
   }
   return takeUps;
 }
-function ownerKeyCandidates(events, takeUp) {
-  const before = events.slice(0, events.indexOf(takeUp)).filter((event) => event.type === "work_trace" && event.session_id === takeUp.session_id);
-  const role = currentToolName(TAKE_UP_TOOL.exec(takeUp.tool ?? "")?.[1] ?? "") === "work_item_start" ? "start" : "resume";
+function ownerKeyCandidates(events, takeUp2) {
+  const before = events.slice(0, events.indexOf(takeUp2)).filter((event) => event.type === "work_trace" && event.session_id === takeUp2.session_id);
+  const role = currentToolName(TAKE_UP_TOOL.exec(takeUp2.tool ?? "")?.[1] ?? "") === "work_item_start" ? "start" : "resume";
   const promptIndex = before.findLastIndex((trace) => trace.hook === "UserPromptSubmit");
   const prompt = before[promptIndex];
   const candidates = [];
@@ -20511,7 +20533,7 @@ function ownerKeyCandidates(events, takeUp) {
   }
   return candidates;
 }
-var ownerKeyCandidatesOf = (events, workItemId) => takeUpsOf(events, workItemId).flatMap((takeUp) => ownerKeyCandidates(events, takeUp));
+var ownerKeyCandidatesOf = (events, workItemId) => takeUpsOf(events, workItemId).flatMap((takeUp2) => ownerKeyCandidates(events, takeUp2));
 
 // src/core/versions.ts
 var toSemver = (version2) => typeof version2 === "number" ? `${version2}.0.0` : String(version2);
@@ -21135,7 +21157,7 @@ function foldState(events) {
         state.ownerAsked[event.tool_use_id] = event.questions;
         break;
       case "session_registered":
-        state.sessions[event.session_id] ??= { session_id: event.session_id, work_item_id: null };
+        state.sessions[event.session_id] ??= newSession(event.session_id);
         break;
       case "work_item_started": {
         const named = namedOf(event);
@@ -21157,6 +21179,9 @@ function foldState(events) {
           artifacts: [],
           labels: {},
           sessions: [],
+          held_by: null,
+          taken_up_in_call: false,
+          stopped: null,
           started_at: event.at,
           traces: 0,
           reports: 0,
@@ -21174,6 +21199,7 @@ function foldState(events) {
           owner_gates_for_drillmaster: [],
           post_mortems: []
         };
+        if (event.session_id) takeUp(state, state.workItems[event.work_item_id], event.session_id, event.at, true);
         break;
       }
       case "work_item_edited": {
@@ -21233,6 +21259,7 @@ function foldState(events) {
           item.summary = event.summary ?? null;
           item.artifacts.push(...event.artifacts ?? []);
         }
+        if (item) item.held_by = null;
         break;
       }
       case "work_item_abandoned": {
@@ -21243,11 +21270,23 @@ function foldState(events) {
           item.pending_gate = null;
           item.pending_skip = null;
         }
+        if (item) item.held_by = null;
         break;
       }
       case "work_item_resumed": {
         const item = state.workItems[event.work_item_id];
-        if (item) Object.assign(item, { token_hash: event.token_hash, target_stage_guid: event.target_stage_guid ?? null, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1 });
+        if (item) {
+          Object.assign(item, { token_hash: event.token_hash, target_stage_guid: event.target_stage_guid ?? null, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1, stopped: null });
+          if (event.session_id) takeUp(state, item, event.session_id, event.at, true);
+        }
+        break;
+      }
+      case "work_item_stopped": {
+        const item = state.workItems[event.work_item_id];
+        if (item) {
+          release(state, item, "stopped", event.at);
+          item.stopped = { at: event.at, why: event.why, stage: event.stage, step: event.step, implicit: event.implicit ?? null };
+        }
         break;
       }
       case "work_item_updated": {
@@ -21320,10 +21359,10 @@ function foldState(events) {
         break;
       }
       case "session_bound": {
-        const session = state.sessions[event.session_id] ??= { session_id: event.session_id, work_item_id: null };
-        session.work_item_id = event.work_item_id;
         const item = state.workItems[event.work_item_id];
-        if (item && !item.sessions.includes(event.session_id)) item.sessions.push(event.session_id);
+        if (item?.taken_up_in_call) break;
+        if (item) takeUp(state, item, event.session_id, event.at, false);
+        else (state.sessions[event.session_id] ??= newSession(event.session_id)).work_item_id = event.work_item_id;
         break;
       }
       case "work_trace":
@@ -21418,6 +21457,28 @@ function stepGuidOfItem(state, item, stage, step) {
   const workflow = findVersion(state, item.workflow_version);
   return workflow ? stepGuidAt(workflow, stage, step) : void 0;
 }
+var newSession = (sessionId) => ({ session_id: sessionId, work_item_id: null, left: null });
+function takeUp(state, item, sessionId, at, inCall) {
+  const session = state.sessions[sessionId] ??= newSession(sessionId);
+  item.taken_up_in_call = inCall;
+  if (item.held_by && item.held_by !== sessionId) moveOff(state, item, item.held_by, "taken_over", at);
+  for (const other of Object.values(state.workItems)) if (other !== item && other.held_by === sessionId) other.held_by = null;
+  if (item.status === "active") item.held_by = sessionId;
+  session.work_item_id = item.work_item_id;
+  session.left = null;
+  if (!item.sessions.includes(sessionId)) item.sessions.push(sessionId);
+}
+function release(state, item, how, at) {
+  if (item.held_by) moveOff(state, item, item.held_by, how, at);
+  item.held_by = null;
+}
+function moveOff(state, item, sessionId, how, at) {
+  const session = state.sessions[sessionId];
+  if (session?.work_item_id !== item.work_item_id) return;
+  session.work_item_id = null;
+  session.left = { work_item_id: item.work_item_id, how, at };
+}
+var heldItemOf = (state, sessionId) => Object.values(state.workItems).find((item) => item.held_by === sessionId && item.status === "active");
 var findWorkItemByTokenHash = (state, tokenHash) => Object.values(state.workItems).find((item) => item.token_hash === tokenHash);
 function workReportsOf(events, workItemId, atStep) {
   return events.filter(
@@ -21600,6 +21661,7 @@ function isPublishMoment(event) {
     case "owner_decided":
     case "work_item_delivered":
     case "work_item_abandoned":
+    case "work_item_stopped":
     case "post_mortem_written":
     case "work_item_updated":
     case "work_item_edited":
@@ -22902,6 +22964,7 @@ export {
   findRule,
   questionKeyOf,
   foldState,
+  heldItemOf,
   findWorkItemByTokenHash,
   workReportsOf,
   workTracesOf,

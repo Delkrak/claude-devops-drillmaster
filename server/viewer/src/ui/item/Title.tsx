@@ -40,7 +40,7 @@ const styles = stylex.create({
  * A work item's key and title (issue #39), its state, its labels and its description. An old item
  * may have a key and no title, or a title and no key; `issue` names one with neither.
  */
-export function ItemTitle({ itemKey, title, issue, state, labels, description }: { itemKey: string | null; title: string; issue: string; state: ReactNode; labels?: ReactNode; description: string }) {
+export function ItemTitle({ itemKey, title, issue, state, labels, notes, description }: { itemKey: string | null; title: string; issue: string; state: ReactNode; labels?: ReactNode; notes?: ReactNode; description: string }) {
   return (
     <header {...stylex.props(styles.card)}>
       <div {...stylex.props(styles.title)}>
@@ -62,6 +62,7 @@ export function ItemTitle({ itemKey, title, issue, state, labels, description }:
         </span>
       </div>
       {labels}
+      {notes}
       {description && (
         <div {...stylex.props(styles.description)}>
           <Markdown text={description} />

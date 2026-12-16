@@ -10,7 +10,7 @@ import { frictionJudgementsOf, ownerInputsOf, ownerKeyCandidatesOf, type OwnerIn
 import { extractFirstJsonObject, InvalidAnswer, labelRecordsOf, recordsOfNoItem } from './review.js'
 import { InvalidReference, newGuid, parseRef, refOfGuid, resolveRef, stepGuidAt, stepPosition, type RefKind } from './refs.js'
 import { namedLabelsOf, type ProjectState, type StagedState, type WorkItemState } from './state.js'
-import type { PostMortemArgs } from './work.js'
+import { holdingOf, sessionsLastActive, type PostMortemArgs } from './work.js'
 import { bumpVersion, GateKind, isMeasureOf, JudgedMeasure, PolicyRule, ToolCapture, SkipDecider, UpdateLevel, WorkflowDocument, workflowForReading, WorkItemLabel, type VersionLevel } from './workflow.js'
 import { conditionText, labelsOf, parseCondition, renameLabel } from './conditions.js'
 import { isOldCondition, labelConditionOf, labelsOfInputs } from './labels.js'
@@ -566,6 +566,9 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
   // Work items Owner had abandoned since the last retrospective (issue #44): what happened on them counts too.
   const recentAbandoned = Object.values(state.workItems).filter((item) => item.status === 'abandoned' && item.abandoned!.at > lastRetroAt)
   const recentItemIds = new Set([...recentDelivered, ...openItems, ...recentAbandoned].map((item) => item.work_item_id))
+  const lastActive = sessionsLastActive(events)
+  const recentlyStopped = openItems.filter((item) => item.stopped && item.stopped.at > lastRetroAt)
+  const refusedTakeUps = events.filter((event) => event.type === 'take_up_refused' && event.at > lastRetroAt).length
   const recentItemEvents = events.filter((event) => 'work_item_id' in event && event.work_item_id && recentItemIds.has(event.work_item_id))
   const frictionJudgements = frictionJudgementsOf(events)
   // What Owner said since the last retrospective counts on any work item: a discussion before this one is often in a session still on a delivered one.
@@ -601,7 +604,7 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
     .filter((record) => record.at > lastRetroAt)
     .map((record) => `- start refused, no work item: ${JSON.stringify(record)}`)
   const reportLines = [
-    ...recentItemEvents.filter((event) => ['work_reported', 'gate_verdict', 'review_failed', 'post_mortem_written', 'work_item_abandoned', 'labels_checked', 'labels_needed'].includes(event.type)).map((event) => `- ${JSON.stringify(event)}`),
+    ...recentItemEvents.filter((event) => ['work_reported', 'gate_verdict', 'review_failed', 'post_mortem_written', 'work_item_abandoned', 'work_item_stopped', 'labels_checked', 'labels_needed'].includes(event.type)).map((event) => `- ${JSON.stringify(event)}`),
     ...startRecordLines,
     ...refusedStartLines,
   ]
@@ -651,7 +654,9 @@ export function buildRetroPrompt(state: ProjectState, events: readonly Drillmast
     '',
     `Delivered work items since the last retrospective: ${recentDelivered.map((item) => `${item.work_item_id} (${item.issue})`).join(', ') || 'none'}`,
     `Work items abandoned since the last retrospective, ended early as Owner said, each with the step it stopped at and the reason (a reason may say the work shipped but was never closed out: that is not abandonment; they count in no measure, their reports, post mortems and Owner's words below count): ${recentAbandoned.map((item) => `${item.work_item_id} (${item.issue}) at ${item.abandoned!.stage === null ? 'delivery' : `step ${item.abandoned!.stage}.${item.abandoned!.step}`}: ${JSON.stringify(item.abandoned!.why)}`).join(', ') || 'none'}`,
-    `Open work items, partly done (their reports and Owner's words below count too): ${openItems.map((item) => `${item.work_item_id} (${item.issue}) at ${item.stage === null ? 'delivery' : `step ${item.stage}.${item.step}`}`).join(', ') || 'none'}`,
+    `Open work items, partly done (their reports and Owner's words below count too): ${openItems.map((item) => `${item.work_item_id} (${item.issue}) at ${item.stage === null ? 'delivery' : `step ${item.stage}.${item.step}`}${holdingNote(item, lastActive)}`).join(', ') || 'none'}`,
+    `Work items stopped since the last retrospective and still open (issue #54: Agent stopped work on them, or its session took up another without stopping, "left without a stop"): ${recentlyStopped.map(stoppedLine).join(', ') || 'none'}`,
+    `Take-ups refused because the session held another open work item: ${refusedTakeUps}`,
     '',
     "Owner's inputs (chat prompts) since the last retrospective, each where it belongs; a prompt Drillmaster read as Owner's decision on a gate, skip, hand-in or (before labels) an input is marked so:",
     ...(ownerInputLines.length ? ownerInputLines : ['- none']),
@@ -721,7 +726,21 @@ export function buildStageReviewPrompt(state: ProjectState, events: readonly Dri
   ].join('\n')
 }
 
-const ROLE_LABELS: Record<OwnerInput['role'], string> = { start: 'started it', resume: 'took it up again', retrospective: 'called a retrospective', decision: 'decided in chat', input: 'input' }
+/** An open item in the retrospective's list: stopped, or held by a session and when it was last active (issue #54). */
+function holdingNote(item: WorkItemState, lastActive: ReadonlyMap<string, string>) {
+  const holding = holdingOf(item, lastActive)
+  if (holding.stopped) return ' (stopped)'
+  return holding.held ? ` (${holding.held})` : ''
+}
+
+/** A stopped item in the retrospective: where and when, and why, or that its session left it without a stop. */
+function stoppedLine(item: WorkItemState) {
+  const stopped = item.stopped!
+  const at = stopped.stage === null ? 'delivery' : `step ${stopped.stage}.${stopped.step}`
+  return `${item.work_item_id} (${item.issue}) at ${at}, ${stopped.implicit ? `left without a stop, ${stopped.at}` : stopped.at}: ${JSON.stringify(stopped.why)}`
+}
+
+const ROLE_LABELS: Record<OwnerInput['role'], string> = { start: 'started it', resume: 'took it up again', retrospective: 'called a retrospective', decision: 'decided in chat', stop: 'Agent stopped work on its work item after it', input: 'input' }
 
 /** An input with the verdict of the friction judge Drillmaster 0.3 had, when it judged it. */
 function ownerInputLine(input: OwnerInput, frictionJudgement: { friction: boolean; why: string } | undefined) {

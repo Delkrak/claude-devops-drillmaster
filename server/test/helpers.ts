@@ -235,12 +235,23 @@ export async function ownerDecides(
   answerFor: (question: string) => string | { answer: string; notes: string } | undefined,
   sessionId = 's1',
 ) {
-  const asked = pendingOwnerQuestions(await app.state(dir)).filter((question) => answerFor(question.question) !== undefined)
+  const state = await app.state(dir)
+  const asked = pendingOwnerQuestions(state).filter((question) => answerFor(question.question) !== undefined)
+  // Owner's words on a work item are said in a session on it (issue #54): the session that holds it,
+  // else one of its own, bound to it; one session holds one item, so none is moved off another.
+  const sessionOf = new Map<string, string>()
   for (const workItemId of new Set(asked.flatMap((question) => ('work_item_id' in question ? [question.work_item_id] : [])))) {
-    await app.hook(dir, 'PostToolUse', { session_id: sessionId, tool_name: 'mcp__drillmaster__work_item_resume', tool_input: {}, tool_response: { work_item_id: workItemId } })
+    const holder = state.workItems[workItemId]?.held_by
+    const session = holder ?? `${sessionId}-${workItemId}`
+    sessionOf.set(workItemId, session)
+    if (!holder) await app.hook(dir, 'PostToolUse', { session_id: session, tool_name: 'mcp__drillmaster__work_item_resume', tool_input: {}, tool_response: { work_item_id: workItemId } })
   }
-  const prompt = asked.map((question) => ownerWordsFor(question, answerFor(question.question)!)).join('\n')
-  await app.hook(dir, 'UserPromptSubmit', { session_id: sessionId, prompt })
+  const wordsBySession = new Map<string, string[]>()
+  for (const question of asked) {
+    const session = 'work_item_id' in question ? sessionOf.get(question.work_item_id)! : sessionId
+    wordsBySession.set(session, [...(wordsBySession.get(session) ?? []), ownerWordsFor(question, answerFor(question.question)!)])
+  }
+  for (const [session, words] of wordsBySession) await app.hook(dir, 'UserPromptSubmit', { session_id: session, prompt: words.join('\n') })
   const lines: string[] = await (app as unknown as { decideFromOwnerWords(dir: string, isOfInterest: () => boolean): Promise<string[]> }).decideFromOwnerWords(dir, () => true)
   return lines.join(' ')
 }
