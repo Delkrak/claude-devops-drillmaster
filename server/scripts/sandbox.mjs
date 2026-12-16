@@ -2,7 +2,7 @@
 // A sandbox to test this checkout's plugin build in real Claude Code: a throwaway project with its
 // own Drillmaster home and repository, so nothing touches Owner's own projects.
 //
-//   node server/scripts/sandbox.mjs create <dir> [--worktree] [--plain] [--objective <text>] [--seed] [--reviewer <value>]
+//   node server/scripts/sandbox.mjs create <dir> [--worktree] [--plain] [--objective <text>] [--seed [--history <items>]] [--reviewer <value>]
 //   node server/scripts/sandbox.mjs start  <dir> [--where project|worktree|plain] [--continue] [--reviewer <value>] [--plugin <dir>]
 //   node server/scripts/sandbox.mjs stop   <dir>
 //   node server/scripts/sandbox.mjs remove <dir>
@@ -12,7 +12,9 @@
 //   <dir>/not-a-project, a plain folder. --seed gives the project workflow 1.0.0 from
 //   sandbox-seed.json (plan, build and deliver), staged, handed in, approved by its number and
 //   applied through the plugin's own tools and hooks; it asks the real reviewer (claude) unless
-//   --reviewer says otherwise, and takes a minute or two.
+//   --reviewer says otherwise, and takes a minute or two. --history <items> then adds that many
+//   delivered work items, each through the whole seeded workflow with about 100 work traces (1 KB
+//   each), as a long-lived project has (issue #59): 900 items make a log of about 100 MB.
 // start: Claude in one of those folders, with this checkout as the plugin (--plugin-dir) and the
 //   sandbox's home as DRILLMASTER_HOME. It asks the real reviewer (claude), as Owner's own
 //   sessions do, unless --reviewer says otherwise (--reviewer none turns it off: then nothing
@@ -24,6 +26,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 const REPO = path.resolve(import.meta.dirname, '../..')
@@ -43,7 +46,10 @@ function readSandbox(dir) {
   return JSON.parse(readFileSync(marker, 'utf8'))
 }
 
-async function create(dir, { worktree, plain, objective, seed, reviewer }) {
+async function create(dir, { worktree, plain, objective, seed, reviewer, history }) {
+  const items = history === undefined ? 0 : Number(history)
+  if (history !== undefined && !(Number.isInteger(items) && items > 0)) throw new Error(`--history takes a number of work items, not ${history}.`)
+  if (items && !seed) throw new Error('--history adds work items that went through the seed workflow: use it with --seed.')
   if (existsSync(dir) && readdirSync(dir).length) throw new Error(`${dir} exists and isn't empty: pick another folder, or remove that sandbox first.`)
   const project = path.join(dir, FOLDERS.project)
   const repository = path.join(dir, 'drillmaster.git')
@@ -65,6 +71,7 @@ async function create(dir, { worktree, plain, objective, seed, reviewer }) {
   if (worktree) git(project, 'worktree', 'add', '--quiet', path.join(dir, FOLDERS.worktree), '-b', 'sandbox-worktree')
   if (plain) mkdirSync(path.join(dir, FOLDERS.plain))
   if (seed) await seedWorkflow(dir, reviewer ?? 'claude')
+  if (items) await writeHistory(dir, items)
   const server = serverInfo(dir)
   console.log(`Sandbox made in ${dir}, on the plugin build in ${REPO}${server?.version ? ` (Drillmaster ${server.version})` : ''}.`)
   console.log(`Folders: project${worktree ? ', project-worktree' : ''}${plain ? ', not-a-project' : ''}.`)
@@ -108,6 +115,18 @@ async function seedWorkflow(dir, reviewer) {
     await client.close()
   }
   await stop(dir, { quiet: true })
+}
+
+/** Adds `items` delivered work items to the seeded sandbox's log, its server stopped (see sandboxHistory.ts). */
+async function writeHistory(dir, items) {
+  const { register } = await import('tsx/esm/api')
+  register()
+  const { writeHistory } = await import(pathToFileURL(path.join(REPO, 'server', 'scripts', 'sandboxHistory.ts')).href)
+  const projects = path.join(homeOf(dir), 'projects')
+  const [key] = readdirSync(projects)
+  console.log(`Writing a history of ${items} delivered work items...`)
+  const written = await writeHistory(path.join(projects, key, 'events.jsonl'), items)
+  console.log(`The project's log holds ${written.events} events.`)
 }
 
 /** The sandbox project's daemon.json, once its server has run. */
@@ -205,6 +224,7 @@ async function main(argv) {
       reviewer: { type: 'string' },
       seed: { type: 'boolean' },
       plugin: { type: 'string' },
+      history: { type: 'string' },
     },
   })
   if (!positionals[0]) throw new Error(`Usage: node ${SCRIPT} create|start|stop|remove <dir> [options]`)

@@ -5,7 +5,12 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { applyStagedChanges } from '../../src/core/stage.js'
 import { migrateWorkflow } from '../../src/core/workflow.js'
-import { tempDir } from '../helpers.js'
+import { folderKey } from '../../src/adapters/projects.js'
+import { JsonlStore } from '../../src/adapters/stores.js'
+import { Drillmaster } from '../../src/app.js'
+import type { DrillmasterEvent } from '../../src/core/events.js'
+import { writeHistory } from '../../scripts/sandboxHistory.js'
+import { seedWorkflow, tempDir, testPorts } from '../helpers.js'
 
 // The sandbox script Owner tests a PR with: made from this checkout's bundle, stopped and removed.
 
@@ -66,6 +71,41 @@ describe("the sandbox's seed workflow", () => {
   })
 })
 
+describe('the history --history writes on a seeded sandbox (issue #59)', () => {
+  it('adds delivered work items, each through the whole seed workflow, after the seed and before now', async () => {
+    const { change } = JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../../scripts/sandbox-seed.json'), 'utf8'))
+    const empty = migrateWorkflow({ version: '0.0.0', objective: { text: 'o', measures: ['gate_rejections_per_item'] }, stages: [], policies: [], inputs: [], tool_captures: [], experiments: [] } as never)
+    const { workflow } = applyStagedChanges(empty, [{ ...change, added_by: 'seed' }])
+    const dir = path.join(root.dir, 'history-project')
+    const seeded = testPorts()
+    await seedWorkflow(seeded, dir, workflow)
+    const projectsRoot = path.join(root.dir, 'history-home')
+    const file = path.join(projectsRoot, folderKey(dir), 'events.jsonl')
+    await mkdir(path.dirname(file), { recursive: true })
+    const seed = await seeded.store.read(folderKey(dir))
+    await writeFile(file, seed.map((event) => JSON.stringify(event)).join('\n') + '\n')
+
+    const before = Date.now()
+    expect(await writeHistory(file, 3, 10)).toMatchObject({ items: 3 })
+    const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as DrillmasterEvent)
+    expect(lines.slice(0, seed.length)).toEqual(seed)
+    const times = lines.map((event) => Date.parse(event.at))
+    expect(times).toEqual([...times].sort((a, b) => a - b))
+    expect(times.at(-1)).toBeLessThan(before)
+
+    // A server reading it, in the checking mode: the seed's workflow, and three items delivered through it.
+    const app = new Drillmaster({ ...testPorts(), store: new JsonlStore(projectsRoot) }, { checkLog: true })
+    const state = await app.state(dir)
+    expect(state.workflow?.version).toBe('1.0.0')
+    const items = Object.values(state.workItems)
+    expect(items.map((item) => [item.key, item.status])).toEqual([['#1', 'delivered'], ['#2', 'delivered'], ['#3', 'delivered']])
+    expect(new Set(items.map((item) => item.work_item_id)).size).toBe(3)
+    expect(items.every((item) => item.traces >= 10)).toBe(true)
+    const passed = (stage: number) => workflow.stages[stage - 1]!.steps.filter((step) => !step.if).map((step) => step.guid)
+    for (const item of items) expect(item.passed_step_guids).toEqual(expect.arrayContaining([...passed(1), ...passed(3)]))
+  }, 60_000)
+})
+
 describe('server/scripts/sandbox.mjs', () => {
   it('makes a sandbox: a project with .drillmaster committed, a worktree of it, a plain folder, its own home', async () => {
     const made = run('create', sandbox, '--worktree', '--plain')
@@ -118,6 +158,19 @@ describe('server/scripts/sandbox.mjs', () => {
     expect(refused.failed).toBe(true)
     expect(refused.out).toContain(`${empty} holds no plugin: it has no .claude-plugin/plugin.json.`)
     expect(refused.out).not.toContain('args=')
+  })
+
+  it('takes --history only as a number of work items, and only with --seed', () => {
+    for (const [args, refusal] of [
+      [['--history', '5'], /use it with --seed/],
+      [['--seed', '--history', 'many'], /takes a number of work items, not many/],
+    ] as const) {
+      const other = path.join(root.dir, 'refused')
+      const made = run('create', other, ...args)
+      expect(made.failed).toBe(true)
+      expect(made.out).toMatch(refusal)
+      expect(existsSync(other)).toBe(false)
+    }
   })
 
   it("won't make a sandbox in a folder that holds something", () => {

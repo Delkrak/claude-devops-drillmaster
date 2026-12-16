@@ -403,6 +403,12 @@ Tests first in each phase; each phase leaves the suite green.
   `test/fixtures/syntheticLog.ts`, shared with the guards.
 - 🟩 **Mutation checks of the randomized test:** dropping the base rule, the size-before check, or the
   placing of an earlier event each fails it within the first seeds.
+- 🟩 **`sandbox.mjs create --seed --history <items>`** (asked by Owner while testing): after the seed
+  workflow, adds that many delivered work items, each through the whole seed workflow with about
+  100 traces, so a sandbox has a long history on a simple workflow. One item goes through the
+  workflow in-process on the sandbox's own seeded events (`scripts/sandboxHistory.ts`, with the
+  tests' owner-words judge and a scripted reviewer) and is copied with its own ids, key, session
+  and times, after the seed and before now. Tested on a seeded log read in the checking mode.
 
 ### Measured after (bench.mjs, Owner's machine, same synthetic logs as on main)
 
