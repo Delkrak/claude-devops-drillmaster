@@ -353,6 +353,22 @@ export interface WorkItemArtifact {
   bytes?: number
 }
 
+/** A raw gathered event returned in `WorkItemDetailView.timeline` (secrets stripped by the server). */
+export interface WorkItemTimelineEvent {
+  id: string
+  at: string
+  type: string
+  workflow_version?: string
+  drillmaster_version?: string
+  writer?: string
+  work_item_id?: string | null
+  session_id?: string
+  stage?: number | null
+  step?: number | null
+  step_guid?: string
+  [key: string]: unknown
+}
+
 export interface WorkItemDetailView {
   item: {
     work_item_id: string
@@ -360,6 +376,11 @@ export interface WorkItemDetailView {
     pr?: string | null
     artifacts?: (WorkItemArtifact | string)[]
   }
+  workflow?: {
+    version: string
+    stages: { n: number; guid: string; name: string; steps: { n: number; guid: string; name: string }[] }[]
+  }
+  timeline?: WorkItemTimelineEvent[]
 }
 
 export interface ComponentHistoryEntry {

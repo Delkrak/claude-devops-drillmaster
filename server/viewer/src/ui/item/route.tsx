@@ -443,8 +443,20 @@ export const PolicyItem = ({ ruleRef, text, checkedBy }: { ruleRef: string; text
   </li>
 )
 
-export const DeeperButton = ({ onOpen, active = false, children }: { onOpen: () => void; active?: boolean; children: ReactNode }) => (
-  <button type="button" onClick={onOpen} aria-pressed={active} {...stylex.props(styles.more, active && styles.moreActive)}>
+export const DeeperButton = ({
+  onOpen,
+  active = false,
+  testId,
+  tip,
+  children,
+}: {
+  onOpen: () => void
+  active?: boolean
+  testId?: string
+  tip?: string
+  children: ReactNode
+}) => (
+  <button type="button" data-testid={testId} data-tip={tip} onClick={onOpen} aria-pressed={active} {...stylex.props(styles.more, active && styles.moreActive)}>
     {children}
   </button>
 )

@@ -6,9 +6,11 @@ import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { StepProcess, WorkflowPageStage } from '../../types'
 import { Loading } from '../../ui/Loading'
 import { Markdown } from '../../ui/Markdown'
+import { DeeperButton } from '../../ui/item/route'
 import { ItemLabels } from '../item/Labels'
 import { Route, type OpenedDepths } from '../item/Route'
 import type { DetailDepth } from '../item/StepDetail'
+import { WorkItemTimelineModal } from '../item/TimelineModal'
 import { ItemState } from '../WorkItemPage'
 
 const styles = stylex.create({
@@ -130,6 +132,11 @@ const styles = stylex.create({
     fontSize: font.sizeXs,
     color: colors.dim,
   },
+  footActions: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: space.sm,
+  },
   pageLink: {
     fontSize: font.sizeXs,
     fontWeight: font.weightBold,
@@ -164,9 +171,11 @@ export function WorkItemModal({
 }) {
   const loaded = usePolled(() => api.workItemPage(projectId, workItemId, at), `${projectId}/${workItemId}@${at ?? 'now'}`, at ? null : undefined, projectId)
   const [opened, setOpened] = useState<OpenedDepths>(new Map())
+  const [timelineOpen, setTimelineOpen] = useState(false)
 
   useEffect(() => {
     setOpened(new Map())
+    setTimelineOpen(false)
   }, [workItemId])
 
   useEffect(() => {
@@ -243,11 +252,24 @@ export function WorkItemModal({
 
         <footer {...stylex.props(styles.foot)}>
           <span {...stylex.props(styles.footHint)}>Esc to close</span>
-          <a href={itemHref} onClick={onClose} data-testid="work-item-popup-page-link" {...stylex.props(styles.pageLink)}>
-            open full page ›
-          </a>
+          <div {...stylex.props(styles.footActions)}>
+            {page && (
+              <DeeperButton
+                testId="open-timeline-btn"
+                tip="See all gathered information in a timeline with approximate token usage"
+                active={timelineOpen}
+                onOpen={() => setTimelineOpen(true)}
+              >
+                gathered timeline ›
+              </DeeperButton>
+            )}
+            <a href={itemHref} onClick={onClose} data-testid="work-item-popup-page-link" {...stylex.props(styles.pageLink)}>
+              open full page ›
+            </a>
+          </div>
         </footer>
       </section>
+      {page && timelineOpen && <WorkItemTimelineModal projectId={projectId} page={page} at={at} onClose={() => setTimelineOpen(false)} />}
     </div>
   )
 }

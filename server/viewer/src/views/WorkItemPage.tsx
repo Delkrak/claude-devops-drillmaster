@@ -3,7 +3,7 @@ import { api, usePolled } from '../api'
 import { href } from '../router'
 import { dayAndTime } from '../time'
 import type { StepProcess, WorkflowPageStage, WorkItemPage as Page } from '../types'
-import { RouteColumn } from '../ui/item/route'
+import { DeeperButton, RouteColumn } from '../ui/item/route'
 import { ItemTitle, Strong } from '../ui/item/Title'
 import { Loading } from '../ui/Loading'
 import { Shell } from '../ui/Shell'
@@ -13,6 +13,7 @@ import { Tip } from '../ui/workflow/Tip'
 import { ItemLabels } from './item/Labels'
 import { Route, type OpenedDepths } from './item/Route'
 import type { DetailDepth } from './item/StepDetail'
+import { WorkItemTimelineModal } from './item/TimelineModal'
 import { keyMeasuresOf } from './measures'
 import { ProjectNav, stagedIndicatorOf } from './ProjectNav'
 
@@ -83,9 +84,11 @@ export function WorkItemPage({ projectId, workItemId, at }: { projectId: string;
     return map
   }, [loadedWorkflow])
   const [opened, setOpened] = useState<OpenedDepths>(new Map())
+  const [timelineOpen, setTimelineOpen] = useState(false)
 
   useEffect(() => {
     setOpened(new Map())
+    setTimelineOpen(false)
   }, [workItemId])
 
   const onOpen = (key: string, depth: DetailDepth | null) =>
@@ -114,9 +117,20 @@ export function WorkItemPage({ projectId, workItemId, at }: { projectId: string;
               title={loadedPage.title}
               issue={loadedPage.issue}
               state={<ItemState page={loadedPage} />}
+              actions={
+                <DeeperButton
+                  testId="open-timeline-btn"
+                  tip="See all gathered information in a timeline with approximate token usage"
+                  active={timelineOpen}
+                  onOpen={() => setTimelineOpen(true)}
+                >
+                  gathered timeline ›
+                </DeeperButton>
+              }
               labels={<ItemLabels labels={loadedPage.labels} records={loadedPage.label_records} />}
               description={loadedPage.description}
             />
+            {timelineOpen && <WorkItemTimelineModal projectId={projectId} page={loadedPage} at={at} onClose={() => setTimelineOpen(false)} />}
             <Route
               projectId={projectId}
               page={loadedPage}
