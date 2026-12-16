@@ -383,7 +383,7 @@ Tests first in each phase; each phase leaves the suite green.
 6. 🟩 Version (from the Dispatcher, by the PR's place in the stack), typecheck, full suite, viewer
    tests, `npm run bundle` (SOURCES.sha256 matches). The before and after tables from
    `bench.mjs` in the PR.
-7. 🟥 Sandbox (`sandbox-test` skill) with `--reviewer claude`, and a test guide: use a project
+7. 🟩 Sandbox (`sandbox-test` skill) with `--reviewer claude`, and a test guide: use a project
    with a long synthetic history and feel the hooks and the viewer.
 
 ## Changed while building
