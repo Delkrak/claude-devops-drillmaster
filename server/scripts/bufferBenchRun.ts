@@ -1,12 +1,14 @@
 // The body of scripts/bench-buffer.mjs: see there.
 import { execFileSync } from 'node:child_process'
-import { copyFile, stat } from 'node:fs/promises'
+import { copyFile, mkdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { parseArgs } from 'node:util'
 import { RepositoryPublisher } from '../src/adapters/repositoryPublisher.js'
 import { JsonlStore } from '../src/adapters/stores.js'
 import type { DrillmasterEvent } from '../src/core/events.js'
+import { filesOfWriter, LAYOUT, pinFile } from '../src/core/repositoryLayout.js'
+import { foldState } from '../src/core/state.js'
 import { ProjectLog } from '../src/projectLog.js'
 import { VERSION } from '../src/version.js'
 import { writeSyntheticLog } from '../test/fixtures/syntheticLog.js'
@@ -65,19 +67,32 @@ try {
   const megabytes = ((await stat(file)).size / 1e6).toFixed(1)
   console.log(`Synthetic project: ${items} work items, ${events.length} events, ${megabytes} MB of events.jsonl (in ${root.dir}, removed after)`)
 
+  // The repository written as a publish would lay it out, in one commit: a publish of each item
+  // runs dozens of git processes, which on Windows takes minutes for a few hundred items.
   const remote = path.join(root.dir, 'drillmaster.git')
   execFileSync('git', ['init', '--bare', '--quiet', '--initial-branch=main', remote])
   const place = { url: remote, folder: 'synthetic' }
-  const publisher = RepositoryPublisher.forProject(projectsRoot, key, place, WRITER)
-  const init = events.find((event) => event.type === 'project_initialized')!
   const [, setUpMs] = await timed(async () => {
-    await publisher.setUp((init as { workflow: never }).workflow, VERSION)
-    await publisher.publish(events)
-    gitReport('set up and publish')
+    const work = path.join(root.dir, 'writing')
+    execFileSync('git', ['init', '--quiet', '--initial-branch=main', work])
+    const layout = filesOfWriter(events, foldState(events), place.folder, WRITER)
+    const files: Record<string, string | Buffer> = { ...layout.project, ...layout.versions, [pinFile(place.folder)]: JSON.stringify({ drillmaster_version: VERSION, layout: LAYOUT }, null, 2) + '\n' }
+    for (const entry of layout.items) Object.assign(files, entry.files)
+    for (const [filePath, content] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(work, filePath)), { recursive: true })
+      await writeFile(path.join(work, filePath), content)
+    }
+    const run = (...args: string[]) => execFileSync('git', ['-c', 'user.name=bench', '-c', 'user.email=bench@localhost', '-c', 'core.autocrlf=false', ...args], { cwd: work, maxBuffer: 1024 * 1024 * 1024 })
+    run('add', '-A')
+    run('commit', '--quiet', '-m', 'synthetic project')
+    run('push', '--quiet', remote, 'main')
+    await RepositoryPublisher.forProject(projectsRoot, key, place, WRITER).ensureClone()
   })
-  const branches = execFileSync('git', ['for-each-ref', '--format=%(refname)'], { cwd: remote, encoding: 'utf8' }).trim().split('\n').length
-  const objects = execFileSync('git', ['count-objects', '-vH'], { cwd: path.join(projectsRoot, key, 'repository.git'), encoding: 'utf8' })
-  console.log(`Repository: ${branches} branches; the clone's ${objects.match(/size(?:-pack)?: .*/g)?.join(', ')}; written in ${ms(setUpMs)}\n`)
+  const publisher = RepositoryPublisher.forProject(projectsRoot, key, place, WRITER)
+  const cloneDir = path.join(projectsRoot, key, 'repository.git')
+  const objects = execFileSync('git', ['count-objects', '-vH'], { cwd: cloneDir, encoding: 'utf8' })
+  console.log(`Repository: the clone's ${objects.match(/size(?:-pack)?: .*/g)?.join(', ')}; written in ${ms(setUpMs)}\n`)
+  gitReport('the set up')
 
   const source = { writer: WRITER, read: () => publisher.localEvents() }
 
