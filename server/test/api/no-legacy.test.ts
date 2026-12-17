@@ -112,6 +112,10 @@ describe('the tools on a log from before 0.24 (issue #66)', () => {
 
   it('loads it, applies the staged change it left once handed in again, and writes no legacy field', async () => {
     const { app, ports } = await project()
+    // As the app reads it, Agent's old post mortem has no experiment reflections, in either shape.
+    const timeline = workItemView(await app.events(DIR), firstItem!)!.timeline
+    expect(timeline.filter((event) => event.type === 'post_mortem_written')).toHaveLength(2)
+    expect(JSON.stringify(timeline)).not.toMatch(LEGACY_KEYS)
     const applied = await stageAndApply(app, ports.reviewer, DIR, [{ change: 'say more in step 1.1', ops: [{ op: 'change_step', step: '1.1', instruction: 'Run the tests, and say what they cover.' }] }], { sessionId: SESSION })
     expect(applied.isError).toBeUndefined()
     const events = await app.events(DIR)

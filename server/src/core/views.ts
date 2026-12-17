@@ -147,6 +147,11 @@ function timelineEvent(event: DrillmasterEvent): DrillmasterEvent[] {
     return event.measured ? [{ id: event.id, at: event.at, type: 'measures_judged', work_item_id: event.work_item_id, measured: event.measured, ...(event.judged_through ? { judged_through: event.judged_through } : {}) }] : []
   if (event.type === 'late_measures_judged') return [{ id: event.id, at: event.at, type: 'measures_judged', work_item_id: event.work_item_id, measured: event.measured, judged_through: event.through }]
   if (event.type === 'owner_inputs_judged' || event.type === 'friction_placed') return []
+  // Agent's experiment reflections went with the experiments (issue #66): the log keeps them, byte for byte, and nothing shows them.
+  if (event.type === 'post_mortem_written' && 'experiment_reflections' in event) {
+    const { experiment_reflections: _reflections, ...shown } = event
+    return [shown]
+  }
   return [event]
 }
 

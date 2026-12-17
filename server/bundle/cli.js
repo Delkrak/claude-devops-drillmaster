@@ -11179,6 +11179,10 @@ function timelineEvent(event) {
     return event.measured ? [{ id: event.id, at: event.at, type: "measures_judged", work_item_id: event.work_item_id, measured: event.measured, ...event.judged_through ? { judged_through: event.judged_through } : {} }] : [];
   if (event.type === "late_measures_judged") return [{ id: event.id, at: event.at, type: "measures_judged", work_item_id: event.work_item_id, measured: event.measured, judged_through: event.through }];
   if (event.type === "owner_inputs_judged" || event.type === "friction_placed") return [];
+  if (event.type === "post_mortem_written" && "experiment_reflections" in event) {
+    const { experiment_reflections: _reflections, ...shown } = event;
+    return [shown];
+  }
   return [event];
 }
 function workItemView(events, workItemId) {

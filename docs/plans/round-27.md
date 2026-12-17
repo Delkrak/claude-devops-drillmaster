@@ -529,7 +529,7 @@ shows as history" and "old retrospective still shows its findings" (rewritten be
 
 ### Verification
 
-- 🟧 The Keeper copy (a clone of Keeper's Drillmaster repository in this session's scratchpad, never
+- 🟩 The Keeper copy (a clone of Keeper's Drillmaster repository in this session's scratchpad, never
   the real one) on the amended build: every page shows only 0.24 features, its scoreboards keep
   their judged values, and the upgrade makes no reviewer call.
 - 🟧 The sandbox guide above becomes: on 0.23 stage, approve and run a retrospective; on 0.24 the
