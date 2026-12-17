@@ -11584,11 +11584,11 @@ var ProjectLog = class {
    * new size and id are taken in at the next look.
    */
   async trim(ids) {
-    await this.store.remove(this.projectId, ids);
     await this.inQueue(async () => {
       for (const event of this.held) if (ids.has(event.id)) this.fromRepository.set(event.id, event);
-      await this.sync();
     });
+    await this.store.remove(this.projectId, ids);
+    await this.inQueue(() => this.sync());
   }
   /** The events of the buffer: for a check before a trim. */
   bufferEvents() {

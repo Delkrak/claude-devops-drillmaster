@@ -132,6 +132,23 @@ describe('the log of a project kept in a repository', () => {
     expect(source.reads).toBe(1)
   })
 
+  it('passes its check when a read comes between the buffer rewrite of a trim and the rest of the trim', async () => {
+    const store = new MemoryStore()
+    await store.append(P, ev('mine', '2026-11-09T10:00:02.000Z', 'w_a'))
+    const log = new ProjectLog(store, P, true, sourceOf(() => ({ events: [keyed(ev('r1', '2026-11-09T10:00:01.000Z', 'w_a'), 0)], waitingFor: [], ownWaitingFor: [] })))
+    await log.events()
+    const remove = store.remove.bind(store)
+    let between: Promise<unknown> = Promise.resolve()
+    store.remove = async (projectId, ids) => {
+      await remove(projectId, ids)
+      between = log.snapshot()
+      await between
+    }
+    await log.trim(new Set(['mine']))
+    await between
+    expect((await log.events()).map((event) => event.id)).toEqual(['r1', 'mine'])
+  })
+
   it('takes imports into memory only, and orders a tie by writer, file and line', async () => {
     const store = new MemoryStore()
     const at = '2026-11-09T10:00:00.000Z'
