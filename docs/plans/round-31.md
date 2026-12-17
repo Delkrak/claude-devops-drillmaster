@@ -387,9 +387,8 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
 - 🟧 **Q1. The tool's name.** Owner: `query_logs`, "it looks like its a query tool you are
   creating, not a reading tool".
-- 🟧 **Q2. Records or raw events?** Recommendation: records (D3), stable and readable, which
-  leave out internals. Raw events would show everything as stored, but their shapes changed
-  across versions and carry legacy and secret fields.
+- 🟧 **Q2. Records or raw events?** Owner: records (D3), stable and readable, which leave out
+  internals; no raw events.
 - 🟧 **Q3. Tool calls of every tool, or only failures and Drillmaster's?** Recommendation: every
   tool's calls, but only when asked for by name (`kinds: ["tool_call"]`), so a plain query is not
   flooded. They show how the work was done (R11, R12).
