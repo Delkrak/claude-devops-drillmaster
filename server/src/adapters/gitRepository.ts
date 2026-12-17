@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -6,6 +6,10 @@ import path from 'node:path'
 import { gitBlobId } from '../core/repositoryLayout.js'
 
 const GIT_TIMEOUT_MS = 60_000
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+/** A fetch that met a ref another git process held is tried once more after this. */
+const FETCH_RETRY_MS = 500
+const REF_LOCKED = /cannot lock ref|Unable to create '[^']*\.lock': File exists/
 const PUSH_ATTEMPTS = 3
 const MAIN = 'main'
 const MISSING_REF = '0'.repeat(40)
@@ -21,7 +25,7 @@ export interface RefFile {
 
 /**
  * Parses `git cat-file --batch` output as it streams in: `<id> <type> <size>\n<bytes>\n` per
- * object, or `<id> missing\n`. No buffer limit applies, unlike execFile's maxBuffer.
+ * object, or `<id> missing\n`. No output limit applies, unlike the git runner's.
  */
 class BatchReader {
   private pending: Buffer = Buffer.alloc(0)
@@ -47,6 +51,22 @@ class BatchReader {
   }
 }
 
+export interface GitRepositoryOptions {
+  /** How long one git command may run before it is ended (tests make it short). */
+  timeoutMs?: number
+  /** Called once when a fetch met a locked ref, before it is tried again (a test seam). */
+  beforeFetchRetry?: () => void | Promise<void>
+}
+
+/**
+ * Starts git. On Windows detached, so that it is not in the server's job object: a server ended
+ * there (a stop, an upgrade) is ended at once, and without this its git would end with it, possibly
+ * inside a ref update, leaving a `.lock` that fails every later fetch in the clone. Only on Windows:
+ * elsewhere a killed parent never ended its children, and a detached git would have no terminal, so
+ * ssh could no longer ask Owner for a passphrase, nor Ctrl-C stop an upgrade's git.
+ */
+const startGit = (args: string[], options: { cwd?: string; env: NodeJS.ProcessEnv }) => spawn('git', args, { ...options, detached: process.platform === 'win32', windowsHide: true })
+
 interface GitRun {
   args: string[]
   input?: string | Buffer
@@ -62,6 +82,7 @@ export class GitRepository {
   constructor(
     private readonly cloneDir: string,
     private readonly remote: string,
+    private readonly options: GitRepositoryOptions = {},
   ) {}
 
   private gitEnv(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -75,22 +96,42 @@ export class GitRepository {
 
   private git({ args, input, env, allowFailure }: GitRun): Promise<{ ok: boolean; stdout: string; stderr: string }> {
     return new Promise((resolve, reject) => {
-      const child = execFile(
-        'git',
-        args,
-        {
-          cwd: existsSync(this.cloneDir) ? this.cloneDir : undefined,
-          env: this.gitEnv(env),
-          timeout: GIT_TIMEOUT_MS,
-          maxBuffer: 64 * 1024 * 1024,
-          windowsHide: true,
-        },
-        (error, stdout, stderr) => {
-          if (error && !allowFailure) reject(new GitError(`git ${args.join(' ')}: ${(stderr || error.message).trim()}`))
-          else resolve({ ok: !error, stdout: stdout.toString(), stderr: stderr.toString() })
-        },
-      )
-      if (input !== undefined) child.stdin?.end(input)
+      const command = `git ${args.join(' ')}`
+      const child = startGit(args, { cwd: existsSync(this.cloneDir) ? this.cloneDir : undefined, env: this.gitEnv(env) })
+      const stdout: Buffer[] = []
+      const stderr: Buffer[] = []
+      let size = 0
+      let failure: string | undefined
+      let settled = false
+      const settle = (ok: boolean, why?: string) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        const out = { ok, stdout: Buffer.concat(stdout).toString('utf8'), stderr: Buffer.concat(stderr).toString('utf8') }
+        if (!ok && !allowFailure) reject(new GitError(`${command}: ${(out.stderr || why || '').trim()}`))
+        else resolve(out)
+      }
+      const end = (why: string) => {
+        failure ??= why
+        child.kill()
+      }
+      const timer = setTimeout(() => end(`timed out after ${(this.options.timeoutMs ?? GIT_TIMEOUT_MS) / 1000}s`), this.options.timeoutMs ?? GIT_TIMEOUT_MS)
+      const collect = (into: Buffer[]) => (chunk: Buffer) => {
+        size += chunk.length
+        if (size > MAX_OUTPUT_BYTES) return end(`its output passed ${MAX_OUTPUT_BYTES} bytes`)
+        into.push(chunk)
+      }
+      child.stdout.on('data', collect(stdout))
+      child.stderr.on('data', collect(stderr))
+      // No git on PATH, say: `close` may not follow.
+      child.on('error', (error) => settle(false, error.message))
+      // On `close`, not `exit`: all its output is in. One ended here settles at its exit: a helper it
+      // started (ssh, a remote helper) may hold its output open long after.
+      child.on('exit', () => failure && settle(false, failure))
+      child.on('close', (code, signal) => settle(code === 0 && !failure, failure ?? `exit ${signal ?? `code ${code}`}`))
+      // A git that exits before reading its input (EPIPE) fails on its own; the write must not crash the server.
+      child.stdin.on('error', () => {})
+      child.stdin.end(input)
     })
   }
 
@@ -253,8 +294,20 @@ export class GitRepository {
     await this.git({ args: ['push', '--quiet', 'origin', '--delete', branch], allowFailure: true })
   }
 
+  /**
+   * Fetches every branch. A fetch that met a ref another git process held (two fetches in one clone,
+   * or a stopped server's git still finishing its write) is tried once more, a moment later.
+   */
   async fetch() {
-    await this.git({ args: ['fetch', '--quiet', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'] })
+    const fetch = () => this.git({ args: ['fetch', '--quiet', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'] })
+    try {
+      await fetch()
+    } catch (error) {
+      if (!(error instanceof GitError) || !REF_LOCKED.test(error.message)) throw error
+      await this.options.beforeFetchRetry?.()
+      await new Promise((resolve) => setTimeout(resolve, FETCH_RETRY_MS))
+      await fetch()
+    }
   }
 
   /** The text of every `.jsonl` file under `folder`, on every local and fetched branch. */
@@ -309,7 +362,7 @@ export class GitRepository {
   readBlobs(ids: readonly string[]): Promise<(Buffer | undefined)[]> {
     if (ids.length === 0) return Promise.resolve([])
     return new Promise((resolve, reject) => {
-      const child = spawn('git', ['cat-file', '--batch'], { cwd: this.cloneDir, env: this.gitEnv(), windowsHide: true })
+      const child = startGit(['cat-file', '--batch'], { cwd: this.cloneDir, env: this.gitEnv() })
       const reader = new BatchReader()
       const errors: Buffer[] = []
       let failed: unknown

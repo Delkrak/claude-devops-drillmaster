@@ -8,6 +8,10 @@ import { projectKey } from '../../src/adapters/projects.js'
 import { VERSION } from '../../src/version.js'
 import { OBJECTIVE, pinByHand, tempDir } from '../helpers.js'
 import { OLD_UPGRADE_COMMAND } from '../oldNames.js'
+import { useRepositoryTimeout } from '../repositoryTimeout.js'
+
+// The shim's server sets the project up and moves its pin: it publishes to a Drillmaster repository.
+useRepositoryTimeout()
 
 const SERVER_DIR = path.resolve(import.meta.dirname, '../..')
 let home: Awaited<ReturnType<typeof tempDir>>

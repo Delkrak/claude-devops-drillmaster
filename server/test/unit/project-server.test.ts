@@ -34,6 +34,47 @@ async function standInServer(version: string) {
   return { standIn, url: `http://127.0.0.1:${port}`, exited }
 }
 
+const WINDOWS = process.platform === 'win32'
+
+/**
+ * A stand-in server that stops as a real one does on SIGTERM (not on Windows, where a stop ends it
+ * at once): it stops answering, finishes its work for `workMs`, then exits with code 0; with
+ * `runsOn`, it stops answering and runs on. Each SIGTERM adds a line to its marker file; with
+ * `pinOf`, the pin on main of that repository is added just before it exits.
+ */
+async function stoppingStandIn({ workMs = 1_500, runsOn = false, pinOf }: { workMs?: number; runsOn?: boolean; pinOf?: string } = {}) {
+  const marker = path.join(root.dir, `stand-in-${Date.now()}-${Math.random().toString(36).slice(2)}.log`)
+  const script = `
+    const fs = require('fs')
+    let terms = 0
+    // Set before the port is printed: a stop may come as soon as the test reads it.
+    process.on('SIGTERM', () => {
+      fs.appendFileSync(process.env.MARKER, 'SIGTERM\\n')
+      if (++terms > 1) return
+      server.close()
+      server.closeAllConnections()
+      if (process.env.RUNS_ON) return
+      setTimeout(() => {
+        if (process.env.PIN_OF) fs.appendFileSync(process.env.MARKER, 'pin ' + JSON.parse(require('child_process').execFileSync('git', ['show', 'main:shop/drillmaster.json'], { cwd: process.env.PIN_OF, encoding: 'utf8' })).drillmaster_version + '\\n')
+        fs.appendFileSync(process.env.MARKER, 'done\\n')
+        process.exit(0)
+      }, Number(process.env.WORK_MS))
+    })
+    setInterval(() => {}, 1000)
+    const server = require('http').createServer((q, s) => s.end(JSON.stringify({ name: 'drillmaster', version: process.env.VERSION, pid: process.pid, project: process.env.KEY }))).listen(0, '127.0.0.1', function () { console.log(this.address().port) })
+  `
+  const standIn = spawn(process.execPath, ['-e', script], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+    env: { ...process.env, MARKER: marker, WORK_MS: String(workMs), RUNS_ON: runsOn ? '1' : '', PIN_OF: pinOf ?? '', VERSION, KEY: key },
+  })
+  const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => standIn.on('exit', (code, signal) => resolve({ code, signal })))
+  const port = await new Promise<string>((resolve) => standIn.stdout!.once('data', (data) => resolve(String(data).trim())))
+  await mkdir(path.dirname(projectServerInfoFile(key, env)), { recursive: true })
+  await writeFile(projectServerInfoFile(key, env), JSON.stringify({ port: Number(port), pid: standIn.pid, url: `http://127.0.0.1:${port}`, version: VERSION }))
+  const markerLines = async () => (existsSync(marker) ? (await readFile(marker, 'utf8')).split('\n').filter(Boolean) : [])
+  return { standIn, pid: standIn.pid!, url: `http://127.0.0.1:${port}`, exit, markerLines }
+}
+
 const processRuns = (pid: number) => {
   try {
     process.kill(pid, 0)
@@ -50,14 +91,26 @@ async function processGone(pid: number, ms = 15_000) {
   return !processRuns(pid)
 }
 
+const until = async (done: () => boolean | Promise<boolean>, ms: number) => {
+  const deadline = Date.now() + ms
+  while (Date.now() < deadline) {
+    if (await done()) return true
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  return done()
+}
+
 const infoDir = () => path.dirname(projectServerInfoFile(key, env))
+/** Every file beside the project's daemon.json, daemon.json included; none while its folder doesn't exist yet. */
+const infoFilesNow = async () => (existsSync(infoDir()) ? await readdir(infoDir()) : []).filter((name) => name.startsWith('daemon.json'))
 /** The files a claim of this pid keeps beside daemon.json: daemon.json.<pid>.tmp, .stale, .probe, .probe-link. */
-const ownFilesOf = async (pid: number) => (existsSync(infoDir()) ? await readdir(infoDir()) : []).filter((name) => name.startsWith(`daemon.json.${pid}.`))
+const ownFilesOf = async (pid: number) => (await infoFilesNow()).filter((name) => name.startsWith(`daemon.json.${pid}.`))
 
 /**
- * Removes what a server killed here left beside daemon.json, once its process is gone. A kill ends a
- * server at once on Windows (and anywhere before its claim won), so its claim never removes its own
- * .tmp; the claims of later servers remove such files only once they are a minute old.
+ * Removes what a server killed outright here left beside daemon.json, once its process is gone: a
+ * start that failed, or one killed mid-claim when a wait failed. A kill ends a server at once on
+ * Windows (and anywhere before its claim won), so its claim never removes its own .tmp; the claims of
+ * later servers remove such files only once they are a minute old. Never used after a graceful stop.
  */
 async function removeLeftoversOf(pid: number) {
   expect(await processGone(pid)).toBe(true)
@@ -65,16 +118,22 @@ async function removeLeftoversOf(pid: number) {
 }
 
 /**
- * Stops the project's server, if one answers, and waits until its process is gone: stopProjectServer
- * returns once the server no longer answers, but where a stop runs the server's own (on SIGTERM, not
- * on Windows) it still finishes its work and moves daemon.json to its .stale name to remove it. A
- * server answers once it has linked daemon.json, a moment before its claim removes its .tmp, so a stop
- * right after a start may kill it between the two: what it left is removed too.
+ * Stops the project's server, if one of this build answers, and fails when the stop leaves anything
+ * beside daemon.json. A server answers once it has linked daemon.json, a moment before its claim
+ * removes its .tmp, and on Linux SIGTERM ends it at once until its stop handler is set, right after
+ * the claim: so the stop waits for the claim to end, and is then graceful. The stop returns once the
+ * process has exited, and a graceful stop removes all it wrote: on Linux and macOS the server
+ * removes daemon.json itself; on Windows, where a stop ends it at once, stopProjectServer does.
  */
 async function stopRealServer() {
   const running = await runningProjectServerOf(key, env)
-  await stopProjectServer(key, env)
-  if (running) await removeLeftoversOf(running.pid)
+  const ofThisBuild = running?.version === VERSION
+  if (ofThisBuild) expect(await until(async () => !(await ownFilesOf(running.pid)).some((name) => name.endsWith('.tmp')), 5_000)).toBe(true)
+  const outcome = await stopProjectServer(key, env)
+  if (!ofThisBuild) return
+  expect(outcome).toMatchObject({ exited: true })
+  expect(processRuns(running.pid)).toBe(false)
+  expect(await infoFilesNow()).toEqual([])
 }
 
 const pin = (version: string) => pinByHand(place.url, 'shop', version, root.dir)
@@ -194,21 +253,26 @@ describe("the server of a project, at the project's pinned version", () => {
   it("stops no process that does not answer as the project's server", async () => {
     const unrelated = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
     await writeFile(projectServerInfoFile(key, env), JSON.stringify({ port: 1, pid: unrelated.pid, url: 'http://127.0.0.1:1' }))
-    expect(await stopProjectServer(key, env)).toBe(false)
+    // Neither signalled nor waited for: it does not answer, and the stop was not told it is stopping.
+    const started = Date.now()
+    expect(await stopProjectServer(key, env)).toMatchObject({ stopped: false })
+    expect(Date.now() - started).toBeLessThan(5_000)
     expect(unrelated.exitCode).toBeNull()
     unrelated.kill()
   })
 
   it('stops the same server twice at once without failing, as the session\'s hook and MCP server may', async () => {
     const old = await standInServer('0.3.0')
-    expect(await Promise.all([stopProjectServer(key, env, old.standIn.pid), stopProjectServer(key, env, old.standIn.pid)])).toContain(true)
+    const outcomes = await Promise.all([stopProjectServer(key, env, old.standIn.pid), stopProjectServer(key, env, old.standIn.pid)])
+    expect(outcomes.map((outcome) => outcome.exited)).toEqual([true, true])
+    expect(outcomes.some((outcome) => outcome.stopped)).toBe(true)
     await old.exited
   })
 
   it('stops only the server it was asked to, not one that replaced it since', async () => {
     const replaced = await standInServer(VERSION)
     try {
-      expect(await stopProjectServer(key, env, (replaced.standIn.pid ?? 0) + 1)).toBe(false)
+      expect(await stopProjectServer(key, env, (replaced.standIn.pid ?? 0) + 1)).toMatchObject({ stopped: false })
       expect(replaced.standIn.exitCode).toBeNull()
     } finally {
       replaced.standIn.kill()
@@ -217,14 +281,6 @@ describe("the server of a project, at the project's pinned version", () => {
 })
 
 describe("the claim of a project's daemon.json, by real servers", () => {
-  const until = async (done: () => boolean | Promise<boolean>, ms: number) => {
-    const deadline = Date.now() + ms
-    while (Date.now() < deadline) {
-      if (await done()) return true
-      await new Promise((resolve) => setTimeout(resolve, 100))
-    }
-    return done()
-  }
   const filesBeside = async () => (await readdir(infoDir())).filter((name) => name.startsWith('daemon.json'))
   // A start that fails kills its own server, maybe mid-claim: what it left must not fail the next test.
   afterEach(async () => {
@@ -310,6 +366,52 @@ describe("the claim of a project's daemon.json, by real servers", () => {
   }, 60_000)
 })
 
+describe('a stop of the project\'s server waits until its process has exited', () => {
+  it('waits for a server that finishes its work after the stop, and removes nothing until it exited', async () => {
+    const server = await stoppingStandIn()
+    expect(await stopProjectServer(key, env)).toEqual({ stopped: true, exited: true, pid: server.pid })
+    expect(processRuns(server.pid)).toBe(false)
+    if (!WINDOWS) {
+      // Its own stop ran to the end: not ended by a signal, nor killed past a bound.
+      expect(await server.markerLines()).toEqual(['SIGTERM', 'done'])
+      expect(await server.exit).toEqual({ code: 0, signal: null })
+    }
+    expect(existsSync(projectServerInfoFile(key, env))).toBe(false)
+  })
+
+  it('a second stop of a server already stopping waits for it too, sending nothing more', async () => {
+    const server = await stoppingStandIn()
+    const first = stopProjectServer(key, env, server.pid)
+    // The second starts once the server no longer answers, as the session's hook or MCP server may.
+    expect(await until(async () => (await runningProjectServerOf(key, env)) === undefined, 5_000)).toBe(true)
+    const second = await stopProjectServer(key, env, server.pid)
+    expect(await first).toMatchObject({ stopped: true, exited: true })
+    expect(second).toMatchObject({ exited: true })
+    if (!WINDOWS) {
+      // On Windows the first stop ends the process at once, so the second may find nothing to stop.
+      expect(second).toMatchObject({ stopped: true })
+      expect(await server.markerLines()).toEqual(['SIGTERM', 'done'])
+    }
+  })
+
+  it('gives up waiting past its bound, without killing, and keeps daemon.json', async () => {
+    const server = await stoppingStandIn({ runsOn: true })
+    try {
+      const outcome = await stopProjectServer(key, env, undefined, { exitWithinMs: 1_000 })
+      if (WINDOWS) return
+      expect(outcome).toEqual({ stopped: true, exited: false, pid: server.pid })
+      expect(processRuns(server.pid)).toBe(true)
+      expect(JSON.parse(await readFile(projectServerInfoFile(key, env), 'utf8'))).toMatchObject({ pid: server.pid })
+    } finally {
+      server.standIn.kill('SIGKILL')
+      await server.exit
+      // A daemon.json whose pid no process has is removed, as always.
+      expect(await stopProjectServer(key, env)).toMatchObject({ stopped: false, exited: true })
+      expect(existsSync(projectServerInfoFile(key, env))).toBe(false)
+    }
+  })
+})
+
 describe('drillmaster upgrade', () => {
   it("pins this build's version once the project's server stopped", async () => {
     await pin('0.3.0')
@@ -319,6 +421,36 @@ describe('drillmaster upgrade', () => {
     await old.exited
     expect(existsSync(projectServerInfoFile(key, env))).toBe(false)
   })
+
+  it('pushes the pin only once the old server has finished its work and exited', async () => {
+    await pin('0.3.0')
+    // 5 s of work: far longer than a pin push takes, so a push that didn't wait would land first.
+    const server = await stoppingStandIn({ workMs: 5_000, pinOf: place.url })
+    expect(await upgradeProject(work, env)).toMatchObject({ from: '0.3.0', version: VERSION, stopped: true })
+    expect(processRuns(server.pid)).toBe(false)
+    if (!WINDOWS) expect(await server.markerLines()).toEqual(['SIGTERM', 'pin 0.3.0', 'done'])
+    expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: VERSION })
+  }, 60_000)
+
+  it.skipIf(WINDOWS)('moves no pin while the old server has not exited, nor on a second run while it still runs', async () => {
+    await pin('0.3.0')
+    const server = await stoppingStandIn({ runsOn: true })
+    try {
+      for (let run = 1; run <= 2; run++) {
+        // The second run finds it silent, as after a first refusal: it waits for it all the same.
+        await expect(upgradeProject(work, env, { exitWithinMs: 1_000 })).rejects.toThrow(new RegExp(`server \\(pid ${server.pid}, named in .*daemon\\.json\\) has not exited.*still finishing its work.*Nothing moved`, 's'))
+        expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: '0.3.0' })
+        expect(JSON.parse(await readFile(projectServerInfoFile(key, env), 'utf8'))).toMatchObject({ pid: server.pid })
+        expect(processRuns(server.pid)).toBe(true)
+      }
+    } finally {
+      server.standIn.kill('SIGKILL')
+      await server.exit
+    }
+    expect(await stopProjectServer(key, env)).toMatchObject({ stopped: false, exited: true })
+    expect(existsSync(projectServerInfoFile(key, env))).toBe(false)
+    await pin(VERSION)
+  }, 60_000)
 
   it('never moves a pin back', async () => {
     await pin(`${MAJOR}.${MINOR + 1}.0`)
