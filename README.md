@@ -394,11 +394,29 @@ on different versions run side by side and know nothing of each other.
 Every work tool answers in markdown, for Agent, and with the same data as `structuredContent`. A
 call to a tool or a field the tools had before 0.15 is refused with the call to make now.
 
-**Measures.** Drillmaster counts four measures from the events:
+**Measures.** Drillmaster counts eight measures from the events:
 - `gate_rejections_per_item`;
 - `review_rounds_per_item`;
 - `minutes_per_item`;
-- `tool_calls_per_item`.
+- `tool_calls_per_item`;
+- `agent_tokens_per_item` and `agent_cost_per_item`: Agent's tokens on the work item up to its
+  delivery, every kind, and what they cost in US dollars at list price;
+- `drillmaster_tokens_per_item` and `drillmaster_cost_per_item`: the tokens of Drillmaster's
+  reviewer calls on the work item, and what they cost.
+
+**Tokens.** After each Stop, SubagentStop and SessionEnd hook, Drillmaster reads what Claude Code's
+transcript of the session, and of each of its subagents, added since its last read, and books each
+reply's tokens on the work item the session was on at the reply's time (`tokens_used`). Replies
+outside work items are not counted, and a reply counts once, however many lines Claude Code writes
+for it. Each reviewer call records the tokens it used, a failed one too (`reviewer_used`). Cost is
+computed from a price table in the code (`server/src/core/prices.ts`), by model, speed and kind of
+token; a model not in it shows "cost not known". A work item started before 0.26.0, one whose
+transcript was never read, or one with a reviewer call whose tokens are not known (a timeout) has
+no value for the measure that can't be told, and the scoreboard says how many it left out. Agent's
+tokens after the delivery are shown on the work item's page apart, and in no measure. The work
+items page and `workflow_get` give the project's running total. A session that crashed or ran
+while the server was stopped is read at the next session start, if its transcript changed in the
+last 7 days.
 
 The workflow defines the others in words, at setup or in a workflow change (`add_measure`,
 `change_measure`, `remove_measure`): a name, a definition of what counts as one occurrence, a short
@@ -514,7 +532,7 @@ The hooks (`hooks/hooks.json`) record every action, every Owner prompt, and what
 Owner (its message at the end of each turn, and the questions it asks in AskUserQuestion) as a work
 trace, with secrets redacted. They
 cover SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure (a tool call
-that failed, such as a red test run), Stop and SubagentStop. A project
+that failed, such as a red test run), Stop, SubagentStop and SessionEnd. A project
 without a workflow is never traced.
 
 The plugin runs the server from `server/bundle/`, a build committed with the code, so a
@@ -597,10 +615,10 @@ Under `<folder>/` in the Drillmaster repository:
 | `workflow/<writer>.jsonl` | The project's start and every workflow change, each naming its version's file. |
 | `retrospectives/<retro_id>/<writer>.jsonl` | A retrospective: its summary, and Agent's analysis and proposals. |
 | `owner/<writer>.jsonl` | Drillmaster's questions to Owner, Owner's comments, and Drillmaster's reading of Owner's words. |
-| `sessions/<writer>.jsonl` | Every session that started. |
+| `sessions/<writer>.jsonl` | Every session that started, and where its Claude Code transcript is on the machine that ran it. |
 | `traces/<yyyy-mm-dd>/<writer>.jsonl` | Work traces with no work item, by the day (UTC) they happened. |
 | `staged/<writer>.jsonl` | The staged change's events, apart from the workflow, so staging never clashes with what applies. |
-| `drillmaster/<writer>.jsonl` | Drillmaster's own judgements with no work item (none since 0.24; older logs may hold some). |
+| `drillmaster/<writer>.jsonl` | Drillmaster's own judgements with no work item (none since 0.24; older logs may hold some), the tokens of its reviewer calls, and reads of transcripts that found nothing to count. |
 | `items/<work_item_id>/events/<writer>.jsonl` | A work item's events. |
 | `items/<work_item_id>/traces/<writer>.jsonl` | A work item's work traces. |
 | `items/<work_item_id>/artifacts/` | The files Agent handed in with its reports and gates, such as screenshots, each named `<event id>-<name>`. |

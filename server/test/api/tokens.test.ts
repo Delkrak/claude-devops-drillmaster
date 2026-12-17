@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
 import type { DrillmasterEvent, TokensUsed } from '../../src/core/events.js'
 import { eventFolder } from '../../src/core/repositoryLayout.js'
+import { buildMeasuresPrompt } from '../../src/core/retro.js'
+import { workItemPageView, workItemsListView } from '../../src/core/workItemPage.js'
 import { workflowZero } from '../../src/core/workflow.js'
 import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, tempDir, testPorts } from '../helpers.js'
 
@@ -103,6 +105,19 @@ describe("Agent's tokens, read from the session's transcripts (issue #69)", () =
       ['wi_1', true, 4],
     ])
     expect((await app.events(DIR)).some((event) => event.type === 'work_trace' && event.hook === 'SessionEnd')).toBe(true)
+
+    // The item's page shows them, the part after the delivery apart; the project's total has both.
+    const events = await app.events(DIR)
+    const page = workItemPageView(events, 'wi_1')!
+    expect(page.tokens.agent).toMatchObject({ tokens: 9 + 3 + 100, lines: [{ model: 'claude-opus-5-5', replies: 1, kinds: { input: 3, output: 9, cache_read: 100 } }] })
+    expect(page.tokens.agent_after_delivery).toMatchObject({ tokens: 4 + 3 + 100 })
+    expect(page.tokens.agent!.cost).toBeCloseTo((3 * 4 + 9 * 20 + 100 * 0.2) / 1_000_000, 12)
+    expect(page.tokens.partial).toEqual([])
+    expect(workItemsListView(events).tokens).toMatchObject({ items: 1, agent: { tokens: 112 + 107 } })
+    expect((await app.callTool(DIR, 'workflow_get', {})).structuredContent).toMatchObject({ tokens: { items: 1, agent: { tokens: 219 } } })
+    // The measures call reads the item's work, not its token records.
+    const state = await app.state(DIR)
+    expect(buildMeasuresPrompt(state.workItems.wi_1!, state.workflow!, events)).not.toContain('tokens_used')
   })
 
   it('reads at the next session start what a session left unread, and never a path of another shape', async () => {

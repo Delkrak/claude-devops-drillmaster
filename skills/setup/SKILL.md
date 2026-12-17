@@ -27,6 +27,10 @@ paths, commands and names, and **bold** for what matters. Names, references and 
    | `review_rounds_per_item` | Drillmaster and Owner gate hand-ins per work item |
    | `minutes_per_item` | Minutes from start to delivery |
    | `tool_calls_per_item` | Tool calls per work item |
+   | `agent_tokens_per_item` | Agent's tokens per work item, up to its delivery, every kind |
+   | `agent_cost_per_item` | What Agent's tokens cost per work item, in US dollars at list price |
+   | `drillmaster_tokens_per_item` | Drillmaster's tokens per work item: its reviewer's calls on it |
+   | `drillmaster_cost_per_item` | What Drillmaster's tokens cost per work item, at list price |
 
    Owner can also define a measure in words, which Drillmaster judges on each
    delivered work item: a name in plain words, a definition of what counts as one occurrence, a

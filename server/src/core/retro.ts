@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { DrillmasterEvent, MeasureJudgement, RetrospectiveRan } from './events.js'
 import { eventLine, MEASURED_ANSWER_EXAMPLE, measuresToJudge, readMeasuredAnswer } from './judgedMeasures.js'
-import { BASELINE_WINDOW, currentMeasureName, measureDeliveredItems } from './measures.js'
+import { BASELINE_WINDOW, currentMeasureName, isTokenRecord, measureDeliveredItems } from './measures.js'
 import { ownerKeyCandidatesOf, type OwnerKeyCandidate } from './ownerInputs.js'
 import { extractFirstJsonObject, InvalidAnswer, labelRecordsOf } from './review.js'
 import { InvalidReference, newGuid, parseRef, resolveRef, type RefKind } from './refs.js'
@@ -551,7 +551,7 @@ export function readStageReviewAnswer(answer: unknown) {
 export function buildMeasuresPrompt(item: WorkItemState, workflow: WorkflowDocument, events: readonly DrillmasterEvent[]) {
   // A start's label checks and refusals name its key, not the item: they join it here.
   const startRecords = new Set<DrillmasterEvent>(labelRecordsOf(events, item.work_item_id).filter((record) => !record.work_item_id))
-  const itemEvents = events.filter((event) => startRecords.has(event) || ('work_item_id' in event && event.work_item_id === item.work_item_id))
+  const itemEvents = events.filter((event) => startRecords.has(event) || ('work_item_id' in event && event.work_item_id === item.work_item_id && !isTokenRecord(event)))
   const stepLines = workflow.stages.flatMap((stage) => stage.steps.map((step) => `- ${stage.n}.${step.n} ${step.name}: ${step.instruction.replace(/\n/g, ' ')}`))
   return [
     `You are Drillmaster. Work item ${item.work_item_id} (${item.issue}) is delivered. Judge the workflow's measures on it: what Agent did (the work traces), what it reported, the verdicts, and what Owner had to say or correct.`,

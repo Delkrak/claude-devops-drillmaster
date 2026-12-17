@@ -223,11 +223,50 @@ export interface WorkItemPage {
   /** Each label of its workflow version, then any other it reported; value null for one not reported yet. */
   labels: { name: string; description: string; value: boolean | null }[]
   label_records: ItemLabelRecord[]
+  /** The tokens Agent and Drillmaster spent on it (issue #69). */
+  tokens: ItemTokensView
+}
+
+/** One model's tokens, by kind, and what they cost when its price is known (issue #69). */
+export interface TokenLine {
+  model: string
+  speed: 'standard' | 'fast'
+  tier?: 'long'
+  replies: number
+  tokens: number
+  kinds: { input: number; output: number; cache_write_5m: number; cache_write_1h: number; cache_read: number; web_search_requests: number }
+  cost: number | null
+}
+
+export interface TokenTotals {
+  tokens: number
+  cost: number | null
+  lines: TokenLine[]
+}
+
+export interface ItemTokensView {
+  /** Agent's, up to its delivery; null when none of its transcripts was read. */
+  agent: TokenTotals | null
+  /** Agent's after the delivery, apart: in no measure. */
+  agent_after_delivery: TokenTotals | null
+  drillmaster: TokenTotals
+  drillmaster_calls: number
+  /** Why the numbers are partial, when they are. */
+  partial: string[]
+}
+
+/** The project's running total of tokens on its work items (issue #69). */
+export interface ProjectTokens {
+  items: number
+  agent: TokenTotals
+  drillmaster: TokenTotals
+  unknown_reviewer_calls: number
 }
 
 export interface WorkItemsList {
   measures: ShownMeasure[]
   items: WorkItemsEntry[]
+  tokens: ProjectTokens
 }
 
 export interface WorkItemsEntry {
@@ -278,7 +317,7 @@ export interface Scoreboard {
   note: string | null
   delivered: { work_item_id: string; issue: string }[]
   abandoned: number
-  measures: { name: string; kind: 'counted' | 'judged'; average: number | null; items: number; before: { version: string; average: number; items: number } | null; definition_changed?: boolean }[]
+  measures: { name: string; kind: 'counted' | 'judged'; average: number | null; items: number; before: { version: string; average: number; items: number } | null; definition_changed?: boolean; left_out?: Record<string, number> }[]
   steps: { step: string; rejections: number; occurrences: Record<string, number> }[]
 }
 

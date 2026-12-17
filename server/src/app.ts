@@ -79,6 +79,7 @@ import { changesView, workflowEdits } from './core/changesPage.js'
 import { drillmasterPageView } from './core/drillmasterPage.js'
 import { retroSummary } from './core/retroSummary.js'
 import { scoreboardOf } from './core/scoreboards.js'
+import { projectTokens } from './core/tokenViews.js'
 import { workItemPageView, workItemsListView } from './core/workItemPage.js'
 import { workflowPageView } from './core/workflowPage.js'
 import * as work from './core/work.js'
@@ -1283,7 +1284,8 @@ export class Drillmaster {
       ]),
     )
     // The version's scoreboard, in place of the experiments' verdicts (issue #66).
-    return { ...view, measures, scoreboard: scoreboardOf(events, view.version) ?? null }
+    // The project's running total of tokens on its work items (issue #69).
+    return { ...view, measures, scoreboard: scoreboardOf(events, view.version) ?? null, tokens: projectTokens(events) }
   }
 
   private async startWorkItem(projectDir: string, args: z.infer<typeof WorkItemStartArgs>): Promise<ToolResult> {

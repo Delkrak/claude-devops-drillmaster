@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -152,6 +152,9 @@ export default async function setup() {
   const one = await call({ action: 'start', key: '#1', title: 'CSV export', description: 'Owner wants the report as CSV, with a header line.' })
   await app.hook(DEMO_DIR, 'PostToolUse', { session_id: 'demo', tool_name: 'mcp__x__work_item_start', tool_input: { key: '#1', title: 'CSV export' }, tool_response: { work_item_id: one.work_item_id } })
   await app.hook(DEMO_DIR, 'PostToolUse', { session_id: 'demo', tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout: 'ok' } })
+  // Agent's replies on the item, as Claude Code writes them to the session's transcript (issue #69).
+  const transcript = path.join(DEMO_DIR, 'demo.jsonl')
+  writeFileSync(transcript, demoReply('msg_demo_1', { input_tokens: 12, output_tokens: 840, cache_read_input_tokens: 41_000, cache_creation_input_tokens: 2_500 }))
   await call({ token: one.agent_token, action: 'report', kind: 'assumption', text: 'CSV uses ; as separator', artifacts: ['sample.csv'] })
   reviewer.enqueue('labels', { accepted: false, why: 'The change touches src/csv.js and its test: two files.' })
   await refused({ token: one.agent_token, action: 'gate', step: '1.1', self_check_report: check('test 1.1'), text: 'green', labels: size })
@@ -171,6 +174,9 @@ export default async function setup() {
   })
   await app.hook(DEMO_DIR, 'UserPromptSubmit', { session_id: 'demo', prompt: 'you forgot CHANGES.md' })
   await app.hook(DEMO_DIR, 'PostToolUse', { session_id: 'demo', tool_name: 'Edit', tool_input: { file_path: 'CHANGES.md' }, tool_response: {} })
+  // A reply after the delivery: shown apart, in no measure. The Stop hook has it read.
+  appendFileSync(transcript, demoReply('msg_demo_2', { input_tokens: 3, output_tokens: 120, cache_read_input_tokens: 43_000 }))
+  await app.hook(DEMO_DIR, 'Stop', { session_id: 'demo', transcript_path: transcript })
   await call({ token: one.agent_token, action: 'report', kind: 'added_step', text: 'added a CHANGES.md line', why: 'Owner: you forgot CHANGES.md' })
   await app.idle()
 
@@ -217,4 +223,9 @@ export default async function setup() {
     await runServer.close()
     await stagelessServer.close()
   }
+}
+
+/** One reply of Agent's, as a line of Claude Code's transcript, dated now. */
+function demoReply(id: string, usage: Record<string, number>) {
+  return `${JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), message: { id, model: 'claude-opus-5-5', role: 'assistant', content: [{ type: 'text', text: 'done' }], usage: { ...usage, speed: 'standard' } } })}\n`
 }

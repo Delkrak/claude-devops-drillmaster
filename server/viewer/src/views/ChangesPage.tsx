@@ -12,6 +12,7 @@ import { Tip } from '../ui/workflow/Tip'
 import { ProjectNav } from './ProjectNav'
 import { RetrospectivesView } from './RetrospectivesView'
 import { editWords } from './changeWords'
+import { measureValueInWords } from './tokenWords'
 
 const styles = stylex.create({
   tabsWrap: {
@@ -66,6 +67,10 @@ const MEASURE_IN_WORDS: Record<string, string> = {
   review_rounds_per_item: 'review rounds per work item',
   minutes_per_item: 'minutes per work item',
   tool_calls_per_item: 'tool calls per work item',
+  agent_tokens_per_item: "Agent's tokens per work item",
+  agent_cost_per_item: "what Agent's tokens cost per work item",
+  drillmaster_tokens_per_item: "Drillmaster's tokens per work item",
+  drillmaster_cost_per_item: "what Drillmaster's tokens cost per work item",
 }
 
 const formatNumber = (value: number | null) => (value === null ? '–' : String(Math.round(value * 100) / 100))
@@ -93,8 +98,9 @@ function ScoreboardLines({ scoreboard }: { scoreboard: Scoreboard }) {
     <StagedChanges>
       {scoreboard.measures.map((measure) => (
         <li key={measure.name} data-testid="scoreboard-measure">
-          {MEASURE_IN_WORDS[measure.name] ?? measure.name}: {measure.average === null ? 'no items yet' : `${formatNumber(measure.average)} over ${measure.items}`}
-          {measure.before ? ` (v${measure.before.version}: ${formatNumber(measure.before.average)} over ${measure.before.items}${measure.definition_changed ? ', defined differently' : ''})` : ''}
+          {MEASURE_IN_WORDS[measure.name] ?? measure.name}: {measure.average === null ? 'no items yet' : `${measureValueInWords(measure.name, measure.average)} over ${measure.items}`}
+          {measure.before ? ` (v${measure.before.version}: ${measureValueInWords(measure.name, measure.before.average)} over ${measure.before.items}${measure.definition_changed ? ', defined differently' : ''})` : ''}
+          {Object.entries(measure.left_out ?? {}).length > 0 && `; left out: ${Object.entries(measure.left_out ?? {}).map(([why, count]) => `${count} ${why}`).join(', ')}`}
         </li>
       ))}
       {scoreboard.steps.map((step) => (

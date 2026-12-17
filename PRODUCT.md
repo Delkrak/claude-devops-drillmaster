@@ -55,6 +55,8 @@ scoreboard of how work went on it.
   - What happened to a work item, found by its key? The steps it went through, the ones it skipped
     and why, and where Owner stepped in; for one Owner had abandoned, where it stopped and why;
     for an open one whose work was stopped, when and why, and which sessions took it over.
+  - What does the work cost? The tokens Agent and Drillmaster spent on a work item, by model and
+    kind, and what they cost at list price; and the project's total over its work items.
   - What does Agent do? The steps a bug goes through, and the steps a feature goes through.
   - Did the change help? What changed in the workflow since the last retrospective, and whether
     that worked.

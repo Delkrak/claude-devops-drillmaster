@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
-import { averageMeasure, measureBaseline, measureDeliveredItems } from '../../src/core/measures.js'
+import { averageMeasure, measureBaseline, measureDeliveredItems, TOKEN_MEASURES, TOKENS_LEFT_OUT } from '../../src/core/measures.js'
 import { applyWorkflowOps, InvalidChange, levelOfOps, readStageReviewAnswer, WORKFLOW_OP_REFERENCE, WorkflowOp } from '../../src/core/retro.js'
 import { applyStagedChanges } from '../../src/core/stage.js'
 import type { WorkflowDocument } from '../../src/core/workflow.js'
@@ -226,6 +226,8 @@ describe('measures', () => {
         rejections_by_rule: {},
         rejections_by_step: {},
         values: { gate_rejections_per_item: 0, review_rounds_per_item: 0, minutes_per_item: 10, tool_calls_per_item: 1 },
+        // Events of no Drillmaster version: no tokens were recorded (issue #69).
+        left_out: Object.fromEntries(TOKEN_MEASURES.map((measure) => [measure, TOKENS_LEFT_OUT.before])),
       },
     ])
   })
