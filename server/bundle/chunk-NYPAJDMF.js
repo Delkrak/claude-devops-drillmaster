@@ -23403,9 +23403,13 @@ var RepositoryPublisher = class _RepositoryPublisher {
     const pinText = await this.git.readFile(REMOTE_MAIN, pinFile(folder));
     const pinVersion = pinText ? JSON.parse(pinText).drillmaster_version : void 0;
     const refsOf = (workItemId) => [REMOTE_MAIN, ...workItemId ? [`refs/remotes/origin/${itemBranch(workItemId)}`] : []];
+    const commits = new Map((await this.git.refs({ remoteOnly: true })).map(({ ref, commit }) => [ref, commit]));
     const listings = /* @__PURE__ */ new Map();
     const listing = async (ref) => {
-      if (!listings.has(ref)) listings.set(ref, await this.git.tip(ref) ? new Map((await this.git.filesUnder(ref, folder)).map((file2) => [file2.path, file2.blob])) : /* @__PURE__ */ new Map());
+      if (!listings.has(ref)) {
+        const commit = commits.get(ref);
+        listings.set(ref, commit ? new Map((await this.git.filesUnder(commit, folder)).map((file2) => [file2.path, file2.blob])) : /* @__PURE__ */ new Map());
+      }
       return listings.get(ref);
     };
     const wanted = /* @__PURE__ */ new Set();

@@ -403,9 +403,14 @@ export class RepositoryPublisher {
     const pinText = await this.git.readFile(REMOTE_MAIN, pinFile(folder))
     const pinVersion = pinText ? (JSON.parse(pinText) as Pin).drillmaster_version : undefined
     const refsOf = (workItemId: string | undefined) => [REMOTE_MAIN, ...(workItemId ? [`refs/remotes/origin/${itemBranch(workItemId)}`] : [])]
+    // One listing of the fetched refs, so a ref that isn't there costs no git process.
+    const commits = new Map((await this.git.refs({ remoteOnly: true })).map(({ ref, commit }) => [ref, commit]))
     const listings = new Map<string, Map<string, string>>()
     const listing = async (ref: string) => {
-      if (!listings.has(ref)) listings.set(ref, (await this.git.tip(ref)) ? new Map((await this.git.filesUnder(ref, folder)).map((file) => [file.path, file.blob])) : new Map())
+      if (!listings.has(ref)) {
+        const commit = commits.get(ref)
+        listings.set(ref, commit ? new Map((await this.git.filesUnder(commit, folder)).map((file) => [file.path, file.blob])) : new Map())
+      }
       return listings.get(ref)!
     }
     const wanted = new Set<string>()

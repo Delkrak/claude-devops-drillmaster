@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -34,8 +34,48 @@ async function standInServer(version: string) {
   return { standIn, url: `http://127.0.0.1:${port}`, exited }
 }
 
-/** Stops the project's server, if one answers, and waits until it no longer does. */
-const stopRealServer = () => stopProjectServer(key, env).then(() => undefined)
+const processRuns = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/** Waits until no process has this pid, for at most `ms`; whether it is gone. */
+async function processGone(pid: number, ms = 15_000) {
+  const deadline = Date.now() + ms
+  while (processRuns(pid) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50))
+  return !processRuns(pid)
+}
+
+const infoDir = () => path.dirname(projectServerInfoFile(key, env))
+/** The files a claim of this pid keeps beside daemon.json: daemon.json.<pid>.tmp, .stale, .probe, .probe-link. */
+const ownFilesOf = async (pid: number) => (existsSync(infoDir()) ? await readdir(infoDir()) : []).filter((name) => name.startsWith(`daemon.json.${pid}.`))
+
+/**
+ * Removes what a server killed here left beside daemon.json, once its process is gone. A kill ends a
+ * server at once on Windows (and anywhere before its claim won), so its claim never removes its own
+ * .tmp; the claims of later servers remove such files only once they are a minute old.
+ */
+async function removeLeftoversOf(pid: number) {
+  expect(await processGone(pid)).toBe(true)
+  for (const name of await ownFilesOf(pid)) await rm(path.join(infoDir(), name), { force: true })
+}
+
+/**
+ * Stops the project's server, if one answers, and waits until its process is gone: stopProjectServer
+ * returns once the server no longer answers, but where a stop runs the server's own (on SIGTERM, not
+ * on Windows) it still finishes its work and moves daemon.json to its .stale name to remove it. A
+ * server answers once it has linked daemon.json, a moment before its claim removes its .tmp, so a stop
+ * right after a start may kill it between the two: what it left is removed too.
+ */
+async function stopRealServer() {
+  const running = await runningProjectServerOf(key, env)
+  await stopProjectServer(key, env)
+  if (running) await removeLeftoversOf(running.pid)
+}
 
 const pin = (version: string) => pinByHand(place.url, 'shop', version, root.dir)
 
@@ -177,14 +217,6 @@ describe("the server of a project, at the project's pinned version", () => {
 })
 
 describe("the claim of a project's daemon.json, by real servers", () => {
-  const isAlive = (pid: number) => {
-    try {
-      process.kill(pid, 0)
-      return true
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === 'EPERM'
-    }
-  }
   const until = async (done: () => boolean | Promise<boolean>, ms: number) => {
     const deadline = Date.now() + ms
     while (Date.now() < deadline) {
@@ -193,7 +225,12 @@ describe("the claim of a project's daemon.json, by real servers", () => {
     }
     return done()
   }
-  const filesBeside = async () => (await (await import('node:fs/promises')).readdir(path.dirname(projectServerInfoFile(key, env)))).filter((name) => name.startsWith('daemon.json'))
+  const filesBeside = async () => (await readdir(infoDir())).filter((name) => name.startsWith('daemon.json'))
+  // A start that fails kills its own server, maybe mid-claim: what it left must not fail the next test.
+  afterEach(async () => {
+    const pids = new Set((existsSync(infoDir()) ? await readdir(infoDir()) : []).map((name) => Number(/^daemon\.json\.(\d+)\./.exec(name)?.[1])).filter(Boolean))
+    for (const pid of pids) await removeLeftoversOf(pid)
+  })
   const deadInfo = (pid: number) => JSON.stringify({ port: 1, pid, url: 'http://127.0.0.1:1', version: VERSION })
   const writeInfo = async (content: string) => {
     await mkdir(path.dirname(projectServerInfoFile(key, env)), { recursive: true })
@@ -206,24 +243,31 @@ describe("the claim of a project's daemon.json, by real servers", () => {
     const servers = [1, 2, 3, 4].map(() => {
       const { command, args } = fromSources(VERSION, key)
       const child = spawn(command, args, { stdio: 'ignore', env, windowsHide: true })
-      const server = { child, exited: false }
-      child.on('exit', () => (server.exited = true))
+      const server = { child, exited: false, killed: false, exit: new Promise((resolve) => child.on('exit', resolve)) }
+      void server.exit.then(() => (server.exited = true))
       return server
     })
     try {
-      // Windows CI starts four tsx processes slowly. The winner answers once it has linked daemon.json,
-      // a moment before its claim ends by removing its own .tmp: wait for that too, or the stop below
-      // can kill it between the two and leave the .tmp to the next tests.
+      // Four servers started from sources each load tsx and compile the server: under load that takes
+      // most of 20 s, so the wait is sized well past it. The winner answers once it has linked
+      // daemon.json, a moment before its claim ends by removing its own .tmp: wait for that too.
       const claimDone = async () => JSON.stringify(await filesBeside()) === JSON.stringify(['daemon.json'])
-      expect(await until(async () => (await runningProjectServerOf(key, env)) !== undefined && servers.filter((server) => server.exited).length === 3 && (await claimDone()), 20_000)).toBe(true)
+      expect(await until(async () => (await runningProjectServerOf(key, env)) !== undefined && servers.filter((server) => server.exited).length === 3 && (await claimDone()), 60_000)).toBe(true)
       const running = await runningProjectServerOf(key, env)
       expect(servers.filter((server) => !server.exited).map((server) => server.child.pid)).toEqual([running!.pid])
       expect(await filesBeside()).toEqual(['daemon.json'])
     } finally {
-      await stopRealServer()
-      for (const server of servers) if (!server.exited) server.child.kill()
+      await stopRealServer().catch(() => {})
+      // A server killed here may be mid-claim, when the wait above failed.
+      for (const server of servers) {
+        if (server.exited) continue
+        server.killed = true
+        server.child.kill()
+      }
+      await Promise.all(servers.map((server) => server.exit))
+      for (const server of servers) if (server.killed) await removeLeftoversOf(server.child.pid!)
     }
-  }, 60_000)
+  }, 120_000)
 
   it('takes over an empty daemon.json a server left, after waiting for it to be written', async () => {
     await pin(VERSION)
@@ -241,7 +285,7 @@ describe("the claim of a project's daemon.json, by real servers", () => {
       await writeInfo(deadInfo(other.pid!))
       const url = await findOrStartProjectServer({ key, place }, env, fromSources)
       expect(JSON.parse(await readFile(projectServerInfoFile(key, env), 'utf8'))).toMatchObject({ url })
-      expect(isAlive(other.pid!)).toBe(true)
+      expect(processRuns(other.pid!)).toBe(true)
     } finally {
       other.kill()
       await stopRealServer()
@@ -259,7 +303,7 @@ describe("the claim of a project's daemon.json, by real servers", () => {
     await writeFile(another, deadInfo(999_998))
     await (await import('node:fs/promises')).rename(another, projectServerInfoFile(key, env))
     // The watch sees it at once; Windows CI may be slow to tell.
-    expect(await until(() => !isAlive(pid), 5_000)).toBe(true)
+    expect(await until(() => !processRuns(pid), 5_000)).toBe(true)
     expect(JSON.parse(await readFile(projectServerInfoFile(key, env), 'utf8'))).toMatchObject({ pid: 999_998 })
     await stopRealServer()
     expect(await filesBeside()).toEqual([])
