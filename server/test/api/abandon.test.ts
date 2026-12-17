@@ -193,8 +193,11 @@ describe('work_item_abandon: Owner has a work item abandoned (issue #44)', () =>
     await ownerSays('s1', 'drop it')
     rules.push({ key: /^item_abandon /, phrase: 'drop it' })
     const readingsBefore = scripted.requests.filter((request) => request.kind === OWNER_WORDS_REVIEW_KIND).length
-    const bad = await abandon({ key: 'KEE-7', post_mortem: { keep: [{ refs: ['step 9.9'], text: 'x' }], change: [], experiment_reflections: [] } })
+    const bad = await abandon({ key: 'KEE-7', post_mortem: { keep: [{ refs: ['step 9.9'], text: 'x' }], change: [] } })
     expect(bad.error).toBe(true)
+    // Experiment reflections went in 0.24 (issue #66): refused with the fix, before reading too.
+    const reflections = await abandon({ key: 'KEE-7', post_mortem: { keep: [], change: [], experiment_reflections: [] } })
+    expect(reflections).toMatchObject({ error: true, text: expect.stringMatching(/drop experiment_reflections/) })
     expect(scripted.requests.filter((request) => request.kind === OWNER_WORDS_REVIEW_KIND).length).toBe(readingsBefore)
     expect((await abandon({ key: 'KEE-7', why: '' })).error).toBe(true)
     expect((await abandon({ key: 'KEE-7' })).error).toBe(false)

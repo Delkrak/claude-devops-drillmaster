@@ -4,7 +4,7 @@ import { api, usePolled } from '../api'
 import { href } from '../router'
 import { colors, font, shape, space } from '../styles/tokens.stylex'
 import type { ChangeRow, Scoreboard } from '../types'
-import { ChangeItem, ChangeList, DetailLabel, DetailPara, EditLine, Edits, MeasureBars, StagedChanges, VersionLink } from '../ui/change/List'
+import { ChangeItem, ChangeList, DetailLabel, DetailPara, EditLine, Edits, StagedChanges, VersionLink } from '../ui/change/List'
 import { Empty } from '../ui/Empty'
 import { Loading } from '../ui/Loading'
 import { Shell } from '../ui/Shell'
@@ -70,20 +70,13 @@ const MEASURE_IN_WORDS: Record<string, string> = {
 
 const formatNumber = (value: number | null) => (value === null ? '–' : String(Math.round(value * 100) / 100))
 
-// Since 0.24 a version has a scoreboard, not an experiment (issue #66): its row says how many items it rests on.
-const verdictWord = (change: ChangeRow) => (change.experiment ? (change.outcome ?? 'not measured') : change.counted > 0 ? `${change.counted} item${change.counted === 1 ? '' : 's'} so far` : 'no items yet')
-
-const toneOf = (change: ChangeRow) => (change.outcome === 'significant' ? 'helped' : change.outcome === 'below target' || change.outcome === 'not significant' ? 'notProven' : 'tooEarly')
+// A version's row says how many items its scoreboard rests on (issue #66).
+const verdictWord = (change: ChangeRow) => (change.counted > 0 ? `${change.counted} item${change.counted === 1 ? '' : 's'} so far` : 'no items yet')
 
 function verdictTip(change: ChangeRow) {
-  if (!change.experiment) {
-    if (change.measure === null || change.after === null) return 'no work item delivered on it yet'
-    return `${change.measure}: ${formatNumber(change.after)} over ${change.counted} item${change.counted === 1 ? '' : 's'}${change.before !== null ? ` · ${formatNumber(change.before)} on the version before, over ${change.before_items} item${change.before_items === 1 ? '' : 's'}` : ' · no version before to compare'}`
-  }
-  const baseline = `baseline ${formatNumber(change.before)} ± ${formatNumber(change.before_sd)} (SD)${change.before_items !== null ? `, from ${change.before_items} work item${change.before_items === 1 ? '' : 's'}` : ''}`
-  if (change.outcome === 'insufficient data') return `n = ${change.counted} of ${change.judge_after} · ${baseline}`
-  if (change.outcome === null) return 'no measure set for this change'
-  return `n = ${change.counted} · ${baseline}${change.outcome === 'below target' ? ' · target not met' : ''}`
+  if (change.measure === null || change.after === null) return 'no work item delivered on it yet'
+  const before = change.scoreboard?.measures.find((measure) => measure.name === change.measure)?.before
+  return `${change.measure}: ${formatNumber(change.after)} over ${change.counted} item${change.counted === 1 ? '' : 's'}${before ? ` · ${formatNumber(before.average)} on ${before.version}, over ${before.items} item${before.items === 1 ? '' : 's'}` : ' · no version before to compare'}`
 }
 
 function measureHeader(changes: readonly ChangeRow[]) {
@@ -168,7 +161,7 @@ export function ChangesPage({ projectId, at }: { projectId: string; at: string |
                     after={formatNumber(change.after)}
                     verdict={verdictWord(change)}
                     tip={verdictTip(change)}
-                    tone={toneOf(change)}
+                    tone="tooEarly"
                     open={openVersions.has(change.version)}
                     onToggle={() => toggleVersion(change.version)}
                   >
@@ -186,29 +179,10 @@ export function ChangesPage({ projectId, at }: { projectId: string; at: string |
                         <DetailPara>{change.note}</DetailPara>
                       </>
                     )}
-                    {change.hypothesis && (
-                      <>
-                        <DetailLabel>hypothesis</DetailLabel>
-                        <DetailPara>{change.hypothesis}</DetailPara>
-                      </>
-                    )}
-                    {change.scoreboard && !change.experiment && (
+                    {change.scoreboard && (
                       <>
                         <DetailLabel>scoreboard</DetailLabel>
                         <ScoreboardLines scoreboard={change.scoreboard} />
-                      </>
-                    )}
-                    {change.outcome && (
-                      <>
-                        <DetailLabel>experiment (before 0.24)</DetailLabel>
-                        {change.before !== null && change.after !== null && (
-                          <MeasureBars
-                            before={change.before}
-                            after={change.after}
-                            tone={toneOf(change)}
-                          />
-                        )}
-                        <DetailPara dim>{verdictTip(change)}</DetailPara>
                       </>
                     )}
                     {change.staged && (

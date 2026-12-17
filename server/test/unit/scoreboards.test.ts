@@ -97,7 +97,7 @@ describe("a workflow version's scoreboard (issue #66)", () => {
     const before3 = events.find((candidate) => candidate.type === 'workflow_changed' && candidate.workflow.version === '3.0.0')!.at
     expect(scoreboardOf(events, '3.0.0', before3)).toMatchObject({ version: '3.0.0', delivered: [] })
     const rows = changesView(events, before3)
-    expect(rows.find((row) => row.version === '3.0.0')).toMatchObject({ experiment: false, scoreboard: { delivered: [] }, counted: 0 })
-    expect(rows.find((row) => row.version === '2.0.0')).toMatchObject({ experiment: false, note: 'fewer friction', measure: 'gate_rejections_per_item', after: 0, before: 2 })
+    expect(rows.find((row) => row.version === '3.0.0')).toMatchObject({ scoreboard: { delivered: [] }, counted: 0 })
+    expect(rows.find((row) => row.version === '2.0.0')).toMatchObject({ note: 'fewer friction', measure: 'gate_rejections_per_item', after: 0, before: 2 })
   })
 })

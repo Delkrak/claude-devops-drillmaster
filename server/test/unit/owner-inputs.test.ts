@@ -74,7 +74,7 @@ describe("Owner's inputs, each where it belongs", () => {
     }
   })
 
-  it("takes an input Drillmaster read as Owner accepting a question as a decision, not friction", () => {
+  it("takes an input Drillmaster read as Owner accepting a question as a decision", () => {
     clock = 0
     const events = [
       event({ type: 'project_initialized', dir: '/p', workflow: WORKFLOW_3 }),
@@ -89,21 +89,10 @@ describe("Owner's inputs, each where it belongs", () => {
       ['do issue #1', 'start'],
       ['A is good to go', 'decision'],
     ])
-    expect(measureDeliveredItems(all)[0]!.values.owner_friction_per_item).toBe(0)
+    // No old friction value: the friction judge before 0.4 went in 0.24 (issue #66).
+    expect(measureDeliveredItems(all)[0]!.values).not.toHaveProperty('owner_friction_per_item')
   })
 
-  it("counts owner friction on a work item Drillmaster 0.3 delivered as its friction judge decided, and until then by what an input led to", () => {
-    const events = session()
-    const unjudged = measureDeliveredItems(events)
-    // wi_1: the fix after delivery, which Agent then made. wi_2: the input during the work; the thanks changed nothing.
-    expect(unjudged.map((item) => item.values.owner_friction_per_item)).toEqual([1, 1])
-    const inputs = ownerInputsOf(events)
-    const judged = measureDeliveredItems([
-      ...events,
-      event({ type: 'owner_inputs_judged', work_item_id: 'wi_2', inputs: [{ event: inputs[3]!.event_id, friction: false, why: 'a wish, not a correction' }] }),
-    ])
-    expect(judged.map((item) => item.values.owner_friction_per_item)).toEqual([1, 0])
-  })
 })
 
 describe("where Owner may have supplied a work item's key (issue #39)", () => {

@@ -127,9 +127,6 @@ export interface HandIn {
   event: string
   at: string
   review: string
-  /** Before 0.24 (issue #66): the experiment Drillmaster planned. */
-  experiment?: PlanExperiment
-  experiment_problem?: string
   /** The workflow version it makes: what Owner approves by naming (issue #64). Absent on hand-ins before 0.23. */
   version?: string
   decided: 'approved' | 'declined' | null
@@ -319,7 +316,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       break
     }
     case 'retrospective_ran':
-      state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null, noted: null }
+      state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals ?? [], approved: [], declined: [], applied: [], plan: null, noted: null }
       state.latestRetroId = event.retro_id
       break
     case 'owner_decided': {
@@ -674,13 +671,13 @@ function foldStaging(state: ProjectState, event: StagingEventOf) {
   } else if (event.type === 'stage_handed_in') {
     if (!staged) return
     state.handIns = Math.max(state.handIns, event.hand_in)
-    staged.hand_in = {
+    // A hand-in from before 0.24 planned an experiment, and its review speaks of it: it is withdrawn,
+    // so Agent hands in again (issue #66). Its number still counts.
+    staged.hand_in = event.experiment ? null : {
       n: event.hand_in,
       event: event.id,
       at: event.at,
       review: event.review,
-      ...(event.experiment ? { experiment: event.experiment } : {}),
-      ...(event.experiment_problem ? { experiment_problem: event.experiment_problem } : {}),
       ...(event.version ? { version: event.version } : {}),
       decided: null,
     }

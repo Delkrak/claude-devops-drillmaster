@@ -172,13 +172,6 @@ if (staged) {
       hand_in: 1,
       review:
         'Checked all three staged edits against workflow `3.0.0`.\n\n- **Low risk**: `lint and typecheck` runs fast and catches broken imports before test runs.\n- **Stronger bug reproduction**: probing edge inputs directly addresses the `#8` `formatMoney` finding.\n- **Watch out**: removing `document it for users` shifts README checks onto `4.4 have the change reviewed`.',
-      experiment: {
-        measure: 'policy friction',
-        purpose: 'Fewer post-delivery corrections on edge cases and lint.',
-        hypothesis: 'Adding a lint/typecheck gate and edge-input check cuts policy friction in half.',
-        target: 0.25,
-        judge_after: 5,
-      },
     },
   )
 }

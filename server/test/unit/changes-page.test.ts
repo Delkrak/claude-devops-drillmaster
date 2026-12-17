@@ -7,17 +7,21 @@ import { WORKFLOW_3 } from '../helpers.js'
 const fixture = JSON.parse(readFileSync(new URL('../viewer/fixtures/reviewed-run.json', import.meta.url), 'utf8')) as DrillmasterEvent[]
 
 describe('the changes page', () => {
-  it('lists every change to the workflow, latest first, with its measure before and after and its verdict', () => {
-    expect(changesView(fixture).map((row) => [row.version, row.before, row.after, row.counted, row.judge_after, row.outcome])).toEqual([
-      ['3.0.0', 0.4, 0, 2, 3, 'insufficient data'],
-      ['2.1.0', 0.67, 0.33, 3, 3, 'not significant'],
-      ['2.0.0', 0.67, 0.33, 3, 3, 'not significant'],
+  it("lists every change to the workflow, latest first, with its version's scoreboard headline before and after, and no experiment verdict (issue #66)", () => {
+    const rows = changesView(fixture)
+    expect(rows.map((row) => [row.version, row.measure, row.before, row.after, row.counted])).toEqual([
+      ['3.0.0', 'owner_friction_per_item', 0, 0, 2],
+      ['2.1.0', 'owner_friction_per_item', 1, 0, 2],
+      ['2.0.0', 'owner_friction_per_item', 1, null, 0],
     ])
+    expect(Object.keys(rows[0]!).sort()).toEqual(['after', 'at', 'before', 'change', 'counted', 'edits', 'from_version', 'measure', 'note', 'purpose', 'scoreboard', 'staged', 'version'])
+    expect(rows[0]!.scoreboard!.delivered.map((item) => item.issue)).toEqual(['#7', '#8'])
   })
 
   it('says why each change was made and what it did to the steps and rules', () => {
     const [handOver, failingTest] = changesView(fixture)
-    expect(failingTest).toMatchObject({ from_version: '2.0.0', measure: 'owner_friction_per_item', purpose: expect.stringContaining('Removes the friction from #2') })
+    // Its experiment's purpose went with the experiments: a change made outside a staged change has none (issue #66).
+    expect(failingTest).toMatchObject({ from_version: '2.0.0', change: expect.stringContaining('quote the failing test output'), purpose: null })
     expect(handOver!.edits).toEqual([
       { what: 'new', kind: 'step', ref: 'step 5.1', name: 'hand the work item over to Owner', was: null },
       { what: 'new', kind: 'rule', ref: 'rule handover 1.1', name: expect.stringContaining('the delivery summary restates'), was: null },
@@ -33,10 +37,10 @@ describe('the changes page', () => {
     ])
   })
 
-  it('shows the changes made by a moment, with the verdict as it stood then', () => {
-    expect(changesView(fixture, '2026-11-20T19:10:16.785Z').map((row) => [row.version, row.counted, row.outcome])).toEqual([
-      ['2.1.0', 1, 'insufficient data'],
-      ['2.0.0', 1, 'insufficient data'],
+  it('shows the changes made by a moment, with the scoreboard as it stood then', () => {
+    expect(changesView(fixture, '2026-11-20T19:10:16.785Z').map((row) => [row.version, row.counted, row.before, row.after])).toEqual([
+      ['2.1.0', 0, 1, null],
+      ['2.0.0', 0, 1, null],
     ])
   })
 
@@ -57,7 +61,8 @@ describe('the changes page', () => {
       expect.objectContaining({
         version: '3.1.0',
         change: 'staged in retro_1: 2 changes',
-        purpose: 'fewer lint fixes',
+        // Two changes have no one purpose, and the old experiment's purpose shows nowhere (issue #66).
+        purpose: null,
         // An old event's retro_ids still renders, and the page names no retrospective (issue #64).
         staged: { hand_in: 2, changes: [{ change: 'lint', purpose: 'Owner fixed lint', open_items: 'redo' }, { change: 'time it', purpose: 'see speed', open_items: 'go_through' }] },
       }),

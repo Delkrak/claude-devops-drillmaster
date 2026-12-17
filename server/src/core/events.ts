@@ -1,4 +1,4 @@
-import type { ExperimentReflection, Feedback } from './feedback.js'
+import type { Feedback } from './feedback.js'
 import type { VersionLevel, WorkflowDocument } from './workflow.js'
 
 export interface EventEnvelope {
@@ -88,8 +88,8 @@ export interface RetrospectiveRan extends EventEnvelope {
   findings?: RetroFindings
   /** What happened since the last retrospective, built by code, as Agent got it (issue #66). */
   summary?: string
-  /** Empty since retrospectives make one plan of what Owner agreed (retrospective_planned). */
-  proposals: Proposal[]
+  /** Before 0.24 only; read by nothing (issue #66). */
+  proposals?: Proposal[]
 }
 
 /** One change of a retrospective's plan: what Owner agreed, as workflow operations. */
@@ -704,7 +704,8 @@ export interface PostMortemWritten extends EventEnvelope {
   author: 'agent' | 'drillmaster'
   keep: Feedback[]
   change: Feedback[]
-  experiment_reflections: ExperimentReflection[]
+  /** Before 0.24: Agent's reflections on experiments, which went in 0.24 (issue #66); read by nothing. */
+  experiment_reflections?: unknown[]
   /** Drillmaster's judgement of each measure the workflow defines; missing when it could not judge them. */
   measured?: MeasureJudgement[]
   /** The last event of the work item the judgement read; what came after is judged later. */

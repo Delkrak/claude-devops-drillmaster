@@ -81,9 +81,6 @@ export interface StagedBand {
     /** The workflow version it makes, which Owner approves by naming (issue #64); null when it can't be told. */
     version: string | null
     review: string
-    /** A hand-in before 0.24 planned an experiment; none since (issue #66). */
-    experiment: { measure: string; purpose: string; hypothesis?: string; target?: number | null; judge_after?: number } | null
-    experiment_problem: string | null
     decided: 'approved' | 'declined' | null
     waiting_for_owner: boolean
   } | null
@@ -102,13 +99,12 @@ export interface WorkflowPageStage {
   steps: WorkflowPageStep[]
 }
 
-/** A measure the pages show; old is the friction Drillmaster judged before workflows defined measures. */
+/** A measure the pages show. */
 export interface ShownMeasure {
   name: string
   short: string
   color: string
   definition: string
-  old: boolean
 }
 
 /** How often a shown measure happened in one place, and on which work items. */
@@ -168,9 +164,7 @@ export interface WorkflowPage {
 export interface ItemMark {
   measure: string
   at: string
-  after_delivery: boolean
   why: string
-  placed_why: string | null
   prompts: string[]
 }
 
@@ -265,17 +259,11 @@ export interface ChangeRow {
   version: string
   change: string
   purpose: string | null
-  hypothesis: string | null
+  /** The objective's first measure, on this version's scoreboard and the version before it (issue #66). */
   measure: string | null
   before: number | null
-  before_sd: number | null
-  before_items: number | null
   after: number | null
   counted: number
-  judge_after: number | null
-  outcome: 'significant' | 'below target' | 'not significant' | 'insufficient data' | null
-  /** The version opened an experiment, before 0.24; otherwise measure, before and after are its scoreboard's (issue #66). */
-  experiment: boolean
   scoreboard: Scoreboard | null
   note: string | null
   edits: WorkflowEdit[]
@@ -297,19 +285,15 @@ export interface Scoreboard {
 export interface Complaint {
   id: string
   at: string
-  source: 'agent post mortem' | 'drillmaster post mortem' | 'agent impediment' | 'your step-in' | 'a measure'
+  source: 'agent post mortem' | 'agent impediment' | 'a measure'
   work_item_id: string
   issue: string
   text: string
 }
 
-export interface Problem {
-  summary: string
-  complaints: Complaint[]
-}
-
 export interface DrillmasterPage {
-  tools: { tool: string; heard: number; problems: Problem[]; ungrouped: Complaint[] }[]
+  /** Each tool's complaints, newest first. */
+  tools: { tool: string; heard: number; complaints: Complaint[] }[]
   uncovered: Complaint[]
 }
 
@@ -330,37 +314,16 @@ export interface RetrospectiveView {
   retro_id: string
   at: string
   work_items: string[]
-  /** Since 0.24: the summary built from the log, and Agent's analysis and proposals once recorded (issue #66). */
-  summary?: string
+  /** The summary built from the log, and Agent's analysis and proposals once recorded (issue #66). */
+  summary: string
   analysis?: string
   noted_proposals?: RetroFindingItem[]
-  /** Before 0.24: Drillmaster's findings. */
-  findings?: {
-    opening?: string
-    should?: string
-    did?: string
-    why?: string
-    keep?: (RetroFindingItem | string)[]
-    improve?: (RetroFindingItem | string)[]
-  }
-  proposals: {
-    id: number
-    change: string
-    purpose?: string
-    hypothesis?: string
-    status: 'applied' | 'approved' | 'declined' | 'open'
-  }[]
   /** The versions applied after it until the next retrospective, by time (issue #64). */
   applied: {
     version: string
     at: string
     hand_in?: number
     changes?: { change: string; purpose: string }[]
-  }[]
-  decisions: {
-    at: string
-    prompt: string
-    comment?: string
   }[]
 }
 
