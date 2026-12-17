@@ -1,4 +1,5 @@
 import type { DrillmasterEvent } from './events.js'
+import { feedbackOfEvents } from './feedback.js'
 import { refOfGuid, type RefKind } from './refs.js'
 import { foldState, labelNameOf } from './state.js'
 import { canonicalJson } from './updates.js'
@@ -67,13 +68,7 @@ export function componentHistory(events: readonly DrillmasterEvent[], guid: stri
   const fromInputs = state.versions.flatMap((workflow) => workflow.labels.filter((label) => label.guid === guid || label.from_input?.guid === guid))
   const inputNames = new Set(fromInputs.flatMap((label) => (label.from_input ? [label.from_input.name] : [])))
   const labelGuids = new Set(fromInputs.map((label) => label.guid))
-  const feedback: HistoryEntry[] = events.flatMap((event) => {
-    const entries =
-      event.type === 'post_mortem_written'
-        ? [...event.keep, ...event.change].map((entry) => ({ entry, from: `${event.author}'s post mortem`, workItemId: event.work_item_id as string | null }))
-        : event.type === 'retrospective_ran'
-          ? [...event.findings.keep, ...event.findings.improve].map((entry) => ({ entry, from: `retrospective ${event.retro_id}`, workItemId: null }))
-          : []
+  const feedback: HistoryEntry[] = feedbackOfEvents(events).flatMap(({ event, entries }) => {
     return entries
       .filter(({ entry }) => entry.refs.some((mention) => mention.guid === guid))
       .map(({ entry, from, workItemId }) => ({ id: event.id, at: event.at, type: event.type, work_item_id: workItemId, text: `${from}: ${entry.text}` }))

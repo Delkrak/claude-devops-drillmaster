@@ -43,7 +43,7 @@ describe('handling hooks', () => {
     expect(briefOf([INIT, retro])).not.toMatch(/retro_1|findings/)
     const staged = { id: 's', at, type: 'change_staged', base: null, edit: 'add', change: 'lint', purpose: 'p', ops: [], open_items: 'redo', on_version: '0.0.0' } as DrillmasterEvent
     expect(briefOf([INIT, retro, staged])).toContain('A staged change of 1 change to workflow 0.0.0 is open, not handed in yet: when Owner is happy with it, /drillmaster:commit-workflow-changes hands it in and asks Owner.')
-    const handedIn = { id: 'h', at, type: 'stage_handed_in', base: 's', hand_in: 1, review: 'fine', experiment: { measure: 'm', purpose: 'p' }, version: '0.0.1' } as DrillmasterEvent
+    const handedIn = { id: 'h', at, type: 'stage_handed_in', base: 's', hand_in: 1, review: 'fine', version: '0.0.1' } as DrillmasterEvent
     const brief = briefOf([INIT, retro, staged, handedIn])
     expect(brief).toContain("A staged change of 1 change to workflow 0.0.0 is open, workflow 0.0.1 (hand-in 1) waits for Owner (/drillmaster:commit-workflow-changes asks). workflow_stage show shows it; Owner sees the workflow after it on the viewer's process page.")
     expect(brief).not.toMatch(/retro_1|outside a retrospective/)

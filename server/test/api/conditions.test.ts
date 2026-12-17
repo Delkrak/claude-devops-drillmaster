@@ -3,7 +3,7 @@ import { Drillmaster } from '../../src/app.js'
 import { UnavailableReviewer } from '../../src/adapters/reviewers.js'
 import type { ReviewRequest } from '../../src/ports.js'
 import { pendingOwnerQuestions, wordsKeyOf } from '../../src/core/questions.js'
-import { buildPostMortemPrompt } from '../../src/core/retro.js'
+import { buildMeasuresPrompt } from '../../src/core/retro.js'
 import { recordsOfNoItem } from '../../src/core/review.js'
 import { workItemPageView } from '../../src/core/workItemPage.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
@@ -374,19 +374,8 @@ describe("Drillmaster's check of Agent's labels", () => {
 
     expect(recordsOfNoItem(events)).toMatchObject([{ type: 'labels_checked', key: '#2', accepted: false, why: 'Nothing in it is broken.' }])
 
-    ports.reviewer.enqueue('retrospective', FINDINGS)
-    await app.callTool(dir, 'workflow_retrospective', {})
-    const retro = ports.reviewer.requests.filter((request) => request.kind === 'retrospective').at(-1)!.prompt
-    const joined = retro.split('\n').filter((line) => line.includes(`"joins":"${workItemId}"`))
-    expect(joined.map((line) => JSON.parse(line.slice(2)))).toMatchObject([
-      { type: 'labels_needed', key: '#1', needed_by: { kind: 'stage', name: 'refine' } },
-      { type: 'labels_checked', key: '#1', accepted: false, why: 'It asks for a new export: a feature.' },
-      { type: 'labels_checked', key: '#1', accepted: true },
-    ])
-    expect(retro).toMatch(/^- start refused, no work item: .*"key":"#2".*Nothing in it is broken\./m)
-    expect(retro).toContain(`"type":"labels_checked","work_item_id":"${workItemId}"`)
-
-    const postMortem = buildPostMortemPrompt(await item(), REFINE_FIRST, events)
+    // Drillmaster's measures call reads the item's records, its start's joined in, and not a start no item joins (issue #66).
+    const postMortem = buildMeasuresPrompt(await item(), REFINE_FIRST, events)
     expect(postMortem).toContain('"type":"labels_needed","key":"#1"')
     expect(postMortem).toContain('It asks for a new export: a feature.')
     expect(postMortem).not.toContain('Nothing in it is broken.')

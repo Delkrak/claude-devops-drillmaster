@@ -11,7 +11,7 @@ export function stepNoteOf(step: WorkItemPageStep) {
   return 'Agent is working here'
 }
 
-export const markLabel = (mark: ItemMark) => `${mark.measure}${mark.after_delivery ? ' after delivery' : ''}`
+export const markLabel = (mark: ItemMark) => mark.measure
 
 export const keptOutputName = (captureName: string) => (captureName === 'tests' ? 'test totals' : captureName === 'failures' ? 'failing tests' : captureName)
 

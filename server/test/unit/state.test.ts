@@ -58,7 +58,6 @@ describe('workflow_get views', () => {
       stages: [{ n: 1, name: 'build', purpose: 'the change works and is described', steps: 2 }],
       labels: [],
       tool_captures: [],
-      experiments: WORKFLOW_2.experiments,
     })
   })
 

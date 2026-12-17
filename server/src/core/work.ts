@@ -1,6 +1,6 @@
 import { describeLabelsOf, evaluateCondition, parseCondition, type LabelValues } from './conditions.js'
 import type { DrillmasterEvent, NewEvent, Position, ReportedLabel, ReportKind, SelfCheck } from './events.js'
-import type { ExperimentReflection, Feedback } from './feedback.js'
+import type { Feedback } from './feedback.js'
 import { parseKey, sameKey } from './issueKey.js'
 import { stepGuidAt, stepName } from './refs.js'
 import { findVersion, heldItemOf, type ProjectState, type WorkItemState } from './state.js'
@@ -101,7 +101,7 @@ export type ReportArgs = {
   why?: string
 }
 export type GateArgs = { stage: number; step: number; self_check: SelfCheck[]; text: string }
-export type PostMortemArgs = { keep: Feedback[]; change: Feedback[]; experiment_reflections: ExperimentReflection[] }
+export type PostMortemArgs = { keep: Feedback[]; change: Feedback[] }
 
 /**
  * The one step of a work item whose workflow has no stages yet: `0.1 "do the work"`, a self gate
@@ -403,7 +403,7 @@ const whichCall = (what: MovingCall, gatePending: boolean) =>
     : `${howToReport(what)} When they make the step you are at not apply, send them with work_item_skip (the step need not be skippable for that); when they make it apply, do the step's work and send them with its gate (work_item_gate).`
 
 /** What a result says once every work gate has passed. */
-export const DELIVER_LINE = 'Every work gate has passed. Deliver the work item with your post mortem: work_item_deliver({token, post_mortem: {keep, change, experiment_reflections}}).'
+export const DELIVER_LINE = 'Every work gate has passed. Deliver the work item with your post mortem: work_item_deliver({token, post_mortem: {keep, change}}), two or three lines in all.'
 
 /**
  * A call refused because a stage's or step's `if` can't be told without labels not reported. The

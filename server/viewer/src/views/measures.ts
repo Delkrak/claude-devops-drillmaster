@@ -3,10 +3,10 @@ import type { MeasureTone } from '../ui/workflow/marks'
 
 const TONES: readonly string[] = ['orange', 'rose', 'violet', 'sky'] satisfies MeasureTone[]
 
-/** A measure's colour, as the workflow defines it; old friction is drawn dim. */
+/** A measure's colour, as the workflow defines it. */
 export function toneOfMeasure(measures: readonly ShownMeasure[], name: string): MeasureTone {
   const measure = measures.find((candidate) => candidate.name === name)
-  return measure && !measure.old && TONES.includes(measure.color) ? (measure.color as MeasureTone) : 'old'
+  return measure && TONES.includes(measure.color) ? (measure.color as MeasureTone) : 'orange'
 }
 
 export const shortOfMeasure = (measures: readonly ShownMeasure[], name: string) => measures.find((measure) => measure.name === name)?.short ?? '?'

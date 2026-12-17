@@ -1,7 +1,6 @@
-import type { DrillmasterEvent, RetrospectiveRan, WorkflowChanged } from './events.js'
-import { judgeExperiment } from './experiments.js'
-import { measureDeliveredItems } from './measures.js'
+import type { DrillmasterEvent, WorkflowChanged } from './events.js'
 import { stepName } from './refs.js'
+import { scoreboardsOf, type Scoreboard } from './scoreboards.js'
 import { foldState } from './state.js'
 import { canonicalJson, stepUnchanged } from './updates.js'
 import type { WorkflowDocument } from './workflow.js'
@@ -22,16 +21,15 @@ export interface ChangeRow {
   version: string
   change: string
   purpose: string | null
-  hypothesis: string | null
+  /** The objective's first measure, on this version's scoreboard and on the version before it. */
   measure: string | null
   before: number | null
-  before_sd: number | null
-  /** How many work items the baseline came from, when fewer than five: a weak baseline. */
-  before_items: number | null
   after: number | null
   counted: number
-  judge_after: number | null
-  outcome: 'significant' | 'below target' | 'not significant' | 'insufficient data' | null
+  /** How work went on the version (issue #66). */
+  scoreboard: Scoreboard | null
+  /** What Owner expects from the version, or what to watch. */
+  note: string | null
   edits: WorkflowEdit[]
   /** The staged change it applied: each change with its purpose, and what it meant for open work items. Null for a version from before staging. */
   /** The hand-in it applied, and its changes; no retrospective (issue #64). */
@@ -73,8 +71,7 @@ export function workflowEdits(from: WorkflowDocument, to: WorkflowDocument): Wor
 export function changesView(events: readonly DrillmasterEvent[], at?: string): ChangeRow[] {
   const eventsUntilAt = at ? events.filter((event) => event.at <= at) : events
   const state = foldState(eventsUntilAt)
-  const deliveredItems = measureDeliveredItems(eventsUntilAt)
-  const retrospectives = eventsUntilAt.filter((event): event is RetrospectiveRan => event.type === 'retrospective_ran')
+  const scoreboards = new Map(scoreboardsOf(eventsUntilAt).map((scoreboard) => [scoreboard.version, scoreboard]))
   // Each change adds one version after the project's first workflow: the i-th runs from version i to
   // version i + 1, also for events written before they recorded the version they were made on.
   const eventsSinceStart = eventsUntilAt.slice(eventsUntilAt.findLastIndex((event) => event.type === 'project_initialized') + 1)
@@ -85,24 +82,21 @@ export function changesView(events: readonly DrillmasterEvent[], at?: string): C
       const to = state.versions[index + 1]
       // Writing the first steps, as setup or a seed does, changes nothing that was there.
       if (!from || !to || from.stages.length === 0) return []
-      const proposal = retrospectives.find((retro) => retro.retro_id === change.retro_id)?.proposals.find((candidate) => candidate.id === change.proposal)
-      const experiment = to.experiments.find((candidate) => candidate.version === to.version)
-      const verdict = experiment ? judgeExperiment(experiment, deliveredItems, [], to) : undefined
+      const scoreboard = scoreboards.get(to.version) ?? null
+      // The headline is the objective's first measure on this version and on the one before.
+      const headline = scoreboard?.measures.find((measure) => measure.name === to.objective.measures[0])
       return [{
         at: change.at,
         from_version: change.workflow_version ?? null,
         version: to.version,
         change: change.reason,
-        purpose: proposal?.purpose ?? (change.staged ? (experiment?.purpose ?? change.staged.experiment_purpose ?? (change.staged.changes.length === 1 ? change.staged.changes[0]!.purpose : null)) : null),
-        hypothesis: experiment?.hypothesis || proposal?.hypothesis || null,
-        measure: experiment?.measure ?? null,
-        before: verdict?.baseline ?? null,
-        before_sd: verdict?.baseline_sd ?? null,
-        before_items: verdict?.baseline_items ?? null,
-        after: verdict?.mean ?? null,
-        counted: verdict ? Math.min(verdict.counted, verdict.judge_after) : 0,
-        judge_after: verdict?.judge_after ?? null,
-        outcome: !verdict ? null : verdict.status === 'running' ? 'insufficient data' : !verdict.null_rejected ? 'not significant' : verdict.target_met ? 'significant' : 'below target',
+        purpose: change.staged?.changes.length === 1 ? change.staged.changes[0]!.purpose : null,
+        measure: headline?.name ?? null,
+        before: headline?.before?.average ?? null,
+        after: headline?.average ?? null,
+        counted: headline?.items ?? 0,
+        scoreboard,
+        note: change.staged?.note ?? null,
         edits: workflowEdits(from, to),
         staged: change.staged ? { hand_in: change.staged.hand_in, changes: change.staged.changes } : null,
       }]

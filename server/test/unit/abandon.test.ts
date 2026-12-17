@@ -3,8 +3,8 @@ import type { DrillmasterEvent } from '../../src/core/events.js'
 import { handleHook } from '../../src/core/hooks.js'
 import { measureDeliveredItems } from '../../src/core/measures.js'
 import { ownerInputsOf } from '../../src/core/ownerInputs.js'
-import { isComplete, isPublishMoment, mergeMessage } from '../../src/core/repositoryLayout.js'
-import { buildPostMortemPrompt, buildRetroPrompt } from '../../src/core/retro.js'
+import { deliveredBeforeJudgingOf, isComplete, isPublishMoment, mergeMessage } from '../../src/core/repositoryLayout.js'
+import { retroSummary } from '../../src/core/retroSummary.js'
 import { summarizeProject } from '../../src/core/views.js'
 import { workflowPageView } from '../../src/core/workflowPage.js'
 import { foldState } from '../../src/core/state.js'
@@ -99,11 +99,20 @@ describe('an abandoned work item (issue #44)', () => {
   })
 
   describe('the Drillmaster repository', () => {
-    it('is complete once both post mortems are written, as a delivered item is', () => {
-      const withAgent = foldState([...seed(), started(), abandoned(), agentPostMortem()])
-      expect(isComplete(withAgent.workItems.wi_1!)).toBe(false)
-      const withBoth = foldState([...seed(), started(), abandoned(), agentPostMortem(), drillmasterPostMortem()])
-      expect(isComplete(withBoth.workItems.wi_1!)).toBe(true)
+    it("is complete once Agent's post mortem is written: nothing is judged on an abandoned item (issue #66)", () => {
+      expect(isComplete(foldState([...seed(), started(), abandoned()]).workItems.wi_1!)).toBe(false)
+      expect(isComplete(foldState([...seed(), started(), abandoned(), agentPostMortem()]).workItems.wi_1!)).toBe(true)
+    })
+
+    it("is complete, delivered, once Agent's post mortem is written and its measures judged or tried, or an old Drillmaster post mortem written (issue #66)", () => {
+      const deliveredItem = [...seed(), started(), event({ type: 'work_item_delivered', work_item_id: 'wi_1', summary: 's', drillmaster_version: '0.24.0' }, 9), agentPostMortem()]
+      expect(isComplete(foldState(deliveredItem).workItems.wi_1!)).toBe(false)
+      expect(isComplete(foldState([...deliveredItem, event({ type: 'measures_judged', work_item_id: 'wi_1', measured: [] }, 10)]).workItems.wi_1!)).toBe(true)
+      expect(isComplete(foldState([...deliveredItem, event({ type: 'measures_judged', work_item_id: 'wi_1', error: 'down' }, 10)]).workItems.wi_1!)).toBe(true)
+      expect(isComplete(foldState([...deliveredItem, drillmasterPostMortem()]).workItems.wi_1!)).toBe(true)
+      // Delivered before 0.4: nothing judges it now, so it never waits.
+      const old = [...seed(), started(), delivered(), agentPostMortem()]
+      expect(isComplete(foldState(old).workItems.wi_1!, deliveredBeforeJudgingOf(old))).toBe(true)
     })
 
     it('merges with a message that says where it was abandoned, and why', () => {
@@ -157,24 +166,11 @@ describe('an abandoned work item (issue #44)', () => {
     expect(JSON.stringify(page.stages)).not.toContain("wi_1")
   })
 
-  it("is in the retrospective with where it stopped and why, its reports read with it", () => {
-    const events = [...seed(), started(), event({ type: "work_reported", work_item_id: "wi_1", stage: 1, step: 1, kind: "impediment", text: "the export lib is gone" }, 2), abandoned(), agentPostMortem()]
-    const prompt = buildRetroPrompt(foldState(events), events, [])
-    expect(prompt).toContain("Work items abandoned since the last retrospective")
-    expect(prompt).toContain("wi_1 (KEE-12: export) at step 1.1: \"went another way\"")
-    expect(prompt).toContain("the export lib is gone")
-    expect(prompt).toContain("Open work items, partly done (their reports and Owner\x27s words below count too): none")
-  })
-
-  it("has Drillmaster\x27s post mortem prompt say it was abandoned, with no measures to judge", () => {
-    const events = [...seed(), started(), abandoned()]
-    const state = foldState(events)
-    const prompt = buildPostMortemPrompt(state.workItems.wi_1!, state.workflow!, events)
-    expect(prompt).toContain("was abandoned at step 1.1, as Owner said")
-    expect(prompt).toContain("\"went another way\"")
-    expect(prompt).toContain("never closed out")
-    expect(prompt).toContain("An abandoned work item counts in no measure: judge none.")
-    expect(prompt).not.toContain("\"measured\"")
+  it("is in the retrospective's summary with where it stopped and why", () => {
+    const events = [...seed(), started(), abandoned(), agentPostMortem()]
+    const summary = retroSummary(foldState(events), events, [])
+    expect(summary).toContain("## Work items abandoned (1)\n- KEE-12: export (wi_1) at step 1.1: went another way")
+    expect(summary).toContain("## Open work items (0)\n- none")
   })
 
   it("reads the line in which Owner said to abandon as a decision, also in a session bound to another work item", () => {

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent, MeasureJudgement } from '../../src/core/events.js'
 import { averageMeasure, measureBaseline, measureDeliveredItems } from '../../src/core/measures.js'
-import { judgeExperiment } from '../../src/core/experiments.js'
-import { itemsToJudgeLate, readLateMeasuresAnswer } from '../../src/core/judgedMeasures.js'
-import { buildPostMortemPrompt, buildRetroPrompt, buildStageReviewPrompt, readPostMortemAnswer } from '../../src/core/retro.js'
+import { itemsWaitingForMeasures } from '../../src/core/judgedMeasures.js'
+import { marksOf } from '../../src/core/marks.js'
+import { buildMeasuresPrompt, buildStageReviewPrompt, readMeasuresAnswer } from '../../src/core/retro.js'
+import { scoreboardOf, scoreboardLines } from '../../src/core/scoreboards.js'
 import { foldState } from '../../src/core/state.js'
 import { WORKFLOW_3 } from '../helpers.js'
 
@@ -16,24 +17,26 @@ const at = (n: number) => `2026-11-24T10:${String(n).padStart(2, '0')}:00Z`
 let clock = 0
 const event = (fields: Record<string, unknown>) => ({ id: `e${clock}`, at: at(clock++), ...fields }) as DrillmasterEvent
 
-function deliveredItem(workItemId: string, deliveredBy: string, measured?: MeasureJudgement[]) {
+function deliveredItem(workItemId: string, deliveredBy: string, measured?: MeasureJudgement[], judgedBy: 'post mortem' | 'measures_judged' = 'post mortem') {
   return [
     event({ type: 'work_item_started', work_item_id: workItemId, issue: `#${workItemId}`, workflow_version: '3.0.0', token_hash: workItemId, stage: 1, step: 1 }),
     event({ type: 'session_bound', session_id: `s-${workItemId}`, work_item_id: workItemId }),
     event({ type: 'work_trace', session_id: `s-${workItemId}`, work_item_id: workItemId, stage: 1, step: 1, hook: 'UserPromptSubmit', prompt: 'you forgot the tests' }),
     event({ type: 'gate_verdict', work_item_id: workItemId, stage: 1, step: 1, accepted: false, by: 'owner', via: 'question', why: 'no tests', rule: null, next: { stage: 1, step: 1 }, done: false }),
     event({ type: 'work_item_delivered', work_item_id: workItemId, pr: 'local', drillmaster_version: deliveredBy }),
-    ...(measured ? [event({ type: 'post_mortem_written', work_item_id: workItemId, author: 'drillmaster', keep: [], change: [], experiment_reflections: [], measured })] : []),
+    ...(measured
+      ? [judgedBy === 'post mortem' ? event({ type: 'post_mortem_written', work_item_id: workItemId, author: 'drillmaster', keep: [], change: [], experiment_reflections: [], measured }) : event({ type: 'measures_judged', work_item_id: workItemId, measured })]
+      : []),
   ]
 }
 
-describe("Drillmaster's post mortem judges the workflow's measures", () => {
+describe("Drillmaster's one call judges the workflow's measures (issue #66)", () => {
   const events = [event({ type: 'project_initialized', dir: '/p', workflow }), ...deliveredItem('wi_1', '0.4.0')]
   const item = foldState(events).workItems.wi_1!
   const itemEventIds = new Set(events.filter((candidate) => 'work_item_id' in candidate && candidate.work_item_id === 'wi_1').map((candidate) => candidate.id))
 
   it('gives each measure with its definition, and names every recorded event by its id', () => {
-    const prompt = buildPostMortemPrompt(item, workflow, events)
+    const prompt = buildMeasuresPrompt(item, workflow, events)
     expect(prompt).toContain('- "policy friction": Owner caught what a rule should have caught.')
     expect(prompt).toContain('- "process friction": Owner overruled an earlier decision')
     const ownerPrompt = events.find((candidate) => candidate.type === 'work_trace')!
@@ -44,15 +47,12 @@ describe("Drillmaster's post mortem judges the workflow's measures", () => {
   it("places each occurrence at its step, keeps only the work item's events, and counts a measure left out as none", () => {
     const ownerPrompt = events.find((candidate) => candidate.type === 'work_trace')!
     const answer = {
-      keep: [],
-      change: [],
-      experiment_reflections: [],
       measured: [
         { measure: 'policy friction', occurrences: [{ step: '1.1', events: [ownerPrompt.id, 'e_elsewhere'], why: 'a test rule should have caught it' }, { step: null, events: [], why: 'no step covers it' }] },
         { measure: 'happiness', occurrences: [{ step: '1.1', events: [], why: 'not a measure' }] },
       ],
     }
-    expect(readPostMortemAnswer(answer, workflow, [], itemEventIds).measured).toEqual([
+    expect(readMeasuresAnswer(answer, workflow, itemEventIds)).toEqual([
       {
         measure: 'policy friction',
         occurrences: [
@@ -81,9 +81,10 @@ describe('the value of a judged measure', () => {
     expect(averageMeasure(items, 'gate_rejections_per_item')).toBe(1)
   })
 
-  it("keeps owner friction as Drillmaster 0.3 counted it for the work items it delivered, and doesn't count it after", () => {
+  it('gives a work item Drillmaster 0.3 delivered no friction value: the friction judge before 0.4 went in 0.24 (issue #66)', () => {
     const items = measureDeliveredItems([event({ type: 'project_initialized', dir: '/p', workflow }), ...deliveredItem('wi_old', '0.3.1'), ...deliveredItem('wi_new', '0.4.0')])
-    expect(items.map((item) => item.values.owner_friction_per_item)).toEqual([2, undefined])
+    expect(items.map((item) => item.values.owner_friction_per_item)).toEqual([undefined, undefined])
+    expect(items[0]!.values.gate_rejections_per_item).toBeDefined()
   })
 
   it('takes a baseline from the last five work items judged on the measure', () => {
@@ -92,65 +93,63 @@ describe('the value of a judged measure', () => {
   })
 })
 
-describe('the retrospective', () => {
+describe('a workflow version\'s scoreboard', () => {
   it('reads each measure the workflow defines, and every occurrence at the step that should have caught it', () => {
     const measured: MeasureJudgement[] = [
       { measure: 'policy friction', occurrences: [{ step_guid: testsStep!.guid, events: [], why: 'the test rule should have caught the missing tests' }] },
       { measure: 'process friction', occurrences: [{ step_guid: null, events: [], why: 'Owner wanted a button, not a file' }] },
     ]
-    const events = [event({ type: 'project_initialized', dir: '/p', workflow }), ...deliveredItem('wi_1', '0.4.0', measured)]
-    const prompt = buildRetroPrompt(foldState(events), events, [])
-    expect(prompt).toContain('- "policy friction" (judged): Owner caught what a rule should have caught.')
-    expect(prompt).toContain('- wi_1 (#wi_1), policy friction, step 1.1: the test rule should have caught the missing tests')
-    expect(prompt).toContain('- wi_1 (#wi_1), process friction, no step covers it: Owner wanted a button, not a file')
+    const events = [event({ type: 'project_initialized', dir: '/p', workflow }), ...deliveredItem('wi_1', '0.4.0', measured, 'measures_judged')]
+    const lines = scoreboardLines(scoreboardOf(events, workflow.version)!).join('\n')
+    expect(lines).toContain('- policy friction: 1, 1 items so far')
+    expect(lines).toContain('- process friction: 1, 1 items so far')
+    expect(lines).toContain('- 1.1 run the tests: 0 rejections, policy friction 1')
+    expect(lines).toContain('- no step covers it: 0 rejections, process friction 1')
+    // The fixture's rejection names no step, as a verdict before 0.9 did.
+    expect(lines).toContain('- step not recorded: 1 rejections')
+    // The objective names owner_friction_per_item, so the workflow defines it as it loads: a judged measure like the others.
+    expect(lines).toContain('- owner_friction_per_item: no items yet')
     const staged = { changes: [], base_version: workflow.version, retro_ids: [], began_at: '', last_edit: { event: 'ev', at: '' }, hand_in: null }
-    const reviewPrompt = buildStageReviewPrompt(foldState(events), events, staged, workflow, [])
-    expect(reviewPrompt).toContain('- policy friction: judged on 1 delivered work items')
+    expect(buildStageReviewPrompt(foldState(events), events, staged, workflow, [])).toContain('- policy friction: 1, 1 items so far')
+  })
+
+  it('marks the occurrences measures_judged records on the work item, as it marks an old post mortem\'s', () => {
+    const measured: MeasureJudgement[] = [{ measure: 'policy friction', occurrences: [{ step_guid: testsStep!.guid, events: ['e2'], why: 'missing tests' }] }]
+    const events = [event({ type: 'project_initialized', dir: '/p', workflow }), ...deliveredItem('wi_1', '0.4.0', measured, 'measures_judged')]
+    expect(marksOf(events, workflow, 'wi_1').marks).not.toHaveLength(0)
   })
 })
 
-describe('what Drillmaster judges later, at the retrospective', () => {
+describe('the delivered work items waiting for their measures', () => {
   const none: MeasureJudgement[] = [
     { measure: 'policy friction', occurrences: [] },
     { measure: 'process friction', occurrences: [] },
   ]
-  const prompt = (workItemId: string, text: string) => event({ type: 'work_trace', session_id: `s-${workItemId}`, work_item_id: workItemId, stage: null, step: null, hook: 'UserPromptSubmit', prompt: text })
+  const init = () => event({ type: 'project_initialized', dir: '/p', workflow })
 
-  it('judges what came after the last event the post mortem read, even what was recorded while it was written', () => {
-    const delivered = deliveredItem('wi_1', '0.4.0')
-    const whileWriting = prompt('wi_1', 'the button is missing')
-    const postMortem = event({ type: 'post_mortem_written', work_item_id: 'wi_1', author: 'drillmaster', keep: [], change: [], experiment_reflections: [], measured: none, judged_through: delivered.at(-1)!.id })
-    const late = itemsToJudgeLate([event({ type: 'project_initialized', dir: '/p', workflow }), ...delivered, whileWriting, postMortem])
-    expect(late.map(({ workItemId, unjudged }) => [workItemId, unjudged.map((judged) => judged.id)])).toEqual([['wi_1', [whileWriting.id]]])
+  it('lists the unjudged deliveries oldest first, never one judged by measures_judged or an old Drillmaster post mortem', () => {
+    const events = [init(), ...deliveredItem('wi_1', '0.24.0'), ...deliveredItem('wi_2', '0.23.0', none), ...deliveredItem('wi_3', '0.24.0', none, 'measures_judged'), ...deliveredItem('wi_4', '0.24.0')]
+    expect(itemsWaitingForMeasures(events)).toEqual(['wi_1', 'wi_4'])
   })
 
-  it('leaves a work item alone when what Owner said since belongs to a retrospective or another work item', () => {
-    const delivered = deliveredItem('wi_1', '0.4.0', none)
-    const retro = prompt('wi_1', "let's do a retro")
-    const retroCall = event({ type: 'work_trace', session_id: 's-wi_1', work_item_id: 'wi_1', stage: null, step: null, hook: 'PreToolUse', tool: 'mcp__x__workflow_retrospective' })
-    expect(itemsToJudgeLate([event({ type: 'project_initialized', dir: '/p', workflow }), ...delivered, retro, retroCall])).toEqual([])
+  it('leaves out an item delivered before 0.4, whose old friction judging would be wiped, an abandoned one, and one failed twice', () => {
+    const failed = (workItemId: string) => event({ type: 'measures_judged', work_item_id: workItemId, error: 'down' })
+    const abandoned = [event({ type: 'work_item_started', work_item_id: 'wi_a', issue: '#a', workflow_version: '3.0.0', token_hash: 'a', stage: 1, step: 1 }), event({ type: 'work_item_abandoned', work_item_id: 'wi_a', why: 'no', quote: 'stop', stage: 1, step: 1, owner_words: 'x' })]
+    const events = [init(), ...deliveredItem('wi_old', '0.3.1'), ...abandoned, ...deliveredItem('wi_1', '0.24.0'), failed('wi_1'), ...deliveredItem('wi_2', '0.24.0'), failed('wi_2'), failed('wi_2')]
+    expect(itemsWaitingForMeasures(events)).toEqual(['wi_1'])
   })
 
-  it('adds a measure it judged only later, so the values match the pages', () => {
+  it('still adds what an old Drillmaster judged later, so the values match the pages', () => {
     const delivered = deliveredItem('wi_1', '0.4.0', [{ measure: 'policy friction', occurrences: [] }])
     const late = event({ type: 'late_measures_judged', work_item_id: 'wi_1', through: delivered.at(-1)!.id, measured: [{ measure: 'process friction', occurrences: [{ step_guid: null, events: [], why: 'not what Owner wanted' }] }] })
-    expect(measureDeliveredItems([event({ type: 'project_initialized', dir: '/p', workflow }), ...delivered, late])[0]!.values).toMatchObject({ 'policy friction': 0, 'process friction': 1 })
+    expect(measureDeliveredItems([init(), ...delivered, late])[0]!.values).toMatchObject({ 'policy friction': 0, 'process friction': 1 })
   })
 })
 
 describe('an answer that judges no measures', () => {
-  it('leaves the measures unjudged instead of counting none', () => {
-    expect(readPostMortemAnswer({ keep: [], change: [], experiment_reflections: [] }, workflow, [])).not.toHaveProperty('measured')
-    expect(readLateMeasuresAnswer(workflow, [], 'I could not judge it.')).toBeUndefined()
-    expect(readPostMortemAnswer({ keep: [], change: [], experiment_reflections: [] }, { ...workflow, measures: [] }, []).measured).toEqual([])
+  it('is unreadable, and throws, so the failure is recorded and the measures stay unjudged', () => {
+    expect(() => readMeasuresAnswer({ keep: [] }, workflow, new Set())).toThrow(/unreadable/)
+    expect(() => readMeasuresAnswer('I could not judge it.', workflow, new Set())).toThrow(/unreadable/)
   })
 })
 
-describe('an experiment on a judged measure', () => {
-  it('counts only the work items judged on it toward its verdict', () => {
-    const judged = (n: number) => [{ measure: 'policy friction', occurrences: Array.from({ length: n }, () => ({ step_guid: null, events: [], why: '' })) }]
-    const events = [event({ type: 'project_initialized', dir: '/p', workflow }), ...deliveredItem('wi_1', '0.4.0', judged(0)), ...deliveredItem('wi_2', '0.4.0'), ...deliveredItem('wi_3', '0.4.0', judged(1))]
-    const experiment = { id: 1, change: 'c', purpose: 'p', hypothesis: '', null_hypothesis: '', measure: 'policy friction', baseline: 2, baseline_sd: 0.5, target: null, judge_after: 2, version: '3.0.0', started: '2026-11-24' }
-    expect(judgeExperiment(experiment, measureDeliveredItems(events))).toMatchObject({ counted: 2, mean: 0.5, status: 'keep' })
-  })
-})

@@ -3,8 +3,8 @@ import { useState } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
 import { colors, font, shape, space } from '../styles/tokens.stylex'
-import type { ChangeRow } from '../types'
-import { ChangeItem, ChangeList, DetailLabel, DetailPara, EditLine, Edits, MeasureBars, StagedChanges, VersionLink } from '../ui/change/List'
+import type { ChangeRow, Scoreboard } from '../types'
+import { ChangeItem, ChangeList, DetailLabel, DetailPara, EditLine, Edits, StagedChanges, VersionLink } from '../ui/change/List'
 import { Empty } from '../ui/Empty'
 import { Loading } from '../ui/Loading'
 import { Shell } from '../ui/Shell'
@@ -70,13 +70,13 @@ const MEASURE_IN_WORDS: Record<string, string> = {
 
 const formatNumber = (value: number | null) => (value === null ? '–' : String(Math.round(value * 100) / 100))
 
-const verdictWord = (change: ChangeRow) => change.outcome ?? 'not measured'
+// A version's row says how many items its scoreboard rests on (issue #66).
+const verdictWord = (change: ChangeRow) => (change.counted > 0 ? `${change.counted} item${change.counted === 1 ? '' : 's'} so far` : 'no items yet')
 
 function verdictTip(change: ChangeRow) {
-  const baseline = `baseline ${formatNumber(change.before)} ± ${formatNumber(change.before_sd)} (SD)${change.before_items !== null ? `, from ${change.before_items} work item${change.before_items === 1 ? '' : 's'}` : ''}`
-  if (change.outcome === 'insufficient data') return `n = ${change.counted} of ${change.judge_after} · ${baseline}`
-  if (change.outcome === null) return 'no measure set for this change'
-  return `n = ${change.counted} · ${baseline}${change.outcome === 'below target' ? ' · target not met' : ''}`
+  if (change.measure === null || change.after === null) return 'no work item delivered on it yet'
+  const before = change.scoreboard?.measures.find((measure) => measure.name === change.measure)?.before
+  return `${change.measure}: ${formatNumber(change.after)} over ${change.counted} item${change.counted === 1 ? '' : 's'}${before ? ` · ${formatNumber(before.average)} on ${before.version}, over ${before.items} item${before.items === 1 ? '' : 's'}` : ' · no version before to compare'}`
 }
 
 function measureHeader(changes: readonly ChangeRow[]) {
@@ -84,6 +84,30 @@ function measureHeader(changes: readonly ChangeRow[]) {
   const measureInWords = measureNames.length === 1 ? (MEASURE_IN_WORDS[measureNames[0]!] ?? measureNames[0]!) : 'the measure'
   // Every measure Drillmaster has is lower-is-better.
   return `${measureInWords} · lower is better`
+}
+
+/** How work went on a version: each measure against the version before, and the steps where rejections and occurrences fell (issue #66). */
+function ScoreboardLines({ scoreboard }: { scoreboard: Scoreboard }) {
+  if (scoreboard.delivered.length === 0) return <DetailPara dim>No work item delivered on it yet{scoreboard.abandoned ? `; ${scoreboard.abandoned} abandoned` : ''}.</DetailPara>
+  return (
+    <StagedChanges>
+      {scoreboard.measures.map((measure) => (
+        <li key={measure.name} data-testid="scoreboard-measure">
+          {MEASURE_IN_WORDS[measure.name] ?? measure.name}: {measure.average === null ? 'no items yet' : `${formatNumber(measure.average)} over ${measure.items}`}
+          {measure.before ? ` (v${measure.before.version}: ${formatNumber(measure.before.average)} over ${measure.before.items}${measure.definition_changed ? ', defined differently' : ''})` : ''}
+        </li>
+      ))}
+      {scoreboard.steps.map((step) => (
+        <li key={step.step}>
+          {step.step}: {step.rejections} sent back
+          {Object.entries(step.occurrences)
+            .map(([measure, count]) => `, ${measure} ${count}`)
+            .join('')}
+        </li>
+      ))}
+      {scoreboard.abandoned > 0 && <li>{scoreboard.abandoned} abandoned, in no measure</li>}
+    </StagedChanges>
+  )
 }
 
 export function ChangesPage({ projectId, at }: { projectId: string; at: string | null }) {
@@ -137,7 +161,7 @@ export function ChangesPage({ projectId, at }: { projectId: string; at: string |
                     after={formatNumber(change.after)}
                     verdict={verdictWord(change)}
                     tip={verdictTip(change)}
-                    tone={change.outcome === 'significant' ? 'helped' : change.outcome === 'below target' || change.outcome === 'not significant' ? 'notProven' : 'tooEarly'}
+                    tone="tooEarly"
                     open={openVersions.has(change.version)}
                     onToggle={() => toggleVersion(change.version)}
                   >
@@ -149,23 +173,16 @@ export function ChangesPage({ projectId, at }: { projectId: string; at: string |
                         <DetailPara>{change.purpose}</DetailPara>
                       </>
                     )}
-                    {change.hypothesis && (
+                    {change.note && (
                       <>
-                        <DetailLabel>hypothesis</DetailLabel>
-                        <DetailPara>{change.hypothesis}</DetailPara>
+                        <DetailLabel>note on the version</DetailLabel>
+                        <DetailPara>{change.note}</DetailPara>
                       </>
                     )}
-                    {change.outcome && (
+                    {change.scoreboard && (
                       <>
-                        <DetailLabel>measurement</DetailLabel>
-                        {change.before !== null && change.after !== null && (
-                          <MeasureBars
-                            before={change.before}
-                            after={change.after}
-                            tone={change.outcome === 'significant' ? 'helped' : change.outcome === 'below target' || change.outcome === 'not significant' ? 'notProven' : 'tooEarly'}
-                          />
-                        )}
-                        <DetailPara dim>{verdictTip(change)}</DetailPara>
+                        <DetailLabel>scoreboard</DetailLabel>
+                        <ScoreboardLines scoreboard={change.scoreboard} />
                       </>
                     )}
                     {change.staged && (

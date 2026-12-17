@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { DrillmasterEvent } from './events.js'
+import { writtenBeforeMeasuresWereJudged } from './measures.js'
 import { isStagingEvent } from './state.js'
 import type { ProjectState, WorkItemState } from './state.js'
 import type { WorkflowDocument } from './workflow.js'
@@ -50,7 +51,7 @@ export const highestVersion = (folder: string, paths: readonly string[]) =>
     .sort(compareVersions)
     .at(-1)
 
-const RETROSPECTIVE_TYPES: ReadonlySet<string> = new Set(['retrospective_ran', 'retrospective_planned', 'plan_decided', 'owner_decided'])
+const RETROSPECTIVE_TYPES: ReadonlySet<string> = new Set(['retrospective_ran', 'retrospective_noted', 'retrospective_planned', 'plan_decided', 'owner_decided'])
 const OWNER_TYPES: ReadonlySet<string> = new Set(['owner_asked', 'owner_commented', 'owner_words_judged'])
 
 const workItemOf = (event: DrillmasterEvent) => ('work_item_id' in event && event.work_item_id ? event.work_item_id : undefined)
@@ -76,8 +77,20 @@ export function eventFolder(event: DrillmasterEvent): string {
 
 export const eventFile = (folder: string, writer: string, event: DrillmasterEvent) => `${folder}/${eventFolder(event)}/${writer}.jsonl`
 
-/** Closed, delivered or abandoned (issue #44), with both post mortems: its branch merges to main. */
-export const isComplete = (item: WorkItemState) => item.status !== 'active' && item.post_mortems.includes('agent') && item.post_mortems.includes('drillmaster')
+/**
+ * Closed, delivered or abandoned (issue #44), with Agent's post mortem, and nothing left for
+ * Drillmaster to judge: abandoned (it counts in no measure), its measures judged or tried
+ * (measures_judged, issue #66), an old Drillmaster post mortem, or delivered before Drillmaster
+ * judged measures (`deliveredBeforeJudging`, never judged now). Its branch merges to main.
+ */
+export const isComplete = (item: WorkItemState, deliveredBeforeJudging: ReadonlySet<string> = new Set()) =>
+  item.status !== 'active' &&
+  item.post_mortems.includes('agent') &&
+  (item.status === 'abandoned' || item.measures_judged || item.post_mortems.includes('drillmaster') || deliveredBeforeJudging.has(item.work_item_id))
+
+/** The work items delivered before Drillmaster judged measures (before 0.4): nothing judges them now. */
+export const deliveredBeforeJudgingOf = (events: readonly DrillmasterEvent[]) =>
+  new Set(events.flatMap((event) => (event.type === 'work_item_delivered' && writtenBeforeMeasuresWereJudged(event.drillmaster_version) ? [event.work_item_id] : [])))
 
 const toJsonl = (lines: readonly unknown[]) => lines.map((line) => JSON.stringify(line)).join('\n') + (lines.length ? '\n' : '')
 
@@ -126,13 +139,14 @@ export function filesOfWriter(events: readonly DrillmasterEvent[], state: Projec
   }
   const filesUnder = (prefix: string) => Object.fromEntries([...linesByFile].filter(([filePath]) => filePath.startsWith(prefix)).map(([filePath, lines]) => [filePath, toJsonl(lines)]))
   const project = Object.fromEntries([...linesByFile].filter(([filePath]) => !filePath.startsWith(`${folder}/items/`)).map(([filePath, lines]) => [filePath, toJsonl(lines)]))
+  const deliveredBeforeJudging = deliveredBeforeJudgingOf(events)
   const items = Object.values(state.workItems).map((item) => ({
     item,
     branch: itemBranch(item.work_item_id),
     folder: itemFolder(folder, item.work_item_id),
     files: filesUnder(`${itemFolder(folder, item.work_item_id)}/`),
     artifacts: artifactsOf(ours, item.work_item_id),
-    complete: isComplete(item),
+    complete: isComplete(item, deliveredBeforeJudging),
   }))
   return { project, versions, items: items.filter((entry) => Object.keys(entry.files).length > 0) }
 }
@@ -169,6 +183,9 @@ export function isPublishMoment(event: DrillmasterEvent) {
     case 'work_item_abandoned':
     case 'work_item_stopped':
     case 'post_mortem_written':
+    case 'measures_judged':
+    case 'retrospective_noted':
+    case 'stage_noted':
     case 'work_item_updated':
     case 'work_item_edited':
     case 'change_staged':

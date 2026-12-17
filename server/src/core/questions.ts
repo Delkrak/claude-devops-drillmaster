@@ -228,24 +228,13 @@ export function itemAbandonQuestion(state: ProjectState, args: { work_item_id: s
   }
 }
 
-/** What Owner approves in a hand-in: each change, what it means for open work items, Drillmaster's review, and the experiment. */
+/** What Owner approves in a hand-in: each change, what it means for open work items, Owner's note, and Drillmaster's review. */
 export function stagedPreview(staged: NonNullable<ProjectState['staged']>, handIn: NonNullable<NonNullable<ProjectState['staged']>['hand_in']> | null, version?: string) {
   return [
     `## The changes (${staged.changes.length})${version ? `, making workflow ${version}` : ''}`,
     ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || 'no purpose given'} (open work items: ${change.open_items === 'go_through' ? 'go through' : 'redo'})`),
-    ...(handIn
-      ? [
-          '',
-          "## Drillmaster's review",
-          handIn.review || 'Nothing to add.',
-          '',
-          '## How it is judged',
-          handIn.experiment_problem
-            ? `Not measured: ${handIn.experiment_problem}`
-            : `On ${handIn.experiment.measure}${handIn.experiment.target !== undefined && handIn.experiment.target !== null ? `, aiming for ${handIn.experiment.target}` : ''}, after ${handIn.experiment.judge_after ?? 3} delivered work items.`,
-          ...(handIn.experiment.hypothesis ? ['', '## What should happen', handIn.experiment.hypothesis] : []),
-        ]
-      : []),
+    ...(staged.note ? ['', '## Your note', staged.note] : []),
+    ...(handIn ? ['', "## Drillmaster's review", handIn.review || 'Nothing to add.'] : []),
   ].join('\n')
 }
 

@@ -42,8 +42,6 @@ const styles = stylex.create({
   violetText: { fill: colors.violet },
   skyRing: { stroke: colors.sky },
   skyText: { fill: colors.sky },
-  oldRing: { stroke: colors.dim, strokeDasharray: '3 3' },
-  oldText: { fill: colors.dim },
   sentBack: { fill: colors.sand, fontFamily: font.sans, fontSize: font.sizeSm, fontWeight: font.weightHeavy },
   stageNumber: { fill: colors.dim, fontFamily: font.sans, fontSize: font.sizeSm, fontWeight: font.weightBold, letterSpacing: '2px' },
   stageName: { fill: colors.dim, fontFamily: font.sans, fontSize: font.sizeMd, fontWeight: font.weightMedium },
@@ -314,14 +312,13 @@ export function ItemBox({
   )
 }
 
-export type MeasureTone = 'orange' | 'rose' | 'violet' | 'sky' | 'old'
+export type MeasureTone = 'orange' | 'rose' | 'violet' | 'sky'
 
 const PILL_STYLES: Record<MeasureTone, { ring: stylex.StyleXStyles; text: stylex.StyleXStyles }> = {
   orange: { ring: styles.orangeRing, text: styles.orangeText },
   rose: { ring: styles.roseRing, text: styles.roseText },
   violet: { ring: styles.violetRing, text: styles.violetText },
   sky: { ring: styles.skyRing, text: styles.skyText },
-  old: { ring: styles.oldRing, text: styles.oldText },
 }
 
 export interface MeasurePill {

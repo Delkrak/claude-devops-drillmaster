@@ -1,4 +1,4 @@
-import type { ExperimentReflection, Feedback } from './feedback.js'
+import type { Feedback } from './feedback.js'
 import type { VersionLevel, WorkflowDocument } from './workflow.js'
 
 export interface EventEnvelope {
@@ -39,7 +39,15 @@ export interface WorkflowChanged extends EventEnvelope {
    * (issue #64): changing the workflow is apart from the retrospective, and nothing reads it, but
    * older machines that import these events read it.
    */
-  staged?: { hand_in: number; retro_ids: string[]; changes: { change: string; purpose: string; open_items: OpenItems }[]; experiment_purpose?: string }
+  staged?: {
+    hand_in: number
+    retro_ids: string[]
+    changes: { change: string; purpose: string; open_items: OpenItems }[]
+    /** Before 0.24: the purpose of the experiment the version opened. */
+    experiment_purpose?: string
+    /** What Owner expects from the version, or what to watch (issue #66). */
+    note?: string
+  }
   /**
    * The steps, by GUID, that this version's changes let open work items go through: touched only by
    * go-through changes, never by a redo change. Absent: every changed step is redone, as before.
@@ -76,9 +84,12 @@ export interface RetrospectiveRan extends EventEnvelope {
   type: 'retrospective_ran'
   retro_id: string
   work_items: string[]
-  findings: RetroFindings
-  /** Empty since retrospectives make one plan of what Owner agreed (retrospective_planned). */
-  proposals: Proposal[]
+  /** Drillmaster's findings, before 0.24; since then a retrospective has a summary instead (issue #66). */
+  findings?: RetroFindings
+  /** What happened since the last retrospective, built by code, as Agent got it (issue #66). */
+  summary?: string
+  /** Before 0.24 only; read by nothing (issue #66). */
+  proposals?: Proposal[]
 }
 
 /** One change of a retrospective's plan: what Owner agreed, as workflow operations. */
@@ -184,12 +195,13 @@ export interface StageRebased extends StagingEvent {
   ops?: { n: number; ops: unknown[] }[]
 }
 
-/** Agent handed the staged change to Owner, with Drillmaster's review of it and the experiment it planned. */
+/** Agent handed the staged change to Owner, with Drillmaster's review of it (and before 0.24, the experiment it planned). */
 export interface StageHandedIn extends StagingEvent {
   type: 'stage_handed_in'
   hand_in: number
   review: string
-  experiment: PlanExperiment
+  /** Before 0.24 (issue #66): the experiment Drillmaster planned. */
+  experiment?: PlanExperiment
   /** Why the measure could never show an improvement, or why there is nothing to measure: no experiment then. */
   experiment_problem?: string
   /** The workflow version the staged change makes: Owner approves the hand-in by naming it (issue #64). */
@@ -215,7 +227,13 @@ export interface StageDropped extends StagingEvent {
   owner_words?: string
 }
 
-export type StagingEventOf = ChangeStaged | StageRebased | StageHandedIn | StageDecided | StageDropped
+/** Agent set the staged change's note: what Owner expects from the version, or what to watch (issue #66). Empty removes it. */
+export interface StageNoted extends StagingEvent {
+  type: 'stage_noted'
+  note: string
+}
+
+export type StagingEventOf = ChangeStaged | StageRebased | StageHandedIn | StageDecided | StageDropped | StageNoted
 
 /** An edit of the staged change, as Agent asks for it: add, amend or remove one change. */
 export interface AskedEdit {
@@ -646,6 +664,31 @@ export interface LateMeasuresJudged extends EventEnvelope {
   measured: MeasureJudgement[]
 }
 
+/**
+ * Drillmaster's judgement of the workflow's measures on a delivered work item (issue #66), in place
+ * of its post mortem. With `error` and no `measured`: the judgement failed, and the measures stay
+ * unjudged; it is tried once more.
+ */
+export interface MeasuresJudged extends EventEnvelope {
+  type: 'measures_judged'
+  work_item_id: string
+  measured?: MeasureJudgement[]
+  /** The last event of the work item the judgement read. */
+  judged_through?: string
+  error?: string
+}
+
+/** A change Agent proposed in a retrospective: what it is about, and the proposal (issue #66). */
+export type NotedProposal = Feedback
+
+/** Agent's analysis and proposals of a retrospective, as Agent recorded them with Owner (issue #66). The latest per retrospective counts. */
+export interface RetrospectiveNoted extends EventEnvelope {
+  type: 'retrospective_noted'
+  retro_id: string
+  analysis: string
+  proposals: NotedProposal[]
+}
+
 /** Owner answered one of Drillmaster's questions with words of their own instead of deciding it. */
 export interface OwnerCommented extends EventEnvelope {
   type: 'owner_commented'
@@ -661,7 +704,8 @@ export interface PostMortemWritten extends EventEnvelope {
   author: 'agent' | 'drillmaster'
   keep: Feedback[]
   change: Feedback[]
-  experiment_reflections: ExperimentReflection[]
+  /** Before 0.24: Agent's reflections on experiments, which went in 0.24 (issue #66); read by nothing. */
+  experiment_reflections?: unknown[]
   /** Drillmaster's judgement of each measure the workflow defines; missing when it could not judge them. */
   measured?: MeasureJudgement[]
   /** The last event of the work item the judgement read; what came after is judged later. */
@@ -705,6 +749,8 @@ export type DrillmasterEvent =
   | LabelsNeeded
   | PostMortemWritten
   | LateMeasuresJudged
+  | MeasuresJudged
+  | RetrospectiveNoted
   | OwnerInputsJudged
   | FrictionPlaced
   | ComplaintsGrouped
@@ -720,6 +766,7 @@ export type DrillmasterEvent =
   | StageHandedIn
   | StageDecided
   | StageDropped
+  | StageNoted
   | StageAsked
   | StageAskAnswered
 

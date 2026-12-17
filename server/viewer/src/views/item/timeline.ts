@@ -7,7 +7,7 @@ export const TIMELINE_CATEGORIES: readonly { id: TimelineCategory; label: string
   { id: 'reports', label: 'reports & gates' },
   { id: 'conversation', label: 'conversation' },
   { id: 'lifecycle', label: 'lifecycle & labels' },
-  { id: 'reviews', label: 'post-mortem & judges' },
+  { id: 'reviews', label: 'post-mortem & measures' },
 ]
 
 export type TimelineBlock =
@@ -705,112 +705,56 @@ function describeEvent(event: WorkItemTimelineEvent): {
     }
 
     case 'post_mortem_written': {
-      const author = asString(event.author) ?? 'agent'
+      // Agent's post mortem: the server shows no other (issue #66).
       const keep = formatFeedbackItems(event.keep)
       const change = formatFeedbackItems(event.change)
-      const reflections = asArray<{ version?: string; measure?: string; text?: string }>(event.experiment_reflections)
-      const measured = asArray<{ measure: string; occurrences: { step_guid: string | null; why: string }[] }>(event.measured)
-
-      if (keep.length > 0) blocks.push({ kind: 'list', label: `${author}: keep (${keep.length})`, items: keep })
+      if (keep.length > 0) blocks.push({ kind: 'list', label: `keep (${keep.length})`, items: keep })
       if (change.length > 0) {
         blocks.push({
           kind: 'list',
-          label: `${author}: change (${change.length})`,
+          label: `change (${change.length})`,
           items: change.map((item) => ({ ...item, tone: 'sand' as const })),
         })
       }
-      if (reflections.length > 0) {
-        blocks.push({
-          kind: 'list',
-          label: `experiment reflections (${reflections.length})`,
-          items: reflections.map((r) => ({ heading: [r.version && `v${r.version}`, r.measure].filter(Boolean).join(' · ') || undefined, text: r.text ?? JSON.stringify(r) })),
-        })
-      }
-      if (measured.length > 0) {
-        const occItems = measured.flatMap((m) =>
-          m.occurrences.length > 0
-            ? m.occurrences.map((o) => ({ heading: m.measure, text: o.why, tone: 'sand' as const }))
-            : [{ heading: m.measure, text: '0 occurrences' }],
-        )
-        blocks.push({ kind: 'list', label: 'measures judged', items: occItems })
-      }
-
-      const parts = [keep.length && `${keep.length} keep`, change.length && `${change.length} change`, measured.length && `${measured.length} measures`].filter(Boolean)
+      const parts = [keep.length && `${keep.length} keep`, change.length && `${change.length} change`].filter(Boolean)
       return {
         category: 'reviews',
-        badge: `post-mortem · ${author}`,
+        badge: 'post-mortem',
         tone: 'neutral',
-        summary: parts.length > 0 ? `${author === 'drillmaster' ? 'Drillmaster' : 'Agent'} post-mortem: ${parts.join(', ')}` : `${author} post-mortem`,
+        summary: parts.length > 0 ? `Agent's post-mortem: ${parts.join(', ')}` : "Agent's post-mortem",
         fieldTokens: fieldBreakdownOf([
           ['keep', keep.length ? event.keep : undefined],
           ['change', change.length ? event.change : undefined],
-          ['reflections', reflections.length ? reflections : undefined],
-          ['measured', measured.length ? measured : undefined],
         ]),
         blocks,
       }
     }
 
-    case 'owner_inputs_judged': {
-      const inputs = asArray<{ event: string; friction: boolean; why: string }>(event.inputs)
-      const frictionCount = inputs.filter((i) => i.friction).length
-      blocks.push({
-        kind: 'list',
-        label: `judged inputs · ${inputs.length}`,
-        items: inputs.map((item) => ({
-          heading: `${item.friction ? 'friction' : 'not friction'} · ${item.event}`,
-          text: item.why,
-          tone: item.friction ? 'sand' : undefined,
-        })),
-      })
-      return {
-        category: 'reviews',
-        badge: 'inputs judged',
-        tone: frictionCount > 0 ? 'sand' : 'neutral',
-        summary: `${inputs.length} Owner ${inputs.length === 1 ? 'input' : 'inputs'} judged (${frictionCount} friction)`,
-        fieldTokens: fieldBreakdownOf([['inputs', inputs]]),
-        blocks,
+    case 'measures_judged': {
+      // What Drillmaster judged of the workflow's measures (issue #66), or why it could not.
+      const error = asString(event.error)
+      if (error) {
+        blocks.push({ kind: 'markdown', label: 'not judged', text: error })
+        return { category: 'reviews', badge: 'measures', tone: 'sand', summary: oneLine(`measures not judged: ${error}`), fieldTokens: fieldBreakdownOf([['error', error]]), blocks }
       }
-    }
-
-    case 'friction_placed': {
-      const inputs = asArray<{ event: string; step_guid: string | null; why: string }>(event.inputs)
-      blocks.push({
-        kind: 'list',
-        label: `friction placed · ${inputs.length}`,
-        items: inputs.map((item) => ({
-          heading: item.step_guid ? `placed at step · ${item.event}` : `no step covers it · ${item.event}`,
-          text: item.why,
-          tone: 'sand',
-        })),
-      })
-      return {
-        category: 'reviews',
-        badge: 'friction placed',
-        tone: inputs.length > 0 ? 'sand' : 'neutral',
-        summary: oneLine(inputs[0]?.why ?? `${inputs.length} friction ${inputs.length === 1 ? 'input' : 'inputs'} placed`),
-        fieldTokens: fieldBreakdownOf([['inputs', inputs]]),
-        blocks,
-      }
-    }
-
-    case 'late_measures_judged': {
       const measured = asArray<{ measure: string; occurrences: { why: string }[] }>(event.measured)
       const occCount = measured.reduce((sum, m) => sum + m.occurrences.length, 0)
-      blocks.push({
-        kind: 'list',
-        label: 'late measures judged',
-        items: measured.flatMap((m) =>
-          m.occurrences.length > 0
-            ? m.occurrences.map((o) => ({ heading: m.measure, text: o.why, tone: 'sand' as const }))
-            : [{ heading: m.measure, text: '0 occurrences' }],
-        ),
-      })
+      if (measured.length > 0) {
+        blocks.push({
+          kind: 'list',
+          label: 'measures judged',
+          items: measured.flatMap((m) =>
+            m.occurrences.length > 0
+              ? m.occurrences.map((o) => ({ heading: m.measure, text: o.why, tone: 'sand' as const }))
+              : [{ heading: m.measure, text: '0 occurrences' }],
+          ),
+        })
+      }
       return {
         category: 'reviews',
-        badge: 'late measures',
+        badge: 'measures',
         tone: occCount > 0 ? 'sand' : 'neutral',
-        summary: `${measured.length} ${measured.length === 1 ? 'measure' : 'measures'} judged after delivery (${occCount} ${occCount === 1 ? 'occurrence' : 'occurrences'})`,
+        summary: measured.length ? `${measured.length} ${measured.length === 1 ? 'measure' : 'measures'} judged (${occCount} ${occCount === 1 ? 'occurrence' : 'occurrences'})` : 'no measures to judge',
         fieldTokens: fieldBreakdownOf([['measured', measured]]),
         blocks,
       }

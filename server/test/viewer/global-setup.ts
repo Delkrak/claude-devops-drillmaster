@@ -82,15 +82,8 @@ export default async function setup() {
   // Owner decides in Owner's own words here too: the test judge reads them.
   const reviewer = withOwnerWordsJudge(new ScriptedReviewer({
     gate: [{ accepted: false, rule: 'pr 1.1', why: 'The PR description does not say what changed.', back_to: { stage: 1, step: 1 } }],
-    post_mortem: [
-      {
-        keep: 'Small PRs',
-        change: 'Ask for CHANGES.md in a rule',
-        experiment_reflections: 'none running',
-        measured: [{ measure: 'missed docs', occurrences: [{ step: '1.2', events: [], why: 'The PR said nothing of CHANGES.md.' }] }],
-        free_text: '',
-      },
-    ],
+    // Drillmaster's one call on a delivered item judges its measures (issue #66).
+    measures: [{ measured: [{ measure: 'missed docs', occurrences: [{ step: '1.2', events: [], why: 'The PR said nothing of CHANGES.md.' }] }] }],
   }))
   const app = new Drillmaster({ store, artifacts: new FileArtifactStore(path.join(home, 'projects')), clock: systemClock, ids: sequentialIds(), reviewer, projects: new FolderResolver() })
   const missedDocs = { name: 'missed docs', short: 'MD', color: 'orange', definition: 'Owner had to ask for documentation Agent should have written.', show: true }
@@ -128,26 +121,13 @@ export default async function setup() {
       { name: 'test', rules: TEST_RULES },
       { name: 'pr', rules: PR_RULES },
     ],
-    experiments: [
-      {
-        id: 1,
-        change: 'add a build stage',
-        purpose: 'Owner had to ask for tests',
-        hypothesis: 'A test step means Owner stops asking for tests',
-        null_hypothesis: 'The build stage makes no difference to the corrections',
-        measure: 'missed docs',
-        baseline: 1.5,
-        baseline_sd: 0.5,
-        target: 0.5,
-        judge_after: 3,
-        started: '2026-11-09',
-      },
-    ],
+    experiments: [],
   }
   await store.append(projectId(DEMO_DIR), { id: 'demo_change', at: new Date().toISOString(), type: 'workflow_changed', workflow, reason: 'add a build stage' })
   // The project's own keys: GitHub issues of this repository only.
-  const keys = { ...workflow, version: '1.0.1', key_pattern: '#[1-9]\\d*' }
-  await store.append(projectId(DEMO_DIR), { id: 'demo_keys', at: new Date().toISOString(), type: 'workflow_changed', workflow: keys, reason: 'keys are issues of this repository' })
+  // Applied by 0.24 (issue #66): the version has a scoreboard and a note.
+  const keys = { ...workflow, version: '1.0.1', key_pattern: '#[1-9]\\d*', experiments: [] }
+  await store.append(projectId(DEMO_DIR), { id: 'demo_keys', at: new Date().toISOString(), type: 'workflow_changed', workflow: keys, reason: 'keys are issues of this repository', staged: { hand_in: 1, retro_ids: [], changes: [{ change: 'keys are issues of this repository', purpose: 'Owner names issues by #n', open_items: 'go_through' }], note: 'no more refused keys' } })
 
   const call = async (args: Record<string, unknown>) => {
     const { name, arguments: toolArgs } = workToolCall('work_item_report', args)
@@ -187,7 +167,7 @@ export default async function setup() {
   await call({
     token: one.agent_token,
     action: 'deliver',
-    post_mortem: { keep: [{ refs: ['step 1.1'], text: 'the gates' }], change: [{ refs: ['tool work_item_deliver'], text: 'take more file types' }], experiment_reflections: [{ experiment: 1, text: 'experiment 1 helped' }] },
+    post_mortem: { keep: [{ refs: ['step 1.1'], text: 'the gates' }], change: [{ refs: ['tool work_item_deliver'], text: 'take more file types' }] },
   })
   await app.hook(DEMO_DIR, 'UserPromptSubmit', { session_id: 'demo', prompt: 'you forgot CHANGES.md' })
   await app.hook(DEMO_DIR, 'PostToolUse', { session_id: 'demo', tool_name: 'Edit', tool_input: { file_path: 'CHANGES.md' }, tool_response: {} })
@@ -213,13 +193,19 @@ export default async function setup() {
   const secondId = (second.structuredContent as { work_item_id: string }).work_item_id
   const lastMove = ((await store.read(projectId(STAGELESS_DIR))) as { id: string; type: string; work_item_id?: string }[]).findLast((event) => event.type === 'work_item_started' && event.work_item_id === secondId)!.id
   await app.hook(STAGELESS_DIR, 'UserPromptSubmit', { session_id: 'stageless', prompt: `decide item_abandon ${secondId} ${lastMove}: accepted, because drop KEE-2, we went another way` })
-  const abandoned = await app.callTool(STAGELESS_DIR, 'work_item_abandon', { key: 'KEE-2', why: 'Owner went another way', post_mortem: { keep: [], change: [{ refs: [], text: 'ask Owner before starting' }], experiment_reflections: [] } })
+  const abandoned = await app.callTool(STAGELESS_DIR, 'work_item_abandon', { key: 'KEE-2', why: 'Owner went another way', post_mortem: { keep: [], change: [{ refs: [], text: 'ask Owner before starting' }] } })
   if (abandoned.isError) throw new Error(`work_item_abandon was refused: ${abandoned.content[0]?.text}`)
   // A work item whose work Agent stopped (issue #54): open, at its step, held by no session.
   const third = await app.callTool(STAGELESS_DIR, 'work_item_start', { key: 'KEE-3', title: 'third thing', description: 'Parked.' })
   if (third.isError) throw new Error(`work_item_start was refused: ${third.content[0]?.text}`)
   const stopped = await app.callTool(STAGELESS_DIR, 'work_item_stop', { token: (third.structuredContent as { agent_token: string }).agent_token, why: 'waiting on the API team' })
   if (stopped.isError) throw new Error(`work_item_stop was refused: ${stopped.content[0]?.text}`)
+  // A retrospective of 0.24 (issue #66): the summary built from the log, then Agent's analysis and proposals.
+  const retro = await app.callTool(STAGELESS_DIR, 'workflow_retrospective', {})
+  if (retro.isError) throw new Error(`workflow_retrospective was refused: ${retro.content[0]?.text}`)
+  const retroId = (retro.structuredContent as { retro_id: string }).retro_id
+  const noted = await app.callTool(STAGELESS_DIR, 'workflow_retrospective', { retro_id: retroId, analysis: 'KEE-2 was **abandoned**: Owner went another way.', proposals: [{ refs: ['tool work_item_start'], text: 'ask Owner before starting' }] })
+  if (noted.isError) throw new Error(`workflow_retrospective was refused: ${noted.content[0]?.text}`)
   await app.idle()
 
   const server = await listen(app, VIEWER_PORT, projectId(DEMO_DIR))

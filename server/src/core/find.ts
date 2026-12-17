@@ -331,9 +331,6 @@ function partsOf(workflow: WorkflowDocument) {
       return { ref: `rule ${ruleRef}`, rule: rule?.rule ?? null, verified_by: rule?.verified_by ?? null }
     }),
     labels: labelRefsOf(step.if),
-    experiments: (workflow.experiments ?? [])
-      .filter((experiment) => !experiment.affects || experiment.affects.includes(step.guid))
-      .map((experiment) => ({ id: experiment.id, change: experiment.change, ...(experiment.affects ? {} : { affects: 'every step' as const }) })),
   })
   const stagePart = (stage: WorkStage) => ({
     kind: 'stage' as const,

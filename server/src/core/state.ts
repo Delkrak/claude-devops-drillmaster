@@ -1,4 +1,4 @@
-import type { Artifact, AskedEdit, ChangeStaged, DrillmasterEvent, PlanChange, PlanExperiment, Proposal, StagedChange, StagingEventOf, WorkTrace } from './events.js'
+import type { Artifact, AskedEdit, ChangeStaged, DrillmasterEvent, NotedProposal, PlanChange, PlanExperiment, Proposal, StagedChange, StagingEventOf, WorkTrace } from './events.js'
 import type { UsedQuote } from './ownerWords.js'
 import { stepGuidAt } from './refs.js'
 import { nameOf, namedOf } from './issueKey.js'
@@ -84,6 +84,8 @@ export interface WorkItemState {
    */
   owner_gates_for_drillmaster: string[]
   post_mortems: ('agent' | 'drillmaster')[]
+  /** Drillmaster judged the workflow's measures on it, or tried to (issue #66): measures_judged. */
+  measures_judged: boolean
 }
 
 export interface SessionState {
@@ -115,6 +117,8 @@ export interface RetroState {
   declined: number[]
   applied: number[]
   plan: RetroPlan | null
+  /** Agent's analysis and proposals, as Agent last recorded them (issue #66). */
+  noted: { at: string; analysis: string; proposals: NotedProposal[] } | null
 }
 
 /** A hand-in of the staged change: what Owner decides on, and Owner's decision. */
@@ -123,8 +127,6 @@ export interface HandIn {
   event: string
   at: string
   review: string
-  experiment: PlanExperiment
-  experiment_problem?: string
   /** The workflow version it makes: what Owner approves by naming (issue #64). Absent on hand-ins before 0.23. */
   version?: string
   decided: 'approved' | 'declined' | null
@@ -142,6 +144,8 @@ export interface StagedState {
   last_edit: { event: string; at: string }
   /** The latest hand-in; null before the first, and after an edit withdrew it. */
   hand_in: HandIn | null
+  /** What Owner expects from the version, or what to watch (issue #66). */
+  note?: string
 }
 
 export interface ProjectState {
@@ -281,6 +285,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
     case 'stage_handed_in':
     case 'stage_decided':
     case 'stage_dropped':
+    case 'stage_noted':
       foldStaging(state, event)
       break
     case 'project_initialized': {
@@ -311,7 +316,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       break
     }
     case 'retrospective_ran':
-      state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals, approved: [], declined: [], applied: [], plan: null }
+      state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals ?? [], approved: [], declined: [], applied: [], plan: null, noted: null }
       state.latestRetroId = event.retro_id
       break
     case 'owner_decided': {
@@ -407,6 +412,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         owner_approved_step_guids: [],
         owner_gates_for_drillmaster: [],
         post_mortems: [],
+        measures_judged: false,
       }
       if (event.session_id) takeUp(state, state.workItems[event.work_item_id]!, event.session_id, event.at, true)
       break
@@ -571,6 +577,16 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       if (item) item.post_mortems.push(event.author)
       break
     }
+    case 'measures_judged': {
+      const item = state.workItems[event.work_item_id]
+      if (item) item.measures_judged = true
+      break
+    }
+    case 'retrospective_noted': {
+      const retro = state.retros[event.retro_id]
+      if (retro) retro.noted = { at: event.at, analysis: event.analysis, proposals: event.proposals }
+      break
+    }
     case 'session_bound': {
       const item = state.workItems[event.work_item_id]
       // A call that knew its session took it up already: its hook, maybe late, changes nothing (issue #54).
@@ -603,7 +619,7 @@ export function withTrace(state: ProjectState, event: WorkTrace): ProjectState {
   return next
 }
 /** A staging event counts only when it was made on the latest one; otherwise it was made on an older staged change. */
-const STAGING_TYPES: ReadonlySet<string> = new Set(['change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped'])
+const STAGING_TYPES: ReadonlySet<string> = new Set(['change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped', 'stage_noted'])
 
 /** An event of the staged change, which the repository keeps apart from the project's events. */
 export const isStagingEvent = (event: DrillmasterEvent): event is Extract<DrillmasterEvent, StagingEventOf> => STAGING_TYPES.has(event.type)
@@ -655,18 +671,24 @@ function foldStaging(state: ProjectState, event: StagingEventOf) {
   } else if (event.type === 'stage_handed_in') {
     if (!staged) return
     state.handIns = Math.max(state.handIns, event.hand_in)
-    staged.hand_in = {
+    // A hand-in from before 0.24 planned an experiment, and its review speaks of it: it is withdrawn,
+    // so Agent hands in again (issue #66). Its number still counts.
+    staged.hand_in = event.experiment ? null : {
       n: event.hand_in,
       event: event.id,
       at: event.at,
       review: event.review,
-      experiment: event.experiment,
-      ...(event.experiment_problem ? { experiment_problem: event.experiment_problem } : {}),
       ...(event.version ? { version: event.version } : {}),
       decided: null,
     }
   } else if (event.type === 'stage_decided') {
     if (staged?.hand_in?.n === event.hand_in) Object.assign(staged.hand_in, { decided: event.approved ? 'approved' : 'declined', quote: event.quote })
+  } else if (event.type === 'stage_noted') {
+    // A note changes what Owner approves, so it withdraws a hand-in; it is no edit of the workflow.
+    if (!staged) return
+    if (event.note.trim()) staged.note = event.note
+    else delete staged.note
+    staged.hand_in = null
   } else {
     state.staged = null
   }
@@ -762,7 +784,6 @@ export type WorkflowView =
       stages: { n: number; name: string; purpose: string; if?: string; steps: number }[]
       labels: WorkflowDocument['labels']
       tool_captures: WorkflowDocument['tool_captures']
-      experiments: WorkflowDocument['experiments']
       /** The project's own key format, when it has one (issue #39). */
       key_pattern?: string
     }
@@ -871,7 +892,6 @@ export function viewWorkflow(state: ProjectState, query: WorkflowQuery): Workflo
     // Where a label came from (an input before 0.15) is left out, as workflowForReading leaves it out.
     labels: workflow.labels.map(({ from_input: _origin, ...label }) => label),
     tool_captures: workflow.tool_captures,
-    experiments: workflow.experiments,
     ...(workflow.key_pattern !== undefined ? { key_pattern: workflow.key_pattern } : {}),
   }
 }

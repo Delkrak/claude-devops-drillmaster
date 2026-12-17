@@ -45,9 +45,6 @@ export function renderStep(workflow: WorkflowDocument, stageNumber: number, step
     ...(step.skippable
       ? ['', `**Skippable** (${skipWho[step.skippable]}): if this work item doesn't need the step, call \`work_item_skip\` with \`{"token": "<your agent_token>", "step": "${stepName(stageNumber, stepNumber)}", "why": "<why this work item doesn't need it>"}\`.`]
       : []),
-    ...(workflow.experiments.length
-      ? ['', '**Running experiments:**', ...workflow.experiments.map((experiment) => `- #${experiment.id} ${experiment.change}: ${experiment.hypothesis || experiment.purpose}`)]
-      : []),
     '',
     step.gate === 'owner'
       ? 'When the work is done, hand in the gate with `work_item_gate` (add `labels` to report labels, `artifacts` for files that show the result):'
@@ -185,7 +182,7 @@ export function renderResumed(args: {
     : item.pending_skip
       ? `The skip of step ${item.pending_skip.stage}.${item.pending_skip.step} waits for a decision. Check work_item_status.`
       : item.status === 'delivered'
-        ? 'The work item was delivered before keys and post mortems went together: only your workflow post mortem remains. Write it with work_item_deliver({token, post_mortem: {keep, change, experiment_reflections}}), which closes the work item.'
+        ? 'The work item was delivered before keys and post mortems went together: only your workflow post mortem remains. Write it with work_item_deliver({token, post_mortem: {keep, change}}), which closes the work item.'
         : args.outsideSession && item.stage !== null
           ? `The work item is at step ${item.stage}.${item.step}, which is not in the stages this session works on. Tell Owner, and don't go on.`
           : renderMove(args.workflow, args.move, item)
@@ -253,14 +250,13 @@ export const DELIVERY_EXAMPLE = [
       post_mortem: {
         keep: [{ refs: ['step 1.1'], text: '<what in the workflow helped>' }],
         change: [{ refs: ['rule pr 1.1'], text: '<what got in the way, and how to change it>' }],
-        experiment_reflections: [{ experiment: 1, text: '<how this running experiment did>' }],
       },
     },
     null,
     2,
   ),
   '```',
-  `In each keep and change entry, ${FEEDBACK_REFS_HELP} Leave experiment_reflections empty when no experiment runs.`,
+  `Keep it short: two or three lines in all. In each keep and change entry, ${FEEDBACK_REFS_HELP}`,
 ].join('\n')
 
 export function renderDelivered(answer: { delivered: string; key?: string; summary?: string; note?: string }) {

@@ -28,7 +28,7 @@ describe('a call of before 0.15, refused with the call to make now', () => {
     const { tool } = await project('/projects/old-tools')
     expect(textOf(await tool('work_start', { issue: '#1', description: 'd' }))).toBe('work_start is now work_item_start: the work tools are work_item_* (issue #39). Call work_item_start({key, title, description, labels?, target_stage?}).')
     expect(textOf(await tool('work_deliver', { token: 't', pr: '#1', summary: 's' }))).toBe(
-      'work_deliver is now work_item_deliver: the work tools are work_item_* (issue #39). Delivery and your post mortem are one call now. Call work_item_deliver({token, post_mortem: {keep, change, experiment_reflections}}).',
+      'work_deliver is now work_item_deliver: the work tools are work_item_* (issue #39). Delivery and your post mortem are one call now. Call work_item_deliver({token, post_mortem: {keep, change}}).',
     )
     expect(textOf(await tool('work_post_mortem', { token: 't' }))).toMatch(/^work_post_mortem is now work_item_deliver: .*Delivery and your post mortem are one call now\./)
     expect(textOf(await tool('work_input', { token: 't', name: 'kind', value: 'bug', why: 'w' }))).toMatch(/^work_input is gone: labels come with the call that moves the work item, as `labels: \{"<name>": true\}` or false on work_item_start/)

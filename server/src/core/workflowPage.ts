@@ -1,5 +1,5 @@
 import { conditionInWords, labelsOf, parseCondition } from './conditions.js'
-import type { DrillmasterEvent, PlanExperiment } from './events.js'
+import type { DrillmasterEvent } from './events.js'
 import { marksOf, type Mark, type ShownMeasure } from './marks.js'
 import { stepGuidAt } from './refs.js'
 import { z } from 'zod'
@@ -94,7 +94,9 @@ export interface StagedBand {
   workflow_moved: { from: string; to: string } | null
   changes: { n: number; change: string; purpose: string; open_items: 'redo' | 'go_through'; level: string }[]
   /** version: the workflow version Owner approves the hand-in by naming (issue #64); null when it can't be told. */
-  hand_in: { n: number; version: string | null; review: string; experiment: PlanExperiment; experiment_problem: string | null; decided: 'approved' | 'declined' | null; waiting_for_owner: boolean } | null
+  hand_in: { n: number; version: string | null; review: string; decided: 'approved' | 'declined' | null; waiting_for_owner: boolean } | null
+  /** What Owner expects from the version, or what to watch (issue #66). */
+  note: string | null
 }
 
 /** Agent's question that waits for Owner: an edit Agent wanted to stage, which Owner's yes stages. */
@@ -295,8 +297,9 @@ function stagedViews(state: ProjectState): Pick<WorkflowPage, 'staged' | 'after'
         })(),
       })),
       hand_in: handIn
-        ? { n: handIn.n, version: handInVersion(state) ?? null, review: handIn.review, experiment: handIn.experiment, experiment_problem: handIn.experiment_problem ?? null, decided: handIn.decided, waiting_for_owner: waiting }
+        ? { n: handIn.n, version: handInVersion(state) ?? null, review: handIn.review, decided: handIn.decided, waiting_for_owner: waiting }
         : null,
+      note: staged.note ?? null,
     },
     after: applied ? afterView(base, applied.workflow) : null,
   }

@@ -402,13 +402,13 @@ describe('staging with the reviewer failing', () => {
 })
 
 describe("a project's own key pattern, staged and applied (issue #39)", () => {
-  it('is a patch with no experiment, shown by workflow_get from then on', async () => {
+  it('is a patch, shown by workflow_get from then on', async () => {
     const DIR = '/projects/key-pattern'
     const ports = testPorts()
     await seedWorkflow(ports, DIR, WORKFLOW_3)
     const app = new Drillmaster(ports)
     const applied = await stageAndApply(app, ports.reviewer, DIR, [{ change: 'keys are Linear keys', ops: [{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }] }])
-    expect(applied.structuredContent).toMatchObject({ workflow_version: '3.0.1', level: 'patch', experiment: null })
+    expect(applied.structuredContent).toMatchObject({ workflow_version: '3.0.1', level: 'patch' })
     expect((await app.callTool(DIR, 'workflow_get', {})).structuredContent).toMatchObject({ kind: 'overview', version: '3.0.1', key_pattern: 'KEE-\\d+' })
   })
 })
