@@ -10,10 +10,10 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-EBMI5DTQ.js";
+} from "./chunk-G7O4P5IC.js";
 
 // src/projectServer.ts
-import { spawn as spawn2 } from "node:child_process";
+import { spawn as spawn3 } from "node:child_process";
 import path7 from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -526,14 +526,14 @@ function conditionInWords(condition) {
   }
 }
 var describeLabelsOf = (condition, labels) => labelsOf(condition).map((name) => `${name} ${labels[name] === void 0 ? "is not reported" : `is reported ${labels[name]}`}`).join(", ");
-function mapLabels(condition, rename3) {
+function mapLabels(condition, rename4) {
   switch (condition.kind) {
     case "label":
-      return { kind: "label", name: rename3(condition.name) };
+      return { kind: "label", name: rename4(condition.name) };
     case "not":
-      return { kind: "not", operand: mapLabels(condition.operand, rename3) };
+      return { kind: "not", operand: mapLabels(condition.operand, rename4) };
     default:
-      return { kind: condition.kind, left: mapLabels(condition.left, rename3), right: mapLabels(condition.right, rename3) };
+      return { kind: condition.kind, left: mapLabels(condition.left, rename4), right: mapLabels(condition.right, rename4) };
   }
 }
 var renameLabel = (condition, from, to) => mapLabels(condition, (name) => name === from ? to : name);
@@ -21575,7 +21575,7 @@ var artifactsOf = (events, workItemId) => events.flatMap(
 );
 
 // src/adapters/gitRepository.ts
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -21586,6 +21586,28 @@ var MAIN = "main";
 var MISSING_REF = "0".repeat(40);
 var GitError = class extends Error {
 };
+var BatchReader = class {
+  pending = Buffer.alloc(0);
+  blobs = [];
+  push(chunk) {
+    this.pending = this.pending.length ? Buffer.concat([this.pending, chunk]) : chunk;
+    for (; ; ) {
+      const newline = this.pending.indexOf(10);
+      if (newline < 0) return;
+      const header = this.pending.subarray(0, newline).toString("utf8");
+      if (header.endsWith(" missing")) {
+        this.blobs.push(void 0);
+        this.pending = this.pending.subarray(newline + 1);
+        continue;
+      }
+      const size = Number(header.split(" ")[2]);
+      if (!Number.isInteger(size)) throw new GitError(`git cat-file --batch gave an unexpected header: ${header}`);
+      if (this.pending.length < newline + 1 + size + 1) return;
+      this.blobs.push(Buffer.from(this.pending.subarray(newline + 1, newline + 1 + size)));
+      this.pending = this.pending.subarray(newline + 1 + size + 1);
+    }
+  }
+};
 var GitRepository = class {
   constructor(cloneDir, remote) {
     this.cloneDir = cloneDir;
@@ -21593,6 +21615,13 @@ var GitRepository = class {
   }
   cloneDir;
   remote;
+  gitEnv(env) {
+    return { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Drillmaster", GIT_AUTHOR_EMAIL: "drillmaster@localhost", GIT_COMMITTER_NAME: "Drillmaster", GIT_COMMITTER_EMAIL: "drillmaster@localhost", ...env };
+  }
+  /** Whether the clone is there. */
+  hasClone() {
+    return existsSync(path.join(this.cloneDir, "HEAD"));
+  }
   git({ args, input: input2, env, allowFailure }) {
     return new Promise((resolve, reject) => {
       const child = execFile(
@@ -21600,7 +21629,7 @@ var GitRepository = class {
         args,
         {
           cwd: existsSync(this.cloneDir) ? this.cloneDir : void 0,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Drillmaster", GIT_AUTHOR_EMAIL: "drillmaster@localhost", GIT_COMMITTER_NAME: "Drillmaster", GIT_COMMITTER_EMAIL: "drillmaster@localhost", ...env },
+          env: this.gitEnv(env),
           timeout: GIT_TIMEOUT_MS,
           maxBuffer: 64 * 1024 * 1024,
           windowsHide: true
@@ -21743,6 +21772,10 @@ var GitRepository = class {
       const ours = local.filter((file2) => ownsFile(file2.path) || addOnly?.(file2.path) && !remotePaths.has(file2.path));
       const removed = stale ? [...remotePaths].filter((filePath) => stale(filePath) && !localPaths.has(filePath)) : [];
       const tree = await this.buildTree(remoteTip, ours, removed);
+      if (tree === await this.treeOf(remoteTip)) {
+        await this.git({ args: ["update-ref", `refs/heads/${branch}`, remoteTip] });
+        return;
+      }
       const commit = (await this.git({ args: ["commit-tree", tree, "-p", remoteTip, "-m", `Drillmaster: ${branch} on top of the remote`] })).stdout.trim();
       await this.git({ args: ["update-ref", `refs/heads/${branch}`, commit] });
     }
@@ -21757,17 +21790,86 @@ var GitRepository = class {
   }
   /** The text of every `.jsonl` file under `folder`, on every local and fetched branch. */
   async readJsonlFiles(folder) {
-    const { stdout } = await this.git({ args: ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"] });
-    const texts = [];
-    const seenBlobs = /* @__PURE__ */ new Set();
-    for (const ref of stdout.split("\n").filter(Boolean)) {
-      for (const file2 of await this.filesUnder(ref, folder).catch(() => [])) {
-        if (!file2.path.endsWith(".jsonl") || seenBlobs.has(file2.blob)) continue;
-        seenBlobs.add(file2.blob);
-        texts.push((await this.git({ args: ["cat-file", "blob", file2.blob] })).stdout);
-      }
+    return (await this.readJsonlEntries(folder)).map((entry) => entry.text);
+  }
+  /**
+   * Every `.jsonl` file under `folder`, with its path and text, on every local and fetched branch
+   * (only the fetched ones with `remoteOnly`), each blob once. The refs are listed once with their
+   * commit ids and read by id, so a ref a fetch prunes meanwhile doesn't break the read. `strict`:
+   * any git error throws, instead of skipping that ref (issue #68).
+   */
+  async readJsonlEntries(folder, { strict = false, remoteOnly = false } = {}) {
+    const files = (await this.filesOfRefs(folder, { strict, remoteOnly })).filter((file2) => file2.path.endsWith(".jsonl"));
+    const unique = [...new Map(files.map((file2) => [file2.blob, file2])).values()];
+    const blobs = await this.readBlobs(unique.map((file2) => file2.blob));
+    return unique.map((file2, index) => {
+      const bytes = blobs[index];
+      if (!bytes) throw new GitError(`The clone lacks the blob ${file2.blob} of ${file2.path} on ${file2.ref}.`);
+      return { path: file2.path, text: bytes.toString("utf8") };
+    });
+  }
+  /** The refs of the clone, with the commit each names: local branches and fetched ones. */
+  async refs({ remoteOnly = false } = {}) {
+    const { stdout } = await this.git({ args: ["for-each-ref", "--format=%(objectname) %(refname)", ...remoteOnly ? [] : ["refs/heads"], "refs/remotes/origin"] });
+    return stdout.split("\n").filter(Boolean).map((line) => {
+      const [commit, ref] = line.split(" ");
+      return { ref, commit };
+    }).filter((entry) => entry.ref !== "refs/remotes/origin/HEAD");
+  }
+  /** The files under `folder` on every ref, read by commit id. */
+  async filesOfRefs(folder, { strict = false, remoteOnly = false } = {}) {
+    const files = [];
+    for (const { ref, commit } of await this.refs({ remoteOnly })) {
+      const listed = await this.filesUnder(commit, folder).catch((error62) => {
+        if (strict) throw error62;
+        return [];
+      });
+      for (const file2 of listed) files.push({ ref, ...file2 });
     }
-    return texts;
+    return files;
+  }
+  /** The bytes of these blobs, in order (undefined for one the clone lacks), through one `cat-file --batch`. */
+  readBlobs(ids) {
+    if (ids.length === 0) return Promise.resolve([]);
+    return new Promise((resolve, reject) => {
+      const child = spawn("git", ["cat-file", "--batch"], { cwd: this.cloneDir, env: this.gitEnv(), windowsHide: true });
+      const reader = new BatchReader();
+      const errors = [];
+      let failed;
+      const timer = setTimeout(() => child.kill(), GIT_TIMEOUT_MS * 5);
+      child.stdout.on("data", (chunk) => {
+        try {
+          reader.push(chunk);
+        } catch (error62) {
+          failed = error62;
+          child.kill();
+        }
+      });
+      child.stderr.on("data", (chunk) => errors.push(chunk));
+      child.on("error", (error62) => {
+        clearTimeout(timer);
+        reject(new GitError(`git cat-file --batch: ${error62.message}`));
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        if (failed) return reject(failed);
+        if (code !== 0 || reader.blobs.length !== ids.length) return reject(new GitError(`git cat-file --batch: ${Buffer.concat(errors).toString("utf8").trim() || `exit ${code}, ${reader.blobs.length} of ${ids.length} objects read`}`));
+        resolve(reader.blobs);
+      });
+      child.stdin.end(ids.join("\n") + "\n");
+    });
+  }
+  /** A file's bytes on a ref, binary safe; undefined when the ref or the file isn't there. */
+  async readBytes(ref, filePath) {
+    if (!await this.tip(ref)) return void 0;
+    const listed = await this.filesUnder(ref, filePath).catch(() => []);
+    const file2 = listed.find((entry) => entry.path === filePath);
+    if (!file2) return void 0;
+    return (await this.readBlobs([file2.blob]))[0];
+  }
+  /** Whether `ancestor` is `descendant` or one of its ancestors. */
+  async isAncestor(ancestor, descendant) {
+    return (await this.git({ args: ["merge-base", "--is-ancestor", ancestor, descendant], allowFailure: true })).ok;
   }
   async readFile(ref, filePath) {
     const { ok, stdout } = await this.git({ args: ["cat-file", "blob", `${ref}:${filePath}`], allowFailure: true });
@@ -21805,6 +21907,8 @@ var WORKFLOW_ATTEMPTS = 3;
 var RepositoryConflict = class extends Error {
 };
 var RepositoryLayoutTooNew = class extends RepositoryConflict {
+};
+var NoClone = class extends Error {
 };
 var pinJson = (pin) => JSON.stringify(pin, null, 2) + "\n";
 var RepositoryPublisher = class _RepositoryPublisher {
@@ -21968,79 +22072,189 @@ var RepositoryPublisher = class _RepositoryPublisher {
     if (!await this.layoutKnown()) return;
     const folder = this.place.folder;
     const files = filesOfWriter(events, foldState(events), folder, this.writer, await this.versionBlobs());
-    const itemFilesOf = async (entry) => {
+    const treePaths = /* @__PURE__ */ new Map();
+    const pathsOn = async (ref) => {
+      if (!treePaths.has(ref)) treePaths.set(ref, await this.git.tip(ref) ? new Set((await this.git.filesUnder(ref, `${folder}/items`)).map((file2) => file2.path)) : /* @__PURE__ */ new Set());
+      return treePaths.get(ref);
+    };
+    const itemFilesOf = async (entry, branch) => {
       const itemFiles = { ...entry.files };
+      const has = await this.git.tip(`refs/heads/${branch}`) ? await pathsOn(`refs/heads/${branch}`) : await pathsOn(`refs/heads/${MAIN2}`);
       for (const artifact of entry.artifacts) {
+        const filePath = artifactFile(folder, entry.item.work_item_id, artifact.name);
+        if (has.has(filePath)) continue;
         const bytes = await readArtifact(entry.item.work_item_id, artifact.name);
-        if (bytes) itemFiles[artifactFile(folder, entry.item.work_item_id, artifact.name)] = bytes;
+        if (bytes) itemFiles[filePath] = bytes;
       }
       return itemFiles;
     };
     const merged = [];
     for (const entry of files.items) if (await this.git.hasPath(MAIN2, entry.folder) || await this.git.hasPath(REMOTE_MAIN, entry.folder)) merged.push(entry);
     const onMain = { ...files.project, ...files.versions };
-    for (const entry of merged) Object.assign(onMain, await itemFilesOf(entry));
+    for (const entry of merged) Object.assign(onMain, await itemFilesOf(entry, MAIN2));
     const staleOfItem = merged.map((entry) => isStaleInItem(entry.folder, this.writer, entry.files));
     const staleOfProject = isStaleOnMain(folder, this.writer, files.project);
     const staleOnMain = (filePath) => staleOfProject(filePath) || staleOfItem.some((stale) => stale(filePath));
     const moving = await this.git.tip(`refs/heads/${MAIN2}`) !== null && (await this.git.filesUnder(`refs/heads/${MAIN2}`, folder)).some((file2) => staleOnMain(file2.path));
     const message = moving ? `Drillmaster: project events, moved to layout ${LAYOUT}` : "Drillmaster: project events";
-    if (await this.git.writeFiles(MAIN2, onMain, message, { under: folder, stale: staleOnMain })) {
-      await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile, stale: staleOnMain });
-    }
+    await this.git.writeFiles(MAIN2, onMain, message, { under: folder, stale: staleOnMain });
+    if (await this.isAhead(MAIN2)) await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile, stale: staleOnMain });
+    for (const entry of merged) if (entry.complete && await this.git.tip(`refs/heads/${entry.branch}`)) await this.git.deleteBranch(entry.branch);
     for (const entry of files.items) {
       if (merged.includes(entry)) continue;
       const workItemId = entry.item.work_item_id;
-      const itemFiles = await itemFilesOf(entry);
+      const itemFiles = await itemFilesOf(entry, entry.branch);
       const stale = isStaleInItem(entry.folder, this.writer, entry.files);
       const where = entry.item.stage === null ? "past its last work step" : `at work step ${entry.item.stage}.${entry.item.step}`;
-      if (await this.git.writeFiles(entry.branch, itemFiles, `${workItemId} (${entry.item.issue}) ${where}`, { under: entry.folder, stale })) await this.git.push(entry.branch, this.ownsEventFile, { stale });
+      await this.git.writeFiles(entry.branch, itemFiles, `${workItemId} (${entry.item.issue}) ${where}`, { under: entry.folder, stale });
+      if (await this.isAhead(entry.branch)) await this.git.push(entry.branch, this.ownsEventFile, { stale });
       if (!entry.complete) continue;
       await this.git.squashMerge(entry.branch, entry.folder, mergeMessage(entry.item));
       await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile });
       await this.git.deleteBranch(entry.branch);
     }
   }
+  /** Whether the local branch has commits the fetched remote one lacks (or the remote has no such branch). */
+  async isAhead(branch) {
+    const local = await this.git.tip(`refs/heads/${branch}`);
+    if (!local) return false;
+    const remote = await this.git.tip(`refs/remotes/origin/${branch}`);
+    return !remote || !await this.git.isAncestor(local, remote);
+  }
   /**
    * Every event in the repository, in either layout. A workflow event that names its version file
-   * gets its workflow back from it; while that file can't be read yet, the event and every event at
-   * or after it wait for the next import, so events still come in order.
+   * gets its workflow back from it; while that file can't be read yet, the event and every later
+   * event of the same writer wait for the next import, so each writer's events still come in order.
    */
   async importEvents() {
+    return (await this.importKeyedEvents()).map((keyed) => keyed.event);
+  }
+  /** The import, with where each event sits in the repository. */
+  async importKeyedEvents() {
     await this.git.ensureClone();
     await this.git.fetch();
     this.refuseNewer(layoutOfPin(await this.git.readFile(REMOTE_MAIN, pinFile(this.place.folder))));
-    const texts = await this.git.readJsonlFiles(this.place.folder);
-    const lines = texts.flatMap(
-      (text) => text.split("\n").filter((line) => line.trim() !== "").map((line) => JSON.parse(line))
-    );
+    const read = await this.eventsOf(await this.git.readJsonlEntries(this.place.folder));
+    this.waitingFor = read.waitingFor;
+    return read.events;
+  }
+  /**
+   * Every event of the clone as it is, without network: local branches and fetched ones (issue
+   * #68). Any git error throws, as does a clone that isn't there or a layout this Drillmaster
+   * doesn't know. Events of this writer's own files that wait for a version file are reported.
+   */
+  async localEvents() {
+    if (!this.git.hasClone()) throw new NoClone(`There is no clone of ${this.place.url} on this machine yet.`);
+    const pinText = await this.git.readFile(REMOTE_MAIN, pinFile(this.place.folder)) ?? await this.git.readFile(`refs/heads/${MAIN2}`, pinFile(this.place.folder));
+    this.refuseNewer(layoutOfPin(pinText));
+    return this.eventsOf(await this.git.readJsonlEntries(this.place.folder, { strict: true }));
+  }
+  /** Clones the repository when this machine has no clone of it yet. */
+  ensureClone() {
+    return this.git.ensureClone();
+  }
+  async eventsOf(entries) {
+    const folder = this.place.folder;
     const workflows = /* @__PURE__ */ new Map();
     const workflowIn = async (workflowFile) => {
       if (!workflows.has(workflowFile)) {
-        const filePath = `${this.place.folder}/${workflowFile}`;
+        const filePath = `${folder}/${workflowFile}`;
         const text = await this.git.readFile(REMOTE_MAIN, filePath) ?? await this.git.readFile(`refs/heads/${MAIN2}`, filePath);
         workflows.set(workflowFile, text === void 0 ? void 0 : JSON.parse(text));
       }
       return workflows.get(workflowFile);
     };
-    const events = [];
-    let waitFrom;
+    const keyed = [];
+    const waitFromByWriter = /* @__PURE__ */ new Map();
     const waitingFor = /* @__PURE__ */ new Set();
-    for (const line of lines) {
-      if (line.workflow_file === void 0) {
-        events.push(line);
-        continue;
-      }
-      const { workflow_file: workflowFile, ...event } = line;
-      const workflow = await workflowIn(workflowFile);
-      if (workflow) events.push({ ...event, workflow });
-      else {
-        waitingFor.add(workflowFile);
-        if (waitFrom === void 0 || line.at < waitFrom) waitFrom = line.at;
+    const ownWaitingFor = /* @__PURE__ */ new Set();
+    for (const entry of entries) {
+      const relative = entry.path.startsWith(`${folder}/`) ? entry.path.slice(folder.length + 1) : entry.path;
+      const writer = path2.posix.basename(relative, ".jsonl");
+      const lines = entry.text.split("\n").filter((line) => line.trim() !== "");
+      for (const [line, text] of lines.entries()) {
+        const parsed = JSON.parse(text);
+        const key = { writer, path: relative, line };
+        if (parsed.workflow_file === void 0) {
+          keyed.push({ event: parsed, key });
+          continue;
+        }
+        const { workflow_file: workflowFile, ...event } = parsed;
+        const workflow = await workflowIn(workflowFile);
+        if (workflow) keyed.push({ event: { ...event, workflow }, key });
+        else {
+          waitingFor.add(workflowFile);
+          if (writer === this.writer) ownWaitingFor.add(workflowFile);
+          const from = waitFromByWriter.get(writer);
+          if (from === void 0 || parsed.at < from) waitFromByWriter.set(writer, parsed.at);
+        }
       }
     }
-    this.waitingFor = waitingFor.size ? [...waitingFor].sort() : [];
-    return waitFrom === void 0 ? events : events.filter((event) => event.at < waitFrom);
+    const events = keyed.filter(({ event, key }) => {
+      const from = waitFromByWriter.get(key.writer);
+      return from === void 0 || event.at < from;
+    });
+    return { events, waitingFor: [...waitingFor].sort(), ownWaitingFor: [...ownWaitingFor].sort() };
+  }
+  /**
+   * After a fetch, what the remote has of these events and artifacts (issue #68): each event is
+   * looked for in the file it belongs to, on the remote's main and, for a work item's event, on
+   * its fetched branch. One listing per ref, one read of the files' contents. A failed fetch throws.
+   */
+  async checkRemote(events, artifacts = []) {
+    await this.git.ensureClone();
+    await this.git.fetch();
+    const folder = this.place.folder;
+    const pinText = await this.git.readFile(REMOTE_MAIN, pinFile(folder));
+    const pinVersion = pinText ? JSON.parse(pinText).drillmaster_version : void 0;
+    const refsOf = (workItemId) => [REMOTE_MAIN, ...workItemId ? [`refs/remotes/origin/${itemBranch(workItemId)}`] : []];
+    const commits = new Map((await this.git.refs({ remoteOnly: true })).map(({ ref, commit }) => [ref, commit]));
+    const listings = /* @__PURE__ */ new Map();
+    const listing = async (ref) => {
+      if (!listings.has(ref)) {
+        const commit = commits.get(ref);
+        listings.set(ref, commit ? new Map((await this.git.filesUnder(commit, folder)).map((file2) => [file2.path, file2.blob])) : /* @__PURE__ */ new Map());
+      }
+      return listings.get(ref);
+    };
+    const wanted = /* @__PURE__ */ new Set();
+    for (const event of events) {
+      const workItemId = "work_item_id" in event && typeof event.work_item_id === "string" ? event.work_item_id : void 0;
+      const filePath = eventFile(folder, event.writer ?? this.writer, event);
+      for (const ref of refsOf(workItemId)) {
+        const blob = (await listing(ref)).get(filePath);
+        if (blob) wanted.add(blob);
+      }
+    }
+    const blobs = [...wanted];
+    const ids = /* @__PURE__ */ new Set();
+    for (const bytes of await this.git.readBlobs(blobs)) {
+      if (!bytes) continue;
+      for (const line of bytes.toString("utf8").split("\n")) {
+        if (line.trim() === "") continue;
+        const id = JSON.parse(line).id;
+        if (typeof id === "string") ids.add(id);
+      }
+    }
+    const artifactBlobs = /* @__PURE__ */ new Map();
+    for (const { workItemId, name } of artifacts) {
+      const found = /* @__PURE__ */ new Set();
+      for (const ref of refsOf(workItemId)) {
+        const blob = (await listing(ref)).get(artifactFile(folder, workItemId, name));
+        if (blob) found.add(blob);
+      }
+      artifactBlobs.set(`${workItemId}/${name}`, found);
+    }
+    return { pin: typeof pinVersion === "string" ? pinVersion : void 0, ids, artifactBlobs };
+  }
+  /** An artifact's bytes from the clone: main, then the remote's, then the item's branch, local and fetched. */
+  async readArtifact(workItemId, name) {
+    const filePath = artifactFile(this.place.folder, workItemId, name);
+    for (const ref of [`refs/heads/${MAIN2}`, REMOTE_MAIN, `refs/heads/${itemBranch(workItemId)}`, `refs/remotes/origin/${itemBranch(workItemId)}`]) {
+      const bytes = await this.git.readBytes(ref, filePath);
+      if (bytes) return bytes;
+    }
+    return void 0;
   }
   /** The version files the last import waited for: the events from the first that names one on wait. */
   waitingFor = [];
@@ -22363,7 +22577,7 @@ import { mkdirSync, readFileSync as readFileSync2, writeFileSync } from "node:fs
 import path6 from "node:path";
 
 // src/adapters/claudeReviewer.ts
-import { spawn } from "node:child_process";
+import { spawn as spawn2 } from "node:child_process";
 import os2 from "node:os";
 var DEFAULT_TIMEOUT_PER_ATTEMPT_MS = 9e4;
 var DEFAULT_ATTEMPTS = 2;
@@ -22402,7 +22616,7 @@ var ClaudeReviewer = class {
       ...model ? ["--model", model] : []
     ];
     return new Promise((resolve, reject) => {
-      const child = spawn(command, args, { cwd: os2.tmpdir(), windowsHide: true, env: { ...process.env, CLAUDE_PROJECT_DIR: os2.tmpdir() } });
+      const child = spawn2(command, args, { cwd: os2.tmpdir(), windowsHide: true, env: { ...process.env, CLAUDE_PROJECT_DIR: os2.tmpdir() } });
       let stdout = "";
       let stderr = "";
       const timer = setTimeout(() => {
@@ -22482,7 +22696,7 @@ var UnavailableReviewer = class {
 
 // src/adapters/artifacts.ts
 import { execFile as execFile2 } from "node:child_process";
-import { mkdir as mkdir2, readFile, realpath, stat, writeFile as writeFile3 } from "node:fs/promises";
+import { mkdir as mkdir2, readdir as readdir2, readFile, realpath, rm as rm2, rmdir, stat, writeFile as writeFile3 } from "node:fs/promises";
 import path4 from "node:path";
 var MAX_ARTIFACT_BYTES = 5 * 1024 * 1024;
 var IMAGE_TYPES = {
@@ -22526,6 +22740,7 @@ async function readArtifactFromWorkFolder(projectDir, requestedPath) {
   return { relativePath: relative.split(path4.sep).join("/"), mediaType, bytes: await readFile(file2) };
 }
 var artifactName = (relativePath) => relativePath.replace(/[^a-zA-Z0-9._-]/g, "_");
+var isArtifactName = (name) => name !== "" && name === artifactName(name) && name !== "." && name !== "..";
 var FileArtifactStore = class {
   constructor(projectsRoot) {
     this.projectsRoot = projectsRoot;
@@ -22542,15 +22757,43 @@ var FileArtifactStore = class {
     return { name, path: artifact.relativePath, media_type: artifact.mediaType, bytes: artifact.bytes.length };
   }
   async read(projectId, workItemId, name) {
-    if (name !== artifactName(name)) return void 0;
+    if (!isArtifactName(name) || !isArtifactName(workItemId)) return void 0;
     return readFile(this.file(projectId, workItemId, name)).catch(() => void 0);
+  }
+  async list(projectId) {
+    const root = path4.join(this.projectsRoot, projectId, "artifacts");
+    const found = [];
+    for (const workItemId of await readdir2(root).catch(() => [])) {
+      for (const name of await readdir2(path4.join(root, workItemId)).catch(() => [])) found.push({ workItemId, name });
+    }
+    return found;
+  }
+  /** Deletes the file, then its item's folder with a plain rmdir, which leaves a folder that isn't empty. */
+  async remove(projectId, workItemId, name) {
+    if (!isArtifactName(name) || !isArtifactName(workItemId)) return;
+    const file2 = this.file(projectId, workItemId, name);
+    await rm2(file2, { force: true });
+    await rmdir(path4.dirname(file2)).catch(() => {
+    });
   }
 };
 
 // src/adapters/stores.ts
-import { appendFile, mkdir as mkdir3, readdir as readdir2, readFile as readFile2, stat as stat2 } from "node:fs/promises";
+import { appendFile, mkdir as mkdir3, open as open3, readdir as readdir3, readFile as readFile2, rename as rename3, rm as rm3, stat as stat2, writeFile as writeFile4 } from "node:fs/promises";
 import path5 from "node:path";
 var inTimeOrder = (events) => events.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+var RENAME_ATTEMPTS = 5;
+var RENAME_PAUSE_MS = 50;
+var idOfLine = (line) => {
+  const fast = /^\{"id":"([^"\\]+)"/.exec(line);
+  if (fast) return fast[1];
+  try {
+    const id = JSON.parse(line).id;
+    return typeof id === "string" ? id : void 0;
+  } catch {
+    return void 0;
+  }
+};
 var JsonlStore = class {
   constructor(projectsRoot) {
     this.projectsRoot = projectsRoot;
@@ -22560,19 +22803,28 @@ var JsonlStore = class {
   readsJson = true;
   /** For tests: awaited before each write, to hold an append in flight. */
   beforeWrite;
+  /** For tests: the rename that replaces the log, to make it fail. */
+  renameFile = rename3;
+  /** For tests: runs once the temp file is written, before the last look for appends. */
+  beforeRename = async () => {
+  };
   eventsFile(projectId) {
     return path5.join(this.projectsRoot, projectId, "events.jsonl");
   }
+  /** Runs `work` after every append asked for before it, and before every one asked for after. */
+  inQueue(projectId, work) {
+    const previous = this.appendQueueByProject.get(projectId) ?? Promise.resolve();
+    const run = previous.then(work);
+    this.appendQueueByProject.set(projectId, run.catch(() => {
+    }));
+    return run;
+  }
   append(projectId, event) {
-    const previousAppend = this.appendQueueByProject.get(projectId) ?? Promise.resolve();
-    const thisAppend = previousAppend.then(async () => {
+    return this.inQueue(projectId, async () => {
       await mkdir3(path5.dirname(this.eventsFile(projectId)), { recursive: true });
       await this.beforeWrite?.();
       await appendFile(this.eventsFile(projectId), JSON.stringify(event) + "\n", "utf8");
     });
-    this.appendQueueByProject.set(projectId, thisAppend.catch(() => {
-    }));
-    return thisAppend;
   }
   async read(projectId) {
     await this.appendQueueByProject.get(projectId);
@@ -22589,21 +22841,91 @@ var JsonlStore = class {
   }
   async projectIds() {
     try {
-      return await readdir2(this.projectsRoot);
+      return await readdir3(this.projectsRoot);
     } catch {
       return [];
     }
   }
   async size(projectId) {
-    try {
-      return (await stat2(this.eventsFile(projectId))).size;
-    } catch (error62) {
-      if (error62.code === "ENOENT") return 0;
-      throw error62;
-    }
+    return (await this.statOf(projectId))?.size ?? 0;
   }
   sizeOf(event) {
     return Buffer.byteLength(JSON.stringify(event) + "\n", "utf8");
+  }
+  async identity(projectId) {
+    return (await this.statOf(projectId))?.id ?? "";
+  }
+  async statOf(projectId) {
+    try {
+      const stats = await stat2(this.eventsFile(projectId), { bigint: true });
+      return { size: Number(stats.size), id: `${stats.dev}:${stats.ino}` };
+    } catch (error62) {
+      if (error62.code === "ENOENT") return void 0;
+      throw error62;
+    }
+  }
+  async bytesOf(file2, from, to) {
+    const handle = await open3(file2, "r");
+    try {
+      const bytes = Buffer.alloc(to - from);
+      let done = 0;
+      while (done < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, done, bytes.length - done, from + done);
+        if (bytesRead === 0) break;
+        done += bytesRead;
+      }
+      return bytes.subarray(0, done);
+    } finally {
+      await handle.close();
+    }
+  }
+  /**
+   * Takes the events out in two steps, so a long log never holds appends up (issue #68): the kept
+   * lines are worked out from the file as it is, outside the append queue; in the queue, the lines
+   * appended since are added to them, and the file is replaced by a rename. A file another process
+   * rewrote meanwhile (another id, or shorter) stops the removal.
+   */
+  async remove(projectId, ids) {
+    if (ids.size === 0) return;
+    const file2 = this.eventsFile(projectId);
+    const before = await this.statOf(projectId);
+    if (!before) return;
+    const head = await this.bytesOf(file2, 0, before.size);
+    const cut = head.lastIndexOf(10) + 1;
+    const lines = head.subarray(0, cut).toString("utf8").split("\n").filter((line) => line.trim() !== "");
+    const kept = lines.filter((line) => !ids.has(idOfLine(line) ?? ""));
+    if (kept.length === lines.length) return;
+    await this.inQueue(projectId, async () => {
+      const now = await this.statOf(projectId);
+      if (!now || now.id !== before.id || now.size < before.size) return;
+      const aside = `${file2}.tmp`;
+      await writeFile4(aside, Buffer.concat([Buffer.from(kept.map((line) => line + "\n").join(""), "utf8"), await this.bytesOf(file2, cut, now.size)]));
+      let copied = now.size;
+      await this.beforeRename();
+      for (; ; ) {
+        const latest = await this.statOf(projectId);
+        if (!latest || latest.id !== before.id || latest.size < copied) {
+          await rm3(aside, { force: true });
+          return;
+        }
+        if (latest.size === copied) break;
+        await appendFile(aside, await this.bytesOf(file2, copied, latest.size));
+        copied = latest.size;
+      }
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await this.renameFile(aside, file2);
+          return;
+        } catch (error62) {
+          const code = error62.code;
+          if (attempt >= RENAME_ATTEMPTS || code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") {
+            await rm3(aside, { force: true });
+            throw error62;
+          }
+          await new Promise((resolve) => setTimeout(resolve, RENAME_PAUSE_MS * attempt));
+        }
+      }
+    });
   }
 };
 
@@ -22707,7 +23029,7 @@ async function findOrStartProjectServer(project, env = process.env, startCommand
   const version2 = await pinnedVersion(project.key, project.place, env);
   const { command, args } = startCommand(version2, project.key);
   if (running) await stopProjectServer(project.key, env, running.pid);
-  const server = spawn2(command, args, { detached: true, stdio: "ignore", windowsHide: true, env });
+  const server = spawn3(command, args, { detached: true, stdio: "ignore", windowsHide: true, env });
   let ended;
   server.on("error", (error62) => ended = error62.message);
   server.on("exit", (code, signal) => ended = `it exited (${signal ?? `code ${code}`})`);
@@ -22793,6 +23115,7 @@ export {
   ACCEPTED_ARTIFACTS,
   InvalidArtifact,
   readArtifactFromWorkFolder,
+  isArtifactName,
   WORK_ITEM_ID_PATTERN,
   withoutWorkItemId,
   InvalidKey,
@@ -22883,6 +23206,8 @@ export {
   namedLabelsOf,
   WorkflowQueryError,
   viewWorkflow,
+  gitBlobId,
+  eventFolder,
   isPublishMoment,
   RepositoryConflict,
   RepositoryPublisher,
