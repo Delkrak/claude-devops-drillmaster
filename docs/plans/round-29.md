@@ -224,8 +224,9 @@ sonnet run. Never Owner's real transcripts or `~/.drillmaster`.
 
 ### Release
 
-- 🟧 **D12. Version and stack.** The version and the PR base come from the Dispatcher once #67
-  and #68 are built; this round is built on #67's branch, merged up (never rebased).
+- 🟧 **D12. Version and stack** (Owner: build after #66, stacked with #68; the Dispatcher's order).
+  0.26.0, PR against #68's branch (0.25.0, itself against #67's, 0.24.0). The build starts only
+  when #68's PR exists and its branch is merged into this one (a merge, never a rebase).
 
 ## Open questions for Owner
 
