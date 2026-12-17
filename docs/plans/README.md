@@ -31,4 +31,4 @@ phase's commit when the phase is done, and the status below follows.
 | 25 | [round-25.md](round-25.md): each project's events and state are kept in memory, not replayed on every call (issue #59) | built, PR stacked on #60 (0.22.0) | |
 | 26 | [round-26.md](round-26.md): changing the workflow is its own flow, stage then commit, apart from the retrospective (issue #64) | built, PR against main (0.23.0) | |
 | 27 | [round-27.md](round-27.md): measures per workflow version, a lighter retrospective and short post mortems (issue #66) | built, in review (0.24.0) | |
-| 29 | [round-29.md](round-29.md): token usage and cost per work item, for Agent and for Drillmaster (issue #69) | in refinement | |
+| 29 | [round-29.md](round-29.md): token usage and cost per work item, for Agent and for Drillmaster (issue #69) | approved, waits for #68 (0.26.0) | |
