@@ -99,7 +99,7 @@ summary's per-item numbers (rejections, measures) use the item scope.
 | R3 | Where are gates rejected, by which rule, and why? | verdicts with why and rule | `{retro_items, kinds: ["gate_verdict"], accepted: false, view: "counts", count_by: "rule"}`, then the records |
 | R4 | What did Agent hand in before a rejection: the self check and evidence? | hand-ins | `{kinds: ["gate_submitted"], items: [k], steps: ["1.2"]}` |
 | R5 | Which steps are skipped or asked to be skipped, and why; which skips were declined? | skip requests and decisions | `{retro, kinds: ["skip"]}` |
-| R6 | Where did Owner have to step in, correct after delivery, repeat words, or answer Agent's questions? | Owner's words with their role, answers, undecided whys | `{retro, kinds: ["owner_words"], roles: ["input", "answer"], after_delivery: false, view: "counts", count_by: "item"}` (the summary's count), then the words, and the corrections after delivery with `after_delivery: true`; `{retro, kinds: ["owner_question"]}` |
+| R6 | Where did Owner have to step in, correct after delivery, repeat words, or answer Agent's questions? | Owner's words with their role, answers, undecided whys | `{retro, kinds: ["owner_words"], roles: ["input"], after_delivery: false, view: "counts", count_by: "item"}` plus the same with `roles: ["answer"]` and no `after_delivery` (the summary's two counts), then the words, and the corrections after delivery with `after_delivery: true`; `{retro, kinds: ["owner_question"]}` |
 | R7 | What did the judged measures count, where, and on which events? | occurrences with event ids and why | `{retro_items, kinds: ["measures_judged"]}`, then `{ids: [...]}` |
 | R8 | What impediments, better ways, assumptions and decisions did Agent report? | reports | `{retro, kinds: ["report"], report_kinds: ["impediment", "better_way"]}` |
 | R9 | What did Agent's post mortems say, in full? | post mortems | `{retro, kinds: ["post_mortem"], full: true}` |
@@ -216,7 +216,8 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
     items only: an item abandoned in the window is reached with `retro` and
     `kinds: ["item_abandoned"]`. With `retro`, both apply.
   - `roles` and `after_delivery` (for `owner_words`): so the summary's count of Owner's words
-    per item (role `input`, not after delivery, plus `answer`) can be found again.
+    per item (role `input` not after delivery, plus every `answer`, after delivery too) can be
+    found again.
   - `from`, `to`: ISO times, `from` exclusive and `to` inclusive. `retro` with `from` or `to` is
     refused.
   - `text`: words that must each appear, without case, in the record's full texts (not the cut
@@ -241,8 +242,10 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
     (named with `stepLabel` in the version it was delivered on) and by rule, and two time figures:
     - minutes per step: a pass through a step starts at the event that put the item there (the
       start, the verdict or skip of the step before, a `goes_back`, a `work_item_updated`) and
-      ends at the step's hand-in when its gate is Owner's, else at its passing verdict or its
-      skip. A rejected and handed-in-again gate stays in the same pass. Time between a
+      ends at its passing verdict or its skip. A rejected and handed-in-again gate stays in the
+      same pass. At an Owner gate the pass sums its working segments only: from reaching the
+      step to the first hand-in, then from each rejection to the next hand-in; Owner's waits are
+      counted apart. Time between a
       `work_item_stopped` and the next take-up is left out. Passes through the same step sum.
     - Owner-gate waits: for each Owner gate, from its hand-in to Owner's words the verdict rests
       on (the trace `gate_verdict.owner_words` names), or to the verdict when it names none; a
@@ -309,7 +312,9 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
     only records before that time or among those ids, so events appended during the walk
     (Agent's own tool calls among them) never enter it, and `total` stays the same. A cursor with
     other filters is refused. An event imported from another machine during the walk, with a time
-    inside it, can be missed; the answer's `as_of` (the bound) says what the walk covers.
+    inside it, can be missed; the answer's `as_of` (the bound) says what the walk covers. A
+    prompt's role is worked out from the events up to the bound, so a later take-up does not
+    move it in or out of a `roles` match during the walk.
   - Every answer starts with `total` and, for records, `counts_by_kind` of the whole match, so
     Agent sees the shape before reading it.
 
@@ -447,12 +452,13 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   both; `sum: "cost"` equals the sum of the records' costs; `measures` rows equal
   `measureDeliveredItems` (no row for a delivery after an abandon), sort, page by their own
   cursor, and give step minutes and Owner waits that match the fixture's times, with a stop in
-  the middle of a step (left out) and a rejected Owner gate (two waits, one pass); paging walks
+  the middle of a step (left out) and a rejected Owner gate (two waits, one pass whose minutes are the sum of its two working
+  segments); paging walks
   every record once with no repeat and no gap, also when events are appended between pages,
   one of them at the same millisecond as the bound (they stay out, `total` stays); `items: [k]`
   finds the prompt that started k, and a reviewer call booked to k and another item; `retro`
   with a pre-0.24 retrospective refused, which still bounds the next window; `roles: ["input"],
-  after_delivery: false` plus `roles: ["answer"]` count per item as the summary's Owner's words
+  after_delivery: false` plus `roles: ["answer"]` (any delivery) count per item as the summary's Owner's words
   do; a cursor with other filters refused; the
   40,000 character bound holds for 200 long records, and a single record of five 8,000-character
   fields with `full: true` comes back alone, cut further, with `cut` saying so; default kinds
