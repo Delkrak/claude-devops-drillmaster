@@ -219,12 +219,12 @@ export class ProjectLog {
    * new size and id are taken in at the next look.
    */
   async trim(ids: ReadonlySet<string>) {
-    await this.store.remove(this.projectId, ids)
+    // They are the repository's before they leave the buffer, so no read in between misses them.
     await this.inQueue(async () => {
-      // They are the repository's now.
       for (const event of this.held) if (ids.has(event.id)) this.fromRepository.set(event.id, event)
-      await this.sync()
     })
+    await this.store.remove(this.projectId, ids)
+    await this.inQueue(() => this.sync())
   }
 
   /** The events of the buffer: for a check before a trim. */
