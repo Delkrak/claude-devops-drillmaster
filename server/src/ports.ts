@@ -1,4 +1,5 @@
 import type { Artifact, DrillmasterEvent } from './core/events.js'
+import type { UsageBucket } from './core/tokens.js'
 
 export interface EventStore {
   append(projectId: string, event: DrillmasterEvent): Promise<void>
@@ -49,6 +50,24 @@ export interface ReviewRequest {
 
 export interface ReviewResult {
   answer: unknown
+  /**
+   * The tokens the call used, failed attempts before it included (issue #69). Undefined from a
+   * reviewer that can't tell; [] from one that used none.
+   */
+  usage?: UsageBucket[]
+  /** Attempts before it whose tokens are not known: a timeout, or a reviewer that could not run. */
+  unknownAttempts?: number
+}
+
+/** A review that failed, with the tokens its attempts used: those that answered, and how many did not (issue #69). */
+export class ReviewerFailure extends Error {
+  constructor(
+    message: string,
+    readonly usage: UsageBucket[],
+    readonly unknownAttempts: number,
+  ) {
+    super(message)
+  }
 }
 
 export interface Reviewer {
@@ -62,7 +81,20 @@ export interface Ports {
   ids: Ids
   reviewer: Reviewer
   projects: ProjectResolver
+  /** Claude Code's transcripts on this machine (issue #69); by default the files themselves. */
+  transcripts?: TranscriptFiles
 }
+
+/** Claude Code's transcripts of a session, as files on this machine (issue #69). */
+export interface TranscriptFiles {
+  /** Its size and when it last changed; undefined when it is not a regular file here. */
+  stat(file: string): Promise<{ size: number; mtimeMs: number } | undefined>
+  /** Up to `length` bytes from `from`. */
+  read(file: string, from: number, length: number): Promise<Uint8Array>
+  /** The names of the files in `dir`; none when it is not there. */
+  list(dir: string): Promise<string[]>
+}
+
 
 /** Where a project's history is kept: a folder in a Drillmaster repository, a private git repository. */
 export interface DrillmasterRepositoryPlace {

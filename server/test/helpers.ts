@@ -48,11 +48,12 @@ export function withOwnerWordsJudge<Reviewer extends Pick<ScriptedReviewer, "rev
     try {
       return await review(request)
     } catch (failure) {
-      if (request.kind === LABELS_REVIEW_KIND) return { answer: agreeWithEveryLabel(request.prompt) }
+      // Answered in the test, so no tokens were used (issue #69).
+      if (request.kind === LABELS_REVIEW_KIND) return { answer: agreeWithEveryLabel(request.prompt), usage: [] }
       // Drillmaster's judgement of a delivered item's measures (issue #66), where a test scripts none: nothing occurred.
-      if (request.kind === MEASURES_REVIEW_KIND) return { answer: { measured: [] } }
+      if (request.kind === MEASURES_REVIEW_KIND) return { answer: { measured: [] }, usage: [] }
       if (request.kind !== OWNER_WORDS_REVIEW_KIND) throw failure
-      return { answer: judgeOwnerWordsInTests(request.prompt) }
+      return { answer: judgeOwnerWordsInTests(request.prompt), usage: [] }
     }
   }
   return reviewer

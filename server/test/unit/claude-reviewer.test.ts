@@ -1,7 +1,8 @@
-import { writeFile } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ClaudeReviewer } from '../../src/adapters/claudeReviewer.js'
+import { ReviewerFailure } from '../../src/ports.js'
 import { tempDir } from '../helpers.js'
 
 let dir: Awaited<ReturnType<typeof tempDir>>
@@ -18,14 +19,15 @@ const require = createRequire(import.meta.url)
 let input = ''
 process.stdin.on('data', (d) => (input += d))
 process.stdin.on('end', () => {
-  if (input.includes('FAIL')) { console.log(JSON.stringify({ is_error: true, result: 'boom' })); process.exitCode = 1; return }
+  const modelUsage = { 'claude-sonnet-5-5': { inputTokens: 2, outputTokens: 4, cacheReadInputTokens: 26810, cacheCreationInputTokens: 12815, webSearchRequests: 0, costUSD: 0.053985, cacheCreationEphemeral5mInputTokens: 0, cacheCreationEphemeral1hInputTokens: 12815 } }
+  if (input.includes('FAIL')) { console.log(JSON.stringify({ is_error: true, result: 'boom', modelUsage })); process.exitCode = 1; return }
   if (input.includes('SLOW')) { setTimeout(() => {}, 60000); return }
   // STALL_ONCE: stalls on the first call only, tracked in a marker file next to this script.
   if (input.includes('STALL_ONCE')) {
     const fs = require('node:fs'), marker = process.argv[1] + '.stalled'
     if (!fs.existsSync(marker)) { fs.writeFileSync(marker, '1'); setTimeout(() => {}, 60000); return }
   }
-  console.log(JSON.stringify({ is_error: false, result: JSON.stringify({ prompt: input, args: process.argv.slice(2) }) }))
+  console.log(JSON.stringify({ is_error: false, result: JSON.stringify({ prompt: input, args: process.argv.slice(2) }), modelUsage, usage: { output_tokens: 1, speed: 'standard' } }))
 })`,
   )
 })
@@ -46,6 +48,22 @@ describe('ClaudeReviewer', () => {
     const echoed = JSON.parse(answer as string) as { prompt: string; args: string[] }
     expect(echoed.prompt).toBe('judge this')
     expect(echoed.args).toEqual(['-p', '--output-format', 'json', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands'])
+  })
+
+  it("returns the tokens of the whole run from modelUsage, as Claude Code reported them (issue #69)", async () => {
+    const { usage, unknownAttempts } = await reviewer().review({ kind: 'gate', prompt: 'judge this' })
+    expect(usage).toEqual([{ model: 'claude-sonnet-5-5', speed: 'standard', input: 2, output: 4, cache_read: 26810, cache_write_5m: 0, cache_write_1h: 12815, web_search_requests: 0, replies: 1 }])
+    expect(unknownAttempts).toBe(0)
+  })
+
+  it('counts a timed out attempt as unknown, and keeps the tokens of a failed attempt that answered (issue #69)', async () => {
+    await rm(`${fake}.stalled`, { force: true })
+    const stalled = await reviewer(4000, 2).review({ kind: 'gate', prompt: 'STALL_ONCE again' })
+    expect(stalled.unknownAttempts).toBe(1)
+    const failure = await reviewer(10_000, 2).review({ kind: 'gate', prompt: 'FAIL' }).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(ReviewerFailure)
+    expect((failure as ReviewerFailure).usage).toMatchObject([{ model: 'claude-sonnet-5-5', output: 8, replies: 2 }])
+    expect((failure as ReviewerFailure).unknownAttempts).toBe(0)
   })
 
   it('fails when claude reports an error', async () => {

@@ -136,6 +136,9 @@ test('opens a work item on its route: lit where it went, faded where it skipped,
   await expect(routeStepRow(page, '3.1 reproduce the bug with a failing test').getByTestId('measure-pill')).toHaveText('PF 1')
   await expect(page.getByTestId('route-end').getByTestId('no-step')).toHaveText('PC 1')
   await expect(page.getByTestId('key')).not.toContainText('sent back')
+  // A recorded run from before Drillmaster counted tokens (issue #69): the page says why it has none.
+  await expect(page.getByTestId('item-tokens-agent')).toHaveText('Agent: no transcript read')
+  await expect(page.getByTestId('item-tokens-partial')).toHaveText('partial: started before Drillmaster 0.26.0')
 })
 
 test('drills into a step in the unified step modal: what happened, then the evidence, then every tool call', async ({ page }) => {
@@ -215,6 +218,7 @@ test('lists the work items latest first, with where each is and how often each m
   await page.goto(`${RUN_VIEWER}/#/p/${project}/items`)
   const rows = page.getByTestId('item-row')
   await expect(rows).toHaveCount(8)
+  await expect(page.getByTestId('project-tokens')).toContainText('Tokens on ')
   await expect(rows.first()).toContainText('#8')
   await expect(rows.filter({ hasText: '#2' })).toContainText('totalUnits(rows) in src/summary.js')
   const second = rows.filter({ hasText: '#2' })
@@ -706,6 +710,19 @@ test('shows the files Agent handed in with a step, and with a report', async ({ 
   await page.getByTestId('delivered').click()
   await expect(page.getByTestId('delivery-detail')).toContainText('CSV export with a header line')
   await expect(page.getByTestId('delivery-detail').getByRole('button', { name: /^artifacts/ })).toHaveCount(0)
+})
+
+test("shows a work item's tokens: Agent's by model and kind, Drillmaster's calls, and the reply after the delivery apart (issue #69)", async ({ page }) => {
+  const { project, id } = await demoItem(page, '#1')
+  await page.goto(`/#/p/${project}/items/${id}`)
+  await expect(page.getByTestId('item-tokens-agent')).toContainText('Agent: 44.4k tokens · $0.0375')
+  await expect(page.getByTestId('item-tokens-agent-line')).toHaveText('claude-opus-5-5: 1 reply, input 12, output 840, cache read 41,000, cache write 5m 2,500 · $0.0375')
+  await expect(page.getByTestId('item-tokens-after')).toContainText('Agent after the delivery, in no measure: 43.1k tokens')
+  // The demo's reviewer is scripted: its calls cost nothing.
+  await expect(page.getByTestId('item-tokens-drillmaster')).toContainText(/Drillmaster: 0 tokens · \$0\.0000 · \d+ reviewer calls/)
+  await expect(page.getByTestId('item-tokens-partial')).toHaveCount(0)
+  await page.getByTestId('open-timeline-btn').click()
+  await expect(page.getByText('estimated from the text')).toBeVisible()
 })
 
 test("names the project's key format on the Workflow page: its own pattern, else the built-in formats", async ({ page }) => {

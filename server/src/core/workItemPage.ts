@@ -2,6 +2,7 @@ import { conditionInWords, describeLabelsOf, parseCondition } from './conditions
 import type { Artifact, DrillmasterEvent, GateSubmitted, GateVerdict, StepSkipDecided, WorkItemDelivered, WorkReported, WorkTrace } from './events.js'
 import { countsByMeasure, marksOf, type Mark, type ShownMeasure } from './marks.js'
 import { labelRecordsOf } from './review.js'
+import { itemTokensView, projectTokens, type ItemTokensView } from './tokenViews.js'
 import { foldState, labelNameOf, namedLabelsOf, type ProjectState, type WorkItemState } from './state.js'
 import { currentToolName, GATE_TOOL, tracedToolPattern } from './toolNames.js'
 import { firstApplyingPosition, labelValuesOf, workflowOfWorkItem } from './work.js'
@@ -80,6 +81,8 @@ export interface WorkItemPage {
   labels: { name: string; description: string; value: boolean | null }[]
   /** Drillmaster's label checks and the calls refused for labels not reported, oldest first. */
   label_records: ItemLabelRecord[]
+  /** The tokens Agent and Drillmaster spent on it, read from Claude Code (issue #69). */
+  tokens: ItemTokensView
 }
 
 const MAX_CALL_TEXT_LENGTH = 110
@@ -236,6 +239,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
         ? { type: record.type, ...common, labels: record.labels.map((label) => ({ name: nameOf(label), value: label.value })), accepted: record.accepted, why: record.why, error: record.error ?? null }
         : { type: record.type, ...common, labels: record.labels.map((label) => ({ name: nameOf(label) })), needed_by: { kind: record.needed_by.kind, name: record.needed_by.name } }
     }),
+    tokens: itemTokensView(eventsUntilAt, workItemId),
   }
 }
 
@@ -293,7 +297,8 @@ export function workItemsListView(events: readonly DrillmasterEvent[], at?: stri
         marks: countsByMeasure(measures, marksByItemId.get(item.work_item_id) ?? []),
       }
     })
-  return { measures, items }
+  // The project's running total (issue #69), on the page's header.
+  return { measures, items, tokens: projectTokens(eventsUntilAt) }
 }
 export type WorkItemsList = ReturnType<typeof workItemsListView>
 

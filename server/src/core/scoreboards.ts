@@ -20,6 +20,8 @@ export interface ScoreboardMeasure {
   before: { version: string; average: number; items: number } | null
   /** A judged measure whose definition differs on the version before. */
   definition_changed: boolean
+  /** Of a token measure: the items delivered on the version it has no value for, by why (issue #69). */
+  left_out: Record<string, number>
 }
 
 export interface ScoreboardStep {
@@ -90,6 +92,11 @@ export function scoreboardsOf(events: readonly DrillmasterEvent[], at?: string):
         break
       }
       const judged = !isCountedMeasure(name)
+      const leftOut: Record<string, number> = {}
+      for (const item of items) {
+        const why = item.left_out?.[name]
+        if (why) leftOut[why] = (leftOut[why] ?? 0) + 1
+      }
       return {
         name,
         kind: judged ? 'judged' : 'counted',
@@ -97,6 +104,7 @@ export function scoreboardsOf(events: readonly DrillmasterEvent[], at?: string):
         items: counted.length,
         before,
         definition_changed: judged && before !== null && definitionOf(beforeWorkflow, name) !== definitionOf(workflow, name),
+        left_out: leftOut,
       }
     })
     const steps = new Map<string, ScoreboardStep>()
@@ -131,10 +139,14 @@ export const scoreboardOf = (events: readonly DrillmasterEvent[], version: strin
 
 /** A scoreboard in a few lines, for Agent and Drillmaster to read. */
 export function scoreboardLines(scoreboard: Scoreboard): string[] {
+  const leftOut = (measure: ScoreboardMeasure) => {
+    const reasons = Object.entries(measure.left_out ?? {})
+    return reasons.length ? `; left out: ${reasons.map(([why, count]) => `${count} ${why}`).join(', ')}` : ''
+  }
   const measureLine = (measure: ScoreboardMeasure) => {
-    if (measure.average === null) return `  - ${measure.name}: no items yet${measure.before ? ` (${measure.before.version}: ${measure.before.average}, ${measure.before.items} items)` : ''}`
+    if (measure.average === null) return `  - ${measure.name}: no items yet${measure.before ? ` (${measure.before.version}: ${measure.before.average}, ${measure.before.items} items)` : ''}${leftOut(measure)}`
     const before = measure.before ? `; ${measure.before.version}: ${measure.before.average}, ${measure.before.items} items${measure.definition_changed ? ', definition changed' : ''}` : '; no version before to compare'
-    return `  - ${measure.name}: ${measure.average}, ${measure.items} items so far${before}`
+    return `  - ${measure.name}: ${measure.average}, ${measure.items} items so far${before}${leftOut(measure)}`
   }
   return [
     `- workflow ${scoreboard.version}: ${scoreboard.delivered.length} items delivered${scoreboard.abandoned ? `, ${scoreboard.abandoned} abandoned` : ''}${scoreboard.note ? `; note: ${scoreboard.note}` : ''}`,

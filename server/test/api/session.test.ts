@@ -54,7 +54,7 @@ describe('a session working one item on workflow_0', () => {
       tool_input: { key: '#12', title: 'the work item under test', description: 'the work item under test' },
       tool_response: [{ type: 'text', text: JSON.stringify(started.value, null, 2) }],
     })
-    expect((await state()).state.sessions[SESSION]).toEqual({ session_id: SESSION, work_item_id: 'wi_1', left: null })
+    expect((await state()).state.sessions[SESSION]).toMatchObject({ session_id: SESSION, work_item_id: 'wi_1', left: null })
   })
 
   it('traces every later action to the work item', async () => {

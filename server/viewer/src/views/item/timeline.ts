@@ -814,6 +814,9 @@ function startLabelRecordToEvent(record: ItemLabelRecord, index: number): WorkIt
   }
 }
 
+/** The records of tokens spent (issue #69): bookkeeping, not information gathered on the work item. */
+const NOT_IN_TIMELINE: ReadonlySet<string> = new Set(['tokens_used', 'reviewer_used', 'session_transcript'])
+
 /**
  * Builds the chronological timeline of all gathered information for a work item, including
  * approximate token usage per entry, cumulative totals, and per-category summaries.
@@ -835,6 +838,7 @@ export function buildTimeline(
     .map(startLabelRecordToEvent)
 
   const combined = [...events, ...extraStartEvents]
+    .filter((event) => !NOT_IN_TIMELINE.has(event.type))
     .filter((event) => !at || event.at <= at)
     .map((event, order) => ({ event, order }))
     .sort((a, b) => a.event.at.localeCompare(b.event.at) || a.order - b.order)

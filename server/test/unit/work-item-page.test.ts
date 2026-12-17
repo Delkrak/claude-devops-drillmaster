@@ -52,7 +52,8 @@ describe('the work item page', () => {
     const unjudged = workItemPageView(fixture, idOf('#4'))!
     expect(unjudged.marks_no_step).toEqual([])
     expect(unjudged.stages.flatMap((stage) => stage.steps.flatMap((step) => step.marks))).toEqual([])
-    expect(JSON.stringify(unjudged)).not.toMatch(/placed_why|after_delivery|"old"/)
+    // The tokens' agent_after_delivery (issue #69) is no mark: left out of the old marks' check.
+    expect(JSON.stringify({ ...unjudged, tokens: undefined })).not.toMatch(/placed_why|after_delivery|"old"/)
   })
 
   it('keeps the evidence of a step: the rules Agent checked and the output the tool kept, each line once', () => {

@@ -13,7 +13,9 @@ import { compareVersions as compareSemver } from './core/versions.js'
 import { REPORT_KINDS, type DrillmasterEvent, type GateSubmitted, type MeasureJudgement, type ReportedLabel, type NewEvent, type StepSkipRequested } from './core/events.js'
 import { findWorkflowParts, findWorkItems, ITEM_STATES, MAX_LIMIT, WAITING_FOR } from './core/find.js'
 import { FEEDBACK_REFS_HELP, FeedbackInput, resolveFeedback } from './core/feedback.js'
-import { handleHook, HOOK_EVENTS, type HookPayload } from './core/hooks.js'
+import { handleHook, HOOK_EVENTS, TRANSCRIPT_READ_HOOKS, type HookPayload } from './core/hooks.js'
+import { nodeTranscriptFiles } from './adapters/transcriptFiles.js'
+import { readSessionTranscripts, sessionsToSweep, type TranscriptReaderHost } from './transcriptReading.js'
 import { itemsWaitingForMeasures } from './core/judgedMeasures.js'
 import { averageMeasure, COUNTED_MEASURES, currentMeasureName, eventsOfWorkItem, lastItemsWithMeasure, measureDeliveredItems } from './core/measures.js'
 import {
@@ -81,12 +83,13 @@ import { changesView, workflowEdits } from './core/changesPage.js'
 import { drillmasterPageView } from './core/drillmasterPage.js'
 import { retroSummary } from './core/retroSummary.js'
 import { scoreboardOf } from './core/scoreboards.js'
+import { projectTokens } from './core/tokenViews.js'
 import { workItemPageView, workItemsListView } from './core/workItemPage.js'
 import { workflowPageView } from './core/workflowPage.js'
 import * as work from './core/work.js'
 import { MEASURE_COLORS, parseWorkflowZero, toSemver, type WorkflowDocument } from './core/workflow.js'
 import { heldBecause, isUpgradeCommand, pinNotice, UPGRADE_SKILL } from './pins.js'
-import type { DrillmasterRepositoryPlace, Ports, ProjectRef } from './ports.js'
+import { ReviewerFailure, type DrillmasterRepositoryPlace, type Ports, type ProjectRef, type ReviewRequest, type ReviewResult } from './ports.js'
 import { LogNotLoaded, ProjectLog, stateDifference, type LogSource } from './projectLog.js'
 import { VERSION } from './version.js'
 
@@ -1178,6 +1181,27 @@ export class Drillmaster {
     return problems.length ? [...new Set(problems)].join('; ') : undefined
   }
 
+  /**
+   * One call of Drillmaster's reviewer, and the tokens it used recorded as reviewer_used in its own
+   * turn of the lock, right after it settles and before its answer is read, whatever comes of it
+   * (issue #69). Never call it inside the project's lock.
+   */
+  private async review(project: ProjectRef, request: ReviewRequest, booking: { work_item_ids: string[]; key?: string }): Promise<ReviewResult> {
+    let result: ReviewResult | undefined
+    let failure: unknown
+    try {
+      result = await this.ports.reviewer.review(request)
+    } catch (error) {
+      failure = error
+    }
+    const known = failure instanceof ReviewerFailure ? failure : undefined
+    const usage = result ? (result.usage ?? []) : (known?.usage ?? [])
+    const unknownAttempts = result ? (result.unknownAttempts ?? 0) + (result.usage ? 0 : 1) : (known?.unknownAttempts ?? 1)
+    await this.withLockOn(project, () => this.appendEvent(project, { type: 'reviewer_used', kind: request.kind, ...booking, usage, unknown_attempts: unknownAttempts, failed: !result }))
+    if (!result) throw failure
+    return result
+  }
+
   /** Runs `task` in the background, outside any tool call, so what it stores names no session (issue #54). */
   private runInBackground(task: () => Promise<unknown>) {
     const tracked = this.callContext.exit(task).catch((error: unknown) => console.error('Drillmaster background work failed:', error))
@@ -1319,7 +1343,7 @@ export class Drillmaster {
       return { stored: 0, output: { systemMessage: message, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${message} Tell Owner.` } } }
     }
     const storeNotes = hookEvent === 'SessionStart' ? await this.storeNotesOf(resolved) : []
-    return this.withProjectLock(projectDir, async (projectId, project) => {
+    const answer = await this.withProjectLock(projectDir, async (projectId, project) => {
       const events = await this.logOf(projectId).events()
       const state = foldState(events)
       const context = hookEvent === 'SessionStart' ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemOf(projectId), pinNotice: notice, storeNotes } : {}
@@ -1331,10 +1355,56 @@ export class Drillmaster {
       const output = notice && !outcome.output ? { systemMessage: notice, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${notice} Tell Owner.` } } : outcome.output
       return { stored: outcome.events.length, output }
     })
+    // Once the hook's events are stored, apart from its answer (issue #69): the tokens the session's
+    // replies used, and at a session's start any transcript a crash or a stopped server left unread.
+    const sessionId = (payload as HookPayload).session_id
+    if (typeof sessionId === 'string' && TRANSCRIPT_READ_HOOKS.has(hookEvent)) this.runInBackground(async () => this.readTranscriptsOf(resolved, sessionId))
+    if (hookEvent === 'SessionStart') this.runInBackground(async () => this.sweepTranscripts(resolved))
+    return answer
   }
 
   tools() {
     return TOOLS
+  }
+
+  /** By project and session: a transcript read running, and whether another was asked for meanwhile. */
+  private readonly transcriptReads = new Map<string, { again: boolean }>()
+
+  private transcriptHost(project: ProjectRef): TranscriptReaderHost {
+    return {
+      files: this.ports.transcripts ?? nodeTranscriptFiles,
+      state: () => this.logOf(project.key).state(),
+      commit: (commit) =>
+        this.withLockOn(project, async (projectId) => {
+          for (const event of commit(await this.logOf(projectId).state())) await this.appendEvent(project, event)
+        }),
+    }
+  }
+
+  /** Reads the session's transcripts (issue #69); a read asked for while one runs runs once more after it. */
+  private async readTranscriptsOf(project: ProjectRef, sessionId: string) {
+    const key = `${project.key}|${sessionId}`
+    const running = this.transcriptReads.get(key)
+    if (running) {
+      running.again = true
+      return
+    }
+    const read = { again: true }
+    this.transcriptReads.set(key, read)
+    try {
+      while (read.again) {
+        read.again = false
+        await readSessionTranscripts(this.transcriptHost(project), sessionId)
+      }
+    } finally {
+      this.transcriptReads.delete(key)
+    }
+  }
+
+  private async sweepTranscripts(project: ProjectRef) {
+    const log = this.logOf(project.key)
+    const sessions = await sessionsToSweep(this.ports.transcripts ?? nodeTranscriptFiles, await log.state(), await log.events(), Date.parse(this.ports.clock.now()))
+    for (const sessionId of sessions) await this.readTranscriptsOf(project, sessionId)
   }
 
   /**
@@ -1453,7 +1523,8 @@ export class Drillmaster {
       ]),
     )
     // The version's scoreboard, in place of the experiments' verdicts (issue #66).
-    return { ...view, measures, scoreboard: scoreboardOf(events, view.version) ?? null }
+    // The project's running total of tokens on its work items (issue #69).
+    return { ...view, measures, scoreboard: scoreboardOf(events, view.version) ?? null, tokens: projectTokens(events) }
   }
 
   private async startWorkItem(projectDir: string, args: z.infer<typeof WorkItemStartArgs>): Promise<ToolResult> {
@@ -1642,7 +1713,7 @@ export class Drillmaster {
     const workflow = work.workflowOfWorkItem(state, item)
     let verdict: { accepted: boolean; why: string }
     try {
-      const { answer } = await this.ports.reviewer.review({ kind: SKIP_REVIEW_KIND, prompt: buildSkipPrompt(workflow, item, request, events) })
+      const { answer } = await this.review(this.projectOf(projectDir), { kind: SKIP_REVIEW_KIND, prompt: buildSkipPrompt(workflow, item, request, events) }, { work_item_ids: [workItemId] })
       verdict = readSkipAnswer(answer)
     } catch (error) {
       verdict = { accepted: false, why: `Drillmaster could not judge the skip (${error instanceof Error ? error.message : String(error)}). Do the step.` }
@@ -1909,7 +1980,9 @@ export class Drillmaster {
     let undecided: Record<string, string> = {}
     let error: string | undefined
     try {
-      const { answer } = await this.ports.reviewer.review({ kind: OWNER_WORDS_REVIEW_KIND, prompt: buildOwnerWordsPrompt(toRead) })
+      // Booked in equal shares on the work items it read Owner's words for; one on the staged change only, on none.
+      const workItemIds = [...new Set(toRead.flatMap(({ question }) => ('work_item_id' in question ? [question.work_item_id] : [])))]
+      const { answer } = await this.review(this.projectOf(projectDir), { kind: OWNER_WORDS_REVIEW_KIND, prompt: buildOwnerWordsPrompt(toRead) }, { work_item_ids: workItemIds })
       decisions = readOwnerWordsAnswer(toRead, answer)
       undecided = readUndecidedReasons(toRead, answer, decisions)
     } catch (failure) {
@@ -2018,7 +2091,7 @@ export class Drillmaster {
     if (workflow.measures.length === 0) judged = { measured: [], ...(judgedThrough ? { judged_through: judgedThrough } : {}) }
     else {
       try {
-        const { answer } = await this.ports.reviewer.review({ kind: MEASURES_REVIEW_KIND, prompt: buildMeasuresPrompt(item, workflow, events), minTimeoutMs: MEASURES_TIMEOUT_MS })
+        const { answer } = await this.review(this.projectOf(projectDir), { kind: MEASURES_REVIEW_KIND, prompt: buildMeasuresPrompt(item, workflow, events), minTimeoutMs: MEASURES_TIMEOUT_MS }, { work_item_ids: [workItemId] })
         // Owner's words that gave the key, which the prompt quotes, are occurrences of the work item too.
         const keyCandidates = ownerKeyCandidatesOf(events, workItemId).map((candidate) => candidate.event.id)
         const measured = readMeasuresAnswer(answer, workflow, new Set([...itemEvents.map((event) => event.id), ...keyCandidates]))
@@ -2276,8 +2349,8 @@ export class Drillmaster {
     // A new hand-in would throw Owner's approval away: an approved one is applied, not handed in again (issue #64).
     if (staged.hand_in?.decided === 'approved') throw new UserError(`Owner approved ${handInName(state)}: apply it (workflow_stage apply), as /drillmaster:commit-workflow-changes does. It is not handed in again.`, 409)
     const after = applyStagedChanges(state.workflow, staged.changes)
-    const { answer } = await this.ports.reviewer
-      .review({ kind: STAGE_REVIEW_KIND, prompt: buildStageReviewPrompt(state, events, staged, after.workflow, TOOLS), minTimeoutMs: RETROSPECTIVE_TIMEOUT_MS })
+    // Recorded, on no work item: the workflow's change is no item's work.
+    const { answer } = await this.review(this.projectOf(projectDir), { kind: STAGE_REVIEW_KIND, prompt: buildStageReviewPrompt(state, events, staged, after.workflow, TOOLS), minTimeoutMs: RETROSPECTIVE_TIMEOUT_MS }, { work_item_ids: [] })
       .catch((error: unknown) => {
         throw new UserError(`Drillmaster could not review the staged change: ${error instanceof Error ? error.message : String(error)}`)
       })
@@ -2397,7 +2470,7 @@ export class Drillmaster {
     })
     if (first.kind === 'stored') return first.stored
     const planned = first.planned
-    const checked = await this.checkLabels({ ...planned.check, labels: planned.patch })
+    const checked = await this.checkLabels(this.projectOf(projectDir), { ...planned.check, labels: planned.patch })
     return this.withProjectLock(projectDir, async (projectId, project) => {
       await this.appendEvent(project, {
         type: 'labels_checked',
@@ -2436,9 +2509,11 @@ export class Drillmaster {
   }
 
   /** Drillmaster's check of the labels a call reports: its answer, or why it could not check. */
-  private async checkLabels(check: LabelsToCheck): Promise<LabelsAnswer | { error: string }> {
+  private async checkLabels(project: ProjectRef, check: LabelsToCheck): Promise<LabelsAnswer | { error: string }> {
     try {
-      const { answer } = await this.ports.reviewer.review({ kind: LABELS_REVIEW_KIND, prompt: buildLabelsPrompt(check) })
+      // A start's check, before its work item exists, names its key: it joins the item that start makes.
+      const booking = check.workItemId ? { work_item_ids: [check.workItemId] } : { work_item_ids: [], ...(check.key !== undefined ? { key: check.key } : {}) }
+      const { answer } = await this.review(project, { kind: LABELS_REVIEW_KIND, prompt: buildLabelsPrompt(check) }, booking)
       return readLabelsAnswer(answer)
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) }
@@ -2478,7 +2553,7 @@ export class Drillmaster {
 
     let judgement: ReturnType<typeof readGateAnswer> | { error: string }
     try {
-      const { answer } = await this.ports.reviewer.review({ kind: GATE_REVIEW_KIND, prompt: buildGatePrompt(workflow, item, submission, events) })
+      const { answer } = await this.review(this.projectOf(projectDir), { kind: GATE_REVIEW_KIND, prompt: buildGatePrompt(workflow, item, submission, events) }, { work_item_ids: [item.work_item_id] })
       judgement = readGateAnswer(workflow, submission, answer)
     } catch (error) {
       judgement = { error: error instanceof Error ? error.message : String(error) }

@@ -36,6 +36,7 @@ describe('folding events', () => {
       handIns: 0,
       goThrough: {},
       goThroughVersions: [],
+      transcriptMarks: {},
     })
   })
 
