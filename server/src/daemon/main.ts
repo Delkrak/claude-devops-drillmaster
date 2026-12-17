@@ -21,7 +21,10 @@ export async function runDaemon(projectKeyOfServer: string, env: NodeJS.ProcessE
     return
   }
 
-  const app = new Drillmaster(portsFromEnv(env), { recordRawHookPayloads: env.DRILLMASTER_RECORD === '1', repositories: repositoryOptionsFromEnv(env) })
+  // Pushed events leave this machine only while this server holds the project (issue #68): a
+  // stopping server, or one another has replaced, never rewrites the buffer the new one writes.
+  let holdsClaim = false
+  const app = new Drillmaster(portsFromEnv(env), { recordRawHookPayloads: env.DRILLMASTER_RECORD === '1', repositories: repositoryOptionsFromEnv(env), mayTrim: () => holdsClaim })
   const server = await listen(app, Number(env.DRILLMASTER_PORT ?? 0), projectKeyOfServer)
   const ownInfo: DaemonInfo = { port: server.port, pid: process.pid, url: server.url, version: VERSION }
   const ports = nodeClaimPorts(projectKeyOfServer)
@@ -32,6 +35,7 @@ export async function runDaemon(projectKeyOfServer: string, env: NodeJS.ProcessE
     await server.close()
     return
   }
+  holdsClaim = true
   // Only the server that won syncs the project's clone.
   app.syncRepositoriesEvery(REPOSITORY_SYNC_INTERVAL_MS)
   console.error(`Drillmaster ${VERSION} serves project ${projectKeyOfServer} at ${server.url}.`)
@@ -42,6 +46,7 @@ export async function runDaemon(projectKeyOfServer: string, env: NodeJS.ProcessE
   const stopServer = async (ownFileToRemove: boolean) => {
     if (stopping) return
     stopping = true
+    holdsClaim = false
     stopWatching()
     await server.close()
     await app.idle()

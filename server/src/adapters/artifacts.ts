@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Artifact } from '../core/events.js'
 import type { ArtifactStore } from '../ports.js'
@@ -54,6 +54,9 @@ export async function readArtifactFromWorkFolder(projectDir: string, requestedPa
 
 const artifactName = (relativePath: string) => relativePath.replace(/[^a-zA-Z0-9._-]/g, '_')
 
+/** Whether a name is one an artifact can have: nothing a path could be made of. */
+export const isArtifactName = (name: string) => name !== '' && name === artifactName(name) && name !== '.' && name !== '..'
+
 export class FileArtifactStore implements ArtifactStore {
   constructor(private readonly projectsRoot: string) {}
 
@@ -70,8 +73,25 @@ export class FileArtifactStore implements ArtifactStore {
   }
 
   async read(projectId: string, workItemId: string, name: string) {
-    if (name !== artifactName(name)) return undefined
+    if (!isArtifactName(name) || !isArtifactName(workItemId)) return undefined
     return readFile(this.file(projectId, workItemId, name)).catch(() => undefined)
+  }
+
+  async list(projectId: string) {
+    const root = path.join(this.projectsRoot, projectId, 'artifacts')
+    const found: { workItemId: string; name: string }[] = []
+    for (const workItemId of await readdir(root).catch(() => [] as string[])) {
+      for (const name of await readdir(path.join(root, workItemId)).catch(() => [] as string[])) found.push({ workItemId, name })
+    }
+    return found
+  }
+
+  /** Deletes the file, then its item's folder with a plain rmdir, which leaves a folder that isn't empty. */
+  async remove(projectId: string, workItemId: string, name: string) {
+    if (!isArtifactName(name) || !isArtifactName(workItemId)) return
+    const file = this.file(projectId, workItemId, name)
+    await rm(file, { force: true })
+    await rmdir(path.dirname(file)).catch(() => {})
   }
 }
 
@@ -86,5 +106,18 @@ export class MemoryArtifactStore implements ArtifactStore {
 
   async read(projectId: string, workItemId: string, name: string) {
     return this.bytesByKey.get(`${projectId}/${workItemId}/${name}`)
+  }
+
+  async list(projectId: string) {
+    return [...this.bytesByKey.keys()]
+      .filter((key) => key.startsWith(`${projectId}/`))
+      .map((key) => {
+        const [, workItemId, name] = key.split('/') as [string, string, string]
+        return { workItemId, name }
+      })
+  }
+
+  async remove(projectId: string, workItemId: string, name: string) {
+    this.bytesByKey.delete(`${projectId}/${workItemId}/${name}`)
   }
 }

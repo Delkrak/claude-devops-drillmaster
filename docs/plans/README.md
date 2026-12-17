@@ -31,4 +31,6 @@ phase's commit when the phase is done, and the status below follows.
 | 25 | [round-25.md](round-25.md): each project's events and state are kept in memory, not replayed on every call (issue #59) | built, PR stacked on #60 (0.22.0) | |
 | 26 | [round-26.md](round-26.md): changing the workflow is its own flow, stage then commit, apart from the retrospective (issue #64) | built, PR against main (0.23.0) | |
 | 27 | [round-27.md](round-27.md): measures per workflow version, a lighter retrospective and short post mortems (issue #66) | built, in review (0.24.0) | |
-| 30 | [round-30.md](round-30.md): a stop waits for the server to exit; a killed server's git finishes its write (follow-ups to PR #70) | in refinement | |
+| 28 | [round-28.md](round-28.md): the Drillmaster repository is the only store; the local log buffers what isn't pushed yet (issue #68) | built, PR against main (0.25.0) | |
+| 29 | [round-29.md](round-29.md): token usage and cost per work item, for Agent and for Drillmaster (issue #69) | built (0.26.0), PR against #68's branch | |
+| 30 | [round-30.md](round-30.md): a stop waits for the server to exit; a killed server's git finishes its write; the pin notice is kept (follow-ups to PR #70) | approved, building (0.26.1) | |

@@ -915,13 +915,13 @@ export function WorkItemTimelineModal({
               <div {...stylex.props(styles.totals)}>
                 <span
                   data-testid="timeline-total-tokens"
-                  data-tip={`Approximate total across ${timeline.entries.length} gathered events (${timeline.totalChars.toLocaleString('en-US')} chars, ~${CHARS_PER_TOKEN} chars/token)`}
+                  data-tip={`Estimated from the text, not counted by Claude: approximate total across ${timeline.entries.length} gathered events (${timeline.totalChars.toLocaleString('en-US')} chars, ~${CHARS_PER_TOKEN} chars/token)`}
                   {...stylex.props(styles.totalTok)}
                 >
                   {formatTokens(timeline.totalTokens)}
                 </span>
                 <span {...stylex.props(styles.totalMeta)}>
-                  {timeline.entries.length} {timeline.entries.length === 1 ? 'event' : 'events'}
+                  {timeline.entries.length} {timeline.entries.length === 1 ? 'event' : 'events'} · estimated from the text
                 </span>
               </div>
             )}
