@@ -1,4 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
+import type { KeyedEvent, RepositoryRead } from './adapters/repositoryPublisher.js'
+import { APPENDED, compareKeyed, keyOfNew, type OrderKey } from './core/eventOrder.js'
 import type { DrillmasterEvent } from './core/events.js'
 import { migrateEvent } from './core/feedback.js'
 import { applyEvent, foldState, isStagingEvent, registerFold, replay, withTrace, type ProjectState } from './core/state.js'
@@ -27,7 +29,20 @@ function deepFreeze<T>(value: T): T {
 }
 
 /** How `read` orders events (stores.ts `inTimeOrder`): by `at`, a tie kept in the order of the file. */
-const isBefore = (a: DrillmasterEvent, b: DrillmasterEvent) => a.at < b.at
+const isBeforeInFile = (a: DrillmasterEvent, b: DrillmasterEvent) => a.at < b.at
+
+/**
+ * Where a project kept in a Drillmaster repository has its events besides the buffer (issue #68):
+ * the repository as the local clone has it. `read` throws when it can't read all of it; `clone`
+ * clones first when there is no clone yet.
+ */
+export interface LogSource {
+  writer: string
+  read(options: { clone: boolean }): Promise<RepositoryRead>
+}
+
+/** The log of a project kept in a Drillmaster repository holds what it couldn't read: it stores nothing. */
+export class LogNotLoaded extends Error {}
 
 /**
  * One project's events and folded state, kept in memory (issue #59). The log is read from the store
@@ -57,12 +72,165 @@ export class ProjectLog {
   private version = 0
   private pages = new Map<string, { version: number; value: unknown }>()
   private queue: Promise<unknown> = Promise.resolve()
+  /** The store's file id when this log last knew it to hold exactly `events` (issue #68). */
+  private recordedIdentity = ''
+  /** Where each event sits in the repository, or would once pushed: what orders ties (issue #68). */
+  private readonly keys = new Map<string, OrderKey>()
+  private nextLine = APPENDED
+  /** The events read from the repository, by load or import: with the buffer, all of memory. */
+  private readonly fromRepository = new Map<string, DrillmasterEvent>()
+  private loadState: 'never' | 'loading' | 'cloning' | 'failed' | 'loaded'
+  private loading: Promise<void> | undefined
+  private problem: string | undefined
 
+  /**
+   * `source`: the repository of a project kept in one (issue #68). Its log holds the repository's
+   * events and the buffer's, the store; it stores nothing before both are read, and never takes an
+   * event out of memory. Without one, the store is the whole log, as before.
+   */
   constructor(
     private readonly store: EventStore,
     readonly projectId: string,
     private readonly check = false,
-  ) {}
+    private readonly source?: LogSource,
+  ) {
+    this.loadState = source ? 'never' : 'loaded'
+  }
+
+  /** Whether the log holds the whole project: always without a source; with one, once a load succeeded. */
+  get loaded() {
+    return this.loadState === 'loaded'
+  }
+
+  /** Why the last load failed, while the log isn't loaded. */
+  get loadProblem() {
+    return this.loaded ? undefined : this.problem
+  }
+
+  private isBefore(a: DrillmasterEvent, b: DrillmasterEvent) {
+    if (!this.source) return isBeforeInFile(a, b)
+    return compareKeyed(a, this.keyOf(a), b, this.keyOf(b)) < 0
+  }
+
+  private keyOf(event: DrillmasterEvent) {
+    let key = this.keys.get(event.id)
+    if (!key) {
+      key = keyOfNew(event, this.source?.writer ?? '', this.nextLine++)
+      this.keys.set(event.id, key)
+    }
+    return key
+  }
+
+  private sortedByKey(events: DrillmasterEvent[]) {
+    return events.sort((a, b) => compareKeyed(a, this.keyOf(a), b, this.keyOf(b)))
+  }
+
+  /** Before the first use, the first load; while a load reads the clone, waits for it, but never for a clone made over the network. */
+  private async ready() {
+    if (this.loadState === 'never') this.startLoad('first')
+    if (this.loadState === 'loading') await this.loading
+  }
+
+  /**
+   * Reads the repository again, after a failed load: tried once more at once, and with `clone`, that
+   * second try clones first. While it clones, the log counts as not loaded. Resolves once it is done.
+   */
+  retryLoad({ clone }: { clone: boolean }): Promise<void> {
+    if (!this.source || this.loaded) return Promise.resolve()
+    if (this.loading) return this.loading
+    this.startLoad(clone ? 'retry with clone' : 'retry')
+    return this.loading ?? Promise.resolve()
+  }
+
+  private startLoad(mode: 'first' | 'retry' | 'retry with clone') {
+    const run: Promise<void> = this.load(mode).finally(() => {
+      if (this.loading === run) this.loading = undefined
+    })
+    this.loading = run
+  }
+
+  /**
+   * Reads the repository and the buffer; a failed read is tried once more at once. The first load
+   * clones a project that has no clone yet (the hook shim normally has); a retry with clone counts
+   * as not loaded while it runs, so no hook waits for the network.
+   */
+  private async load(mode: 'first' | 'retry' | 'retry with clone') {
+    this.loadState = 'loading'
+    const clone = mode !== 'retry'
+    const attempt = async (withClone: boolean): Promise<{ read?: RepositoryRead; problem?: string }> => {
+      try {
+        const read = await this.source!.read({ clone: withClone })
+        if (read.ownWaitingFor.length) {
+          return { read, problem: `this machine's own events in the Drillmaster repository name ${read.ownWaitingFor.join(', ')}, which main doesn't have` }
+        }
+        return { read }
+      } catch (error) {
+        return { problem: error instanceof Error ? error.message : String(error) }
+      }
+    }
+    let outcome = await attempt(mode === 'first')
+    if (outcome.problem) {
+      if (mode === 'retry with clone') this.loadState = 'cloning'
+      outcome = await attempt(clone)
+    }
+    await this.inQueue(async () => {
+      if (outcome.read) this.mergeFromRepository(outcome.read.events)
+      this.stale = true
+      await this.sync()
+      this.problem = outcome.problem
+      this.loadState = outcome.problem ? 'failed' : 'loaded'
+    })
+  }
+
+  /** Adds the repository's events memory lacks, ordered by where they sit there. */
+  private mergeFromRepository(read: readonly KeyedEvent[]) {
+    const added: DrillmasterEvent[] = []
+    const heldById = new Map(this.held.map((one) => [one.id, one]))
+    for (const { event, key } of read) {
+      if (this.fromRepository.has(event.id)) continue
+      this.keys.set(event.id, key)
+      const held = heldById.get(event.id)
+      if (held) {
+        this.fromRepository.set(event.id, held)
+        continue
+      }
+      const entered = this.entering(event)
+      this.fromRepository.set(event.id, entered)
+      this.ids.add(event.id)
+      heldById.set(event.id, entered)
+      added.push(entered)
+    }
+    this.rebuild([...this.held, ...added])
+  }
+
+  /** Memory as these events, all ordered again and folded in full. */
+  private rebuild(events: DrillmasterEvent[]) {
+    const ordered = this.sortedByKey(events)
+    this.ids = new Set(ordered.map((event) => event.id))
+    this.bases = new Set(ordered.flatMap((event) => (isStagingEvent(event) && event.base ? [event.base] : [])))
+    this.folded = undefined
+    this.tail = []
+    this.needsFullFold = true
+    this.setEvents(ordered)
+  }
+
+  /**
+   * Takes events the remote has out of the buffer (issue #68). Memory doesn't change; the buffer's
+   * new size and id are taken in at the next look.
+   */
+  async trim(ids: ReadonlySet<string>) {
+    await this.store.remove(this.projectId, ids)
+    await this.inQueue(async () => {
+      // They are the repository's now.
+      for (const event of this.held) if (ids.has(event.id)) this.fromRepository.set(event.id, event)
+      await this.sync()
+    })
+  }
+
+  /** The events of the buffer: for a check before a trim. */
+  bufferEvents() {
+    return this.store.read(this.projectId)
+  }
 
   private inQueue<T>(work: () => Promise<T>): Promise<T> {
     const run = this.queue.then(work)
@@ -70,7 +238,8 @@ export class ProjectLog {
     return run
   }
 
-  snapshot(): Promise<LogSnapshot> {
+  async snapshot(): Promise<LogSnapshot> {
+    await this.ready()
     return this.inQueue(async () => {
       await this.sync()
       const snapshot = this.current()
@@ -88,20 +257,53 @@ export class ProjectLog {
   }
 
   /** Stores an event and takes it in. A write that fails leaves the log to be read again. */
-  append(event: DrillmasterEvent): Promise<void> {
+  async append(event: DrillmasterEvent): Promise<void> {
+    await this.ready()
     return this.inQueue(async () => {
+      if (!this.loaded) throw new LogNotLoaded(this.notLoadedMessage())
       // A write by another since the last look shows in the size before this append (appendOne).
       if (this.stale) await this.sync()
       await this.appendOne(event)
     })
   }
 
-  /** Stores the events of `imported` the log doesn't have yet, in time order; returns them. */
-  importEvents(imported: readonly DrillmasterEvent[]): Promise<DrillmasterEvent[]> {
+  /** Why the log stores nothing now. */
+  notLoadedMessage() {
+    return `Drillmaster can't read this project's clone of its Drillmaster repository${this.problem ? ` (${this.problem})` : ''}, so it stores nothing until it can. Start a new Claude Code session to try again; if that doesn't help, see the Drillmaster README ("The Drillmaster repository").`
+  }
+
+  /**
+   * Takes in the events of `imported` the log doesn't have yet; returns them. With a source they
+   * go to memory only, never to the buffer (issue #68); without one, they are stored, in time order.
+   */
+  async importEvents(imported: readonly DrillmasterEvent[] | readonly KeyedEvent[]): Promise<DrillmasterEvent[]> {
+    await this.ready()
+    const keyed: KeyedEvent[] = imported.map((one) => ('key' in one && 'event' in one ? (one as KeyedEvent) : { event: one as DrillmasterEvent, key: undefined as unknown as OrderKey }))
+    if (this.source) {
+      return this.inQueue(async () => {
+        await this.sync()
+        const unseen = [...new Map(keyed.filter(({ event }) => !this.ids.has(event.id)).map((one) => [one.event.id, one])).values()]
+        const knownHere = keyed.filter(({ event }) => this.ids.has(event.id) && !this.fromRepository.has(event.id))
+        if (knownHere.length) {
+          const byId = new Map(this.held.map((one) => [one.id, one]))
+          for (const { event } of knownHere) this.fromRepository.set(event.id, byId.get(event.id)!)
+        }
+        if (unseen.length === 0) return []
+        const entered = unseen.map(({ event, key }) => {
+          const one = this.entering(event)
+          if (key) this.keys.set(one.id, key)
+          this.fromRepository.set(one.id, one)
+          return one
+        })
+        for (const event of this.sortedByKey([...entered])) this.take(event)
+        return entered
+      })
+    }
+    const events = keyed.map(({ event }) => event)
     return this.inQueue(async () => {
       await this.sync()
-      const unseen = [...new Map(imported.filter((event) => !this.ids.has(event.id)).map((event) => [event.id, event])).values()]
-      unseen.sort((a, b) => (isBefore(a, b) ? -1 : isBefore(b, a) ? 1 : 0))
+      const unseen = [...new Map(events.filter((event) => !this.ids.has(event.id)).map((event) => [event.id, event])).values()]
+      unseen.sort((a, b) => (isBeforeInFile(a, b) ? -1 : isBeforeInFile(b, a) ? 1 : 0))
       for (const event of unseen) if (!this.ids.has(event.id)) await this.appendOne(event)
       return unseen
     })
@@ -109,6 +311,7 @@ export class ProjectLog {
 
   /** A page made from a snapshot, made again only when the events changed. */
   async page<T>(key: string, make: (snapshot: LogSnapshot) => T): Promise<T> {
+    // snapshot() waits for the first load.
     const snapshot = await this.snapshot()
     const cached = this.pages.get(key)
     if (cached && cached.version === snapshot.version) return cached.value as T
@@ -120,10 +323,15 @@ export class ProjectLog {
   private async appendOne(event: DrillmasterEvent) {
     try {
       const before = await this.store.size(this.projectId)
+      const identity = await this.store.identity(this.projectId)
       await this.store.append(this.projectId, event)
       const after = await this.store.size(this.projectId)
-      if (before === this.recordedSize && after - before === this.store.sizeOf(event)) {
+      const identityAfter = await this.store.identity(this.projectId)
+      // A first append makes the file: its id is new then.
+      const sameFile = identity === this.recordedIdentity || (before === 0 && this.recordedSize === 0)
+      if (before === this.recordedSize && sameFile && after - before === this.store.sizeOf(event)) {
         this.recordedSize = after
+        this.recordedIdentity = identityAfter
         this.take(this.entering(event))
         return
       }
@@ -143,17 +351,18 @@ export class ProjectLog {
 
   /** Places an event where a read would put it. */
   private take(event: DrillmasterEvent) {
+    if (this.source) this.keyOf(event)
     const events = this.held
     const last = events.at(-1)
     let next: DrillmasterEvent[]
-    if (!last || !isBefore(event, last)) {
+    if (!last || !this.isBefore(event, last)) {
       next = [...events, event]
       // Last in time, and nothing waits for it as a base: it is last in the fold's order too.
       if (this.bases.has(event.id)) this.needsFullFold = true
       else this.tail.push(event)
     } else {
       let index = events.length
-      while (index > 0 && isBefore(event, events[index - 1]!)) index--
+      while (index > 0 && this.isBefore(event, events[index - 1]!)) index--
       next = [...events.slice(0, index), event, ...events.slice(index)]
       this.needsFullFold = true
     }
@@ -168,27 +377,42 @@ export class ProjectLog {
     this.pages.clear()
   }
 
-  /** Reads the log again when the store holds what this log didn't write. */
+  /**
+   * Reads the log again when the store holds what this log didn't write. Without a source the
+   * store is the whole log, and memory becomes what it holds. With one, the store is the buffer:
+   * what it holds that memory lacks is added, and nothing leaves memory (issue #68).
+   */
   private async sync() {
-    if (!this.stale && (await this.store.size(this.projectId)) === this.recordedSize) return
+    if (!this.stale && (await this.store.size(this.projectId)) === this.recordedSize && (await this.store.identity(this.projectId)) === this.recordedIdentity) return
     // A size that moves during the read means a writer was at work: read again, a few times at most.
     for (let attempt = 1; ; attempt++) {
       const before = await this.store.size(this.projectId)
+      const identity = await this.store.identity(this.projectId)
       const read = await this.store.read(this.projectId)
       const after = await this.store.size(this.projectId)
       if (before !== after && attempt < 3) continue
       readCounter.full++
-      const events = read.map((event) => {
-        const entered = migrateEvent(this.store.readsJson ? event : jsonForm(event))
-        return this.check ? deepFreeze(entered) : entered
-      })
+      const entered = (event: DrillmasterEvent) => {
+        const one = migrateEvent(this.store.readsJson ? event : jsonForm(event))
+        return this.check ? deepFreeze(one) : one
+      }
+      this.recordedSize = after
+      this.recordedIdentity = identity
+      this.stale = before !== after
+      if (this.source) {
+        const added = read.filter((event) => !this.ids.has(event.id)).map(entered)
+        if (added.length) {
+          for (const event of added) this.keyOf(event)
+          this.rebuild([...this.held, ...added])
+        }
+        return
+      }
+      const events = read.map(entered)
       this.ids = new Set(events.map((event) => event.id))
       this.bases = new Set(events.flatMap((event) => (isStagingEvent(event) && event.base ? [event.base] : [])))
       this.folded = undefined
       this.tail = []
       this.needsFullFold = true
-      this.recordedSize = after
-      this.stale = before !== after
       this.setEvents(events)
       return
     }
@@ -218,7 +442,10 @@ export class ProjectLog {
   }
 
   private async compareWithStore(snapshot: LogSnapshot) {
-    const fresh = (await this.store.read(this.projectId)).map((event) => migrateEvent(jsonForm(event)))
+    const buffer = (await this.store.read(this.projectId)).map((event) => migrateEvent(jsonForm(event)))
+    // With a source, memory is the repository's events, loaded and imported, plus the buffer's;
+    // an event in both is the repository's copy.
+    const fresh = this.source ? this.sortedByKey([...new Map([...buffer, ...this.fromRepository.values()].map((event) => [event.id, event])).values()]) : buffer
     const difference = firstDifference(snapshot, fresh)
     if (difference) throw new Error(`Drillmaster's in-memory log of project ${this.projectId} differs from its store: ${difference}`)
   }
@@ -228,7 +455,12 @@ function firstDifference(snapshot: LogSnapshot, fresh: DrillmasterEvent[]): stri
   if (snapshot.events.length !== fresh.length) return `${snapshot.events.length} events in memory, ${fresh.length} in the store`
   const index = snapshot.events.findIndex((event, i) => !isDeepStrictEqual(event, fresh[i]))
   if (index >= 0) return `event ${index}: ${JSON.stringify(snapshot.events[index])} in memory, ${JSON.stringify(fresh[index])} in the store`
-  const state = replay(fresh)
+  return stateDifference(snapshot.state, replay(fresh))
+}
+
+/** The first field where two folded states differ, in words; undefined when they are equal. */
+export function stateDifference(held: ProjectState, state: ProjectState): string | undefined {
+  const snapshot = { state: held }
   if (isDeepStrictEqual(snapshot.state, state)) return undefined
   const field = (Object.keys(state) as (keyof ProjectState)[]).find((key) => !isDeepStrictEqual(snapshot.state[key], state[key]))
   if (field === 'workItems') {

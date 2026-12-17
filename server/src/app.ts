@@ -1,11 +1,15 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
-import { ACCEPTED_ARTIFACTS, InvalidArtifact, MAX_ARTIFACT_BYTES, readArtifactFromWorkFolder } from './adapters/artifacts.js'
+import { ACCEPTED_ARTIFACTS, InvalidArtifact, isArtifactName, MAX_ARTIFACT_BYTES, readArtifactFromWorkFolder } from './adapters/artifacts.js'
 import { defaultFolderOf, projectKey } from './adapters/projects.js'
-import { RepositoryConflict, RepositoryPublisher } from './adapters/repositoryPublisher.js'
-import { isPublishMoment } from './core/repositoryLayout.js'
+import { RepositoryConflict, RepositoryPublisher, type KeyedEvent } from './adapters/repositoryPublisher.js'
+import { strictlyIncreasing } from './core/eventOrder.js'
+import { gitBlobId, isPublishMoment } from './core/repositoryLayout.js'
+import { compareVersions as compareSemver } from './core/versions.js'
 import { REPORT_KINDS, type DrillmasterEvent, type GateSubmitted, type MeasureJudgement, type ReportedLabel, type NewEvent, type StepSkipRequested } from './core/events.js'
 import { findWorkflowParts, findWorkItems, ITEM_STATES, MAX_LIMIT, WAITING_FOR } from './core/find.js'
 import { FEEDBACK_REFS_HELP, FeedbackInput, resolveFeedback } from './core/feedback.js'
@@ -85,8 +89,8 @@ import { workflowPageView } from './core/workflowPage.js'
 import * as work from './core/work.js'
 import { MEASURE_COLORS, parseWorkflowZero, toSemver, type WorkflowDocument } from './core/workflow.js'
 import { heldBecause, isUpgradeCommand, pinNotice, UPGRADE_SKILL } from './pins.js'
-import { ReviewerFailure, type Ports, type ProjectRef, type ReviewRequest, type ReviewResult } from './ports.js'
-import { ProjectLog } from './projectLog.js'
+import { ReviewerFailure, type DrillmasterRepositoryPlace, type Ports, type ProjectRef, type ReviewRequest, type ReviewResult } from './ports.js'
+import { LogNotLoaded, ProjectLog, stateDifference, type LogSource } from './projectLog.js'
 import { VERSION } from './version.js'
 
 /** Drillmaster's one call on a delivered work item, which judges its measures (issue #66). */
@@ -132,6 +136,11 @@ export interface DrillmasterOptions {
   repositories?: { writer: string; projectsRoot: string }
   /** Compare every in-memory log with a fresh read and fold, and freeze what it hands out (issue #59). Default: DRILLMASTER_CHECK_LOG=1. */
   checkLog?: boolean
+  /**
+   * Whether this server may take pushed events and artifacts off the machine now (issue #68):
+   * false once it stops or another server claims the project. Default: always.
+   */
+  mayTrim?: () => boolean
 }
 
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
@@ -712,6 +721,8 @@ export class Drillmaster {
   private readonly repositoryProblemByProject = new Map<string, string>()
   /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
   private readonly pinByProject = new Map<string, string | null>()
+  /** By project: the events the buffer keeps that this writer can't push (issue #68). */
+  private readonly keptOnMachineByProject = new Map<string, number>()
   /** What the last import from the repository couldn't do; kept apart, so a publish doesn't clear it. */
   private readonly importProblemByProject = new Map<string, string>()
   private readonly projectDirsSeen = new Set<string>()
@@ -728,27 +739,111 @@ export class Drillmaster {
     private readonly options: DrillmasterOptions = {},
   ) {
     this.ports = ports
+    this.now = strictlyIncreasing(() => this.ports.clock.now())
   }
 
   /** Each project's events and state, kept in memory (issue #59). */
   private readonly logs = new Map<string, ProjectLog>()
 
+  /** Where each project seen is kept, by key: what tells its log where the repository is (issue #68). */
+  private readonly placeByKey = new Map<string, ProjectRef>()
+  /** Times never repeat, so events of one call keep their order wherever they are kept (issue #68). */
+  private readonly now: () => string
+
   /** The project's in-memory log: every read of its events and state, and every append, goes through it. */
   private logOf(projectId: string) {
     let log = this.logs.get(projectId)
     if (!log) {
-      log = new ProjectLog(this.ports.store, projectId, this.options.checkLog ?? process.env.DRILLMASTER_CHECK_LOG === '1')
+      const project = this.placeByKey.get(projectId)
+      // A server that writes to repositories asks the project's place when it loads: a page may ask
+      // for a project before any call of it tells where its repository is.
+      const source = project ? this.sourceOf(project) : this.options.repositories ? this.sourceOfKey(projectId) : undefined
+      log = new ProjectLog(this.ports.store, projectId, this.options.checkLog ?? process.env.DRILLMASTER_CHECK_LOG === '1', source)
       this.logs.set(projectId, log)
     }
     return log
   }
 
+  /** The file that keeps where a project's repository is, for a server that only knows its key (issue #68). */
+  private placeFile(projectId: string) {
+    return path.join(this.options.repositories!.projectsRoot, projectId, 'place.json')
+  }
+
+  /** The project of a key, as a call of it told, or as the place file kept it; undefined for one kept only here. */
+  private async placeOfKey(projectId: string): Promise<ProjectRef | undefined> {
+    const known = this.placeByKey.get(projectId)
+    if (known) return known
+    const text = await readFile(this.placeFile(projectId), 'utf8').catch(() => undefined)
+    if (!text) return undefined
+    const project = { key: projectId, repository: JSON.parse(text) as DrillmasterRepositoryPlace }
+    this.placeByKey.set(projectId, project)
+    return project
+  }
+
+  /** The source of a project known by its key alone: a project with no place kept has only its buffer. */
+  private sourceOfKey(projectId: string): LogSource {
+    const writer = this.options.repositories!.writer
+    return {
+      writer,
+      read: async (options) => {
+        const project = await this.placeOfKey(projectId)
+        const source = project && this.sourceOf(project)
+        // No place kept and no clone: a project kept only on this machine.
+        if (!source && !existsSync(path.join(this.options.repositories!.projectsRoot, projectId, 'repository.git'))) return { events: [], waitingFor: [], ownWaitingFor: [] }
+        if (!source) throw new Error("this server doesn't know where the project's Drillmaster repository is yet: a Drillmaster tool call or hook of the project tells it")
+        return source.read(options)
+      },
+    }
+  }
+
+  /**
+   * The repository a project's log reads besides its buffer (issue #68): the clone, as it is. Once
+   * a load succeeded, versions are known afresh, pages are told, and what the buffer holds is pushed.
+   */
+  private sourceOf(project: ProjectRef): LogSource | undefined {
+    const publisher = this.publisherFor(project)
+    if (!publisher) return undefined
+    return {
+      writer: this.options.repositories!.writer,
+      read: async ({ clone }) => {
+        if (clone) await publisher.ensureClone()
+        const read = await publisher.localEvents()
+        const placeFile = this.placeFile(project.key)
+        if (!(await readFile(placeFile).then(() => true, () => false))) await writeFile(placeFile, JSON.stringify(project.repository) + '\n')
+        if (read.waitingFor.length) {
+          this.importProblemByProject.set(project.key, `main doesn't have ${read.waitingFor.join(', ')} yet, so Drillmaster holds back the events of each machine from its first workflow change that names one`)
+        }
+        queueMicrotask(() => this.afterLoad(project))
+        return read
+      },
+    }
+  }
+
+  /** After a load: once it is in, versions are worked out again, pages told, and the buffer pushed. */
+  private afterLoad(project: ProjectRef) {
+    this.runInBackground(async () => {
+      const log = this.logOf(project.key)
+      await log.events()
+      if (!log.loaded) return
+      this.knownVersionsByProject.delete(project.key)
+      this.tellStored(project.key)
+      if ((await log.bufferEvents()).length || (await this.ports.artifacts.list(project.key)).length) this.publishInBackground(project)
+    })
+  }
+
   projectKeyOf(projectDir: string) {
-    return this.ports.projects.resolve(projectDir)?.key
+    return this.resolve(projectDir)?.key
+  }
+
+  /** The project a work folder belongs to, kept by key so its log knows its repository. */
+  private resolve(projectDir: string): ProjectRef | undefined {
+    const project = this.ports.projects.resolve(projectDir)
+    if (project) this.placeByKey.set(project.key, project)
+    return project
   }
 
   private projectOf(projectDir: string): ProjectRef {
-    const project = this.ports.projects.resolve(projectDir)
+    const project = this.resolve(projectDir)
     if (!project) throw new UserError(NOT_A_PROJECT, 404)
     return project
   }
@@ -797,14 +892,19 @@ export class Drillmaster {
     const madeUnder = (workItemId ? known.items.get(workItemId) : undefined) ?? known.workflow
     const storedEvent = {
       id: options.id ?? this.ports.ids.next('ev'),
-      at: this.ports.clock.now(),
+      at: this.now(),
       ...(madeUnder ? { workflow_version: madeUnder } : {}),
       drillmaster_version: VERSION,
       ...(this.options.repositories ? { writer: this.options.repositories.writer } : {}),
       ...(this.sessionOfCall() ? { session_id: this.sessionOfCall() } : {}),
       ...newEvent,
     } as DrillmasterEvent
-    await this.logOf(project.key).append(storedEvent)
+    try {
+      await this.logOf(project.key).append(storedEvent)
+    } catch (error) {
+      if (error instanceof LogNotLoaded) throw new UserError(error.message, 503)
+      throw error
+    }
     if (options.publish !== false && isPublishMoment(storedEvent)) this.publishInBackground(project)
     if (storedEvent.type === 'project_initialized' || storedEvent.type === 'workflow_changed') known.workflow = toSemver(storedEvent.workflow.version)
     if (storedEvent.type === 'work_item_started') known.items.set(storedEvent.work_item_id, toSemver(storedEvent.workflow_version))
@@ -882,15 +982,113 @@ export class Drillmaster {
           if (hold.problem) this.repositoryProblemByProject.set(project.key, hold.reason)
           return
         }
-        const events = await this.logOf(project.key).events()
+        const log = this.logOf(project.key)
+        const events = await log.events()
+        // A log that couldn't read the repository would publish without its history: never (issue #68).
+        if (!log.loaded) return
         try {
-          await publisher.publish(events, (workItemId, name) => this.ports.artifacts.read(project.key, workItemId, name))
+          await publisher.publish(events, (workItemId, name) => this.artifactBytes(project, publisher, workItemId, name))
           this.repositoryProblemByProject.delete(project.key)
         } catch (error) {
           this.repositoryProblemByProject.set(project.key, error instanceof Error ? error.message : String(error))
+          return
+        }
+        await this.trimPushed(project, publisher).catch((error: unknown) => {
+          this.repositoryProblemByProject.set(project.key, `taking pushed events off this machine failed: ${error instanceof Error ? error.message : String(error)}`)
+        })
+      }),
+    )
+  }
+
+  /** An artifact's bytes: the file kept on this machine, or else the clone's (issue #68). */
+  private async artifactBytes(project: ProjectRef, publisher: RepositoryPublisher | undefined, workItemId: string, name: string) {
+    if (!isArtifactName(name) || !isArtifactName(workItemId)) return undefined
+    const local = await this.ports.artifacts.read(project.key, workItemId, name).catch(() => undefined)
+    if (local || !publisher) return local
+    return publisher.readArtifact(workItemId, name).catch(() => undefined)
+  }
+
+  /** The file that marks a project whose buffer was trimmed once (issue #68), and what that changed, until a brief says it. */
+  private bufferedMarker(project: ProjectRef) {
+    return path.join(this.options.repositories!.projectsRoot, project.key, 'buffered.json')
+  }
+
+  /**
+   * After a publish, takes off this machine what the remote has (issue #68): the buffer's events
+   * found in their files on the fetched remote, and the artifacts whose blob it has. Only while
+   * this server may write, after a fetch that saw a pin of at least this version. Artifacts go in a
+   * task of their own, under the project lock, which nothing in the repository chain takes.
+   */
+  private async trimPushed(project: ProjectRef, publisher: RepositoryPublisher) {
+    if (this.options.mayTrim && !this.options.mayTrim()) return
+    const log = this.logOf(project.key)
+    if (!log.loaded) return
+    const buffer = await log.bufferEvents()
+    const localArtifacts = await this.ports.artifacts.list(project.key)
+    if (buffer.length === 0 && localArtifacts.length === 0) return
+    const remote = await publisher.checkRemote(buffer, localArtifacts)
+    if (!remote.pin || compareSemver(remote.pin, VERSION) < 0) return
+    if (this.options.mayTrim && !this.options.mayTrim()) return
+    if (remote.ids.size) {
+      await this.noteFirstTrim(project, log, buffer)
+      await log.trim(remote.ids)
+    }
+    const state = await log.state()
+    const writer = this.options.repositories!.writer
+    const stuck = buffer.filter((event) => {
+      if (remote.ids.has(event.id)) return false
+      if (event.writer !== undefined && event.writer !== writer) return true
+      const workItemId = 'work_item_id' in event && typeof event.work_item_id === 'string' ? event.work_item_id : undefined
+      return workItemId !== undefined && !state.workItems[workItemId]
+    })
+    if (stuck.length) this.keptOnMachineByProject.set(project.key, stuck.length)
+    else this.keptOnMachineByProject.delete(project.key)
+    const pushed = localArtifacts.filter(({ workItemId, name }) => (remote.artifactBlobs.get(`${workItemId}/${name}`)?.size ?? 0) > 0)
+    if (pushed.length === 0) return
+    this.runInBackground(() =>
+      this.withLockOn(project, async () => {
+        for (const { workItemId, name } of pushed) {
+          const bytes = await this.ports.artifacts.read(project.key, workItemId, name)
+          if (bytes && remote.artifactBlobs.get(`${workItemId}/${name}`)!.has(gitBlobId(bytes))) await this.ports.artifacts.remove(project.key, workItemId, name)
         }
       }),
     )
+  }
+
+  /**
+   * Before a project's first trim (issue #68): an old log loses its own order of events stored in
+   * the same millisecond, which Drillmaster now orders by where they sit in the repository. If that
+   * changed the folded state, the trim goes on (Owner's choice), and the next brief says what
+   * changed, once. A marker file says the first trim is done.
+   */
+  private async noteFirstTrim(project: ProjectRef, log: ProjectLog, buffer: readonly DrillmasterEvent[]) {
+    const marker = this.bufferedMarker(project)
+    if (await readFile(marker, 'utf8').then(() => true, () => false)) return
+    const inBuffer = new Set(buffer.map((event) => event.id))
+    const memory = (await log.events()).filter((event) => inBuffer.has(event.id))
+    const byId = new Map(memory.map((event) => [event.id, event]))
+    const inFileOrder = buffer.map((event) => byId.get(event.id)).filter((event): event is DrillmasterEvent => event !== undefined)
+    const changed = memory.length === inFileOrder.length ? stateDifference(foldState(inFileOrder), foldState(memory)) : undefined
+    await writeFile(marker, JSON.stringify({ since: VERSION, ...(changed ? { changed: changed.split(':')[0] } : {}) }) + '\n')
+  }
+
+  /** The notes about this machine's buffer a brief gives Owner (issue #68); a note of the first trim is given once. */
+  private async storeNotesOf(project: ProjectRef) {
+    const notes: string[] = []
+    const log = this.logOf(project.key)
+    if (!log.loaded && log.loadProblem) notes.push(log.notLoadedMessage())
+    const kept = this.keptOnMachineByProject.get(project.key)
+    if (kept) notes.push(`${kept} event${kept === 1 ? '' : 's'} that the Drillmaster repository doesn't have ${kept === 1 ? 'is' : 'are'} kept on this machine: events of other machines no longer in their files, or of work items this machine doesn't know yet.`)
+    if (this.options.repositories && this.publisherFor(project)) {
+      const marker = this.bufferedMarker(project)
+      const text = await readFile(marker, 'utf8').catch(() => undefined)
+      const changed = text ? (JSON.parse(text) as { changed?: string }).changed : undefined
+      if (changed) {
+        notes.push(`Drillmaster ${VERSION} keeps this project's events in the Drillmaster repository only, and orders events stored in the same millisecond by where they sit there. On this machine that changed ${changed.replace(/^state\.workItems\./, 'work item ').replace(/^state\./, "the project's ")} from what the old local log gave.`)
+        await writeFile(marker, JSON.stringify({ since: VERSION }) + '\n')
+      }
+    }
+    return notes
   }
 
   /**
@@ -902,7 +1100,10 @@ export class Drillmaster {
     const project = this.projectOf(projectDir)
     const publisher = this.publisherFor(project)
     if (!publisher) throw new UserError('This project has no Drillmaster repository to pin a version in.', 409)
-    const events = await this.logOf(project.key).events()
+    const log = this.logOf(project.key)
+    const events = await log.events()
+    // The pin never moves before a publish that can't run (issue #68).
+    if (!log.loaded) throw new UserError(`${log.notLoadedMessage()} Nothing moved.`, 503)
     const latest = events.findLast((event) => event.type === 'work_trace' && event.hook === 'UserPromptSubmit')
     const words = latest?.type === 'work_trace' ? wordsOfTrace(latest) : undefined
     if (!words || !isUpgradeCommand(words)) {
@@ -919,11 +1120,16 @@ export class Drillmaster {
       this.pinByProject.set(project.key, VERSION)
       let published = true
       try {
-        await publisher.publish(await this.logOf(project.key).events(), (workItemId, name) => this.ports.artifacts.read(project.key, workItemId, name))
+        await publisher.publish(await this.logOf(project.key).events(), (workItemId, name) => this.artifactBytes(project, publisher, workItemId, name))
         this.repositoryProblemByProject.delete(project.key)
       } catch (error) {
         published = false
         this.repositoryProblemByProject.set(project.key, error instanceof Error ? error.message : String(error))
+      }
+      if (published) {
+        await this.trimPushed(project, publisher).catch((error: unknown) => {
+          this.repositoryProblemByProject.set(project.key, `taking pushed events off this machine failed: ${error instanceof Error ? error.message : String(error)}`)
+        })
       }
       return { from, to: VERSION, moved: from !== VERSION, published }
     })
@@ -932,23 +1138,30 @@ export class Drillmaster {
   /** Fetches what other machines pushed, for every project this server has seen, every `intervalMs`. */
   syncRepositoriesEvery(intervalMs: number) {
     const timer = setInterval(() => {
-      for (const projectDir of this.projectDirsSeen) this.runInBackground(() => this.importFromRepository(projectDir))
+      for (const projectDir of this.projectDirsSeen) {
+        this.runInBackground(async () => {
+          const project = this.resolve(projectDir)
+          // A log that couldn't read the clone tries again, without network (issue #68).
+          if (project) await this.logOf(project.key).retryLoad({ clone: false })
+          await this.importFromRepository(projectDir)
+        })
+      }
     }, intervalMs)
     timer.unref()
     return () => clearInterval(timer)
   }
 
   private async importFromRepository(projectDir: string) {
-    const project = this.ports.projects.resolve(projectDir)
+    const project = this.resolve(projectDir)
     const publisher = project && this.publisherFor(project)
     if (!project || !publisher) return
-    let imported: DrillmasterEvent[]
+    let imported: KeyedEvent[]
     try {
-      imported = await publisher.importEvents()
+      imported = await publisher.importKeyedEvents()
       // The fetch may have brought a pin another machine moved.
       this.pinByProject.delete(project.key)
       if (publisher.waitingFor.length) {
-        this.importProblemByProject.set(project.key, `main doesn't have ${publisher.waitingFor.join(', ')} yet, so the import holds back the events from the first workflow change that names one`)
+        this.importProblemByProject.set(project.key, `main doesn't have ${publisher.waitingFor.join(', ')} yet, so the import holds back each machine's events from its first workflow change that names one`)
       } else this.importProblemByProject.delete(project.key)
     } catch (error) {
       this.importProblemByProject.set(project.key, error instanceof Error ? error.message : String(error))
@@ -1064,7 +1277,9 @@ export class Drillmaster {
   async artifact(projectId: string, workItemId: string, name: string) {
     const item = (await this.logOf(projectId).state()).workItems[workItemId]
     const recorded = item?.artifacts.find((artifact) => artifact.name === name)
-    const bytes = recorded ? await this.ports.artifacts.read(projectId, workItemId, name) : undefined
+    const project = await this.placeOfKey(projectId).catch(() => undefined)
+    // Kept on this machine, or else read from the clone once pushed (issue #68).
+    const bytes = recorded ? (project ? await this.artifactBytes(project, this.publisherFor(project), workItemId, name) : await this.ports.artifacts.read(projectId, workItemId, name)) : undefined
     if (!recorded || !bytes) throw new UserError(`No artifact ${name} on work item ${workItemId}`, 404)
     return { mediaType: recorded.media_type, bytes }
   }
@@ -1079,10 +1294,15 @@ export class Drillmaster {
       throw new UserError(`Invalid objective: ${z.prettifyError(parsedWorkflow.error)}`)
     }
     const workflow = parsedWorkflow.data
-    const existing = this.ports.projects.resolve(projectDir)
+    const existing = this.resolve(projectDir)
     const place = { url: repository.url, folder: repository.folder ?? existing?.repository?.folder ?? defaultFolderOf(projectDir) }
     if (existing?.repository && (existing.repository.url !== place.url || existing.repository.folder !== place.folder)) {
       throw new UserError(`This folder belongs to the project in ${existing.repository.url} (folder ${existing.repository.folder}), as its .drillmaster says. Setup doesn't move it to another one.`, 409)
+    }
+    if (existing) {
+      const log = this.logOf(existing.key)
+      await log.events()
+      if (!log.loaded) throw new UserError(log.notLoadedMessage(), 503)
     }
     if (existing && foldState(await this.logOf(existing.key).events()).initialized) {
       throw new UserError('This project already has a workflow. It changes only through a staged change Owner approves: /drillmaster:stage-workflow-change, then /drillmaster:commit-workflow-changes.', 409)
@@ -1108,13 +1328,25 @@ export class Drillmaster {
     if (!(HOOK_EVENTS as readonly string[]).includes(hookEvent)) throw new UserError(`Unknown hook event: ${hookEvent}`, 404)
     if (typeof payload !== 'object' || payload === null) throw new UserError('The hook payload must be a JSON object')
     // A folder without .drillmaster isn't traced.
-    const resolved = this.ports.projects.resolve(projectDir)
+    const resolved = this.resolve(projectDir)
     if (!resolved) return { stored: 0, output: undefined }
     const notice = hookEvent === 'SessionStart' ? await this.pinNoticeOf(resolved) : undefined
+    const log = this.logOf(resolved.key)
+    await log.events()
+    // A log that couldn't read the clone tries again at a session's start, cloning if it must (issue #68).
+    if (hookEvent === 'SessionStart' && !log.loaded) await log.retryLoad({ clone: true })
+    if (!log.loaded) {
+      // It stores nothing: events from a partial state would be wrong. The session's start still says why.
+      this.projectDirsSeen.add(projectDir)
+      if (hookEvent !== 'SessionStart') return { stored: 0, output: undefined }
+      const message = [log.notLoadedMessage(), ...(notice ? [notice] : [])].join(' ')
+      return { stored: 0, output: { systemMessage: message, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${message} Tell Owner.` } } }
+    }
+    const storeNotes = hookEvent === 'SessionStart' ? await this.storeNotesOf(resolved) : []
     const answer = await this.withProjectLock(projectDir, async (projectId, project) => {
       const events = await this.logOf(projectId).events()
       const state = foldState(events)
-      const context = hookEvent === 'SessionStart' ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemOf(projectId), pinNotice: notice } : {}
+      const context = hookEvent === 'SessionStart' ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemOf(projectId), pinNotice: notice, storeNotes } : {}
       if (hookEvent === 'SessionStart') this.runInBackground(() => this.importFromRepository(projectDir))
       this.projectDirsSeen.add(projectDir)
       const outcome = handleHook(state, hookEvent, payload as HookPayload, this.options.recordRawHookPayloads ?? false, context)
@@ -1190,7 +1422,7 @@ export class Drillmaster {
    * the hook's request came first and asked for the lock first. None in a folder that is no project yet.
    */
   private async sessionOfToolUse(projectDir: string, toolUseId: string): Promise<string | undefined> {
-    const project = this.ports.projects.resolve(projectDir)
+    const project = this.resolve(projectDir)
     if (!project) return undefined
     return this.withLockOn(project, async (projectId) => {
       const events = await this.logOf(projectId).events()
@@ -1203,6 +1435,13 @@ export class Drillmaster {
     try {
       const oldCall = refusalOfOldCall(toolName, toolArgs)
       if (oldCall) throw new UserError(oldCall)
+      // A log that couldn't read the repository answers nothing from a partial state (issue #68).
+      const project = this.resolve(projectDir)
+      if (project) {
+        const log = this.logOf(project.key)
+        await log.events()
+        if (!log.loaded) throw new UserError(log.notLoadedMessage(), 503)
+      }
       switch (toolName) {
         case 'workflow_get':
           return jsonResult(await this.describeWorkflow(projectDir, parseToolArgs(WorkflowGetArgs, toolArgs)))
@@ -1497,9 +1736,17 @@ export class Drillmaster {
     const stored: DrillmasterEvent[] = []
     for (const newEvent of events) {
       if (artifacts.length && (newEvent.type === 'work_reported' || newEvent.type === 'gate_submitted')) {
+        // Nothing is saved for an event the log would refuse, and a refused one leaves no file (issue #68).
+        const log = this.logOf(projectId)
+        if (!log.loaded) throw new UserError(log.notLoadedMessage(), 503)
         const id = this.ports.ids.next('ev')
         const saved = await Promise.all(artifacts.map((artifact) => this.ports.artifacts.save(projectId, workItemId, artifact, id)))
-        stored.push(await this.appendEvent(project, { ...newEvent, artifacts: saved }, { id }))
+        try {
+          stored.push(await this.appendEvent(project, { ...newEvent, artifacts: saved }, { id }))
+        } catch (error) {
+          await Promise.all(saved.map((artifact) => this.ports.artifacts.remove(projectId, workItemId, artifact.name).catch(() => {})))
+          throw error
+        }
       } else stored.push(await this.appendEvent(project, newEvent))
     }
     return stored
@@ -1807,6 +2054,13 @@ export class Drillmaster {
    * MAX_JUDGED_AT_ONCE at a time (issue #66): one small call each, never two for the same item at once.
    */
   private async judgeWaitingMeasures(projectDir: string) {
+    // A log that couldn't read the repository judges nothing: its state is partial (issue #68).
+    const project = this.resolve(projectDir)
+    if (project) {
+      const log = this.logOf(project.key)
+      await log.events()
+      if (!log.loaded) return
+    }
     const inFlight = this.measuresInFlight.get(projectDir) ?? new Set<string>()
     this.measuresInFlight.set(projectDir, inFlight)
     const waiting = itemsWaitingForMeasures(await this.events(projectDir))

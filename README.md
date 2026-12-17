@@ -44,6 +44,14 @@ so. Once every install is updated, **Owner** types `/drillmaster:upgrade`: the p
 the plugin's version, what was kept on the machine is pushed, and work goes on without a restart.
 Only Owner's typed command moves it; a pin never moves back.
 
+**From 0.24 to 0.25,** the Drillmaster repository becomes the only lasting store. While the pin is
+still behind, `events.jsonl` keeps everything, as before. Once the pin is at 0.25.0, the server
+pushes what the repository lacks, then takes out of `~/.drillmaster/projects/<project>/events.jsonl`
+every event the repository has, and out of `artifacts/` every file it has: an old file of any size
+shrinks to the few events not pushed yet. The first session start after that may tell Owner once
+that events stored in the same millisecond now take their order from the repository, and what that
+changed.
+
 A pin newer than the plugin, or of another major version, isn't served: the tools say so at once,
 and what to do (update the plugin). From a terminal, `node "<plugin folder>/server/bundle/cli.js"
 upgrade --project <work folder>` also moves the pin, after stopping the project's server.
@@ -362,6 +370,19 @@ on different versions run side by side and know nothing of each other.
 - `/drillmaster:upgrade` (the `drillmaster_upgrade` tool) moves the pin to the server's
   version when Owner's latest message is that command; the server pushes what it kept and serves
   on. `drillmaster upgrade` does the same from a terminal, stopping the server first.
+- **Where events live (0.25).** The Drillmaster repository is the only lasting store. The server
+  keeps each project's events in memory, loaded from its clone of the repository
+  (`projects/<project>/repository.git`, one per project on each machine) and its buffer,
+  `projects/<project>/events.jsonl`. The buffer keeps only what this machine hasn't pushed yet:
+  after each publish, the server fetches, and takes out every event the repository's branches have,
+  and every handed-in file whose bytes the repository has (the viewer reads those from the clone).
+  It trims only while the pin is its own version, and only while it is the project's server. The
+  load reads the clone without network. When it can't read it, the server stores nothing (tools say
+  why, and hooks record nothing) and tries again at the next session's start, cloning again if the
+  clone is gone. Events of another machine that the repository no longer has stay in the buffer,
+  and the SessionStart brief counts them. Two events stored in the same millisecond are ordered by
+  writer, file and line, as the repository holds them; the server never gives two of its events the
+  same time.
 - In a folder without `.drillmaster`, setup is all Drillmaster does. It runs on the plugin's own
   version, and writes `.drillmaster`.
 - The REST line between the plugin and the server stays the same across versions. Tool lists and
@@ -649,6 +670,11 @@ version's file (`workflow_file`) instead of holding the workflow; the import put
 - The server writes through its own bare clone with git plumbing, so it never checks anything out,
   and pushes in the background. A failing push shows in the SessionStart brief.
 - Another machine with the same `.drillmaster` picks the project up from the repository.
+- Since 0.25, an event leaves a machine's buffer once the repository has it, on main or on its
+  item's branch. One narrow case: when another machine merges and deletes an item's branch without
+  events this machine pushed to it after that machine's last fetch, they stay on this machine's
+  branch in its clone, and its next publish puts them on main. They are lost only if the clone is
+  deleted first.
 
 Trace output can hold secrets: tokens and well-known secret formats are redacted, but the
 Drillmaster repository must still be private.

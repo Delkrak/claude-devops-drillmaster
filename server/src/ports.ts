@@ -11,12 +11,26 @@ export interface EventStore {
   sizeOf(event: DrillmasterEvent): number
   /** True when `read` gives each event as `JSON.parse` of what was appended, with no undefined properties. */
   readonly readsJson: boolean
+  /**
+   * What tells one rewrite of the project's log from another (issue #68): a file's id, which a
+   * rename over it changes. With `size`, it shows a write this server didn't make.
+   */
+  identity(projectId: string): Promise<string>
+  /**
+   * Takes these events out of the project's log, keeping every other one and every append made
+   * meanwhile. A rewrite by another process meanwhile stops it, leaving the log as it is.
+   */
+  remove(projectId: string, ids: ReadonlySet<string>): Promise<void>
 }
 
 export interface ArtifactStore {
   /** Saves a file as an artifact named `<eventId>-<name>`: under the event that carries it, so files of the same name don't overwrite each other. */
   save(projectId: string, workItemId: string, artifact: { relativePath: string; mediaType: string; bytes: Buffer }, eventId: string): Promise<Artifact>
   read(projectId: string, workItemId: string, name: string): Promise<Buffer | undefined>
+  /** Every artifact kept on this machine, by work item. */
+  list(projectId: string): Promise<{ workItemId: string; name: string }[]>
+  /** Deletes an artifact kept on this machine, and its work item's folder once empty. */
+  remove(projectId: string, workItemId: string, name: string): Promise<void>
 }
 
 export interface Clock {
