@@ -162,7 +162,7 @@ sonnet run. Never Owner's real transcripts or `~/.drillmaster`.
   failed}` in its own lock turn (with no single `work_item_id`, every `reviewer_used` goes to
   `drillmaster/` in the Drillmaster repository; readers go by `work_item_ids`), whatever the call then does with the answer: also for a gate or
   skip decided meanwhile, an abandoned item, an answer that does not parse, and a stage review
-  that fails (today it throws before any lock, app.ts:2019-2024). One helper wraps
+  that fails (today it throws before any lock, app.ts:2025-2030). One helper wraps
   `ports.reviewer.review` for all six call sites. The item:
   - gate, skip and measures calls name their item; measures judging after delivery counts on it;
   - labels: on the item at a gate or skip. At `work_item_start` the item does not exist yet
@@ -193,7 +193,7 @@ sonnet run. Never Owner's real transcripts or `~/.drillmaster`.
   `agent_cost_per_item` (USD), `drillmaster_tokens_per_item`, `drillmaster_cost_per_item`.
   - They are summed apart from `zeroCounts`, by each `tokens_used`'s `parts` (not its top-level
     `work_item_id`, which is null when a read spans two items), and ahead of both the
-    no-work-item skip (measures.ts ~148) and the `deliveredAt` guard (~152), since both events
+    no-work-item skip (measures.ts ~159) and the `deliveredAt` guard (~162), since both events
     arrive after the delivery: the
     delivering turn's `tokens_used` at that turn's `Stop`, the measures call after delivery.
     Agent's sum takes the parts with `closed: false` (Q1); Drillmaster's takes every
