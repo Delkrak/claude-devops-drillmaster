@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { migrateEvent } from '../../src/core/feedback.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
-import { OLD_FRICTION } from '../../src/core/marks.js'
 import { workflowPageView, type WorkflowPage } from '../../src/core/workflowPage.js'
 
 const FIXTURE = new URL('../viewer/fixtures/reviewed-run.json', import.meta.url)
@@ -151,7 +150,7 @@ describe('the Workflow page', () => {
     )
     const page = workflowPageView(events)!
     const item = { work_item_id: 'wi_1', issue: '#wi_1' }
-    expect(page.measures).toEqual([{ name: 'policy friction', short: 'PF', color: 'orange' as const, definition: POLICY_FRICTION.definition, old: false }])
+    expect(page.measures).toEqual([{ name: 'policy friction', short: 'PF', color: 'orange' as const, definition: POLICY_FRICTION.definition }])
     expect(page.stages.map((stage) => stage.marks)).toEqual([[], [], [{ measure: 'policy friction', count: 2, items: [item] }], []])
     expect(stepOf(page, 3, 1).marks).toEqual([{ measure: 'policy friction', count: 1, items: [item] }])
     expect(stepOf(page, 3, 2).marks).toEqual([{ measure: 'policy friction', count: 1, items: [item] }])
@@ -159,7 +158,7 @@ describe('the Workflow page', () => {
     expect(page.delivered).toBe(1)
   })
 
-  it('shows the friction Drillmaster 0.3 judged as old friction: an Owner gate sent back at its step, and a step-in where it was placed', () => {
+  it('shows no friction Drillmaster 0.3 judged: no Owner gate sent back, no step-in it placed (issue #66)', () => {
     const workflow = seedWorkflow()
     const events = [...project(workflow), ...start(workflow, 'wi_1', 'feature')]
     const placedInput = prompt('wi_1', 3, guidOf(workflow, 3, 2))
@@ -168,14 +167,9 @@ describe('the Workflow page', () => {
     events.push(event({ type: 'friction_placed', work_item_id: 'wi_1', inputs: [{ event: placedInput.id, step_guid: guidOf(workflow, 3, 3), why: '' }] }))
     events.push(verdict(workflow, 'wi_1', 2, 2, 'owner', false, { stage: 2, step: 2 }))
     const page = workflowPageView(events)!
-    const item = { work_item_id: 'wi_1', issue: '#wi_1' }
-    expect(page.measures.map((measure) => [measure.name, measure.old])).toEqual([
-      ['policy friction', false],
-      ['process friction', false],
-      [OLD_FRICTION, true],
-    ])
-    expect(page.stages.map((stage) => stage.marks)).toEqual([[], [{ measure: OLD_FRICTION, count: 1, items: [item] }], [{ measure: OLD_FRICTION, count: 1, items: [item] }], []])
-    expect(page.no_step).toEqual([{ measure: OLD_FRICTION, count: 1, items: [item] }])
+    expect(page.measures.map((measure) => measure.name)).toEqual(['policy friction', 'process friction'])
+    expect(page.stages.map((stage) => stage.marks)).toEqual([[], [], [], []])
+    expect(page.no_step).toEqual([])
   })
 
   it("shows the accepted mock's moment from the recorded run", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
-import { ownerInputsOf, isFriction } from '../../src/core/ownerInputs.js'
+import { ownerInputsOf } from '../../src/core/ownerInputs.js'
 import { toolUseIdOf } from '../../src/mcp/shim.js'
 import { findWorkItems } from '../../src/core/find.js'
 import { retroSummary } from '../../src/core/retroSummary.js'
@@ -123,10 +123,9 @@ describe('which session holds a work item (issue #54)', () => {
 })
 
 describe("Owner's inputs around a stop (issue #54)", () => {
-  const judged = new Map()
   const startOf = (session: string, id: string) => [call(session, 'wi_a', 'work_item_start'), started(id, session), bound(session, id), call(session, id, 'work_item_start', 'PostToolUse')]
 
-  it('prompt -> stop -> start: the prompt is the start of the new item, not friction on the stopped one', () => {
+  it('prompt -> stop -> start: the prompt is the start of the new item, not input on the stopped one', () => {
     const inputs = ownerInputsOf([
       ...seed(),
       started('wi_a', 's1'),
@@ -138,10 +137,9 @@ describe("Owner's inputs around a stop (issue #54)", () => {
     ])
     expect(inputs).toHaveLength(1)
     expect(inputs[0]).toMatchObject({ role: 'start', work_item_id: 'wi_b' })
-    expect(isFriction(inputs[0]!, judged)).toBe(false)
   })
 
-  it('prompt -> stop -> nothing: the prompt ends as a stop, on no item, not friction', () => {
+  it('prompt -> stop -> nothing: the prompt ends as a stop, on no item', () => {
     const inputs = ownerInputsOf([
       ...seed(),
       started('wi_a', 's1'),
@@ -151,7 +149,6 @@ describe("Owner's inputs around a stop (issue #54)", () => {
       call('s1', null, 'work_item_stop', 'PostToolUse'),
     ])
     expect(inputs[0]).toMatchObject({ role: 'stop', work_item_id: null })
-    expect(isFriction(inputs[0]!, judged)).toBe(false)
   })
 
   it('a refused stop marks nothing: the prompt stays input on the held item', () => {
@@ -192,7 +189,6 @@ describe("Owner's inputs around a stop (issue #54)", () => {
       call('s1', 'wi_a', 'work_item_report'),
     ])
     expect(inputs[0]).toMatchObject({ role: 'input', work_item_id: 'wi_a' })
-    expect(isFriction(inputs[0]!, judged)).toBe(true)
   })
 
   it('a stop whose call had no session found marks the input of the session that held the item', () => {

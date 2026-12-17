@@ -1,5 +1,5 @@
 import type { DrillmasterEvent } from './events.js'
-import { averageMeasure, COUNTED_MEASURE_NAMES, isCountedMeasure, itemsWithMeasure, judgedMeasuresOf, measureDeliveredItems, OWNER_FRICTION, STEP_NOT_RECORDED, type ItemMeasures } from './measures.js'
+import { averageMeasure, COUNTED_MEASURE_NAMES, isCountedMeasure, itemsWithMeasure, judgedMeasuresOf, measureDeliveredItems, STEP_NOT_RECORDED } from './measures.js'
 import { refOfGuid } from './refs.js'
 import { foldState } from './state.js'
 import { compareVersions, type WorkflowDocument } from './workflow.js'
@@ -48,12 +48,7 @@ export interface Scoreboard {
   steps: ScoreboardStep[]
 }
 
-const measureNamesOf = (workflow: WorkflowDocument, items: readonly ItemMeasures[]) => {
-  // An old log's friction, which Drillmaster judged before workflows defined their measures, shows only where an item has it.
-  const hasOldFriction = items.some((item) => item.values[OWNER_FRICTION.name] !== undefined)
-  const names = [...COUNTED_MEASURE_NAMES, ...workflow.measures.map((measure) => measure.name), OWNER_FRICTION.name]
-  return [...new Set(names)].filter((name) => name !== OWNER_FRICTION.name || hasOldFriction)
-}
+const measureNamesOf = (workflow: WorkflowDocument) => [...new Set([...COUNTED_MEASURE_NAMES, ...workflow.measures.map((measure) => measure.name)])]
 
 const definitionOf = (workflow: WorkflowDocument | undefined, measure: string) => workflow?.measures.find((candidate) => candidate.name === measure)?.definition
 
@@ -83,7 +78,7 @@ export function scoreboardsOf(events: readonly DrillmasterEvent[], at?: string):
   const itemsOf = (version: string) => delivered.filter((item) => item.workflow_version === version)
   return versions.map((workflow, index) => {
     const items = itemsOf(workflow.version)
-    const measures = measureNamesOf(workflow, items).map((name): ScoreboardMeasure => {
+    const measures = measureNamesOf(workflow).map((name): ScoreboardMeasure => {
       const counted = itemsWithMeasure(items, name)
       let before: ScoreboardMeasure['before'] = null
       let beforeWorkflow: WorkflowDocument | undefined

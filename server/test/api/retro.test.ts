@@ -44,7 +44,9 @@ describe('the improvement loop', () => {
     const undefinedMeasure = await tool('workflow_setup', { drillmaster_repository: TEST_REPOSITORY, objective: 'ship features without Owner stepping in', measures: ['owner friction'] })
     expect(undefinedMeasure.value).toMatch(/"owner friction" is neither counted by Drillmaster nor defined by the workflow/)
     const oldFriction = await tool('workflow_setup', { drillmaster_repository: TEST_REPOSITORY, objective: 'ship features', measures: ['owner_corrections_per_item'] })
-    expect(oldFriction.value).toMatch(/owner_friction_per_item is no longer built in: define it, or measures of your own, in define_measures\./)
+    // The old built-in friction measure is a measure like any other now (issue #66): undefined, it is refused like one.
+    expect(oldFriction.value).toMatch(/"owner_friction_per_item" is neither counted by Drillmaster nor defined by the workflow/)
+    expect(oldFriction.value).not.toMatch(/no longer built in/)
     // Setup is its own tool (issue #39): the old setup action is refused with the new call.
     const oldSetup = await tool('workflow_retrospective', { action: 'setup', drillmaster_repository: TEST_REPOSITORY, objective: 'ship features', measures: ['owner friction'], define_measures: [OWNER_FRICTION] })
     expect(oldSetup).toMatchObject({ isError: true, value: expect.stringMatching(/^workflow_retrospective has no setup action now: call workflow_setup\(\{objective, measures, define_measures\?, drillmaster_repository, folder\?\}\)\./) })
@@ -69,16 +71,18 @@ describe('the improvement loop', () => {
     // Workflow 0.0.0 has no stages: its built-in step 0.1 is the gate to pass before delivery.
     expect((await tool('work_item_report', { token, action: 'deliver' })).value).toMatch(/Every work gate must pass/)
     expect((await tool('work_item_gate', { token, step: '0.1', text: 'CSV export, tests green' })).value).toMatchObject({ verdict: 'accepted', done: true })
-    const unknownRef = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [{ refs: ['step 1.1'], text: 'x' }], change: [], experiment_reflections: [] } })
+    const unknownRef = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [{ refs: ['step 1.1'], text: 'x' }], change: [] } })
     expect(unknownRef.value).toBe('There is no step 1.1 in workflow 0.0.0.')
-    // Experiment reflections went with the experiments (issue #66): sent by an older Agent, they are dropped.
-    const delivered = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [{ refs: [], text: 'small PR' }], change: [{ refs: ['tool work_item_report'], text: 'a step for tests' }], experiment_reflections: [{ experiment: 1, text: 'x' }] } })
+    // Experiment reflections went with the experiments (issue #66): sent by an older Agent, they are refused with the fix.
+    const reflections = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [], change: [], experiment_reflections: [] } })
+    expect(reflections.value).toMatch(/post_mortem is \{keep, change\}; drop experiment_reflections\./)
+    const delivered = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [{ refs: [], text: 'small PR' }], change: [{ refs: ['tool work_item_report'], text: 'a step for tests' }] } })
     expect(delivered.value).toMatchObject({ key: '#1', post_mortem: 'recorded', summary: 'CSV export, tests green' })
     await app.idle()
     const events = (await state()).events
     // Only Agent writes a post mortem now; Drillmaster judges the measures in one small call (issue #66).
     expect(events.filter((e: any) => e.type === 'post_mortem_written').map((e: any) => e.author)).toEqual(['agent'])
-    expect(events.find((e: any) => e.type === 'post_mortem_written').experiment_reflections).toEqual([])
+    expect(events.find((e: any) => e.type === 'post_mortem_written')).not.toHaveProperty('experiment_reflections')
     expect(events.filter((e: any) => e.type === 'measures_judged')).toHaveLength(1)
     expect(reviewer.requests.map((r) => r.kind)).not.toContain('post_mortem')
   })

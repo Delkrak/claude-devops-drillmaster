@@ -16,8 +16,6 @@ export interface ProjectSummary {
   last_activity: string | null
 }
 
-export type ProposalStatus = 'applied' | 'approved' | 'declined' | 'open'
-
 const lastEventAt = (events: readonly DrillmasterEvent[]) => events.at(-1)?.at ?? null
 
 export function summarizeProject(projectId: string, events: readonly DrillmasterEvent[]): ProjectSummary | undefined {
@@ -37,36 +35,30 @@ export function summarizeProject(projectId: string, events: readonly Drillmaster
   }
 }
 
+/** A retrospective since 0.24 has a summary; one from before shows nowhere (issue #66). */
+export const isRetrospectiveOfNow = (event: DrillmasterEvent): event is Extract<DrillmasterEvent, { type: 'retrospective_ran' }> => event.type === 'retrospective_ran' && event.summary !== undefined
+
 function retrospectiveViewsNewestFirst(state: ProjectState, events: readonly DrillmasterEvent[]) {
   return events
-    .filter((event): event is Extract<DrillmasterEvent, { type: 'retrospective_ran' }> => event.type === 'retrospective_ran')
+    .filter(isRetrospectiveOfNow)
     .map((retroEvent) => {
       const retro = state.retros[retroEvent.retro_id]!
-      const proposalStatus = (proposalId: number): ProposalStatus =>
-        retro.applied.includes(proposalId) ? 'applied' : retro.approved.includes(proposalId) ? 'approved' : retro.declined.includes(proposalId) ? 'declined' : 'open'
-      const decisions = events
-        .filter((event): event is Extract<DrillmasterEvent, { type: 'owner_decided' }> => event.type === 'owner_decided' && event.retro_id === retroEvent.retro_id)
-        .map((decision) => ({ at: decision.at, prompt: decision.prompt, ...(decision.comment ? { comment: decision.comment } : {}) }))
       // The versions applied after it, until the next retrospective, by time (issue #64): changing the
-      // workflow keeps no link to a retrospective. One of the old flows, which names its retrospective,
-      // shows in that retrospective's proposals instead.
+      // workflow keeps no link to a retrospective.
       const from = events.indexOf(retroEvent)
       const nextRetro = events.findIndex((event, index) => index > from && event.type === 'retrospective_ran')
       const applied = events
         .slice(from + 1, nextRetro === -1 ? undefined : nextRetro)
-        .filter((event): event is Extract<DrillmasterEvent, { type: 'workflow_changed' }> => event.type === 'workflow_changed' && !event.retro_id)
+        .filter((event): event is Extract<DrillmasterEvent, { type: 'workflow_changed' }> => event.type === 'workflow_changed')
         .map((version) => ({ version: version.workflow.version, at: version.at, ...(version.staged ? { hand_in: version.staged.hand_in, changes: version.staged.changes } : {}) }))
       return {
         retro_id: retroEvent.retro_id,
         at: retroEvent.at,
         work_items: retroEvent.work_items,
-        // Before 0.24 Drillmaster's findings; since then the summary, and Agent's analysis and proposals (issue #66).
-        ...(retroEvent.findings ? { findings: retroEvent.findings } : {}),
-        ...(retroEvent.summary !== undefined ? { summary: retroEvent.summary } : {}),
+        // The summary, and Agent's analysis and proposals (issue #66).
+        summary: retroEvent.summary!,
         ...(retro.noted ? { analysis: retro.noted.analysis, noted_proposals: retro.noted.proposals } : {}),
-        proposals: retroEvent.proposals.map((proposal) => ({ ...proposal, status: proposalStatus(proposal.id) })),
         applied,
-        decisions,
       }
     })
     .reverse()
@@ -85,14 +77,14 @@ export function projectView(projectId: string, events: readonly DrillmasterEvent
   const workflow = state.workflow!
   return {
     summary,
-    workflow,
+    workflow: withoutExperiments(workflow),
     versions: events
       .filter((event): event is Extract<DrillmasterEvent, { type: 'project_initialized' | 'workflow_changed' }> => event.type === 'project_initialized' || event.type === 'workflow_changed')
       .map((event, index) => ({
         version: state.versions[index]!.version,
         at: event.at,
         reason: event.type === 'workflow_changed' ? event.reason : "Owner's objective (workflow 0.0.0)",
-        workflow: state.versions[index]!,
+        workflow: withoutExperiments(state.versions[index]!),
       })),
     measures: workflow.objective.measures.map((measure) => ({
       name: measure,
@@ -116,7 +108,7 @@ export function projectView(projectId: string, events: readonly DrillmasterEvent
         reports: item.reports,
         traces: item.traces,
         rejections: item.rejections,
-        post_mortems: item.post_mortems,
+        post_mortems: item.post_mortems.filter((author) => author === 'agent'),
         measures_judged: item.measures_judged,
         added_steps: addedSteps.get(item.work_item_id) ?? 0,
         measures: measuresByItemId.get(item.work_item_id)?.values ?? null,
@@ -139,17 +131,41 @@ function withoutSecrets(event: DrillmasterEvent) {
   return event
 }
 
+/** Experiments went in 0.24 (issue #66): an old workflow document's are read by nothing. */
+function withoutExperiments<T extends object>(workflow: T): Omit<T, 'experiments'> {
+  const { experiments: _experiments, ...rest } = workflow as T & { experiments?: unknown }
+  return rest
+}
+
+/**
+ * An item's events as its timeline shows them (issue #66): what Drillmaster judged of the measures,
+ * also before 0.24 (in its post mortem, or judged late), is one kind of entry, measures_judged; the
+ * rest of Drillmaster's old post mortems and the old friction judge show nothing.
+ */
+function timelineEvent(event: DrillmasterEvent): DrillmasterEvent[] {
+  if (event.type === 'post_mortem_written' && event.author === 'drillmaster')
+    return event.measured ? [{ id: event.id, at: event.at, type: 'measures_judged', work_item_id: event.work_item_id, measured: event.measured, ...(event.judged_through ? { judged_through: event.judged_through } : {}) }] : []
+  if (event.type === 'late_measures_judged') return [{ id: event.id, at: event.at, type: 'measures_judged', work_item_id: event.work_item_id, measured: event.measured, judged_through: event.through }]
+  if (event.type === 'owner_inputs_judged' || event.type === 'friction_placed') return []
+  // Agent's experiment reflections went with the experiments (issue #66): the log keeps them, byte for byte, and nothing shows them.
+  if (event.type === 'post_mortem_written' && 'experiment_reflections' in event) {
+    const { experiment_reflections: _reflections, ...shown } = event
+    return [shown]
+  }
+  return [event]
+}
+
 export function workItemView(events: readonly DrillmasterEvent[], workItemId: string) {
   const state = foldState(events)
   const item = state.workItems[workItemId]
   if (!item) return undefined
   const { token_hash: _tokenHash, ...itemWithoutHash } = item
-  const timeline = events.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId).map(withoutSecrets)
+  const timeline = events.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId).flatMap(timelineEvent).map(withoutSecrets)
   const workflow = findVersion(state, item.workflow_version)
   const stepNames = (guids: readonly string[]) => guids.map((guid) => (workflow && refOfGuid(workflow, guid)?.name) ?? guid)
   return {
-    item: { ...itemWithoutHash, passed_steps: stepNames(item.passed_step_guids), skipped_steps: stepNames(item.skipped_step_guids) },
-    workflow: findVersion(state, item.workflow_version),
+    item: { ...itemWithoutHash, post_mortems: item.post_mortems.filter((author) => author === 'agent'), passed_steps: stepNames(item.passed_step_guids), skipped_steps: stepNames(item.skipped_step_guids) },
+    workflow: workflow ? withoutExperiments(workflow) : undefined,
     measures: measureDeliveredItems(events).find((measured) => measured.work_item_id === workItemId)?.values ?? null,
     timeline,
     post_mortems: timeline.filter((event) => event.type === 'post_mortem_written'),

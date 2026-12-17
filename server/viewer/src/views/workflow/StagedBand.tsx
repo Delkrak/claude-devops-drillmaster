@@ -210,7 +210,6 @@ function approvalLine(band: Band) {
 /** The staged change at the top of the process page: one line with "the changes" disclosure and now / after switch. */
 export function StagedBand({ band, showing, show }: { band: Band; showing: 'now' | 'after'; show: (view: 'now' | 'after') => void }) {
   const [open, setOpen] = useState(false)
-  const experiment = band.hand_in?.experiment
   const approval = approvalLine(band)
   const waitsForOwner = approval.tone === 'sand'
   const hasWarnings = Boolean(band.does_not_apply || band.workflow_moved)
@@ -288,22 +287,8 @@ export function StagedBand({ band, showing, show }: { band: Band; showing: 'now'
               <p {...stylex.props(styles.reviewLabel)}>
                 Drillmaster's review of hand-in {band.hand_in.n}
                 {band.hand_in.version ? ` (workflow ${band.hand_in.version})` : ''}
-                {experiment ? ', and how it is measured' : ''}
               </p>
               <Markdown text={band.hand_in.review} />
-              {/* An experiment only a hand-in before 0.24 planned (issue #66). */}
-              {experiment && (
-                <div {...stylex.props(styles.reviewText)}>
-                  <span {...stylex.props(styles.dim)}>Measured: </span>
-                  <InlineMarkdown
-                    allowLinks
-                    text={
-                      band.hand_in.experiment_problem ??
-                      `on ${experiment.measure}${experiment.target !== undefined && experiment.target !== null ? `, aiming for ${experiment.target}` : ''}${experiment.judge_after ? `, after ${experiment.judge_after} delivered work items` : ''}: ${experiment.purpose}`
-                    }
-                  />
-                </div>
-              )}
             </div>
           )}
         </div>

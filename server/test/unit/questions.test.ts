@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { handleHook } from '../../src/core/hooks.js'
-import { measureDeliveredItems } from '../../src/core/measures.js'
 import { decideOwnerQuestion, pendingOwnerQuestions } from '../../src/core/questions.js'
 import { foldState } from '../../src/core/state.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
@@ -62,7 +61,7 @@ describe("Owner's pending questions", () => {
     const handIn = asEvents([
       { id: 'st_2', type: 'change_staged', base: 'st_1', edit: 'add', change: 'time it', purpose: 'see speed', ops: [], open_items: 'go_through', on_version: '1.0.0' },
     ])
-    const handed = asEvents([{ id: 'st_3', type: 'stage_handed_in', base: 'st_2', hand_in: 1, review: 'Step 1.2 has no rule.', experiment: { measure: 'owner_friction_per_item', purpose: 'fewer fixes', hypothesis: 'no more lint fixes', target: 0, judge_after: 2 } }])
+    const handed = asEvents([{ id: 'st_3', type: 'stage_handed_in', base: 'st_2', hand_in: 1, review: 'Step 1.2 has no rule.' }])
     const waiting = pendingOwnerQuestions(foldState([...base, ...staged, ...handIn, ...handed])).filter((question) => question.kind === 'staged_change')
     expect(waiting).toEqual([
       expect.objectContaining({
@@ -72,7 +71,10 @@ describe("Owner's pending questions", () => {
       }),
     ])
     expect(waiting[0]!.decides_on).toContain("## Drillmaster's review\nStep 1.2 has no rule.")
-    expect(waiting[0]!.decides_on).toContain('On owner_friction_per_item, aiming for 0, after 2 delivered work items.')
+    expect(waiting[0]!.decides_on).not.toMatch(/experiment|aiming for|How it is judged/)
+    // A hand-in from before 0.24 planned an experiment: it is withdrawn, and asks nothing (issue #66).
+    const oldHandIn = asEvents([{ id: 'st_3', type: 'stage_handed_in', base: 'st_2', hand_in: 1, review: 'r', experiment: { measure: 'm', purpose: 'p' } }])
+    expect(pendingOwnerQuestions(foldState([...base, ...staged, ...handIn, ...oldHandIn])).filter((question) => question.kind === 'staged_change')).toEqual([])
     const decided = foldState([...base, ...staged, ...handIn, ...handed, ...asEvents([{ type: 'stage_decided', base: 'st_3', hand_in: 1, approved: false, by: 'owner', via: 'chat', quote: 'no' }])])
     expect(pendingOwnerQuestions(decided).filter((question) => question.kind === 'staged_change')).toEqual([])
   })
@@ -148,17 +150,3 @@ describe("Owner decides in Owner's own words; the hooks only record and remind",
   })
 })
 
-describe("Owner's corrections, whatever the channel", () => {
-  const delivered = asEvents([{ type: 'work_item_delivered', work_item_id: 'wi_1', pr: '#40' }])
-  const verdict = (accepted: boolean, via: 'question' | 'prompt') =>
-    asEvents([{ type: 'gate_verdict', work_item_id: 'wi_1', stage: 2, step: 1, accepted, by: 'owner', via, why: 'w', rule: null, next: { stage: null, step: null }, done: accepted }])
-  const prompt = asEvents([{ type: 'work_trace', session_id: 's1', work_item_id: 'wi_1', stage: 2, step: 1, hook: 'UserPromptSubmit', prompt: 'p' }])
-  const corrections = (events: DrillmasterEvent[]) => measureDeliveredItems([...base, ...events, ...delivered])[0]!.values.owner_friction_per_item
-
-  it('counts every chat prompt, and every rejected Owner gate', () => {
-    expect(corrections(verdict(true, 'question'))).toBe(0)
-    expect(corrections(verdict(false, 'question'))).toBe(1)
-    expect(corrections([...prompt, ...verdict(true, 'question')])).toBe(1)
-    expect(corrections([...prompt, ...verdict(false, 'question')])).toBe(2)
-  })
-})

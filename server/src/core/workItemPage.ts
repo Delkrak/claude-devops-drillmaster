@@ -200,7 +200,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
   const stepGuidsOnRoute = new Set(stages.flatMap((stage) => stage.steps.map((step) => step.guid)))
 
   const delivery = item.status === 'abandoned' ? undefined : itemEvents.find((event): event is WorkItemDelivered => event.type === 'work_item_delivered')
-  const postMortems = itemEvents.flatMap((event) => (event.type === 'post_mortem_written' ? [{ author: event.author, keep: event.keep.map((feedback) => feedback.text), change: event.change.map((feedback) => feedback.text) }] : []))
+  const postMortems = itemEvents.flatMap((event) => (event.type === 'post_mortem_written' && event.author === 'agent' ? [{ author: event.author, keep: event.keep.map((feedback) => feedback.text), change: event.change.map((feedback) => feedback.text) }] : []))
   return {
     at: at ?? eventsUntilAt.at(-1)?.at ?? '',
     work_item_id: workItemId,

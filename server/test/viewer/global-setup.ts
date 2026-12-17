@@ -121,25 +121,11 @@ export default async function setup() {
       { name: 'test', rules: TEST_RULES },
       { name: 'pr', rules: PR_RULES },
     ],
-    experiments: [
-      {
-        id: 1,
-        change: 'add a build stage',
-        purpose: 'Owner had to ask for tests',
-        hypothesis: 'A test step means Owner stops asking for tests',
-        null_hypothesis: 'The build stage makes no difference to the corrections',
-        measure: 'missed docs',
-        baseline: 1.5,
-        baseline_sd: 0.5,
-        target: 0.5,
-        judge_after: 3,
-        started: '2026-11-09',
-      },
-    ],
+    experiments: [],
   }
   await store.append(projectId(DEMO_DIR), { id: 'demo_change', at: new Date().toISOString(), type: 'workflow_changed', workflow, reason: 'add a build stage' })
   // The project's own keys: GitHub issues of this repository only.
-  // Applied by 0.24 (issue #66): the old experiment ends, and the version has a scoreboard and a note.
+  // Applied by 0.24 (issue #66): the version has a scoreboard and a note.
   const keys = { ...workflow, version: '1.0.1', key_pattern: '#[1-9]\\d*', experiments: [] }
   await store.append(projectId(DEMO_DIR), { id: 'demo_keys', at: new Date().toISOString(), type: 'workflow_changed', workflow: keys, reason: 'keys are issues of this repository', staged: { hand_in: 1, retro_ids: [], changes: [{ change: 'keys are issues of this repository', purpose: 'Owner names issues by #n', open_items: 'go_through' }], note: 'no more refused keys' } })
 
@@ -181,7 +167,7 @@ export default async function setup() {
   await call({
     token: one.agent_token,
     action: 'deliver',
-    post_mortem: { keep: [{ refs: ['step 1.1'], text: 'the gates' }], change: [{ refs: ['tool work_item_deliver'], text: 'take more file types' }], experiment_reflections: [{ experiment: 1, text: 'experiment 1 helped' }] },
+    post_mortem: { keep: [{ refs: ['step 1.1'], text: 'the gates' }], change: [{ refs: ['tool work_item_deliver'], text: 'take more file types' }] },
   })
   await app.hook(DEMO_DIR, 'UserPromptSubmit', { session_id: 'demo', prompt: 'you forgot CHANGES.md' })
   await app.hook(DEMO_DIR, 'PostToolUse', { session_id: 'demo', tool_name: 'Edit', tool_input: { file_path: 'CHANGES.md' }, tool_response: {} })
@@ -207,7 +193,7 @@ export default async function setup() {
   const secondId = (second.structuredContent as { work_item_id: string }).work_item_id
   const lastMove = ((await store.read(projectId(STAGELESS_DIR))) as { id: string; type: string; work_item_id?: string }[]).findLast((event) => event.type === 'work_item_started' && event.work_item_id === secondId)!.id
   await app.hook(STAGELESS_DIR, 'UserPromptSubmit', { session_id: 'stageless', prompt: `decide item_abandon ${secondId} ${lastMove}: accepted, because drop KEE-2, we went another way` })
-  const abandoned = await app.callTool(STAGELESS_DIR, 'work_item_abandon', { key: 'KEE-2', why: 'Owner went another way', post_mortem: { keep: [], change: [{ refs: [], text: 'ask Owner before starting' }], experiment_reflections: [] } })
+  const abandoned = await app.callTool(STAGELESS_DIR, 'work_item_abandon', { key: 'KEE-2', why: 'Owner went another way', post_mortem: { keep: [], change: [{ refs: [], text: 'ask Owner before starting' }] } })
   if (abandoned.isError) throw new Error(`work_item_abandon was refused: ${abandoned.content[0]?.text}`)
   // A work item whose work Agent stopped (issue #54): open, at its step, held by no session.
   const third = await app.callTool(STAGELESS_DIR, 'work_item_start', { key: 'KEE-3', title: 'third thing', description: 'Parked.' })

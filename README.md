@@ -248,7 +248,7 @@ any time. It keeps no link to a retrospective.
     makes (or its number); a no or a change request sends it back to staging. Any edit after a
     hand-in withdraws it, and an approved hand-in is applied, never handed in again.
 15. **Agent** calls `workflow_stage(apply)`. The server applies the approved hand-in as that workflow
-    version (major, minor or patch, set by what changed), with its note. It opens no experiment: the
+    version (major, minor or patch, set by what changed), with its note. The
     version's scoreboard fills as work items are delivered on it. It refuses a hand-in Owner hasn't approved, and one the workflow moved
     under until Agent rebases it. Open work items take it as each change says (below).
 
@@ -413,8 +413,7 @@ delivered on it, beside the nearest earlier version that has it (and whether a j
 definition changed between them), and the steps where gates sent work back and where the measures'
 occurrences fell. Every measure is lower-is-better. `workflow_get` gives the current version's; the
 viewer's changes page gives each version's, with its note; a retrospective's summary gives those
-applied since the last one. Before 0.24 a version opened a workflow experiment with a baseline and a
-verdict instead; those still show, as history.
+applied since the last one.
 
 **Keys.** A work item is found by its ticket's key: a tracker key such as `KEE-2132` (stored in
 capitals), a GitHub issue `#12`, or `owner/repo#12`. A project whose keys look different sets its
@@ -489,11 +488,15 @@ the session is on. One that Drillmaster read as Owner accepting a question is a 
 friction. The measures the workflow defines are judged from them, with the rest of the
 work item's trace.
 
-Drillmaster 0.3 had one judged measure built in, `owner_friction_per_item`, with a friction judge
-of its own. A workflow that names it keeps it as a measure it defines, and the work items 0.3
-delivered keep the friction it judged then, shown as *friction (old)*. Complaints about
-Drillmaster's own tools, from the post mortems and Agent's impediments, show per tool; the
-groupings of them that Drillmaster made before 0.24 still show.
+A workflow that names `owner_friction_per_item` keeps it as a measure it defines, judged like any
+other. Complaints about Drillmaster's own tools, from Agent's post mortems and impediments, show
+per tool, newest first.
+
+**Upgrading to 0.24.** The project's log loads as it is, but what earlier versions kept that 0.24
+no longer does shows nowhere: workflow experiments and their verdicts, retrospectives with findings
+and plans, Drillmaster's post mortems, its grouping of complaints and the friction it judged before
+0.4. A hand-in that planned an experiment is withdrawn: hand the staged change in again. The
+measures Drillmaster judged on earlier work items keep counting.
 
 On workflow `0.0.0` there are no gates, so Owner often steps in after delivery. Agent first asks
 Owner "fix it now, or create a separate issue?". A fix done now is reported as an `added_step` against the same work item. It's
@@ -592,12 +595,12 @@ Under `<folder>/` in the Drillmaster repository:
 | `drillmaster.json` | The pin: the Drillmaster version the project runs on, and the repository's layout (`"layout": 2`). |
 | `workflows/<version>.json` | Every version of the workflow, in full. The highest is the current one. |
 | `workflow/<writer>.jsonl` | The project's start and every workflow change, each naming its version's file. |
-| `retrospectives/<retro_id>/<writer>.jsonl` | A retrospective: its findings, its plan, Owner's decision. |
+| `retrospectives/<retro_id>/<writer>.jsonl` | A retrospective: its summary, and Agent's analysis and proposals. |
 | `owner/<writer>.jsonl` | Drillmaster's questions to Owner, Owner's comments, and Drillmaster's reading of Owner's words. |
 | `sessions/<writer>.jsonl` | Every session that started. |
 | `traces/<yyyy-mm-dd>/<writer>.jsonl` | Work traces with no work item, by the day (UTC) they happened. |
 | `staged/<writer>.jsonl` | The staged change's events, apart from the workflow, so staging never clashes with what applies. |
-| `drillmaster/<writer>.jsonl` | Drillmaster's own judgements with no work item (complaint groupings, before 0.24). |
+| `drillmaster/<writer>.jsonl` | Drillmaster's own judgements with no work item (none since 0.24; older logs may hold some). |
 | `items/<work_item_id>/events/<writer>.jsonl` | A work item's events. |
 | `items/<work_item_id>/traces/<writer>.jsonl` | A work item's work traces. |
 | `items/<work_item_id>/artifacts/` | The files Agent handed in with its reports and gates, such as screenshots, each named `<event id>-<name>`. |

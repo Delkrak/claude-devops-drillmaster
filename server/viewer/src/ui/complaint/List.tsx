@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex'
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import { InlineMarkdown, Markdown } from '../Markdown'
 
@@ -77,29 +77,6 @@ const styles = stylex.create({
   complaint: { paddingBlock: space.md, borderTopWidth: shape.borderWidth, borderTopStyle: 'solid', borderTopColor: colors.panelRule, display: 'grid', rowGap: space.xs },
   who: { display: 'flex', flexWrap: 'wrap', gap: space.sm, color: colors.dim, fontSize: '11.5px', fontWeight: font.weightHeavy, letterSpacing: '0.08em', textTransform: 'uppercase' },
   link: { color: colors.line },
-  problemSection: { margin: 0, padding: 0 },
-  problemButton: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: space.sm,
-    width: '100%',
-    paddingTop: space.md,
-    paddingBottom: space.xs,
-    paddingInline: 0,
-    backgroundColor: 'transparent',
-    borderWidth: 0,
-    borderStyle: 'none',
-    color: colors.line,
-    fontFamily: font.sans,
-    fontSize: '15px',
-    fontWeight: font.weightHeavy,
-    textAlign: 'start',
-    cursor: 'pointer',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` },
-    borderRadius: '3px',
-  },
-  problemCount: { color: colors.dim, fontWeight: font.weightBold, whiteSpace: 'nowrap' },
-  problemItems: { margin: 0, padding: 0, listStyle: 'none' },
   quiet: { color: colors.dim },
 })
 
@@ -109,7 +86,7 @@ export const ComplaintList = ({ children }: { children: ReactNode }) => (
       <li aria-hidden {...stylex.props(styles.head)}>
         <span>tool</span>
         <span {...stylex.props(styles.headCount)}>heard</span>
-        <span>biggest problem</span>
+        <span>latest</span>
         <span />
       </li>
       {children}
@@ -117,7 +94,7 @@ export const ComplaintList = ({ children }: { children: ReactNode }) => (
   </div>
 )
 
-export function ComplaintGroup({ name, isWorkflowGap = false, heardCount, headline, headlineIsLatestComplaint = false, open, onToggle, children }: { name: string; isWorkflowGap?: boolean; heardCount: number; headline: string; headlineIsLatestComplaint?: boolean; open: boolean; onToggle: () => void; children: ReactNode }) {
+export function ComplaintGroup({ name, isWorkflowGap = false, heardCount, headline, open, onToggle, children }: { name: string; isWorkflowGap?: boolean; heardCount: number; headline: string; open: boolean; onToggle: () => void; children: ReactNode }) {
   return (
     <li data-testid="complaint-group" {...stylex.props(styles.item)}>
       <button type="button" aria-expanded={open} onClick={onToggle} {...stylex.props(styles.row)}>
@@ -125,7 +102,7 @@ export function ComplaintGroup({ name, isWorkflowGap = false, heardCount, headli
         <span data-testid="heard" {...stylex.props(styles.count, isWorkflowGap && styles.countFriction)}>
           {heardCount}
         </span>
-        <span title={headline} data-testid="biggest" {...stylex.props(styles.latest, headlineIsLatestComplaint && styles.quiet)}>
+        <span title={headline} data-testid="biggest" {...stylex.props(styles.latest, styles.quiet)}>
           <InlineMarkdown text={headline} />
         </span>
         <span aria-hidden {...stylex.props(styles.chevron)}>
@@ -156,38 +133,6 @@ export function ComplaintLine({ who, issue, workItemHref, when, text }: { who: s
         <span>{when}</span>
       </span>
       <Markdown text={text} />
-    </li>
-  )
-}
-
-export function ProblemSection({
-  summary,
-  complaintCount,
-  toolComplaintCount,
-  children,
-}: {
-  summary: string
-  complaintCount: number
-  toolComplaintCount: number
-  children: ReactNode
-}) {
-  const [open, setOpen] = useState(true)
-  return (
-    <li {...stylex.props(styles.problemSection)}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen((was) => !was)} data-testid="problem" {...stylex.props(styles.problemButton)}>
-        <span aria-hidden {...stylex.props(styles.chevron)}>
-          <svg width="12" height="12" viewBox="0 0 14 14" {...stylex.props(styles.chevronSvg, open && styles.chevronOpen)}>
-            <path d="M5 3.5 L9 7 L5 10.5" />
-          </svg>
-        </span>
-        <span>
-          <InlineMarkdown text={summary} />{' '}
-          <span {...stylex.props(styles.problemCount)}>
-            · {complaintCount} of {toolComplaintCount}
-          </span>
-        </span>
-      </button>
-      {open && <ul {...stylex.props(styles.problemItems)}>{children}</ul>}
     </li>
   )
 }

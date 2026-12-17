@@ -38,12 +38,6 @@ function MarkText({ mark, measures, placed }: { mark: ItemMark; measures: readon
         <Label>why it counts</Label>
         <Para>{mark.why}</Para>
       </DetailSection>
-      {mark.placed_why && (
-        <DetailSection>
-          <Label>{placed ? 'why this step should have caught it' : 'why no step covers it'}</Label>
-          <Para>{mark.placed_why}</Para>
-        </DetailSection>
-      )}
     </MarkCard>
   )
 }
@@ -424,7 +418,7 @@ export function DeliveryDetail({
             </DeeperButton>
           )}
           {delivered.post_mortems.map((postMortem) => {
-            const name = postMortem.author === 'drillmaster' ? 'Drillmaster' : 'Agent'
+            const name = 'Agent'
             const count = postMortem.keep.length + postMortem.change.length
             return (
               <DeeperButton key={postMortem.author} active={openAuthors.has(postMortem.author)} onOpen={() => toggleAuthor(postMortem.author)}>
@@ -461,7 +455,7 @@ export function DeliveryDetail({
       {delivered.post_mortems
         .filter((postMortem) => openAuthors.has(postMortem.author))
         .map((postMortem) => {
-          const name = postMortem.author === 'drillmaster' ? 'Drillmaster' : 'Agent'
+          const name = 'Agent'
           return (
             <Level key={postMortem.author} deeper>
               {postMortem.keep.length > 0 && (
@@ -499,7 +493,7 @@ export function AbandonedDetail({ abandoned }: { abandoned: NonNullable<WorkItem
         <ActionRow>
           {abandoned.post_mortems.map((postMortem) => (
             <DeeperButton key={postMortem.author} active={openAuthors.has(postMortem.author)} onOpen={() => toggleAuthor(postMortem.author)}>
-              {postMortem.author === 'drillmaster' ? 'Drillmaster' : 'Agent'} post-mortem · {postMortem.keep.length + postMortem.change.length} ›
+              Agent post-mortem · {postMortem.keep.length + postMortem.change.length} ›
             </DeeperButton>
           ))}
         </ActionRow>
@@ -516,7 +510,7 @@ export function AbandonedDetail({ abandoned }: { abandoned: NonNullable<WorkItem
       {abandoned.post_mortems
         .filter((postMortem) => openAuthors.has(postMortem.author))
         .map((postMortem) => {
-          const name = postMortem.author === 'drillmaster' ? 'Drillmaster' : 'Agent'
+          const name = 'Agent'
           return (
             <Level key={postMortem.author} deeper>
               {postMortem.keep.length > 0 && (
