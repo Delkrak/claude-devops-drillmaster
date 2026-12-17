@@ -204,17 +204,16 @@ describe('measures', () => {
     { id: 'c', at: at(2), type: 'work_trace', session_id: 's', work_item_id: 'wi_1', stage: null, step: null, hook: 'PostToolUse', tool: 'Bash' },
     { id: 'e', at: at(3), type: 'gate_verdict', work_item_id: 'wi_1', stage: 1, step: 1, accepted: true, by: 'owner', via: 'question', why: 'Owner approved.', rule: null, next: { stage: null, step: null }, done: true },
     { id: 'f', at: at(10), type: 'work_item_delivered', work_item_id: 'wi_1', pr: '#2' },
-    // After delivery: a correction that makes Agent change the work counts once...
+    // Owner's prompts, after delivery too: the friction Drillmaster counted from them before 0.4 is gone.
     { id: 'g', at: at(11), type: 'work_trace', session_id: 's', work_item_id: 'wi_1', stage: null, step: null, hook: 'UserPromptSubmit', prompt: 'you forgot CHANGES.md' },
     { id: 'g2', at: at(11), type: 'work_trace', session_id: 's', work_item_id: 'wi_1', stage: null, step: null, hook: 'PostToolUse', tool: 'Edit' },
     { id: 'g3', at: at(11), type: 'work_trace', session_id: 's', work_item_id: 'wi_1', stage: null, step: null, hook: 'PostToolUse', tool: 'Bash' },
-    // ...while the next instruction, followed only by Drillmaster's tools, does not.
     { id: 'g4', at: at(12), type: 'work_trace', session_id: 's', work_item_id: 'wi_1', stage: null, step: null, hook: 'UserPromptSubmit', prompt: 'now do issue #2' },
     { id: 'g5', at: at(12), type: 'work_trace', session_id: 's', work_item_id: 'wi_1', stage: null, step: null, hook: 'PostToolUse', tool: 'mcp__plugin_drillmaster_drillmaster__work_report' },
     { id: 'h', at: at(12), type: 'work_item_started', work_item_id: 'wi_2', issue: '#2', workflow_version: '0.0.0', token_hash: 'h2', stage: null, step: null },
   ]
 
-  it('counts per delivered work item: each prompt and no approval, and after delivery only prompts that changed the work', () => {
+  it("counts Drillmaster's own measures per delivered work item, and no old friction from Owner's prompts (issue #66)", () => {
     expect(measureDeliveredItems(events)).toEqual([
       {
         work_item_id: 'wi_1',
@@ -226,7 +225,7 @@ describe('measures', () => {
         passed_step_guids: [],
         rejections_by_rule: {},
         rejections_by_step: {},
-        values: { owner_friction_per_item: 2, gate_rejections_per_item: 0, review_rounds_per_item: 0, minutes_per_item: 10, tool_calls_per_item: 1 },
+        values: { gate_rejections_per_item: 0, review_rounds_per_item: 0, minutes_per_item: 10, tool_calls_per_item: 1 },
       },
     ])
   })

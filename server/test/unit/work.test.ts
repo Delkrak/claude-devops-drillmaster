@@ -294,7 +294,7 @@ describe('labels, read by the conditions (issue #39)', () => {
   })
 })
 
-const POST_MORTEM = { keep: [{ refs: [], text: 'k' }], change: [{ refs: [], text: 'c' }], experiment_reflections: [] }
+const POST_MORTEM = { keep: [{ refs: [], text: 'k' }], change: [{ refs: [], text: 'c' }] }
 const DELIVERY = { summary: 'adds the export', postMortem: POST_MORTEM }
 
 describe('reports, delivery and the post mortem', () => {

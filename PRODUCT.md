@@ -62,8 +62,7 @@ scoreboard of how work went on it.
 - Terms: Owner, Agent, Drillmaster, work item (found by its key, such as KEE-12, and named by its
   title), work stage, work step, work gate, work policy and rule, work item label, Owner input,
   friction, workflow retrospective (a summary from the log, Agent's analysis and proposals),
-  workflow change (staged, then committed, with a note), a version's scoreboard; workflow
-  experiment (before 0.24, history only).
+  workflow change (staged, then committed, with a note), a version's scoreboard.
 - Undecided: when the viewer starts letting Owner act.
 
 ## Evidence on Hand

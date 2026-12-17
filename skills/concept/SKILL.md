@@ -43,9 +43,9 @@ Every decision belongs to one level of the chain. Work goes up the chain, never 
 
 - *Agent*: does the work, and answers for it. It sends work reports to Drillmaster in real time,
   and writes a workflow post mortem.
-- *Drillmaster*: confirms the work, enforces the workflow, collects the work traces, writes a
-  workflow post mortem, carries out workflow retrospectives, reviews workflow changes, and updates
-  the workflow.
+- *Drillmaster*: confirms the work, enforces the workflow, collects the work traces, judges the
+  workflow's measures on each delivered work item, summarises the log for workflow retrospectives,
+  reviews workflow changes, and updates the workflow.
 - *Owner*: approves the work, sets the objective, calls for workflow retrospectives, changes the
   workflow, and approves every workflow change by the version it makes. Owner may provide direct instructions to Agent. Owner has the last word.
 
@@ -86,8 +86,7 @@ does its best, Owner steps in where it falls short, and the workflow grows from 
 Owner's objective is what Owner wants Drillmaster to achieve with the workflow. It is formulated
 as one or more measures. Drillmaster counts some from the work traces (gate rejections, review
 rounds, minutes, tool calls). The workflow defines the others in words, and Drillmaster judges them
-in its post mortem of each delivered work item, at the work step that should have caught each
-occurrence.
+on each delivered work item, at the work step that should have caught each occurrence.
 
 > *Example:* the objective "ship features without Owner stepping in" might be measured by
 > *policy friction* (Owner caught what a rule should have caught) and *process friction* (Owner
@@ -107,7 +106,7 @@ made up: without a ticket, Agent creates one or asks Owner for its key. It moves
 workflow one work stage at a time.
 
 A work item ends delivered, or abandoned when Owner says to end it early: closed at the step it
-stopped at, with Agent's reason and both post mortems. An abandoned work item keeps its key and
+stopped at, with Agent's reason and post mortem. An abandoned work item keeps its key and
 counts in no measure.
 
 A session **holds** the work item it took up last (with `work_item_start` or `work_item_resume`):
@@ -243,8 +242,6 @@ Every workflow version keeps a scoreboard of how work went on it: each measure o
 delivered on it, beside the version before, and the steps where gates sent work back and the
 measures' occurrences fell. Its note says what Owner expected from it. A change is kept when its
 scoreboard and the work items behind it show it served its purpose; otherwise, it is rethought.
-(Before 0.24 a version opened a *workflow experiment* with a baseline and a verdict; old ones still
-show as history.)
 
 ## Putting it together
 
@@ -285,11 +282,11 @@ flowchart LR
 ```mermaid
 flowchart LR
     subgraph ret["4. Workflow retrospective"]
-        call(["Owner calls for it"]) --> retro{{"Drillmaster carries it out"}}
+        call(["Owner calls for it"]) --> retro{{"Drillmaster summarises the log;<br/>Agent analyses it with Owner"}}
         pms["Workflow post mortems"] --> retro
         rep["Work reports"] --> retro
         trace[("Work traces")] -. further investigation .-> retro
-        retro --> prop["Findings and proposals"]
+        retro --> prop["Analysis and proposals"]
     end
     subgraph chg["Changing the workflow"]
         idea(["A proposal, or Owner's own idea"]) --> staged["Staged change<br/>/drillmaster:stage-workflow-change"]

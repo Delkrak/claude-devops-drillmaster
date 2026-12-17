@@ -11,7 +11,7 @@ changed since the version Owner last saw; 🟩 built.
   last one. Agent analyses it with you, proposes changes, and they are kept with the retrospective.
 - 🟩 **Post mortems are 2-3 lines,** written by Agent only. Drillmaster writes none; it makes one
   small call per delivered item that just judges your workflow's measures.
-- 🟧 **No legacy (amendment A).** Drillmaster only shows and supports what works now. Old logs still
+- 🟩 **No legacy (amendment A).** Drillmaster only shows and supports what works now. Old logs still
   load, but old experiments, old retrospectives, Drillmaster's post mortems, complaint groups and
   "friction (old)" are gone from every page and tool. Upgrade to 0.24.0.
 
@@ -406,12 +406,12 @@ shows as history" and "old retrospective still shows its findings" (rewritten be
 
 ### Decisions
 
-- 🟧 **A1. One rule.** An event or field that only a feature gone in 0.24 writes is still parsed and
+- 🟩 **A1. One rule.** An event or field that only a feature gone in 0.24 writes is still parsed and
   folded (the one fold change is A2's withdrawn hand-in), so the log loads, but no page, API answer, tool answer, prompt or summary shows it, and
   nothing new writes it. Loading compatibility for older stored events (old ops such as
   `add_input`, old tool names, `metric_recorded`, old conditions) stays as it is: it is how a log
   loads, not a feature anyone sees.
-- 🟧 **A2. Experiments are gone everywhere.**
+- 🟩 **A2. Experiments are gone everywhere.**
   - `changesView`: every row is a scoreboard row. `ChangeRow` loses `experiment`, `hypothesis`,
     `outcome`, `judge_after`, `before_sd`, `before_items`; measure, before and after come from the
     scoreboard (the objective's first measure). `purpose` is the staged change's own purpose when
@@ -433,7 +433,7 @@ shows as history" and "old retrospective still shows its findings" (rewritten be
     does for the tools.
   - Viewer: `verdictWord`, the "experiment (before 0.24)" detail, the staged band's experiment and
     their types go.
-- 🟧 **A3. Retrospectives are only the new kind.** A `retrospective_ran` without `summary` is
+- 🟩 **A3. Retrospectives are only the new kind.** A `retrospective_ran` without `summary` is
   skipped by `projectView.retrospectives`, step history and `feedbackOnDrillmaster`.
   `workflow_retrospective({retro_id})` and `{retro_id, analysis, proposals}` refuse it like an
   unknown id. `toRetroView` and the project view lose `findings`, `proposals` (old proposal
@@ -442,7 +442,7 @@ shows as history" and "old retrospective still shows its findings" (rewritten be
   `proposals: []` (the field becomes optional). `retroSummary` still starts at the last
   `retrospective_ran` of any kind, so Keeper's first new summary covers what happened since its last
   old one, but names it by its time only.
-- 🟧 **A4. Post mortems are Agent's only.** A Drillmaster `post_mortem_written` is not shown as a
+- 🟩 **A4. Post mortems are Agent's only.** A Drillmaster `post_mortem_written` is not shown as a
   post mortem anywhere: `workItemPage` (delivered and abandoned `post_mortems`), `views.ts` item
   data and timeline, `buildWorkStatus` (`work_item_status`), `feedbackOfEvents` (step history,
   `drillmaster_feedback`), the complaints page and the summary all keep `author === 'agent'` only.
@@ -452,19 +452,19 @@ shows as history" and "old retrospective still shows its findings" (rewritten be
   `migrateEvent`, which stops filling it on old post mortems), and the deliver and abandon tools
   refuse it with "post_mortem is {keep, change}; drop experiment_reflections" (its own hint, not the
   top-level "the post mortem goes in `post_mortem`").
-- 🟧 **A5. Complaints are not grouped.** `complaints_grouped` is ignored. The complaints page's data
+- 🟩 **A5. Complaints are not grouped.** `complaints_grouped` is ignored. The complaints page's data
   becomes `{tool, heard, complaints}` per tool, newest first, on the server and in the viewer
   (`ProblemSection`, "new since Drillmaster last grouped them" and the problem types go);
   `retroSummary` uses the same `complaintsByTool`. Sources are Agent's post mortems and
   `work_reported` complaints only.
-- 🟧 **A6. Judged measures, one kind.** An item's judged measures are what Drillmaster judged: from
+- 🟩 **A6. Judged measures, one kind.** An item's judged measures are what Drillmaster judged: from
   `measures_judged` and, for items judged before 0.24, the `measured` of a Drillmaster post mortem
   or a `late_measures_judged` (see AQ1). The server's item timeline (views.ts) turns a Drillmaster
   post mortem with `measured`, and a `late_measures_judged`, into `{type: 'measures_judged',
   work_item_id, measured, judged_through?}` with the event's own id and time, and drops a
   Drillmaster post mortem without `measured`; the viewer's timeline.ts has one "measures judged"
   case (and "measures not judged: <error>" for `{error}`) and no case for the old types.
-- 🟧 **A7. No "friction (old)".** The pre-0.4 friction judge goes from every view: `OLD_FRICTION`
+- 🟩 **A7. No "friction (old)".** The pre-0.4 friction judge goes from every view: `OLD_FRICTION`
   marks and legend (marks.ts, drillmasterPage.ts), the timeline's `owner_inputs_judged` and
   `friction_placed` entries, the item's old friction value and `measureNamesOf`'s
   `owner_friction_per_item` for old items, the viewer's old tone and legend (views/measures.ts,
@@ -474,35 +474,35 @@ shows as history" and "old retrospective still shows its findings" (rewritten be
   have no judged value; they stay complete and are not judged now. A workflow that defines
   `owner_friction_per_item` itself keeps it as an ordinary judged measure. The setup hint about the
   old built-in friction measure (app.ts, setup) goes.
-- 🟧 **A8. Docs and skills** say nothing about old experiments, old retrospectives, Drillmaster's
+- 🟩 **A8. Docs and skills** say nothing about old experiments, old retrospectives, Drillmaster's
   post mortems, grouping or old friction: README (the retrospective, upgrade and repository-table
   passages), PRODUCT.md, the concept skill (including its findings-and-proposals diagram), the
   retrospective, work, commit and setup skills. The upgrade note says what no longer shows.
 
 ### Open question for Owner
 
-- 🟧 **AQ1. Keeper's judged measures from before 0.24.** Owner: keep counting them. Recommended: keep counting them (A6), so
+- 🟩 **AQ1. Keeper's judged measures from before 0.24.** Owner: keep counting them. Recommended: keep counting them (A6), so
   Keeper's scoreboards and marks keep their values and the upgrade makes no reviewer calls. The
   other way (only `measures_judged` counts) leaves 36 delivered Keeper items without judged
   values, or re-judges them with 36 reviewer calls.
 
 ### Build order
 
-1. 🟧 Server: A2 (changesPage, experiments.ts, state.ts hand-in, retro.ts schema, views, questions,
+1. 🟩 Server: A2 (changesPage, experiments.ts, state.ts hand-in, retro.ts schema, views, questions,
    workflowPage); A3 (views, feedback, history, app.ts retrospective, retroSummary heading); A4
    (workItemPage, views, app.ts status and post mortem args, feedback); A5 (drillmasterPage,
    retroSummary); A6 and A7 (marks, measures, scoreboards, app.ts setup hint).
-2. 🟧 Viewer: ChangesPage, StagedBand, RetrospectivesView, ComplaintsPage and ui/complaint/List,
+2. 🟩 Viewer: ChangesPage, StagedBand, RetrospectivesView, ComplaintsPage and ui/complaint/List,
    StepDetail, timeline, the old-friction files of A7, types.
-3. 🟧 Demo and fixtures: global-setup.ts (no seeded experiment; a new-kind retrospective and
+3. 🟩 Demo and fixtures: global-setup.ts (no seeded experiment; a new-kind retrospective and
    `measures_judged` events, so marks and the retrospectives tab are still exercised),
    reviewed-run.json as it is (old data that must show nothing), scripts/viewer-dev.mjs.
-4. 🟧 Docs and skills (A8).
-5. 🟧 Tests, bundle, all checks; push to PR #67 (still 0.24.0).
+4. 🟩 Docs and skills (A8).
+5. 🟩 Tests, bundle, all checks; push to PR #67 (still 0.24.0).
 
 ### Tests
 
-- 🟧 A unit fixture log from 0.20 to 0.23 (an experiment, a pending hand-in with an experiment, a
+- 🟩 A unit fixture log from 0.20 to 0.23 (an experiment, a pending hand-in with an experiment, a
   staged `end_experiment`, retrospectives with findings, proposals and plan decisions, Drillmaster
   post mortems with and without `measured`, `complaints_grouped`, `late_measures_judged`,
   `owner_inputs_judged` and `friction_placed`, an Agent post mortem with `experiment_reflections`
@@ -512,20 +512,20 @@ shows as history" and "old retrospective still shows its findings" (rewritten be
   and timeline have no Drillmaster post mortem and no old friction, but do have measures judged;
   complaints have no problems; step history and `drillmaster_feedback` hold no old finding; the
   summary names no retrospective id. Its judged measures still count (A6).
-- 🟧 The fixture's hand-in with an experiment, pending and (a second fixture) approved but not
+- 🟩 The fixture's hand-in with an experiment, pending and (a second fixture) approved but not
   applied, folds as withdrawn; a later `stage_decided` for it is ignored; the next hand-in gets the
   next number. The timeline turns the Drillmaster post mortem with `measured` and the
   `late_measures_judged` into `measures_judged` entries and drops the one without `measured`.
-- 🟧 Tools: `workflow_stage add` with `end_experiment` is refused; deliver with
+- 🟩 Tools: `workflow_stage add` with `end_experiment` is refused; deliver with
   `experiment_reflections` is refused with its fix-naming text; `workflow_retrospective` with an
   old `retro_id`, to read or record, is refused like an unknown one; deliver and abandon refuse
   `experiment_reflections`; new `retrospective_ran` and post mortem events write no legacy field.
-- 🟧 The tests that assert old experiments, old findings, grouped complaints, Drillmaster post
+- 🟩 The tests that assert old experiments, old findings, grouped complaints, Drillmaster post
   mortems on pages or old friction are removed or turned around.
-- 🟧 Viewer (Playwright): the demo shows scoreboards only; the retrospectives tab lists only the new
+- 🟩 Viewer (Playwright): the demo shows scoreboards only; the retrospectives tab lists only the new
   retrospective; the complaints page has no groups; marks come from `measures_judged`; the
   recorded run's old data shows nothing old.
-- 🟧 `npm run typecheck`, `npm test`, `npm run test:viewer`, `npm run bundle`.
+- 🟩 `npm run typecheck`, `npm test`, `npm run test:viewer`, `npm run bundle`.
 
 ### Verification
 

@@ -11,7 +11,7 @@ import { findWorkflowParts, findWorkItems, ITEM_STATES, MAX_LIMIT, WAITING_FOR }
 import { FEEDBACK_REFS_HELP, FeedbackInput, resolveFeedback } from './core/feedback.js'
 import { handleHook, HOOK_EVENTS, type HookPayload } from './core/hooks.js'
 import { itemsWaitingForMeasures } from './core/judgedMeasures.js'
-import { averageMeasure, COUNTED_MEASURES, currentMeasureName, eventsOfWorkItem, lastItemsWithMeasure, measureDeliveredItems, OWNER_FRICTION } from './core/measures.js'
+import { averageMeasure, COUNTED_MEASURES, currentMeasureName, eventsOfWorkItem, lastItemsWithMeasure, measureDeliveredItems } from './core/measures.js'
 import {
   buildMeasuresPrompt,
   buildStageReviewPrompt,
@@ -165,8 +165,13 @@ const WorkItemGateArgs = z
     artifacts: ArtifactsArg.optional(),
   })
   .strict()
-/** Agent's short post mortem (issue #66). experiment_reflections, from before 0.24, is accepted and dropped, so an Agent with the old skill in mind is not refused. */
+/** Agent's short post mortem (issue #66). experiment_reflections is read only to refuse it with its fix. */
 const PostMortemArg = z.object({ keep: z.array(FeedbackInput), change: z.array(FeedbackInput), experiment_reflections: z.array(z.unknown()).optional() }).strict()
+/** Experiments went in 0.24 (issue #66), and their reflections with them. */
+function postMortemOf(postMortem: z.infer<typeof PostMortemArg>) {
+  if (postMortem.experiment_reflections !== undefined) throw new UserError('post_mortem is {keep, change}; drop experiment_reflections.')
+  return postMortem
+}
 const WorkItemDeliverArgs = z.object({ token: tokenField, post_mortem: PostMortemArg }).strict()
 const WorkItemStopArgs = z.object({ token: tokenField, why: z.string() }).strict()
 const WorkItemAbandonArgs = z.object({ key: z.string().optional(), work_item_id: z.string().min(1).optional(), why: z.string(), post_mortem: PostMortemArg }).strict()
@@ -264,7 +269,7 @@ const OLD_FIELDS: Record<string, Record<string, string>> = {
   work_item_resume: { issue: 'a work item resumes by its `key`, or by its `work_item_id`', stages: TARGET_STAGE },
   work_item_report: { chosen: IN_TEXT, by: IN_TEXT, asked: IN_TEXT, answer: IN_TEXT },
   work_item_gate: { self_check: 'the self checks are `self_check_report`', inputs: LABELS },
-  work_item_deliver: { pr: NO_DELIVERY_FIELDS, summary: NO_DELIVERY_FIELDS, artifacts: NO_DELIVERY_FIELDS, keep: 'the post mortem goes in `post_mortem`', change: 'the post mortem goes in `post_mortem`', experiment_reflections: 'the post mortem goes in `post_mortem`' },
+  work_item_deliver: { pr: NO_DELIVERY_FIELDS, summary: NO_DELIVERY_FIELDS, artifacts: NO_DELIVERY_FIELDS, keep: 'the post mortem goes in `post_mortem`', change: 'the post mortem goes in `post_mortem`', experiment_reflections: 'post_mortem is {keep, change}; drop experiment_reflections' },
   work_item_status: { last: 'work_item_status gives the reports at a step or stage with `step` or `stage`' },
 }
 
@@ -428,7 +433,7 @@ export const TOOLS: ToolDefinition[] = [
     name: 'workflow_stage',
     description: [
       "Only for changes to the Drillmaster workflow (its stages, steps, gates, policies, rules, labels). When Owner says \"stage\" about files, code or a commit, Owner means git: use git, not this tool. When it is unclear which Owner means, ask.",
-      "The staged change: the changes to the Drillmaster workflow that Owner asked for or said yes to, staged one by one in a dialogue at any time (/drillmaster:stage-workflow-change), then handed in, approved by Owner and applied together as one workflow version (/drillmaster:commit-workflow-changes). Each version keeps a scoreboard of how work went on it; it has no experiment. It is apart from any retrospective: a retrospective's proposals are only what Owner may ask for. One staged change per project, kept between sessions and machines; Owner sees the Drillmaster workflow after it, marked, on the viewer's process page.",
+      "The staged change: the changes to the Drillmaster workflow that Owner asked for or said yes to, staged one by one in a dialogue at any time (/drillmaster:stage-workflow-change), then handed in, approved by Owner and applied together as one workflow version (/drillmaster:commit-workflow-changes). Each version keeps a scoreboard of how work went on it. It is apart from any retrospective: a retrospective's proposals are only what Owner may ask for. One staged change per project, kept between sessions and machines; Owner sees the Drillmaster workflow after it, marked, on the viewer's process page.",
       '- add {change, purpose, ops, open_items}: stage one change to the Drillmaster workflow, in Owner\'s words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), its workflow operations, and what it means for open work items: "redo" (they go back through the steps it touched, at a step that allows the update) or "go_through" (they take it at their next step and keep the steps they passed). Ask Owner which, when it is not clear.',
       "  A change to the Drillmaster workflow is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change, or said yes when you asked (\"Do you want to change the Drillmaster workflow: <change>?\"). A yes stages one change; a line of Owner's that names several changes stages each. Without that, add, patch and remove are refused, and the edit waits as your question: ask it, and Owner's yes stages it at your next workflow_stage call (any action); Owner's no ends it. Never stage a change to the Drillmaster workflow you thought of yourself before Owner said yes to it. Operations over 10000 characters are refused: split the change.",
       '- patch {n, patch: {change?, purpose?, ops?, open_items?}}: change staged change n of the Drillmaster workflow: only what patch gives changes, and the other changes stay exactly as they are. remove {n}: take staged change n out. Each needs Owner\'s words, as add does.',
@@ -1047,9 +1052,7 @@ export class Drillmaster {
   async init(projectDir: string, objective: unknown, repository: { url: string; folder?: string }, definedMeasures: unknown = []) {
     const parsedWorkflow = parseWorkflowZero(objective, definedMeasures)
     if (!parsedWorkflow.success) {
-      const namesOwnerFriction = JSON.stringify(objective).includes(`"${OWNER_FRICTION.name}"`)
-      const hint = namesOwnerFriction ? ` ${OWNER_FRICTION.name} is no longer built in: define it, or measures of your own, in define_measures.` : ''
-      throw new UserError(`Invalid objective: ${z.prettifyError(parsedWorkflow.error)}${hint}`)
+      throw new UserError(`Invalid objective: ${z.prettifyError(parsedWorkflow.error)}`)
     }
     const workflow = parsedWorkflow.data
     const existing = this.ports.projects.resolve(projectDir)
@@ -1487,9 +1490,8 @@ export class Drillmaster {
       const item = findWorkItemByTokenHash(state, hashToken(args.token))
       if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
       const workflow = work.workflowOfWorkItem(state, item)
-      // Experiment reflections went with the experiments (issue #66): sent anyway, they are dropped.
-      const { keep, change } = args.post_mortem
-      const postMortem = { keep: resolveFeedback(workflow, keep, TOOL_NAMES, 'refuse'), change: resolveFeedback(workflow, change, TOOL_NAMES, 'refuse'), experiment_reflections: [] }
+      const { keep, change } = postMortemOf(args.post_mortem)
+      const postMortem = { keep: resolveFeedback(workflow, keep, TOOL_NAMES, 'refuse'), change: resolveFeedback(workflow, change, TOOL_NAMES, 'refuse') }
       const decision = work.deliverWorkItem(item, { summary: work.summaryOf(events, item.work_item_id), postMortem })
       for (const newEvent of decision.events) await this.appendEvent(project, newEvent)
       return { answer: decision.answer, workItemId: item.work_item_id }
@@ -1551,9 +1553,8 @@ export class Drillmaster {
     const item = openItemOf(state, args, { events, action: 'abandon' })
     if (item.status !== 'active') throw new UserError(`Work item ${item.work_item_id} was delivered before, without your post mortem: deliver it with your post mortem instead (work_item_deliver), which closes it.`)
     const workflow = work.workflowOfWorkItem(state, item)
-    // Experiment reflections went with the experiments (issue #66): sent anyway, they are dropped.
-    const { keep, change } = args.post_mortem
-    const postMortem = { keep: resolveFeedback(workflow, keep, TOOL_NAMES, 'refuse'), change: resolveFeedback(workflow, change, TOOL_NAMES, 'refuse'), experiment_reflections: [] }
+    const { keep, change } = postMortemOf(args.post_mortem)
+    const postMortem = { keep: resolveFeedback(workflow, keep, TOOL_NAMES, 'refuse'), change: resolveFeedback(workflow, change, TOOL_NAMES, 'refuse') }
     const workItemId = item.work_item_id
     const questionNow = (current: ProjectState, currentEvents: readonly DrillmasterEvent[]) => {
       const lastMove = work.lastMoveOf(currentEvents, workItemId)
@@ -1791,7 +1792,7 @@ export class Drillmaster {
     const summary = retroSummary(state, events, TOOL_NAMES)
     return this.withProjectLock(projectDir, async (_projectId, project) => {
       const retroId = this.ports.ids.next('retro')
-      const storedEvent = await this.appendEvent(project, { type: 'retrospective_ran', retro_id: retroId, work_items: reviewedItems.map((item) => item.work_item_id), summary, proposals: [] })
+      const storedEvent = await this.appendEvent(project, { type: 'retrospective_ran', retro_id: retroId, work_items: reviewedItems.map((item) => item.work_item_id), summary })
       return {
         ...toRetroView(storedEvent as Extract<DrillmasterEvent, { type: 'retrospective_ran' }>),
         note: `This retrospective changes nothing. Give Owner the summary in brief, then analyse it with Owner: dig into what stands out with work_item_find and work_item_status, say what you see and why, and propose changes to the workflow, each naming what it is about. When the talk is done, record your analysis and the proposals with workflow_retrospective({retro_id: "${retroId}", analysis, proposals}), then ask Owner "Shall I open staging?": a yes loads /drillmaster:stage-workflow-change, and stages no change by itself.`,
@@ -1799,11 +1800,11 @@ export class Drillmaster {
     })
   }
 
-  /** A retrospective as recorded: its summary or old findings, and Agent's analysis and proposals. */
+  /** A retrospective as recorded: its summary, and Agent's analysis and proposals. One from before 0.24 is not known (issue #66). */
   private async readRetrospective(projectDir: string, retroId: string) {
     const events = await this.events(projectDir)
     const state = foldState(events)
-    const event = events.find((candidate): candidate is Extract<DrillmasterEvent, { type: 'retrospective_ran' }> => candidate.type === 'retrospective_ran' && candidate.retro_id === retroId)
+    const event = events.find((candidate): candidate is Extract<DrillmasterEvent, { type: 'retrospective_ran' }> => views.isRetrospectiveOfNow(candidate) && candidate.retro_id === retroId)
     if (!event) throw new UserError(`There is no retrospective ${retroId}.`, 404)
     return toRetroView(event, state.retros[retroId]?.noted)
   }
@@ -1811,9 +1812,10 @@ export class Drillmaster {
   /** Records Agent's analysis and proposals for a retrospective; recording again replaces them (issue #66). */
   private async recordRetrospective(projectDir: string, retroId: string, analysis: string, proposals: readonly FeedbackInput[]) {
     await this.withProjectLock(projectDir, async (projectId, project) => {
-      const state = foldState(await this.logOf(projectId).events())
+      const events = await this.logOf(projectId).events()
+      const state = foldState(events)
       if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
-      if (!state.retros[retroId]) throw new UserError(`There is no retrospective ${retroId}: record the analysis of the one workflow_retrospective({}) returned.`, 404)
+      if (!events.some((event) => views.isRetrospectiveOfNow(event) && event.retro_id === retroId)) throw new UserError(`There is no retrospective ${retroId}: record the analysis of the one workflow_retrospective({}) returned.`, 404)
       await this.appendEvent(project, { type: 'retrospective_noted', retro_id: retroId, analysis, proposals: resolveFeedback(state.workflow, proposals, TOOL_NAMES, 'refuse') })
     })
     return { ...(await this.readRetrospective(projectDir, retroId)), note: "Recorded. It shows on the viewer's retrospectives tab, and workflow_retrospective({retro_id}) reads it later." }
@@ -1897,7 +1899,7 @@ export class Drillmaster {
           }
         : {}),
       ...(staged.note ? { version_note: staged.note } : {}),
-      hand_in: staged.hand_in ? { n: staged.hand_in.n, ...(handInVersion(state) ? { version: handInVersion(state) } : {}), review: staged.hand_in.review, ...(staged.hand_in.experiment ? { experiment: staged.hand_in.experiment } : {}), ...(staged.hand_in.experiment_problem ? { experiment_problem: staged.hand_in.experiment_problem } : {}), decided: staged.hand_in.decided } : null,
+      hand_in: staged.hand_in ? { n: staged.hand_in.n, ...(handInVersion(state) ? { version: handInVersion(state) } : {}), review: staged.hand_in.review, decided: staged.hand_in.decided } : null,
       ...(waiting.length ? { waiting_for_owner: waitingForOwner(state, waiting) } : {}),
       ...asking,
       ...ignored,
@@ -1929,6 +1931,10 @@ export class Drillmaster {
     const key = `staged_edit ${stagedEditKey(edit)}`
     if ('ops' in args && args.ops && JSON.stringify(args.ops).length > MAX_EDIT_OPS_LENGTH) {
       throw new UserError(`Not staged: this change's workflow operations are longer than ${MAX_EDIT_OPS_LENGTH} characters, too long for Drillmaster to show Owner whole. Split it into smaller changes, and ask Owner about each.`)
+    }
+    // Experiments went in 0.24 (issue #66): a change staged before still applies, but none stages one now.
+    if ('ops' in args && Array.isArray(args.ops) && args.ops.some((op) => (op as { op?: unknown } | null)?.op === 'end_experiment')) {
+      throw new UserError('Not staged: there are no experiments to end since Drillmaster 0.24; drop the end_experiment operation.')
     }
     const before = await this.withProjectLock(projectDir, async () => {
       const state = foldState(await this.events(projectDir))
@@ -2282,7 +2288,7 @@ export class Drillmaster {
       traces: item.traces,
       reports: item.reports,
       rejections: item.rejections,
-      post_mortems: item.post_mortems,
+      post_mortems: item.post_mortems.filter((author) => author === 'agent'),
       description: item.description,
       // By the name the item's version gives each label, else the latest's: a rename shows, and two labels of one name stay apart.
       labels: Object.fromEntries(namedLabelsOf(state, item).map((label) => [label.name, label.value])),

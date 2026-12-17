@@ -144,7 +144,7 @@ export function retroSummary(state: ProjectState, events: readonly DrillmasterEv
   })
 
   return [
-    `# What happened ${lastRetroAt ? `since the last retrospective (${state.latestRetroId}, ${lastRetroAt})` : 'since the project began: this is the first retrospective'}`,
+    `# What happened ${lastRetroAt ? `since the last retrospective, at ${lastRetroAt}` : 'since the project began: this is the first retrospective'}`,
     '',
     `## Work items delivered (${delivered.length})`,
     ...capped(deliveredLines),

@@ -605,12 +605,11 @@ function ownerKeyLines(candidates: readonly OwnerKeyCandidate[]) {
   ]
 }
 
-/** A retrospective as the tools show it: an old one's findings, a new one's summary, and Agent's analysis and proposals (issue #66). */
+/** A retrospective as the tools show it: its summary, and Agent's analysis and proposals (issue #66). */
 export const toRetroView = (event: RetrospectiveRan, noted?: RetroState['noted']) => ({
   retro_id: event.retro_id,
   at: event.at,
   work_items: event.work_items,
-  ...(event.findings ? { findings: event.findings } : {}),
-  ...(event.summary !== undefined ? { summary: event.summary } : {}),
+  summary: event.summary ?? '',
   ...(noted ? { analysis: noted.analysis, proposals: noted.proposals } : {}),
 })

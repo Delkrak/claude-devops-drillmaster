@@ -1,5 +1,5 @@
 import { deliveryCounts, firstClosingOf } from './closing.js'
-import type { DrillmasterEvent, FrictionPlaced, WorkTrace } from './events.js'
+import type { DrillmasterEvent, WorkTrace } from './events.js'
 import { currentToolName, READ_ONLY_TOOLS, TAKE_UP_TOOLS, tracedToolPattern } from './toolNames.js'
 
 /**
@@ -22,12 +22,6 @@ export interface OwnerInput {
   after_delivery: boolean
   /** Whether Agent changed the work after it, before Owner's next input in the session. */
   changed_work_after: boolean
-}
-
-export interface FrictionJudgement {
-  event: string
-  friction: boolean
-  why: string
 }
 
 /** The calls that take up a work item, under their names now and before 0.15 (issue #39). */
@@ -144,31 +138,6 @@ export function ownerInputsOf(events: readonly DrillmasterEvent[]): OwnerInput[]
     }
   }
   return inputs
-}
-
-/**
- * Whether an input counts as friction: as the friction judge decided, or, until it has, by what it
- * led to. A start or resume is not; an input during the work item is; one after delivery is when
- * Agent then changed the work.
- */
-export function isFriction(input: OwnerInput, judgements: ReadonlyMap<string, FrictionJudgement>) {
-  const judged = judgements.get(input.event_id)
-  if (judged) return judged.friction
-  if (input.role !== 'input') return false
-  return !input.after_delivery || input.changed_work_after
-}
-
-export function frictionJudgementsOf(events: readonly DrillmasterEvent[]) {
-  const judgements = new Map<string, FrictionJudgement>()
-  for (const event of events) if (event.type === 'owner_inputs_judged') for (const judgement of event.inputs) judgements.set(judgement.event, judgement)
-  return judgements
-}
-
-/** Where Drillmaster 0.3 placed each input its friction judge called friction: the step that should have caught it. */
-export function frictionPlacementsOf(events: readonly DrillmasterEvent[]) {
-  const placementByEventId = new Map<string, FrictionPlaced['inputs'][number]>()
-  for (const event of events) if (event.type === 'friction_placed') for (const placement of event.inputs) placementByEventId.set(placement.event, placement)
-  return placementByEventId
 }
 
 /** Where Owner may have supplied a work item's key when Agent took it up (issue #39). */

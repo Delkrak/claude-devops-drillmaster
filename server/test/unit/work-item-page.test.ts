@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
-import { OLD_FRICTION } from '../../src/core/marks.js'
 import { workItemPageView, workItemsListView, type WorkItemPage } from '../../src/core/workItemPage.js'
 
 const fixture = JSON.parse(readFileSync(new URL('../viewer/fixtures/reviewed-run.json', import.meta.url), 'utf8')) as DrillmasterEvent[]
@@ -32,7 +31,9 @@ describe('the work item page', () => {
     ])
     expect(stepOf(bug, '2.2').happened.skip).toEqual({ by: 'condition', why: "only when feature; feature is reported false" })
     expect(stepOf(bug, '4.4').happened.verdicts).toMatchObject([{ by: 'drillmaster', accepted: true }])
-    expect(bug.delivered).toMatchObject({ at: '2026-11-20T18:56:40.403Z', post_mortems: [{ author: 'agent' }, { author: 'drillmaster' }] })
+    expect(bug.delivered).toMatchObject({ at: '2026-11-20T18:56:40.403Z', post_mortems: [{ author: 'agent' }] })
+    // Drillmaster's post mortem before 0.24 shows only as the measures it judged (issue #66).
+    expect(bug.delivered!.post_mortems).toHaveLength(1)
   })
 
   it('pins each occurrence of a shown measure at the step that should have caught it, with what Owner said and why it counts', () => {
@@ -47,9 +48,11 @@ describe('the work item page', () => {
     expect(stepOf(workItemPageView([...fixture, late], id)!, '3.1').marks.map((mark) => mark.why)).toEqual([expect.stringContaining('Rule test 1.2'), 'again'])
   })
 
-  it('shows the friction Drillmaster 0.3 judged on a work item it did not judge the measures of, where no step covers it', () => {
-    const unplaced = workItemPageView(fixture, idOf('#4'))!
-    expect(unplaced.marks_no_step).toMatchObject([{ measure: OLD_FRICTION, prompts: [expect.any(String)], placed_why: expect.stringContaining('no step of this workflow covers') }])
+  it('shows no old friction Drillmaster 0.3 judged, on a work item it did not judge the measures of (issue #66)', () => {
+    const unjudged = workItemPageView(fixture, idOf('#4'))!
+    expect(unjudged.marks_no_step).toEqual([])
+    expect(unjudged.stages.flatMap((stage) => stage.steps.flatMap((step) => step.marks))).toEqual([])
+    expect(JSON.stringify(unjudged)).not.toMatch(/placed_why|after_delivery|"old"/)
   })
 
   it('keeps the evidence of a step: the rules Agent checked and the output the tool kept, each line once', () => {
@@ -119,7 +122,7 @@ describe('the work items list', () => {
   it('lists every work item latest first, with where it is and how often Owner stepped in', () => {
     const list = workItemsListView(fixture).items
     expect(list.map((item) => item.issue)).toEqual(['#8', '#7', '#6', '#5', '#4', '#3', '#2', '#1'])
-    expect(list.find((item) => item.issue === '#4')!.marks).toEqual([{ measure: OLD_FRICTION, count: 1 }])
+    expect(list.find((item) => item.issue === '#4')!.marks).toEqual([])
     expect(list.find((item) => item.issue === '#2')).toMatchObject({
       status: 'delivered',
       at_step: null,

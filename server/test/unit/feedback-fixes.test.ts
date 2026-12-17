@@ -5,36 +5,9 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { readArtifactFromWorkFolder } from '../../src/adapters/artifacts.js'
 import type { StepSkipRequested } from '../../src/core/events.js'
-import { judgeExperiment } from '../../src/core/experiments.js'
-import type { ItemMeasures } from '../../src/core/measures.js'
 import { renderSessionOutline } from '../../src/core/render.js'
 import { buildSkipPrompt } from '../../src/core/review.js'
-import { EXPERIMENT_1, WORKFLOW_3 } from '../helpers.js'
-
-const [testsStep, prStep] = WORKFLOW_3.stages[0]!.steps
-const item = (n: number, friction: number, passed: string[], rejections: Record<string, number> = {}): ItemMeasures => ({
-  work_item_id: `wi_${n}`,
-  issue: `#${n}`,
-  workflow_version: '2.0.0',
-  delivered_at: `2026-11-1${n}T10:00:00Z`,
-  inputs: {},
-  labels: {},
-  passed_step_guids: passed,
-  rejections_by_rule: rejections,
-  rejections_by_step: {},
-  values: { owner_friction_per_item: friction, gate_rejections_per_item: Object.values(rejections).reduce((sum, count) => sum + count, 0), review_rounds_per_item: 0, minutes_per_item: 1, tool_calls_per_item: 1 },
-})
-
-describe('an experiment counts only the work items that went through what its change touched', () => {
-  const experiment = { ...EXPERIMENT_1, judge_after: 2, affects: [prStep!.guid] }
-
-  it('leaves out work items that did not go through the changed step, and counts rejections citing its rules', () => {
-    const items = [item(1, 0, [testsStep!.guid]), item(2, 0, [testsStep!.guid, prStep!.guid], { 'pr 1.1': 1 }), item(3, 0, [prStep!.guid])]
-    const verdict = judgeExperiment(experiment, items, [], WORKFLOW_3)
-    expect(verdict).toMatchObject({ counted: 2, through_steps: ['1.2'], rule_rejections: { 'pr 1.1': 1 }, status: 'keep' })
-    expect(judgeExperiment({ ...experiment, affects: undefined }, items, [], WORKFLOW_3).counted).toBe(3)
-  })
-})
+import { WORKFLOW_3 } from '../helpers.js'
 
 describe("the session's work stages, in outline", () => {
   it('lists every step of the stages the session works on, with its gate, if and who skips it', () => {

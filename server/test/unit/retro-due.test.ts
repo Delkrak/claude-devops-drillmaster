@@ -123,7 +123,7 @@ describe("a retrospective's summary of the workflow versions (issue #66)", () =>
     expect(retroSummary(foldState(first), first, [])).toMatch(/^# What happened since the project began: this is the first retrospective/)
     const events = [init, retro, ...delivered(1, '0.0.0')]
     const summary = retroSummary(foldState(events), events, [])
-    expect(summary).toMatch(/^# What happened since the last retrospective \(retro_1, /)
+    expect(summary).toMatch(/^# What happened since the last retrospective, at 2026-/)
     expect(summary).toContain('## Work items delivered (1)\n- #1 (wi_1), on workflow 0.0.0:')
     expect(summary).toContain('- nothing staged')
   })

@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
 import { dayAndTime } from '../time'
-import type { Complaint, DrillmasterPage } from '../types'
-import { ComplaintGroup, ComplaintLine, ComplaintList, ProblemSection } from '../ui/complaint/List'
+import type { Complaint } from '../types'
+import { ComplaintGroup, ComplaintLine, ComplaintList } from '../ui/complaint/List'
 import { Empty } from '../ui/Empty'
 import { Loading } from '../ui/Loading'
 import { Shell } from '../ui/Shell'
@@ -11,21 +11,11 @@ import { ProjectNav } from './ProjectNav'
 
 const SOURCE_IN_WORDS: Record<Complaint['source'], string> = {
   'agent post mortem': "Agent's post mortem",
-  'drillmaster post mortem': "Drillmaster's post mortem",
   'agent impediment': 'Agent, while working',
-  'your step-in': 'you stepped in',
   'a measure': 'a measure Drillmaster judged',
 }
 
 const UNCOVERED_GROUP_NAME = 'no step covers it'
-const NOT_GROUPED_HEADING = 'new since Drillmaster last grouped them'
-
-function headlineOf(tool: DrillmasterPage['tools'][number]) {
-  const [biggestProblem] = tool.problems
-  return biggestProblem
-    ? { text: `${biggestProblem.summary} (${biggestProblem.complaints.length} of ${tool.heard})`, isLatestComplaint: false }
-    : { text: tool.ungrouped[0]!.text, isLatestComplaint: true }
-}
 
 export function ComplaintsPage({ projectId, at }: { projectId: string; at: string | null }) {
   const loaded = usePolled(() => api.drillmasterPage(projectId, at), `${projectId}@${at ?? 'now'}`, at ? null : undefined, projectId)
@@ -56,30 +46,16 @@ export function ComplaintsPage({ projectId, at }: { projectId: string; at: strin
           ) : (
             <ComplaintList>
               {page.tools.map((tool) => {
-                const headline = headlineOf(tool)
                 return (
                   <ComplaintGroup
                     key={tool.tool}
                     name={tool.tool}
                     heardCount={tool.heard}
-                    headline={headline.text}
-                    headlineIsLatestComplaint={headline.isLatestComplaint}
+                    headline={tool.complaints[0]!.text}
                     open={openGroups.has(tool.tool)}
                     onToggle={() => toggleGroup(tool.tool)}
                   >
-                    {tool.problems.map((problem) => (
-                      <ProblemSection key={problem.summary} summary={problem.summary} complaintCount={problem.complaints.length} toolComplaintCount={tool.heard}>
-                        {complaintLines(problem.complaints)}
-                      </ProblemSection>
-                    ))}
-                    {tool.ungrouped.length > 0 &&
-                      (tool.problems.length > 0 ? (
-                        <ProblemSection summary={NOT_GROUPED_HEADING} complaintCount={tool.ungrouped.length} toolComplaintCount={tool.heard}>
-                          {complaintLines(tool.ungrouped)}
-                        </ProblemSection>
-                      ) : (
-                        complaintLines(tool.ungrouped)
-                      ))}
+                    {complaintLines(tool.complaints)}
                   </ComplaintGroup>
                 )
               })}
@@ -89,7 +65,6 @@ export function ComplaintsPage({ projectId, at }: { projectId: string; at: strin
                   isWorkflowGap
                   heardCount={page.uncovered.length}
                   headline={page.uncovered[0]!.text}
-                  headlineIsLatestComplaint
                   open={openGroups.has(UNCOVERED_GROUP_NAME)}
                   onToggle={() => toggleGroup(UNCOVERED_GROUP_NAME)}
                 >

@@ -62,7 +62,7 @@ describe('folding the staged change', () => {
   it('keeps the changes and the hand-in, and no retrospective, though one ran just before (issue #64)', () => {
     const state = foldState([
       ...base,
-      { id: 'ev_2', at: at(3), type: 'stage_handed_in', base: 'ev_1', hand_in: 1, review: 'fine', experiment: { measure: 'm', purpose: 'p' } },
+      { id: 'ev_2', at: at(3), type: 'stage_handed_in', base: 'ev_1', hand_in: 1, review: 'fine' },
       { id: 'ev_3', at: at(4), type: 'stage_decided', base: 'ev_2', hand_in: 1, approved: true, by: 'owner', via: 'chat', quote: 'yes to hand-in 1' },
     ])
     expect(state.staged).not.toHaveProperty('retro_ids')
@@ -74,7 +74,7 @@ describe('folding the staged change', () => {
   it('withdraws the hand-in on an edit, and ignores an edit made on an older staged change', () => {
     const state = foldState([
       ...base,
-      { id: 'ev_2', at: at(3), type: 'stage_handed_in', base: 'ev_1', hand_in: 1, review: 'fine', experiment: { measure: 'm', purpose: 'p' } },
+      { id: 'ev_2', at: at(3), type: 'stage_handed_in', base: 'ev_1', hand_in: 1, review: 'fine' },
       { id: 'ev_3', at: at(4), type: 'change_staged', base: 'ev_2', edit: 'amend', n: 1, purpose: 'catch more', on_version: '3.0.0' },
       { id: 'ev_4', at: at(5), type: 'change_staged', base: 'ev_2', edit: 'remove', n: 1, on_version: '3.0.0' },
     ])
@@ -101,7 +101,7 @@ describe('folding the staged change', () => {
   })
 
   it('keeps the version a hand-in stored, and computes it for a hand-in from before 0.23 (issue #64)', () => {
-    const handedIn = (version?: string): DrillmasterEvent => ({ id: 'ev_2', at: at(3), type: 'stage_handed_in', base: 'ev_1', hand_in: 1, review: 'fine', experiment: { measure: 'm', purpose: 'p' }, ...(version ? { version } : {}) })
+    const handedIn = (version?: string): DrillmasterEvent => ({ id: 'ev_2', at: at(3), type: 'stage_handed_in', base: 'ev_1', hand_in: 1, review: 'fine', ...(version ? { version } : {}) })
     const stored = foldState([...base, handedIn('9.9.9')])
     expect(stored.staged?.hand_in?.version).toBe('9.9.9')
     expect(handInVersion(stored)).toBe('9.9.9')

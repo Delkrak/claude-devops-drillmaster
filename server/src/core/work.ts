@@ -1,6 +1,6 @@
 import { describeLabelsOf, evaluateCondition, parseCondition, type LabelValues } from './conditions.js'
 import type { DrillmasterEvent, NewEvent, Position, ReportedLabel, ReportKind, SelfCheck } from './events.js'
-import type { ExperimentReflection, Feedback } from './feedback.js'
+import type { Feedback } from './feedback.js'
 import { parseKey, sameKey } from './issueKey.js'
 import { stepGuidAt, stepName } from './refs.js'
 import { findVersion, heldItemOf, type ProjectState, type WorkItemState } from './state.js'
@@ -101,7 +101,7 @@ export type ReportArgs = {
   why?: string
 }
 export type GateArgs = { stage: number; step: number; self_check: SelfCheck[]; text: string }
-export type PostMortemArgs = { keep: Feedback[]; change: Feedback[]; experiment_reflections: ExperimentReflection[] }
+export type PostMortemArgs = { keep: Feedback[]; change: Feedback[] }
 
 /**
  * The one step of a work item whose workflow has no stages yet: `0.1 "do the work"`, a self gate

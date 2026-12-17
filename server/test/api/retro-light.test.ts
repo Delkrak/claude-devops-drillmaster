@@ -9,6 +9,7 @@ import { foldState } from '../../src/core/state.js'
 import { projectView } from '../../src/core/views.js'
 import { ownerAsksToStage, reviewOf, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
 import { syntheticEvents } from '../fixtures/syntheticLog.js'
+import { folderKey } from '../../src/adapters/projects.js'
 
 const DIR = '/projects/retro-light'
 const [testsStep] = WORKFLOW_3.stages[0]!.steps
@@ -90,7 +91,7 @@ describe('the new events in the repository (issue #66)', () => {
   })
 })
 
-describe('old and new retrospectives side by side (issue #66)', () => {
+describe('a retrospective from before 0.24 shows nowhere (issue #66)', () => {
   const at = (n: number) => `2026-12-01T10:0${n}:00Z`
   const step = { ref: 'step 1.1', guid: testsStep!.guid }
   const events = [
@@ -101,19 +102,30 @@ describe('old and new retrospectives side by side (issue #66)', () => {
     { id: 'rec2', at: at(4), type: 'retrospective_noted', retro_id: 'retro_2', analysis: 'second', proposals: [{ refs: [step, { ref: 'tool work_item_deliver', guid: null }], text: 'second proposal' }] },
   ] as DrillmasterEvent[]
 
-  it('both show in the project view, the new one with the latest record', () => {
+  it('the project view lists only the new one, with the latest record and nothing old', () => {
     const retros = projectView('p', events)!.retrospectives
-    expect(retros.find((retro) => retro.retro_id === 'retro_1')).toMatchObject({ findings: { should: 's' } })
-    expect(retros.find((retro) => retro.retro_id === 'retro_2')).toMatchObject({ summary: '# What happened', analysis: 'second', noted_proposals: [{ text: 'second proposal' }] })
-    expect(retros.find((retro) => retro.retro_id === 'retro_2')).not.toHaveProperty('findings')
+    expect(retros.map((retro) => retro.retro_id)).toEqual(['retro_2'])
+    expect(retros[0]).toEqual({ retro_id: 'retro_2', at: at(2), work_items: [], summary: '# What happened', analysis: 'second', noted_proposals: expect.arrayContaining([expect.objectContaining({ text: 'second proposal' })]), applied: [] })
   })
 
-  it("show in step history and Drillmaster's feedback, the latest record's proposals only", () => {
+  it("step history and Drillmaster's feedback hold the latest record's proposals, and no old finding", () => {
     const history = JSON.stringify(componentHistory(events, testsStep!.guid))
-    expect(history).toContain('old finding')
+    expect(history).not.toContain('old finding')
     expect(history).toContain('second proposal')
     expect(history).not.toContain('first proposal')
-    expect(feedbackOnDrillmaster(events).map((feedback) => feedback.tool).sort()).toEqual(['work_item_deliver', 'work_item_gate'])
+    expect(feedbackOnDrillmaster(events).map((feedback) => feedback.tool)).toEqual(['work_item_deliver'])
+  })
+
+  it('workflow_retrospective refuses to read or record the old one, like an unknown one', async () => {
+    const { app, ports } = await project()
+    await ports.store.append(folderKey(DIR), { id: 'old', at: '2026-11-02T00:00:00Z', type: 'retrospective_ran', retro_id: 'retro_old', work_items: [], findings: { should: 's', did: 'd', why: 'w', keep: [], improve: [] }, proposals: [] } as DrillmasterEvent)
+    const read = await app.callTool(DIR, 'workflow_retrospective', { retro_id: 'retro_old' })
+    expect(read).toMatchObject({ isError: true })
+    expect(read.content[0]?.text).toMatch(/There is no retrospective retro_old/)
+    const recorded = await app.callTool(DIR, 'workflow_retrospective', { retro_id: 'retro_old', analysis: 'a', proposals: [] })
+    expect(recorded).toMatchObject({ isError: true })
+    expect(recorded.content[0]?.text).toMatch(/There is no retrospective retro_old/)
+    expect((await app.events(DIR)).some((event) => event.type === 'retrospective_noted')).toBe(false)
   })
 })
 

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent, MeasureJudgement } from '../../src/core/events.js'
 import { averageMeasure, measureBaseline, measureDeliveredItems } from '../../src/core/measures.js'
-import { judgeExperiment } from '../../src/core/experiments.js'
 import { itemsWaitingForMeasures } from '../../src/core/judgedMeasures.js'
 import { marksOf } from '../../src/core/marks.js'
 import { buildMeasuresPrompt, buildStageReviewPrompt, readMeasuresAnswer } from '../../src/core/retro.js'
@@ -82,9 +81,10 @@ describe('the value of a judged measure', () => {
     expect(averageMeasure(items, 'gate_rejections_per_item')).toBe(1)
   })
 
-  it("keeps owner friction as Drillmaster 0.3 counted it for the work items it delivered, and doesn't count it after", () => {
+  it('gives a work item Drillmaster 0.3 delivered no friction value: the friction judge before 0.4 went in 0.24 (issue #66)', () => {
     const items = measureDeliveredItems([event({ type: 'project_initialized', dir: '/p', workflow }), ...deliveredItem('wi_old', '0.3.1'), ...deliveredItem('wi_new', '0.4.0')])
-    expect(items.map((item) => item.values.owner_friction_per_item)).toEqual([2, undefined])
+    expect(items.map((item) => item.values.owner_friction_per_item)).toEqual([undefined, undefined])
+    expect(items[0]!.values.gate_rejections_per_item).toBeDefined()
   })
 
   it('takes a baseline from the last five work items judged on the measure', () => {
@@ -107,7 +107,8 @@ describe('a workflow version\'s scoreboard', () => {
     expect(lines).toContain('- no step covers it: 0 rejections, process friction 1')
     // The fixture's rejection names no step, as a verdict before 0.9 did.
     expect(lines).toContain('- step not recorded: 1 rejections')
-    expect(lines).not.toContain('owner_friction')
+    // The objective names owner_friction_per_item, so the workflow defines it as it loads: a judged measure like the others.
+    expect(lines).toContain('- owner_friction_per_item: no items yet')
     const staged = { changes: [], base_version: workflow.version, retro_ids: [], began_at: '', last_edit: { event: 'ev', at: '' }, hand_in: null }
     expect(buildStageReviewPrompt(foldState(events), events, staged, workflow, [])).toContain('- policy friction: 1, 1 items so far')
   })
@@ -152,11 +153,3 @@ describe('an answer that judges no measures', () => {
   })
 })
 
-describe('an experiment on a judged measure', () => {
-  it('counts only the work items judged on it toward its verdict', () => {
-    const judged = (n: number) => [{ measure: 'policy friction', occurrences: Array.from({ length: n }, () => ({ step_guid: null, events: [], why: '' })) }]
-    const events = [event({ type: 'project_initialized', dir: '/p', workflow }), ...deliveredItem('wi_1', '0.4.0', judged(0)), ...deliveredItem('wi_2', '0.4.0'), ...deliveredItem('wi_3', '0.4.0', judged(1))]
-    const experiment = { id: 1, change: 'c', purpose: 'p', hypothesis: '', null_hypothesis: '', measure: 'policy friction', baseline: 2, baseline_sd: 0.5, target: null, judge_after: 2, version: '3.0.0', started: '2026-11-24' }
-    expect(judgeExperiment(experiment, measureDeliveredItems(events))).toMatchObject({ counted: 2, mean: 0.5, status: 'keep' })
-  })
-})
