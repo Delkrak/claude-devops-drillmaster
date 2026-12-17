@@ -317,7 +317,7 @@ Tests first in each step.
 - 🟩 Pages (unit and Playwright): the item page's totals, its split by Agent and Drillmaster, model
   and kind, and "partial"; the project total is the sum of its items; the timeline shows none of the three
   events; the demo and fixtures carry them.
-- 🟥 `npm run typecheck`, `npm test`, `npm run test:viewer`, `npm run bundle` before the push; a test
+- 🟩 `npm run typecheck`, `npm test`, `npm run test:viewer`, `npm run bundle` before the push; a test
   that fails once is fixed at its cause and run repeatedly.
 
 ## Verification
