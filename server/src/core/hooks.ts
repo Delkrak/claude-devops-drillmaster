@@ -23,8 +23,16 @@ export interface HookOutcome {
   output?: Record<string, unknown>
 }
 
-/** PostToolUseFailure is how Claude Code reports a tool call that failed, such as a red test run, instead of PostToolUse. */
-export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'SubagentStop'] as const
+/**
+ * PostToolUseFailure is how Claude Code reports a tool call that failed, such as a red test run, instead of PostToolUse.
+ * SessionEnd (issue #69): the session's transcript is read to its end.
+ */
+export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'SubagentStop', 'SessionEnd'] as const
+
+/** After these hooks Drillmaster reads what the session's transcripts added (issue #69). */
+export const TRANSCRIPT_READ_HOOKS: ReadonlySet<string> = new Set(['Stop', 'SubagentStop', 'SessionEnd'])
+
+const MAX_TRANSCRIPT_PATH_LENGTH = 1000
 
 const MAX_TRACED_INPUT_LENGTH = 2000
 const MAX_TRACED_OUTPUT_LINES = 20
@@ -141,6 +149,11 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
   const knownSession = state.sessions[sessionId]
   if (!knownSession) {
     events.push({ type: 'session_registered', session_id: sessionId, source: hookEvent === 'SessionStart' ? (payload.source ?? 'startup') : 'implicit' })
+  }
+  // Where the session's transcript is (issue #69): every hook names it, recorded when it is new.
+  const transcriptPath = payload.transcript_path
+  if (typeof transcriptPath === 'string' && transcriptPath && transcriptPath.length <= MAX_TRANSCRIPT_PATH_LENGTH && knownSession?.transcript_path !== transcriptPath) {
+    events.push({ type: 'session_transcript', session_id: sessionId, path: transcriptPath })
   }
 
   // Binding comes first, so this PostToolUse trace already belongs to the new work item.

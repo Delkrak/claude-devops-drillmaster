@@ -9,7 +9,9 @@ import { isPublishMoment } from './core/repositoryLayout.js'
 import { REPORT_KINDS, type DrillmasterEvent, type GateSubmitted, type MeasureJudgement, type ReportedLabel, type NewEvent, type StepSkipRequested } from './core/events.js'
 import { findWorkflowParts, findWorkItems, ITEM_STATES, MAX_LIMIT, WAITING_FOR } from './core/find.js'
 import { FEEDBACK_REFS_HELP, FeedbackInput, resolveFeedback } from './core/feedback.js'
-import { handleHook, HOOK_EVENTS, type HookPayload } from './core/hooks.js'
+import { handleHook, HOOK_EVENTS, TRANSCRIPT_READ_HOOKS, type HookPayload } from './core/hooks.js'
+import { nodeTranscriptFiles } from './adapters/transcriptFiles.js'
+import { readSessionTranscripts, sessionsToSweep, type TranscriptReaderHost } from './transcriptReading.js'
 import { itemsWaitingForMeasures } from './core/judgedMeasures.js'
 import { averageMeasure, COUNTED_MEASURES, currentMeasureName, eventsOfWorkItem, lastItemsWithMeasure, measureDeliveredItems } from './core/measures.js'
 import {
@@ -1087,7 +1089,7 @@ export class Drillmaster {
     const resolved = this.ports.projects.resolve(projectDir)
     if (!resolved) return { stored: 0, output: undefined }
     const notice = hookEvent === 'SessionStart' ? await this.pinNoticeOf(resolved) : undefined
-    return this.withProjectLock(projectDir, async (projectId, project) => {
+    const answer = await this.withProjectLock(projectDir, async (projectId, project) => {
       const events = await this.logOf(projectId).events()
       const state = foldState(events)
       const context = hookEvent === 'SessionStart' ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemOf(projectId), pinNotice: notice } : {}
@@ -1099,10 +1101,56 @@ export class Drillmaster {
       const output = notice && !outcome.output ? { systemMessage: notice, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${notice} Tell Owner.` } } : outcome.output
       return { stored: outcome.events.length, output }
     })
+    // Once the hook's events are stored, apart from its answer (issue #69): the tokens the session's
+    // replies used, and at a session's start any transcript a crash or a stopped server left unread.
+    const sessionId = (payload as HookPayload).session_id
+    if (typeof sessionId === 'string' && TRANSCRIPT_READ_HOOKS.has(hookEvent)) this.runInBackground(async () => this.readTranscriptsOf(resolved, sessionId))
+    if (hookEvent === 'SessionStart') this.runInBackground(async () => this.sweepTranscripts(resolved))
+    return answer
   }
 
   tools() {
     return TOOLS
+  }
+
+  /** By project and session: a transcript read running, and whether another was asked for meanwhile. */
+  private readonly transcriptReads = new Map<string, { again: boolean }>()
+
+  private transcriptHost(project: ProjectRef): TranscriptReaderHost {
+    return {
+      files: this.ports.transcripts ?? nodeTranscriptFiles,
+      state: () => this.logOf(project.key).state(),
+      commit: (commit) =>
+        this.withLockOn(project, async (projectId) => {
+          for (const event of commit(await this.logOf(projectId).state())) await this.appendEvent(project, event)
+        }),
+    }
+  }
+
+  /** Reads the session's transcripts (issue #69); a read asked for while one runs runs once more after it. */
+  private async readTranscriptsOf(project: ProjectRef, sessionId: string) {
+    const key = `${project.key}|${sessionId}`
+    const running = this.transcriptReads.get(key)
+    if (running) {
+      running.again = true
+      return
+    }
+    const read = { again: true }
+    this.transcriptReads.set(key, read)
+    try {
+      while (read.again) {
+        read.again = false
+        await readSessionTranscripts(this.transcriptHost(project), sessionId)
+      }
+    } finally {
+      this.transcriptReads.delete(key)
+    }
+  }
+
+  private async sweepTranscripts(project: ProjectRef) {
+    const log = this.logOf(project.key)
+    const sessions = await sessionsToSweep(this.ports.transcripts ?? nodeTranscriptFiles, await log.state(), await log.events(), Date.parse(this.ports.clock.now()))
+    for (const sessionId of sessions) await this.readTranscriptsOf(project, sessionId)
   }
 
   /**

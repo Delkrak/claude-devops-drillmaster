@@ -48,7 +48,20 @@ export interface Ports {
   ids: Ids
   reviewer: Reviewer
   projects: ProjectResolver
+  /** Claude Code's transcripts on this machine (issue #69); by default the files themselves. */
+  transcripts?: TranscriptFiles
 }
+
+/** Claude Code's transcripts of a session, as files on this machine (issue #69). */
+export interface TranscriptFiles {
+  /** Its size and when it last changed; undefined when it is not a regular file here. */
+  stat(file: string): Promise<{ size: number; mtimeMs: number } | undefined>
+  /** Up to `length` bytes from `from`. */
+  read(file: string, from: number, length: number): Promise<Uint8Array>
+  /** The names of the files in `dir`; none when it is not there. */
+  list(dir: string): Promise<string[]>
+}
+
 
 /** Where a project's history is kept: a folder in a Drillmaster repository, a private git repository. */
 export interface DrillmasterRepositoryPlace {

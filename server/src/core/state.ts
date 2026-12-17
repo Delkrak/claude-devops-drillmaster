@@ -1,5 +1,6 @@
 import type { Artifact, AskedEdit, ChangeStaged, DrillmasterEvent, NotedProposal, PlanChange, PlanExperiment, Proposal, StagedChange, StagingEventOf, WorkTrace } from './events.js'
 import type { UsedQuote } from './ownerWords.js'
+import type { ReadMark } from './transcripts.js'
 import { stepGuidAt } from './refs.js'
 import { nameOf, namedOf } from './issueKey.js'
 import { labelsOfInputSet } from './labels.js'
@@ -84,6 +85,8 @@ export interface WorkItemState {
    */
   owner_gates_for_drillmaster: string[]
   post_mortems: ('agent' | 'drillmaster')[]
+  /** When it was first delivered or abandoned (the first closing wins, issue #44): replies after it are "after delivery" (issue #69). */
+  closed_at: string | null
   /** Drillmaster judged the workflow's measures on it, or tried to (issue #66): measures_judged. */
   measures_judged: boolean
 }
@@ -94,6 +97,12 @@ export interface SessionState {
   work_item_id: string | null
   /** The work item the session left by a stop or a take-over (issue #54), until it takes up another. */
   left: { work_item_id: string; how: 'stopped' | 'taken_over'; at: string } | null
+  /** When the session was registered: a reply in its transcript dated before was copied there, by a fork (issue #69). */
+  registered_at: string | null
+  /** Every change of `work_item_id`, in order, so a reply is booked on the item the session was on at its time (issue #69). */
+  history: { at: string; work_item_id: string | null }[]
+  /** Its Claude Code transcript, as the hooks named it (issue #69). */
+  transcript_path: string | null
 }
 
 /** A retrospective's latest plan: what Owner agreed, and whether Owner approved it and it was applied. */
@@ -186,6 +195,8 @@ export interface ProjectState {
   goThrough: Record<string, string[]>
   /** The workflow versions whose every change lets open work items go through: they update at their next step. */
   goThroughVersions: string[]
+  /** Where the last read of each transcript stopped, by `transcriptKey` (issue #69). */
+  transcriptMarks: Record<string, ReadMark & { at: string }>
 }
 
 /**
@@ -269,6 +280,7 @@ function emptyState(): ProjectState {
     handIns: 0,
     goThrough: {},
     goThroughVersions: [],
+    transcriptMarks: {},
   }
 }
 
@@ -370,8 +382,16 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
     case 'owner_asked':
       state.ownerAsked[event.tool_use_id] = event.questions
       break
-    case 'session_registered':
-      state.sessions[event.session_id] ??= newSession(event.session_id)
+    case 'session_registered': {
+      const session = (state.sessions[event.session_id] ??= newSession(event.session_id))
+      session.registered_at ??= event.at
+      break
+    }
+    case 'session_transcript':
+      ;(state.sessions[event.session_id] ??= newSession(event.session_id)).transcript_path = event.path
+      break
+    case 'tokens_used':
+      state.transcriptMarks[transcriptKey(event.session_id, event.transcript)] = { ...markOf(event.read), at: event.at }
       break
     case 'work_item_started': {
       const named = namedOf(event)
@@ -412,6 +432,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         owner_approved_step_guids: [],
         owner_gates_for_drillmaster: [],
         post_mortems: [],
+        closed_at: null,
         measures_judged: false,
       }
       if (event.session_id) takeUp(state, state.workItems[event.work_item_id]!, event.session_id, event.at, true)
@@ -472,6 +493,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       // The first closing event wins (issue #44): a delivery that crossed an abandon is kept, but changes nothing.
       if (item && item.status === 'active') {
         item.status = 'delivered'
+        item.closed_at = event.at
         item.pr = event.pr ?? null
         item.summary = event.summary ?? null
         item.artifacts.push(...(event.artifacts ?? []))
@@ -483,6 +505,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       const item = state.workItems[event.work_item_id]
       if (item && item.status === 'active') {
         item.status = 'abandoned'
+        item.closed_at = event.at
         item.abandoned = { at: event.at, why: event.why, quote: event.quote, owner_words: event.owner_words, stage: event.stage, step: event.step }
         item.pending_gate = null
         item.pending_skip = null
@@ -592,7 +615,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       // A call that knew its session took it up already: its hook, maybe late, changes nothing (issue #54).
       if (item?.taken_up_in_call) break
       if (item) takeUp(state, item, event.session_id, event.at, false)
-      else (state.sessions[event.session_id] ??= newSession(event.session_id)).work_item_id = event.work_item_id
+      else setSessionItem((state.sessions[event.session_id] ??= newSession(event.session_id)), event.work_item_id, event.at)
       break
     }
     case 'work_trace':
@@ -721,7 +744,24 @@ export function firstPosition(workflow: WorkflowDocument): { stage: number | nul
   return firstStage ? { stage: firstStage.n, step: 1 } : { stage: null, step: null }
 }
 
-const newSession = (sessionId: string): SessionState => ({ session_id: sessionId, work_item_id: null, left: null })
+const newSession = (sessionId: string): SessionState => ({ session_id: sessionId, work_item_id: null, left: null, registered_at: null, history: [], transcript_path: null })
+
+/** The key of a transcript's read mark: its session and which transcript ("session" or "agent-<id>"). */
+export const transcriptKey = (sessionId: string, transcript: string) => `${sessionId}|${transcript}`
+
+const markOf = ({ from: _from, ...mark }: ReadMark & { from: number }): ReadMark => mark
+
+/** The session goes on `workItemId` from `at` on: its traces and its replies' tokens go there (issue #69). */
+function setSessionItem(session: SessionState, workItemId: string | null, at: string) {
+  if (session.work_item_id !== workItemId || session.history.length === 0) session.history.push({ at, work_item_id: workItemId })
+  session.work_item_id = workItemId
+}
+
+/** The work item session `sessionId` was on at `at`, by its history (issue #69); null when on none. */
+export function sessionItemAt(state: ProjectState, sessionId: string, at: string): string | null {
+  const history = state.sessions[sessionId]?.history ?? []
+  return history.findLast((entry) => entry.at <= at)?.work_item_id ?? null
+}
 
 /**
  * Session `sessionId` takes up `item` (issue #54): it holds it and its traces go on it. The session
@@ -734,7 +774,7 @@ function takeUp(state: ProjectState, item: WorkItemState, sessionId: string, at:
   if (item.held_by && item.held_by !== sessionId) moveOff(state, item, item.held_by, 'taken_over', at)
   for (const other of Object.values(state.workItems)) if (other !== item && other.held_by === sessionId) other.held_by = null
   if (item.status === 'active') item.held_by = sessionId
-  session.work_item_id = item.work_item_id
+  setSessionItem(session, item.work_item_id, at)
   session.left = null
   if (!item.sessions.includes(sessionId)) item.sessions.push(sessionId)
 }
@@ -748,7 +788,7 @@ function release(state: ProjectState, item: WorkItemState, how: 'stopped', at: s
 function moveOff(state: ProjectState, item: WorkItemState, sessionId: string, how: 'stopped' | 'taken_over', at: string) {
   const session = state.sessions[sessionId]
   if (session?.work_item_id !== item.work_item_id) return
-  session.work_item_id = null
+  setSessionItem(session, null, at)
   session.left = { work_item_id: item.work_item_id, how, at }
 }
 
