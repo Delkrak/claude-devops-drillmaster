@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -11,6 +11,41 @@ const MAIN = 'main'
 const MISSING_REF = '0'.repeat(40)
 
 export class GitError extends Error {}
+
+/** A file of a Drillmaster repository as one ref of the clone has it. */
+export interface RefFile {
+  ref: string
+  path: string
+  blob: string
+}
+
+/**
+ * Parses `git cat-file --batch` output as it streams in: `<id> <type> <size>\n<bytes>\n` per
+ * object, or `<id> missing\n`. No buffer limit applies, unlike execFile's maxBuffer.
+ */
+class BatchReader {
+  private pending: Buffer = Buffer.alloc(0)
+  readonly blobs: (Buffer | undefined)[] = []
+
+  push(chunk: Buffer) {
+    this.pending = this.pending.length ? Buffer.concat([this.pending, chunk]) : chunk
+    for (;;) {
+      const newline = this.pending.indexOf(0x0a)
+      if (newline < 0) return
+      const header = this.pending.subarray(0, newline).toString('utf8')
+      if (header.endsWith(' missing')) {
+        this.blobs.push(undefined)
+        this.pending = this.pending.subarray(newline + 1)
+        continue
+      }
+      const size = Number(header.split(' ')[2])
+      if (!Number.isInteger(size)) throw new GitError(`git cat-file --batch gave an unexpected header: ${header}`)
+      if (this.pending.length < newline + 1 + size + 1) return
+      this.blobs.push(Buffer.from(this.pending.subarray(newline + 1, newline + 1 + size)))
+      this.pending = this.pending.subarray(newline + 1 + size + 1)
+    }
+  }
+}
 
 interface GitRun {
   args: string[]
@@ -29,6 +64,15 @@ export class GitRepository {
     private readonly remote: string,
   ) {}
 
+  private gitEnv(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    return { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_AUTHOR_NAME: 'Drillmaster', GIT_AUTHOR_EMAIL: 'drillmaster@localhost', GIT_COMMITTER_NAME: 'Drillmaster', GIT_COMMITTER_EMAIL: 'drillmaster@localhost', ...env }
+  }
+
+  /** Whether the clone is there. */
+  hasClone() {
+    return existsSync(path.join(this.cloneDir, 'HEAD'))
+  }
+
   private git({ args, input, env, allowFailure }: GitRun): Promise<{ ok: boolean; stdout: string; stderr: string }> {
     return new Promise((resolve, reject) => {
       const child = execFile(
@@ -36,7 +80,7 @@ export class GitRepository {
         args,
         {
           cwd: existsSync(this.cloneDir) ? this.cloneDir : undefined,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_AUTHOR_NAME: 'Drillmaster', GIT_AUTHOR_EMAIL: 'drillmaster@localhost', GIT_COMMITTER_NAME: 'Drillmaster', GIT_COMMITTER_EMAIL: 'drillmaster@localhost', ...env },
+          env: this.gitEnv(env),
           timeout: GIT_TIMEOUT_MS,
           maxBuffer: 64 * 1024 * 1024,
           windowsHide: true,
@@ -193,6 +237,11 @@ export class GitRepository {
       const ours = local.filter((file) => ownsFile(file.path) || (addOnly?.(file.path) && !remotePaths.has(file.path)))
       const removed = stale ? [...remotePaths].filter((filePath) => stale(filePath) && !localPaths.has(filePath)) : []
       const tree = await this.buildTree(remoteTip, ours, removed)
+      if (tree === (await this.treeOf(remoteTip))) {
+        // Nothing of this writer's is missing there: no empty commit on top (issue #68).
+        await this.git({ args: ['update-ref', `refs/heads/${branch}`, remoteTip] })
+        return
+      }
       const commit = (await this.git({ args: ['commit-tree', tree, '-p', remoteTip, '-m', `Drillmaster: ${branch} on top of the remote`] })).stdout.trim()
       await this.git({ args: ['update-ref', `refs/heads/${branch}`, commit] })
     }
@@ -210,17 +259,96 @@ export class GitRepository {
 
   /** The text of every `.jsonl` file under `folder`, on every local and fetched branch. */
   async readJsonlFiles(folder: string): Promise<string[]> {
-    const { stdout } = await this.git({ args: ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes/origin'] })
-    const texts: string[] = []
-    const seenBlobs = new Set<string>()
-    for (const ref of stdout.split('\n').filter(Boolean)) {
-      for (const file of await this.filesUnder(ref, folder).catch(() => [])) {
-        if (!file.path.endsWith('.jsonl') || seenBlobs.has(file.blob)) continue
-        seenBlobs.add(file.blob)
-        texts.push((await this.git({ args: ['cat-file', 'blob', file.blob] })).stdout)
-      }
+    return (await this.readJsonlEntries(folder)).map((entry) => entry.text)
+  }
+
+  /**
+   * Every `.jsonl` file under `folder`, with its path and text, on every local and fetched branch
+   * (only the fetched ones with `remoteOnly`), each blob once. The refs are listed once with their
+   * commit ids and read by id, so a ref a fetch prunes meanwhile doesn't break the read. `strict`:
+   * any git error throws, instead of skipping that ref (issue #68).
+   */
+  async readJsonlEntries(folder: string, { strict = false, remoteOnly = false }: { strict?: boolean; remoteOnly?: boolean } = {}): Promise<{ path: string; text: string }[]> {
+    const files = (await this.filesOfRefs(folder, { strict, remoteOnly })).filter((file) => file.path.endsWith('.jsonl'))
+    const unique = [...new Map(files.map((file) => [file.blob, file])).values()]
+    const blobs = await this.readBlobs(unique.map((file) => file.blob))
+    return unique.map((file, index) => {
+      const bytes = blobs[index]
+      if (!bytes) throw new GitError(`The clone lacks the blob ${file.blob} of ${file.path} on ${file.ref}.`)
+      return { path: file.path, text: bytes.toString('utf8') }
+    })
+  }
+
+  /** The refs of the clone, with the commit each names: local branches and fetched ones. */
+  async refs({ remoteOnly = false }: { remoteOnly?: boolean } = {}): Promise<{ ref: string; commit: string }[]> {
+    const { stdout } = await this.git({ args: ['for-each-ref', '--format=%(objectname) %(refname)', ...(remoteOnly ? [] : ['refs/heads']), 'refs/remotes/origin'] })
+    return stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        const [commit, ref] = line.split(' ') as [string, string]
+        return { ref, commit }
+      })
+      .filter((entry) => entry.ref !== 'refs/remotes/origin/HEAD')
+  }
+
+  /** The files under `folder` on every ref, read by commit id. */
+  async filesOfRefs(folder: string, { strict = false, remoteOnly = false }: { strict?: boolean; remoteOnly?: boolean } = {}): Promise<RefFile[]> {
+    const files: RefFile[] = []
+    for (const { ref, commit } of await this.refs({ remoteOnly })) {
+      const listed = await this.filesUnder(commit, folder).catch((error: unknown) => {
+        if (strict) throw error
+        return []
+      })
+      for (const file of listed) files.push({ ref, ...file })
     }
-    return texts
+    return files
+  }
+
+  /** The bytes of these blobs, in order (undefined for one the clone lacks), through one `cat-file --batch`. */
+  readBlobs(ids: readonly string[]): Promise<(Buffer | undefined)[]> {
+    if (ids.length === 0) return Promise.resolve([])
+    return new Promise((resolve, reject) => {
+      const child = spawn('git', ['cat-file', '--batch'], { cwd: this.cloneDir, env: this.gitEnv(), windowsHide: true })
+      const reader = new BatchReader()
+      const errors: Buffer[] = []
+      let failed: unknown
+      const timer = setTimeout(() => child.kill(), GIT_TIMEOUT_MS * 5)
+      child.stdout.on('data', (chunk: Buffer) => {
+        try {
+          reader.push(chunk)
+        } catch (error) {
+          failed = error
+          child.kill()
+        }
+      })
+      child.stderr.on('data', (chunk: Buffer) => errors.push(chunk))
+      child.on('error', (error) => {
+        clearTimeout(timer)
+        reject(new GitError(`git cat-file --batch: ${error.message}`))
+      })
+      child.on('close', (code) => {
+        clearTimeout(timer)
+        if (failed) return reject(failed)
+        if (code !== 0 || reader.blobs.length !== ids.length) return reject(new GitError(`git cat-file --batch: ${Buffer.concat(errors).toString('utf8').trim() || `exit ${code}, ${reader.blobs.length} of ${ids.length} objects read`}`))
+        resolve(reader.blobs)
+      })
+      child.stdin.end(ids.join('\n') + '\n')
+    })
+  }
+
+  /** A file's bytes on a ref, binary safe; undefined when the ref or the file isn't there. */
+  async readBytes(ref: string, filePath: string): Promise<Buffer | undefined> {
+    if (!(await this.tip(ref))) return undefined
+    const listed = await this.filesUnder(ref, filePath).catch(() => [])
+    const file = listed.find((entry) => entry.path === filePath)
+    if (!file) return undefined
+    return (await this.readBlobs([file.blob]))[0]
+  }
+
+  /** Whether `ancestor` is `descendant` or one of its ancestors. */
+  async isAncestor(ancestor: string, descendant: string) {
+    return (await this.git({ args: ['merge-base', '--is-ancestor', ancestor, descendant], allowFailure: true })).ok
   }
 
   async readFile(ref: string, filePath: string): Promise<string | undefined> {

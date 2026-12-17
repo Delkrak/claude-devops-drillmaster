@@ -8,6 +8,7 @@ import { Loading } from '../ui/Loading'
 import { Shell } from '../ui/Shell'
 import { Tip } from '../ui/workflow/Tip'
 import { shortOfMeasure, timesWord, toneOfMeasure } from './measures'
+import { projectTokensInWords } from './item/Tokens'
 import { ProjectNav } from './ProjectNav'
 
 export function WorkItemsPage({ projectId, at }: { projectId: string; at: string | null }) {
@@ -19,7 +20,7 @@ export function WorkItemsPage({ projectId, at }: { projectId: string; at: string
   return (
     <Shell title="Work items" aside={<ProjectNav projectId={projectId} at={at} nowHref={href.workItems(projectId)} currentPage="workItems" />}>
       <Loading loaded={loaded}>
-        {({ measures, items }) => {
+        {({ measures, items, tokens }) => {
           if (items.length === 0) return <Empty>No work items yet.</Empty>
           const counts = {
             all: items.length,
@@ -33,6 +34,10 @@ export function WorkItemsPage({ projectId, at }: { projectId: string; at: string
             return [item.issue, item.key ?? '', item.title, item.work_item_id, item.kind ?? '', item.summary, item.at_step ?? ''].some((field) => field.toLowerCase().includes(needle))
           })
           return (
+            <>
+            <p data-testid="project-tokens" style={{ margin: '0 0 8px', fontSize: '13px' }}>
+              {projectTokensInWords(tokens)}
+            </p>
             <ItemList
               label="work items"
               filter={filter}
@@ -63,6 +68,7 @@ export function WorkItemsPage({ projectId, at }: { projectId: string; at: string
                 />
               ))}
             </ItemList>
+            </>
           )
         }}
       </Loading>

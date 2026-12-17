@@ -44,6 +44,14 @@ so. Once every install is updated, **Owner** types `/drillmaster:upgrade`: the p
 the plugin's version, what was kept on the machine is pushed, and work goes on without a restart.
 Only Owner's typed command moves it; a pin never moves back.
 
+**From 0.24 to 0.25,** the Drillmaster repository becomes the only lasting store. While the pin is
+still behind, `events.jsonl` keeps everything, as before. Once the pin is at 0.25.0, the server
+pushes what the repository lacks, then takes out of `~/.drillmaster/projects/<project>/events.jsonl`
+every event the repository has, and out of `artifacts/` every file it has: an old file of any size
+shrinks to the few events not pushed yet. The first session start after that may tell Owner once
+that events stored in the same millisecond now take their order from the repository, and what that
+changed.
+
 A pin newer than the plugin, or of another major version, isn't served: the tools say so at once,
 and what to do (update the plugin). From a terminal, `node "<plugin folder>/server/bundle/cli.js"
 upgrade --project <work folder>` also moves the pin, after stopping the project's server.
@@ -362,6 +370,19 @@ on different versions run side by side and know nothing of each other.
 - `/drillmaster:upgrade` (the `drillmaster_upgrade` tool) moves the pin to the server's
   version when Owner's latest message is that command; the server pushes what it kept and serves
   on. `drillmaster upgrade` does the same from a terminal, stopping the server first.
+- **Where events live (0.25).** The Drillmaster repository is the only lasting store. The server
+  keeps each project's events in memory, loaded from its clone of the repository
+  (`projects/<project>/repository.git`, one per project on each machine) and its buffer,
+  `projects/<project>/events.jsonl`. The buffer keeps only what this machine hasn't pushed yet:
+  after each publish, the server fetches, and takes out every event the repository's branches have,
+  and every handed-in file whose bytes the repository has (the viewer reads those from the clone).
+  It trims only while the pin is its own version, and only while it is the project's server. The
+  load reads the clone without network. When it can't read it, the server stores nothing (tools say
+  why, and hooks record nothing) and tries again at the next session's start, cloning again if the
+  clone is gone. Events of another machine that the repository no longer has stay in the buffer,
+  and the SessionStart brief counts them. Two events stored in the same millisecond are ordered by
+  writer, file and line, as the repository holds them; the server never gives two of its events the
+  same time.
 - In a folder without `.drillmaster`, setup is all Drillmaster does. It runs on the plugin's own
   version, and writes `.drillmaster`.
 - The REST line between the plugin and the server stays the same across versions. Tool lists and
@@ -394,11 +415,29 @@ on different versions run side by side and know nothing of each other.
 Every work tool answers in markdown, for Agent, and with the same data as `structuredContent`. A
 call to a tool or a field the tools had before 0.15 is refused with the call to make now.
 
-**Measures.** Drillmaster counts four measures from the events:
+**Measures.** Drillmaster counts eight measures from the events:
 - `gate_rejections_per_item`;
 - `review_rounds_per_item`;
 - `minutes_per_item`;
-- `tool_calls_per_item`.
+- `tool_calls_per_item`;
+- `agent_tokens_per_item` and `agent_cost_per_item`: Agent's tokens on the work item up to its
+  delivery, every kind, and what they cost in US dollars at list price;
+- `drillmaster_tokens_per_item` and `drillmaster_cost_per_item`: the tokens of Drillmaster's
+  reviewer calls on the work item, and what they cost.
+
+**Tokens.** After each Stop, SubagentStop and SessionEnd hook, Drillmaster reads what Claude Code's
+transcript of the session, and of each of its subagents, added since its last read, and books each
+reply's tokens on the work item the session was on at the reply's time (`tokens_used`). Replies
+outside work items are not counted, and a reply counts once, however many lines Claude Code writes
+for it. Each reviewer call records the tokens it used, a failed one too (`reviewer_used`). Cost is
+computed from a price table in the code (`server/src/core/prices.ts`), by model, speed and kind of
+token; a model not in it shows "cost not known". A work item started before 0.26.0, one whose
+transcript was never read, or one with a reviewer call whose tokens are not known (a timeout) has
+no value for the measure that can't be told, and the scoreboard says how many it left out. Agent's
+tokens after the delivery are shown on the work item's page apart, and in no measure. The work
+items page and `workflow_get` give the project's running total. A session that crashed or ran
+while the server was stopped is read at the next session start, if its transcript changed in the
+last 7 days.
 
 The workflow defines the others in words, at setup or in a workflow change (`add_measure`,
 `change_measure`, `remove_measure`): a name, a definition of what counts as one occurrence, a short
@@ -514,7 +553,7 @@ The hooks (`hooks/hooks.json`) record every action, every Owner prompt, and what
 Owner (its message at the end of each turn, and the questions it asks in AskUserQuestion) as a work
 trace, with secrets redacted. They
 cover SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure (a tool call
-that failed, such as a red test run), Stop and SubagentStop. A project
+that failed, such as a red test run), Stop, SubagentStop and SessionEnd. A project
 without a workflow is never traced.
 
 The plugin runs the server from `server/bundle/`, a build committed with the code, so a
@@ -597,10 +636,10 @@ Under `<folder>/` in the Drillmaster repository:
 | `workflow/<writer>.jsonl` | The project's start and every workflow change, each naming its version's file. |
 | `retrospectives/<retro_id>/<writer>.jsonl` | A retrospective: its summary, and Agent's analysis and proposals. |
 | `owner/<writer>.jsonl` | Drillmaster's questions to Owner, Owner's comments, and Drillmaster's reading of Owner's words. |
-| `sessions/<writer>.jsonl` | Every session that started. |
+| `sessions/<writer>.jsonl` | Every session that started, and where its Claude Code transcript is on the machine that ran it. |
 | `traces/<yyyy-mm-dd>/<writer>.jsonl` | Work traces with no work item, by the day (UTC) they happened. |
 | `staged/<writer>.jsonl` | The staged change's events, apart from the workflow, so staging never clashes with what applies. |
-| `drillmaster/<writer>.jsonl` | Drillmaster's own judgements with no work item (none since 0.24; older logs may hold some). |
+| `drillmaster/<writer>.jsonl` | Drillmaster's own judgements with no work item (none since 0.24; older logs may hold some), the tokens of its reviewer calls, and reads of transcripts that found nothing to count. |
 | `items/<work_item_id>/events/<writer>.jsonl` | A work item's events. |
 | `items/<work_item_id>/traces/<writer>.jsonl` | A work item's work traces. |
 | `items/<work_item_id>/artifacts/` | The files Agent handed in with its reports and gates, such as screenshots, each named `<event id>-<name>`. |
@@ -631,6 +670,11 @@ version's file (`workflow_file`) instead of holding the workflow; the import put
 - The server writes through its own bare clone with git plumbing, so it never checks anything out,
   and pushes in the background. A failing push shows in the SessionStart brief.
 - Another machine with the same `.drillmaster` picks the project up from the repository.
+- Since 0.25, an event leaves a machine's buffer once the repository has it, on main or on its
+  item's branch. One narrow case: when another machine merges and deletes an item's branch without
+  events this machine pushed to it after that machine's last fetch, they stay on this machine's
+  branch in its clone, and its next publish puts them on main. They are lost only if the clone is
+  deleted first.
 
 Trace output can hold secrets: tokens and well-known secret formats are redacted, but the
 Drillmaster repository must still be private.

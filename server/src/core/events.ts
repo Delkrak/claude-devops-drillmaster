@@ -1,4 +1,6 @@
 import type { Feedback } from './feedback.js'
+import type { UsageBucket } from './tokens.js'
+import type { ReadMark } from './transcripts.js'
 import type { VersionLevel, WorkflowDocument } from './workflow.js'
 
 export interface EventEnvelope {
@@ -289,6 +291,56 @@ export interface SessionRegistered extends EventEnvelope {
   type: 'session_registered'
   session_id: string
   source: string
+}
+
+/** Where a session's Claude Code transcript is on the machine that ran it (issue #69, Owner's Q4: kept in the events). */
+export interface SessionTranscript extends EventEnvelope {
+  type: 'session_transcript'
+  session_id: string
+  path: string
+}
+
+/** The tokens of a session's replies on one work item, read from its transcript (issue #69). */
+export interface TokensUsedPart {
+  work_item_id: string
+  /** The item was delivered or abandoned before these replies. */
+  closed: boolean
+  first_at: string
+  last_at: string
+  usage: UsageBucket[]
+}
+
+/**
+ * One read of a session's transcript, or of one of its subagents' (issue #69): the tokens of the
+ * replies on work items, by item, and where the read stopped. Replies outside work items are read
+ * past and not counted (Owner's Q5); a read that counted none only moves its mark.
+ */
+export interface TokensUsed extends EventEnvelope {
+  type: 'tokens_used'
+  session_id: string
+  /** "session", or "agent-<agent id>" for a subagent's transcript. */
+  transcript: string
+  /** Where the read started (`from`) and stopped. */
+  read: ReadMark & { from: number }
+  parts: TokensUsedPart[]
+  /** The item of every part, when they share one: the event then goes with that item's events. */
+  work_item_id?: string
+}
+
+/**
+ * One call of Drillmaster's reviewer and the tokens it used (issue #69), recorded whatever the call
+ * then did. Booked in equal shares on the items named; a start's labels check names none and its
+ * key instead, and joins the item that start made (`labelRecordsOf`).
+ */
+export interface ReviewerUsed extends EventEnvelope {
+  type: 'reviewer_used'
+  kind: string
+  work_item_ids: string[]
+  key?: string
+  usage: UsageBucket[]
+  /** Attempts whose usage is not known: a timeout or a crash. */
+  unknown_attempts: number
+  failed: boolean
 }
 
 export interface WorkItemStarted extends EventEnvelope {
@@ -727,6 +779,9 @@ export type DrillmasterEvent =
   | ProjectInitialized
   | WorkflowChanged
   | SessionRegistered
+  | SessionTranscript
+  | TokensUsed
+  | ReviewerUsed
   | WorkItemStarted
   | WorkItemResumed
   | WorkItemUpdated

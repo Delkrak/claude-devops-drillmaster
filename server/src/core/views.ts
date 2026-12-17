@@ -1,7 +1,7 @@
 import type { DrillmasterEvent } from './events.js'
 import { feedbackOnDrillmaster } from './feedback.js'
 import { refOfGuid } from './refs.js'
-import { averageMeasure, lastItemsWithMeasure, measureDeliveredItems, splitMeasureByLabel, type ItemMeasures } from './measures.js'
+import { averageMeasure, isTokenRecord, lastItemsWithMeasure, measureDeliveredItems, splitMeasureByLabel, type ItemMeasures } from './measures.js'
 import { findVersion, foldState, type ProjectState } from './state.js'
 
 export interface ProjectSummary {
@@ -160,7 +160,7 @@ export function workItemView(events: readonly DrillmasterEvent[], workItemId: st
   const item = state.workItems[workItemId]
   if (!item) return undefined
   const { token_hash: _tokenHash, ...itemWithoutHash } = item
-  const timeline = events.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId).flatMap(timelineEvent).map(withoutSecrets)
+  const timeline = events.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId && !isTokenRecord(event)).flatMap(timelineEvent).map(withoutSecrets)
   const workflow = findVersion(state, item.workflow_version)
   const stepNames = (guids: readonly string[]) => guids.map((guid) => (workflow && refOfGuid(workflow, guid)?.name) ?? guid)
   return {

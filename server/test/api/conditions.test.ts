@@ -5,6 +5,7 @@ import type { ReviewRequest } from '../../src/ports.js'
 import { pendingOwnerQuestions, wordsKeyOf } from '../../src/core/questions.js'
 import { buildMeasuresPrompt } from '../../src/core/retro.js'
 import { recordsOfNoItem } from '../../src/core/review.js'
+import { tokensByItem } from '../../src/core/tokenBooking.js'
 import { workItemPageView } from '../../src/core/workItemPage.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
 import { folderKey } from '../../src/adapters/projects.js'
@@ -373,6 +374,14 @@ describe("Drillmaster's check of Agent's labels", () => {
     const events = await app.events(dir)
 
     expect(recordsOfNoItem(events)).toMatchObject([{ type: 'labels_checked', key: '#2', accepted: false, why: 'Nothing in it is broken.' }])
+
+    // Each check is a reviewer call (issue #69): a start's joins the item that start made, one no item joins counts nowhere.
+    const used = events.filter((event) => event.type === 'reviewer_used')
+    expect(used.filter((event) => event.key === '#2')).toMatchObject([{ kind: 'labels', work_item_ids: [], failed: false }])
+    expect(used.filter((event) => event.key === '#1').length).toBeGreaterThan(0)
+    const booked = tokensByItem(events)
+    expect(booked.get(workItemId)!.drillmasterCalls).toBe(used.length - 1)
+    expect([...booked.keys()]).toEqual([workItemId])
 
     // Drillmaster's measures call reads the item's records, its start's joined in, and not a start no item joins (issue #66).
     const postMortem = buildMeasuresPrompt(await item(), REFINE_FIRST, events)

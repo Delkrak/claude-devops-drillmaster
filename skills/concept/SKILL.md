@@ -85,8 +85,11 @@ does its best, Owner steps in where it falls short, and the workflow grows from 
 
 Owner's objective is what Owner wants Drillmaster to achieve with the workflow. It is formulated
 as one or more measures. Drillmaster counts some from the work traces (gate rejections, review
-rounds, minutes, tool calls). The workflow defines the others in words, and Drillmaster judges them
-on each delivered work item, at the work step that should have caught each occurrence.
+rounds, minutes, tool calls), and four from the tokens spent on each work item: Agent's tokens and
+their cost up to the delivery, read from Claude Code's transcripts, and Drillmaster's tokens and
+their cost, from its reviewer calls. Tokens spent outside work items count nowhere. The workflow
+defines the others in words, and Drillmaster judges them on each delivered work item, at the work
+step that should have caught each occurrence.
 
 > *Example:* the objective "ship features without Owner stepping in" might be measured by
 > *policy friction* (Owner caught what a rule should have caught) and *process friction* (Owner

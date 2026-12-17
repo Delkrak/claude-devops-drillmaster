@@ -333,15 +333,25 @@ export interface LabelsToCheck {
  * next after them, after the previous start with that key.
  */
 export function labelRecordsOf(events: readonly DrillmasterEvent[], workItemId: string): (LabelsChecked | LabelsNeeded)[] {
-  const startIndex = events.findIndex((event) => event.type === 'work_item_started' && event.work_item_id === workItemId)
-  if (startIndex < 0) return []
-  const key = startKeyOf(events[startIndex] as WorkItemStarted)
-  const previousStart = events.slice(0, startIndex).findLastIndex((event) => event.type === 'work_item_started' && sameKey(startKeyOf(event), key))
+  if (!events.some((event) => event.type === 'work_item_started' && event.work_item_id === workItemId)) return []
   return events.flatMap((event, index) => {
     if (event.type !== 'labels_checked' && event.type !== 'labels_needed') return []
     if (event.work_item_id === workItemId) return [event]
-    return !event.work_item_id && event.key !== undefined && sameKey(event.key, key) && index > previousStart && index < startIndex ? [event] : []
+    return !event.work_item_id && event.key !== undefined && itemJoiningStartRecord(events, index, event.key) === workItemId ? [event] : []
   })
+}
+
+/**
+ * The work item a start's record joins: a record of a start before the item exists names the
+ * start's key and no item (labels_checked, labels_needed, reviewer_used), and joins the item whose
+ * start gives that key, started next after it. Undefined when no item joins it (a start given up).
+ */
+export function itemJoiningStartRecord(events: readonly DrillmasterEvent[], index: number, key: string): string | undefined {
+  for (let later = index + 1; later < events.length; later++) {
+    const event = events[later]!
+    if (event.type === 'work_item_started' && sameKey(startKeyOf(event), key)) return event.work_item_id
+  }
+  return undefined
 }
 
 /** The records of a start not stored yet, by its key: those since the last start with that key, which no item joins yet. */

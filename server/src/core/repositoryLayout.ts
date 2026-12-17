@@ -70,7 +70,7 @@ export function eventFolder(event: DrillmasterEvent): string {
   if (event.type === 'project_initialized' || event.type === 'workflow_changed') return 'workflow'
   if (RETROSPECTIVE_TYPES.has(event.type) && 'retro_id' in event && event.retro_id) return `retrospectives/${event.retro_id}`
   if (OWNER_TYPES.has(event.type)) return 'owner'
-  if (event.type === 'session_registered') return 'sessions'
+  if (event.type === 'session_registered' || event.type === 'session_transcript') return 'sessions'
   if (event.type === 'work_trace') return `traces/${dayOf(event.at)}`
   return 'drillmaster'
 }

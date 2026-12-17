@@ -23,8 +23,16 @@ export interface HookOutcome {
   output?: Record<string, unknown>
 }
 
-/** PostToolUseFailure is how Claude Code reports a tool call that failed, such as a red test run, instead of PostToolUse. */
-export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'SubagentStop'] as const
+/**
+ * PostToolUseFailure is how Claude Code reports a tool call that failed, such as a red test run, instead of PostToolUse.
+ * SessionEnd (issue #69): the session's transcript is read to its end.
+ */
+export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'SubagentStop', 'SessionEnd'] as const
+
+/** After these hooks Drillmaster reads what the session's transcripts added (issue #69). */
+export const TRANSCRIPT_READ_HOOKS: ReadonlySet<string> = new Set(['Stop', 'SubagentStop', 'SessionEnd'])
+
+const MAX_TRANSCRIPT_PATH_LENGTH = 1000
 
 const MAX_TRACED_INPUT_LENGTH = 2000
 const MAX_TRACED_OUTPUT_LINES = 20
@@ -130,6 +138,8 @@ export interface HookContext {
   repositoryProblem?: string
   /** The project's pin holds this server's writes: shown to Owner, and told to Agent. */
   pinNotice?: string
+  /** What Owner is told once about where this machine keeps events (issue #68), each line as it is. */
+  storeNotes?: string[]
 }
 
 export function handleHook(state: ProjectState, hookEvent: string, payload: HookPayload, recordRaw: boolean, context: HookContext = {}): HookOutcome {
@@ -141,6 +151,11 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
   const knownSession = state.sessions[sessionId]
   if (!knownSession) {
     events.push({ type: 'session_registered', session_id: sessionId, source: hookEvent === 'SessionStart' ? (payload.source ?? 'startup') : 'implicit' })
+  }
+  // Where the session's transcript is (issue #69): every hook names it, recorded when it is new.
+  const transcriptPath = payload.transcript_path
+  if (typeof transcriptPath === 'string' && transcriptPath && transcriptPath.length <= MAX_TRANSCRIPT_PATH_LENGTH && knownSession?.transcript_path !== transcriptPath) {
+    events.push({ type: 'session_transcript', session_id: sessionId, path: transcriptPath })
   }
 
   // Binding comes first, so this PostToolUse trace already belongs to the new work item.
@@ -335,6 +350,7 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
   if (context.repositoryProblem) {
     lines.push(`The Drillmaster repository could not be updated (${context.repositoryProblem}). Drillmaster keeps every event and tries again at the next stage end; tell Owner.`)
   }
+  for (const note of context.storeNotes ?? []) lines.push(`${note} Tell Owner.`)
   if (context.retrospectiveDue) {
     lines.push(`A workflow retrospective is due: ${context.retrospectiveDue}. Suggest it to Owner (/drillmaster:retrospective); Owner decides when.`)
   }

@@ -1,6 +1,9 @@
 import type { DrillmasterEvent, MeasureJudgement } from './events.js'
 import { nameOf, namedOf, type Named } from './issueKey.js'
 import { deliveryCounts, firstClosingOf } from './closing.js'
+import { costOf } from './prices.js'
+import { tokensByItem, type ItemTokens } from './tokenBooking.js'
+import { countsOf, totalTokens } from './tokens.js'
 import { compareVersions, toSemver } from './versions.js'
 
 /** The measures Drillmaster counts from every work item's events. */
@@ -9,9 +12,33 @@ export const COUNTED_MEASURES = {
   review_rounds_per_item: 'Drillmaster and Owner gate hand-ins per work item',
   minutes_per_item: 'Minutes from start to delivery',
   tool_calls_per_item: 'Tool calls per work item',
+  agent_tokens_per_item: "Agent's tokens per work item, up to its delivery, every kind",
+  agent_cost_per_item: "What Agent's tokens cost per work item, up to its delivery, in US dollars at list price",
+  drillmaster_tokens_per_item: "Drillmaster's tokens per work item: its reviewer's calls on it, every kind",
+  drillmaster_cost_per_item: "What Drillmaster's tokens cost per work item, in US dollars at list price",
 } as const
 
 export type CountedMeasure = keyof typeof COUNTED_MEASURES
+
+/** The measures of the tokens spent on a work item (issue #69), read from tokens_used and reviewer_used. */
+export const TOKEN_MEASURES = ['agent_tokens_per_item', 'agent_cost_per_item', 'drillmaster_tokens_per_item', 'drillmaster_cost_per_item'] as const
+type TokenMeasure = (typeof TOKEN_MEASURES)[number]
+/** The counted measures counted from a work item's own events, up to its delivery. */
+type EventCountedMeasure = Exclude<CountedMeasure, TokenMeasure>
+
+/** The first Drillmaster that records the tokens of a work item: an item started before has none to measure. */
+export const FIRST_VERSION_COUNTING_TOKENS = '0.26.0'
+
+/** Why a work item has no value for a token measure (issue #69): the scoreboard counts each. */
+export const TOKENS_LEFT_OUT = {
+  before: `started before Drillmaster ${FIRST_VERSION_COUNTING_TOKENS}`,
+  unread: "no transcript of Agent's was read",
+  unknownModel: 'a model not in the price table',
+  unknownAttempts: "a reviewer call's tokens are not known",
+} as const
+
+/** Averages keep this many decimals; cost measures four, as a cent is too coarse for one item (issue #69). */
+const MEASURE_DECIMALS: Partial<Record<string, number>> = { agent_cost_per_item: 4, drillmaster_cost_per_item: 4 }
 
 export const COUNTED_MEASURE_NAMES = Object.keys(COUNTED_MEASURES) as CountedMeasure[]
 
@@ -56,12 +83,14 @@ export interface ItemMeasures {
   rejections_by_rule: Record<string, number>
   /** Gate rejections by the GUID of their step; an old verdict without one under STEP_NOT_RECORDED. */
   rejections_by_step: Record<string, number>
+  /** The token measures it has no value for, each with why (TOKENS_LEFT_OUT, issue #69). */
+  left_out?: Record<string, string>
 }
 
 /** Where a gate rejection recorded before verdicts named their step counts. */
 export const STEP_NOT_RECORDED = 'step not recorded'
 
-const zeroCounts = (): Record<CountedMeasure, number> => ({
+const zeroCounts = (): Record<EventCountedMeasure, number> => ({
   gate_rejections_per_item: 0,
   review_rounds_per_item: 0,
   minutes_per_item: 0,
@@ -73,7 +102,11 @@ const judgedValues = (judgements: readonly MeasureJudgement[]) => Object.fromEnt
 /** Whether a Drillmaster that judged friction apart, before workflows defined their measures, wrote it. */
 export const writtenBeforeMeasuresWereJudged = (drillmasterVersion: string | undefined) => drillmasterVersion === undefined || compareVersions(drillmasterVersion, FIRST_VERSION_JUDGING_MEASURES) < 0
 
-export const eventsOfWorkItem = (events: readonly DrillmasterEvent[], workItemId: string) => events.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId)
+/** The records of tokens spent (issue #69): bookkeeping, which no reviewer reads as the item's work. */
+export const isTokenRecord = (event: DrillmasterEvent) => event.type === 'tokens_used' || event.type === 'reviewer_used' || event.type === 'session_transcript'
+
+/** A work item's own events, without the records of the tokens spent on it (issue #69). */
+export const eventsOfWorkItem = (events: readonly DrillmasterEvent[], workItemId: string) => events.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId && !isTokenRecord(event))
 
 /**
  * The events that judged a work item's measures: Drillmaster's post mortem with its judgement
@@ -118,7 +151,8 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
       startedAt: string
       deliveredAt?: string
       deliveredBy?: string
-      counts: Record<CountedMeasure, number>
+      counts: Record<EventCountedMeasure, number>
+      startedBy?: string
       inputs: Record<string, string>
       labels: Record<string, boolean>
       passedSteps: string[]
@@ -129,7 +163,7 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
   const closings = firstClosingOf(events)
   for (const event of events) {
     if (event.type === 'work_item_started') {
-      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, counts: zeroCounts(), inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {}, rejectionsByStep: {} })
+      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, startedBy: event.drillmaster_version, counts: zeroCounts(), inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {}, rejectionsByStep: {} })
       continue
     }
     if (event.type === 'work_item_updated') {
@@ -183,9 +217,14 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
     }
   }
   const judgedByItemId = judgedMeasuresOf(events)
+  // Apart from the counts above (issue #69): a token is booked by the reply's or the call's own time,
+  // and Drillmaster's measures call comes after the delivery.
+  const tokens = tokensByItem(events)
   return [...items.entries()]
     .filter(([, item]) => item.deliveredAt)
-    .map(([workItemId, item]) => ({
+    .map(([workItemId, item]) => {
+      const measured = tokenMeasuresOf(tokens.get(workItemId), item.startedBy)
+      return {
       work_item_id: workItemId,
       issue: item.issue,
       workflow_version: item.workflowVersion,
@@ -193,15 +232,53 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
       values: {
         ...judgedValues(judgedByItemId.get(workItemId) ?? []),
         ...item.counts,
+        ...measured.values,
       },
       inputs: item.inputs,
       labels: item.labels,
       passed_step_guids: item.passedSteps,
       rejections_by_rule: item.rejectionsByRule,
       rejections_by_step: item.rejectionsByStep,
-    }))
+      ...(Object.keys(measured.leftOut).length ? { left_out: measured.leftOut } : {}),
+    }
+    })
     .sort((a, b) => a.delivered_at.localeCompare(b.delivered_at))
 }
+
+/**
+ * A delivered item's token measures (issue #69): Agent's up to the delivery, Drillmaster's every
+ * call on it. A measure it can't be told for is left out, with why; no reviewer call is a true 0.
+ */
+export function tokenMeasuresOf(tokens: ItemTokens | undefined, startedBy: string | undefined) {
+  const values: Partial<Record<TokenMeasure, number>> = {}
+  const leftOut: Partial<Record<TokenMeasure, string>> = {}
+  if (!startedBy || compareVersions(startedBy, FIRST_VERSION_COUNTING_TOKENS) < 0) {
+    for (const measure of TOKEN_MEASURES) leftOut[measure] = TOKENS_LEFT_OUT.before
+    return { values, leftOut }
+  }
+  if (!tokens?.agentRead) {
+    leftOut.agent_tokens_per_item = TOKENS_LEFT_OUT.unread
+    leftOut.agent_cost_per_item = TOKENS_LEFT_OUT.unread
+  } else {
+    values.agent_tokens_per_item = Math.round(totalTokens(countsOf(tokens.agent)))
+    const cost = costOf(tokens.agent)
+    if (cost.unknownModels.length) leftOut.agent_cost_per_item = TOKENS_LEFT_OUT.unknownModel
+    else values.agent_cost_per_item = roundCost(cost.cost)
+  }
+  if (tokens && tokens.drillmasterUnknownAttempts > 0) {
+    leftOut.drillmaster_tokens_per_item = TOKENS_LEFT_OUT.unknownAttempts
+    leftOut.drillmaster_cost_per_item = TOKENS_LEFT_OUT.unknownAttempts
+  } else {
+    const usage = tokens?.drillmaster ?? []
+    values.drillmaster_tokens_per_item = Math.round(totalTokens(countsOf(usage)))
+    const cost = costOf(usage)
+    if (cost.unknownModels.length) leftOut.drillmaster_cost_per_item = TOKENS_LEFT_OUT.unknownModel
+    else values.drillmaster_cost_per_item = roundCost(cost.cost)
+  }
+  return { values, leftOut }
+}
+
+const roundCost = (cost: number) => Math.round(cost * 1_000_000) / 1_000_000
 
 /** Gate rejections by the rule they cite, over the items. */
 export function rejectionsByRule(items: readonly ItemMeasures[]) {
@@ -216,7 +293,8 @@ export const itemsWithMeasure = (items: readonly ItemMeasures[], measure: string
 export function averageMeasure(items: readonly ItemMeasures[], measure: string): number | null {
   const values = itemsWithMeasure(items, measure).map((item) => item.values[measure]!)
   if (values.length === 0) return null
-  return Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 100) / 100
+  const scale = 10 ** (MEASURE_DECIMALS[measure] ?? 2)
+  return Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * scale) / scale
 }
 
 export const BASELINE_WINDOW = 5
