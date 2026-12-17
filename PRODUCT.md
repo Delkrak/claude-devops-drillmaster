@@ -24,8 +24,8 @@ Success: Owner sees whether Drillmaster works for them at a glance, and can dril
 
 ## Positioning
 
-The process improves itself from wherever Owner had to step in, and every change is tried as an
-experiment and measured.
+The process improves itself from wherever Owner had to step in, and every workflow version keeps a
+scoreboard of how work went on it.
 
 ## Operating Context
 
@@ -61,8 +61,8 @@ experiment and measured.
   - What is wrong in Drillmaster? The complaint about Drillmaster itself that is heard most.
 - Terms: Owner, Agent, Drillmaster, work item (found by its key, such as KEE-12, and named by its
   title), work stage, work step, work gate, work policy and rule, work item label, Owner input,
-  friction, workflow retrospective (findings and proposals), workflow change (staged, then
-  committed), workflow experiment.
+  friction, workflow retrospective (a summary from the log, Agent's analysis and proposals),
+  workflow change (staged, then committed, with a note), a version's scoreboard.
 - Undecided: when the viewer starts letting Owner act.
 
 ## Evidence on Hand

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { migrateWorkflow, workflowZero } from '../../src/core/workflow.js'
 import { checkRun } from '../sim/assertions.js'
-import { EXPERIMENT_1, OBJECTIVE } from '../helpers.js'
+import { OBJECTIVE } from '../helpers.js'
 
 const at = (m: number) => `2026-11-09T10:${String(m).padStart(2, '0')}:00.000Z`
 const item = (n: number, m: number, corrections: number): DrillmasterEvent[] => [
@@ -12,14 +12,15 @@ const item = (n: number, m: number, corrections: number): DrillmasterEvent[] => 
   { id: `t${n}`, at: at(m + 1), type: 'work_trace', session_id: 'S', work_item_id: `wi_${n}`, stage: null, step: null, hook: 'PostToolUse', tool: 'Bash', input: '{"token":"[redacted]"}' },
   { id: `d${n}`, at: at(m + 2), type: 'work_item_delivered', work_item_id: `wi_${n}`, pr: 'local' },
   { id: `ma${n}`, at: at(m + 2), type: 'post_mortem_written', work_item_id: `wi_${n}`, author: 'agent', keep: [{ refs: [], text: 'k' }], change: [{ refs: [], text: 'c' }], experiment_reflections: [] },
-  { id: `md${n}`, at: at(m + 2), type: 'post_mortem_written', work_item_id: `wi_${n}`, author: 'drillmaster', keep: [{ refs: [], text: 'k' }], change: [{ refs: [], text: 'c' }], experiment_reflections: [] },
+  { id: `md${n}`, at: at(m + 2), type: 'measures_judged', work_item_id: `wi_${n}`, measured: [] },
 ]
 const w0 = workflowZero(OBJECTIVE as never)
-const w1 = { ...w0, version: '1.0.0', experiments: [{ ...EXPERIMENT_1, version: '1.0.0' }] }
+const w1 = { ...w0, version: '1.0.0' }
 const events: DrillmasterEvent[] = [
   { id: 'i', at: at(0), type: 'project_initialized', dir: '/p', workflow: w0 },
   ...item(1, 1, 2),
-  { id: 'r', at: at(10), type: 'retrospective_ran', retro_id: 'retro_1', work_items: ['wi_1'], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] },
+  { id: 'r', at: at(10), type: 'retrospective_ran', retro_id: 'retro_1', work_items: ['wi_1'], summary: '# What happened', proposals: [] },
+  { id: 'rn', at: at(10), type: 'retrospective_noted', retro_id: 'retro_1', analysis: 'a', proposals: [] },
   { id: 'o', at: at(10), type: 'plan_decided', retro_id: 'retro_1', plan: 1, approved: true, prompt: 'yes, apply it', via: 'chat', owner_words: 'p1' },
   { id: 'c', at: at(11), type: 'workflow_changed', workflow: w1, reason: 'c' },
   ...item(2, 20, 0),
@@ -28,15 +29,18 @@ const events: DrillmasterEvent[] = [
 describe('simulation run checks', () => {
   it('passes a run that shows the whole loop', () => {
     const { checks, metrics } = checkRun(events, { ownerMessages: 2, issues: 2, retros: 1 })
-    expect(checks.filter((c) => !c.ok)).toEqual([])
-    expect(metrics).toMatchObject({ corrections_before: 2, corrections_after: 0, workflow_version: '1.0.0' })
+    expect(checks.filter((c) => !c.ok && !c.doesNotFailRun)).toEqual([])
+    // Judged by measures_judged, the items carry no old friction (issue #66): the friction check has nothing to compare, and fails no run.
+    expect(metrics).toMatchObject({ workflow_version: '1.0.0' })
   })
 
   it('fails a run with a leaked token or a missing post mortem', () => {
     const leaked: DrillmasterEvent[] = [...events, { id: 'x', at: at(30), type: 'work_trace', session_id: 'S', work_item_id: 'wi_2', stage: null, step: null, hook: 'PreToolUse', input: '{"token":"abcdefghijklmnopqrstuvwx"}' }]
     expect(checkRun(leaked, { ownerMessages: 2, issues: 2, retros: 1 }).checks.find((c) => c.name.includes('token'))!.ok).toBe(false)
     const missing = events.filter((e) => e.id !== 'md2')
-    expect(checkRun(missing, { ownerMessages: 2, issues: 2, retros: 1 }).checks.find((c) => c.name.includes('post mortems'))!.ok).toBe(false)
+    expect(checkRun(missing, { ownerMessages: 2, issues: 2, retros: 1 }).checks.find((c) => c.name.includes('measures judged for every delivered item'))!.ok).toBe(false)
+    const unrecorded = events.filter((e) => e.id !== 'rn')
+    expect(checkRun(unrecorded, { ownerMessages: 2, issues: 2, retros: 1 }).checks.find((c) => c.name.includes('analysis and proposals'))!.ok).toBe(false)
   })
 })
 
@@ -60,7 +64,7 @@ describe('the checks of a pipeline run', () => {
     { id: 'g', at: at(4), type: 'gate_submitted', work_item_id: 'wi_1', stage: 1, step: 2, step_guid: code!.guid, gate: 'self', self_check: [], text: 't', capture_traces: ['t'] },
     { id: 'v2', at: at(4), type: 'gate_verdict', work_item_id: 'wi_1', stage: 1, step: 2, step_guid: code!.guid, accepted: true, by: 'agent', why: 'ok', rule: null, next: { stage: null, step: null }, done: true },
     { id: 'd', at: at(5), type: 'work_item_delivered', work_item_id: 'wi_1', pr: 'local' },
-    { id: 'j', at: at(6), type: 'post_mortem_written', work_item_id: 'wi_1', author: 'drillmaster', keep: [], change: [], experiment_reflections: [], measured: [{ measure: 'owner_friction_per_item', occurrences: [] }] },
+    { id: 'j', at: at(6), type: 'measures_judged', work_item_id: 'wi_1', measured: [{ measure: 'owner_friction_per_item', occurrences: [] }] },
   ]
   const expects = { condition_skip: true, capture: 'tests', measures_judged: true }
   const named = (events: DrillmasterEvent[], name: string) => checkRun(events, { ownerMessages: 1, issues: 1, retros: 0, expects }).checks.find((check) => check.name === name)!
@@ -70,7 +74,7 @@ describe('the checks of a pipeline run', () => {
     expect(named(run(false), 'no work item went through a step whose if it does not meet').ok).toBe(true)
     expect(named(run(false), 'the tool capture "tests" kept output').ok).toBe(true)
     expect(named(run(false), 'gates link the captures at their step').ok).toBe(true)
-    expect(named(run(false), "Drillmaster's post mortems judged the measures").ok).toBe(true)
+    expect(named(run(false), 'Drillmaster judged the measures').ok).toBe(true)
   })
 
   it('fails a run where a work item went through a step whose if it does not meet', () => {

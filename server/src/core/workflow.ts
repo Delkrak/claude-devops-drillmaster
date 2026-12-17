@@ -251,7 +251,7 @@ export const parseWorkflowZero = (objective: unknown, measures: unknown) => Work
 export const isMeasureOf = (workflow: Pick<WorkflowDocument, 'measures'>, name: string) => isCountedMeasure(name) || workflow.measures.some((measure) => measure.name === name)
 
 /** The workflow as JSON for a reader: GUIDs are Drillmaster's bookkeeping, references are what readers use. */
-export const workflowForReading = (workflow: WorkflowDocument) => JSON.stringify(workflow, (key, value) => (key === 'guid' || key === 'from_input' ? undefined : value), 2)
+export const workflowForReading = (workflow: WorkflowDocument) => JSON.stringify(workflow, (key, value) => (key === 'guid' || key === 'from_input' || key === 'experiments' ? undefined : value), 2)
 
 export function findRule(workflow: Pick<WorkflowDocument, 'policies'>, ruleRef: string) {
   const [policyName, ruleId] = ruleRef.split(' ')

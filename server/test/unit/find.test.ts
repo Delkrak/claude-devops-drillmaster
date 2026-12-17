@@ -376,7 +376,7 @@ describe('workflow_find', () => {
     expect(parts({ refs: ['rule docs 1.1'] })[0]).toMatchObject({ checked_by: [] })
   })
 
-  it('a step in full: its stage, rules inline, labels its if reads, experiments touching it', () => {
+  it('a step in full: its stage, rules inline, and labels its if reads', () => {
     expect(parts({ refs: ['step 2.1'] })).toEqual([
       {
         kind: 'step',
@@ -390,13 +390,11 @@ describe('workflow_find', () => {
         report: ['what review the PR gave'],
         rules: [{ ref: 'rule pr 1.1', rule: 'the PR says what it changes', verified_by: 'reading the PR description' }],
         labels: [],
-        experiments: [
-          { id: 1, change: 'add a review step' },
-          { id: 2, change: 'shorter reports', affects: 'every step' },
-        ],
       },
     ])
-    expect(parts({ refs: ['step 1.2'] })[0]).toMatchObject({ if: 'user-facing', labels: ['label user-facing'], experiments: [{ id: 2, change: 'shorter reports', affects: 'every step' }] })
+    expect(parts({ refs: ['step 1.2'] })[0]).toMatchObject({ if: 'user-facing', labels: ['label user-facing'] })
+    // Experiments went in 0.24 (issue #66): an old workflow's experiments touch no step it finds.
+    expect(parts({ refs: ['step 1.2'] })[0]).not.toHaveProperty('experiments')
   })
 
   it('a stage with its steps and the labels its if reads; a step ref without its kind is refused', () => {
@@ -441,7 +439,7 @@ describe('workflow_find', () => {
   it('an earlier version: refs and numbers read in it', () => {
     const result = findWorkflowParts(state(), { refs: ['step 2.1'], version: '1.0.0' })
     expect(result.version).toBe('1.0.0')
-    expect(result.parts[0]).toMatchObject({ name: 'write code', experiments: [] })
+    expect(result.parts[0]).toMatchObject({ name: 'write code' })
     expect(() => findWorkflowParts(state(), { refs: ['step 2.1'], version: '7.0.0' })).toThrow(/no workflow version 7\.0\.0; the latest is 2\.0\.0/)
   })
 

@@ -49,7 +49,6 @@ const styles = stylex.create({
   rose: { color: colors.rose },
   violet: { color: colors.violet },
   sky: { color: colors.sky },
-  old: { color: colors.dim },
   lineFill: { fill: colors.line },
   lineStroke: { fill: 'none', stroke: colors.line, strokeWidth: '1.6px' },
   sandStroke: { fill: 'none', stroke: colors.sand, strokeWidth: '1.8px' },
@@ -58,7 +57,6 @@ const styles = stylex.create({
   violetStroke: { fill: 'none', stroke: colors.violet, strokeWidth: '2px' },
   skyStroke: { fill: 'none', stroke: colors.sky, strokeWidth: '2px' },
   pillText: { fontFamily: font.sans, fontSize: '9px', fontWeight: font.weightHeavy, fill: 'currentColor' },
-  oldStroke: { fill: 'none', stroke: colors.dim, strokeWidth: '2px', strokeDasharray: '2.5 2.5' },
   dimFill: { fill: colors.dim },
   dimHollow: { fill: colors.surface, stroke: colors.dim, strokeWidth: '1.8px' },
   lineTrack: { stroke: colors.line, strokeWidth: '2.2px' },
@@ -116,7 +114,7 @@ const KEY_ENTRIES: Record<KeyMark, { swatch: ReactNode; word: string; tone?: Key
   afterDelivery: { swatch: <path d="M9 1 V17" {...stylex.props(styles.dimDotted)} />, word: 'after delivery' },
 }
 
-const PILL_STROKES: Record<MeasureTone, stylex.StyleXStyles> = { orange: styles.orangeStroke, rose: styles.roseStroke, violet: styles.violetStroke, sky: styles.skyStroke, old: styles.oldStroke }
+const PILL_STROKES: Record<MeasureTone, stylex.StyleXStyles> = { orange: styles.orangeStroke, rose: styles.roseStroke, violet: styles.violetStroke, sky: styles.skyStroke }
 const KEY_PILL_WIDTH = 30
 
 const WORKFLOW_MARKS: KeyMark[] = ['always', 'if', 'approve', 'review', 'passed', 'sentBack', 'workItem', 'delivered', 'afterDelivery']

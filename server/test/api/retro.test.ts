@@ -27,26 +27,8 @@ const OWNER_FRICTION = { name: 'owner friction', short: 'OF', color: 'orange', d
 
 beforeAll(async () => {
   const ports = testPorts({
-    post_mortem: [
-      {
-        keep: 'Owner saw the PR',
-        change: 'Owner had to ask for the tests',
-        experiment_reflections: 'none running',
-        measured: [{ measure: 'owner friction', occurrences: [{ step: null, events: [], why: 'Owner had to ask for the tests.' }] }],
-        free_text: '',
-      },
-    ],
-    retrospective: [{ findings: { should: 'tests run before the PR', did: 'Owner had to ask', why: 'no step asks for it', keep: 'small PRs', improve: 'add a test step' } }],
-    stage_review: [
-      {
-        review: 'Nothing to add.',
-        experiment: { measure: 'tool_calls_per_item', purpose: 'Agent runs the tests unasked', hypothesis: 'A test step means Agent runs the tests once, not again after Owner asks', target: 0, judge_after: 2 },
-      },
-      {
-        review: 'Nothing to add.',
-        experiment: { measure: 'tool_calls_per_item', purpose: 'Agent runs the tests unasked', hypothesis: 'A test step means Agent runs the tests once, not again after Owner asks', target: 0, judge_after: 2 },
-      },
-    ],
+    measures: [{ measured: [{ measure: 'owner friction', occurrences: [{ step: null, events: [], why: 'Owner had to ask for the tests.' }] }] }],
+    stage_review: [{ review: 'Nothing to add.' }, { review: 'Nothing to add.' }],
   })
   reviewer = ports.reviewer
   app = new Drillmaster(ports)
@@ -56,12 +38,15 @@ afterAll(() => server.close())
 
 describe('the improvement loop', () => {
   let token: string
+  let retroId: string
 
   it("sets workflow_0 from Owner's objective, once", async () => {
     const undefinedMeasure = await tool('workflow_setup', { drillmaster_repository: TEST_REPOSITORY, objective: 'ship features without Owner stepping in', measures: ['owner friction'] })
     expect(undefinedMeasure.value).toMatch(/"owner friction" is neither counted by Drillmaster nor defined by the workflow/)
     const oldFriction = await tool('workflow_setup', { drillmaster_repository: TEST_REPOSITORY, objective: 'ship features', measures: ['owner_corrections_per_item'] })
-    expect(oldFriction.value).toMatch(/owner_friction_per_item is no longer built in: define it, or measures of your own, in define_measures\./)
+    // The old built-in friction measure is a measure like any other now (issue #66): undefined, it is refused like one.
+    expect(oldFriction.value).toMatch(/"owner_friction_per_item" is neither counted by Drillmaster nor defined by the workflow/)
+    expect(oldFriction.value).not.toMatch(/no longer built in/)
     // Setup is its own tool (issue #39): the old setup action is refused with the new call.
     const oldSetup = await tool('workflow_retrospective', { action: 'setup', drillmaster_repository: TEST_REPOSITORY, objective: 'ship features', measures: ['owner friction'], define_measures: [OWNER_FRICTION] })
     expect(oldSetup).toMatchObject({ isError: true, value: expect.stringMatching(/^workflow_retrospective has no setup action now: call workflow_setup\(\{objective, measures, define_measures\?, drillmaster_repository, folder\?\}\)\./) })
@@ -86,13 +71,20 @@ describe('the improvement loop', () => {
     // Workflow 0.0.0 has no stages: its built-in step 0.1 is the gate to pass before delivery.
     expect((await tool('work_item_report', { token, action: 'deliver' })).value).toMatch(/Every work gate must pass/)
     expect((await tool('work_item_gate', { token, step: '0.1', text: 'CSV export, tests green' })).value).toMatchObject({ verdict: 'accepted', done: true })
-    const unknownRef = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [{ refs: ['step 1.1'], text: 'x' }], change: [], experiment_reflections: [] } })
+    const unknownRef = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [{ refs: ['step 1.1'], text: 'x' }], change: [] } })
     expect(unknownRef.value).toBe('There is no step 1.1 in workflow 0.0.0.')
-    const delivered = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [{ refs: [], text: 'small PR' }], change: [{ refs: ['tool work_item_report'], text: 'a step for tests' }], experiment_reflections: [] } })
+    // Experiment reflections went with the experiments (issue #66): sent by an older Agent, they are refused with the fix.
+    const reflections = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [], change: [], experiment_reflections: [] } })
+    expect(reflections.value).toMatch(/post_mortem is \{keep, change\}; drop experiment_reflections\./)
+    const delivered = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [{ refs: [], text: 'small PR' }], change: [{ refs: ['tool work_item_report'], text: 'a step for tests' }] } })
     expect(delivered.value).toMatchObject({ key: '#1', post_mortem: 'recorded', summary: 'CSV export, tests green' })
     await app.idle()
-    const pms = (await state()).events.filter((e: any) => e.type === 'post_mortem_written').map((e: any) => e.author)
-    expect(pms.sort()).toEqual(['agent', 'drillmaster'])
+    const events = (await state()).events
+    // Only Agent writes a post mortem now; Drillmaster judges the measures in one small call (issue #66).
+    expect(events.filter((e: any) => e.type === 'post_mortem_written').map((e: any) => e.author)).toEqual(['agent'])
+    expect(events.find((e: any) => e.type === 'post_mortem_written')).not.toHaveProperty('experiment_reflections')
+    expect(events.filter((e: any) => e.type === 'measures_judged')).toHaveLength(1)
+    expect(reviewer.requests.map((r) => r.kind)).not.toContain('post_mortem')
   })
 
   it('shows the measures in the workflow overview', async () => {
@@ -100,21 +92,40 @@ describe('the improvement loop', () => {
     expect(overview.value.measures['owner friction']).toEqual({ last_5: 1, all: 1, delivered: 1 })
   })
 
-  it("runs the retrospective from the post mortems and Owner's corrections: findings only, to discuss with Owner", async () => {
+  it('shows the current version\'s scoreboard in the workflow overview, in place of experiment verdicts (issue #66)', async () => {
+    const overview = await tool('workflow_get', {})
+    expect(overview.value).not.toHaveProperty('experiment_verdicts')
+    expect(overview.value.scoreboard).toMatchObject({ version: '0.0.0', delivered: [{ issue: expect.stringContaining('#1') }], measures: expect.arrayContaining([expect.objectContaining({ name: 'owner friction', average: 1, items: 1 })]) })
+  })
+
+  it('runs the retrospective with no reviewer call: a summary built from the log, for Agent to analyse with Owner (issue #66)', async () => {
     // It takes no action now (issue #39): the old run action is refused with the new call, before anything runs.
     const oldRun = await tool('workflow_retrospective', { action: 'run' })
-    expect(oldRun).toMatchObject({ isError: true, value: 'workflow_retrospective takes no action now: call workflow_retrospective({}) to run it.' })
+    expect(oldRun).toMatchObject({ isError: true, value: expect.stringMatching(/^workflow_retrospective takes no action now: call workflow_retrospective\(\{\}\) to run it, workflow_retrospective\(\{retro_id\}\) to read one/) })
     expect(reviewer.requests.some((r) => r.kind === 'retrospective')).toBe(false)
+    const kindsBefore = reviewer.requests.length
     const retro = await tool('workflow_retrospective', {})
-    expect(retro.value.findings.improve).toEqual([{ refs: [], text: 'add a test step' }])
-    expect(retro.value).not.toHaveProperty('proposals')
-    // The retrospective proposes and changes nothing; it offers staging, its own flow (issue #64).
-    expect(retro.value.note).toMatch(/discuss them with Owner.*This retrospective changes nothing.*"Shall I open staging\?".*\/drillmaster:stage-workflow-change, and stages no change by itself/)
+    expect(reviewer.requests).toHaveLength(kindsBefore)
+    expect(retro.value).not.toHaveProperty('findings')
+    expect(retro.value.summary).toContain('## Work items delivered (1)')
+    expect(retro.value.summary).toContain('- #1: the work item under test (')
+    expect(retro.value.summary).toContain('helped: small PR; got in the way: a step for tests')
+    // The retrospective changes nothing; it offers staging, its own flow (issue #64).
+    expect(retro.value.note).toMatch(/This retrospective changes nothing.*workflow_retrospective\(\{retro_id: "retro_\d+", analysis, proposals\}\).*"Shall I open staging\?".*\/drillmaster:stage-workflow-change, and stages no change by itself/)
     expect(retro.value.note).not.toMatch(/workflow_stage/)
-    const prompt = reviewer.requests.find((r) => r.kind === 'retrospective')!.prompt
-    expect(prompt).toContain('"you never ran the tests"')
-    expect(prompt).toContain('Owner had to ask for the tests')
-    expect(prompt).not.toContain('"proposals"')
+    retroId = retro.value.retro_id
+  })
+
+  it("records Agent's analysis and proposals, reads them back, and refuses a retrospective that doesn't exist", async () => {
+    const recorded = await tool('workflow_retrospective', { retro_id: retroId, analysis: 'Owner had to ask for the tests.', proposals: [{ refs: ['tool work_item_report'], text: 'add a test step' }] })
+    expect(recorded.value).toMatchObject({ retro_id: retroId, analysis: 'Owner had to ask for the tests.', proposals: [{ refs: [{ ref: 'tool work_item_report', guid: null }], text: 'add a test step' }] })
+    const read = await tool('workflow_retrospective', { retro_id: retroId })
+    expect(read.value).toMatchObject({ retro_id: retroId, analysis: 'Owner had to ask for the tests.', summary: expect.stringContaining('## Work items delivered (1)') })
+    // Recording again replaces the analysis.
+    await tool('workflow_retrospective', { retro_id: retroId, analysis: 'Second thoughts.', proposals: [] })
+    expect((await tool('workflow_retrospective', { retro_id: retroId })).value).toMatchObject({ analysis: 'Second thoughts.', proposals: [] })
+    expect((await tool('workflow_retrospective', { retro_id: 'retro_404' })).isError).toBe(true)
+    expect((await tool('workflow_retrospective', { retro_id: 'retro_404', analysis: 'x' })).isError).toBe(true)
   })
 
   it('stages what Owner agrees change by change, refusing one that does not apply', async () => {
@@ -134,7 +145,8 @@ describe('the improvement loop', () => {
   it('hands it in for review, and applies it only once Owner approved that hand-in', async () => {
     expect((await tool('workflow_stage', { action: 'apply' })).value).toMatch(/not handed in/)
     const handedIn = await tool('workflow_stage', { action: 'hand_in' })
-    expect(handedIn.value).toMatchObject({ hand_in: { n: 1, version: '1.0.0', review: 'Nothing to add.', experiment: { measure: 'tool_calls_per_item' }, decided: null } })
+    expect(handedIn.value).toMatchObject({ hand_in: { n: 1, version: '1.0.0', review: 'Nothing to add.', decided: null } })
+    expect(handedIn.value.hand_in).not.toHaveProperty('experiment')
     // Owner approves it by naming the workflow version it makes (issue #64).
     expect(handedIn.value.note).toContain('"Approve workflow 1.0.0 (hand-in 1)" or "Send it back"')
     expect(handedIn.value.waiting_for_owner).toEqual([
@@ -150,19 +162,27 @@ describe('the improvement loop', () => {
     await hook('UserPromptSubmit', { prompt: 'change the workflow so' })
     const removed = await tool('workflow_stage', { action: 'remove', n: 2 })
     expect(removed.value).toMatchObject({ changes: [{ change: 'add a build stage whose first step runs the tests' }], hand_in: null })
-    expect((await tool('workflow_stage', { action: 'hand_in' })).value).toMatchObject({ hand_in: { n: 2 } })
+    // The note: what Owner expects from the version; staging it withdraws no hand-in here, as none is out.
+    expect((await tool('workflow_stage', { action: 'note', text: 'Owner stops asking for the tests' })).value).toMatchObject({ version_note: 'Owner stops asking for the tests' })
+    expect((await tool('workflow_stage', { action: 'hand_in' })).value).toMatchObject({ hand_in: { n: 2 }, version_note: 'Owner stops asking for the tests' })
+    expect(reviewer.requests.filter((r) => r.kind === 'stage_review').at(-1)!.prompt).toContain('Owner stops asking for the tests')
     expect(await ownerDecides(app, PROJECT, () => 'Approve', SESSION)).toMatch(/Owner approved workflow 1\.0\.0 \(hand-in 2\) in chat/)
   })
 
-  it('applies the approved hand-in as one workflow version, with one experiment and its baseline', async () => {
+  it('applies the approved hand-in as one workflow version, with its note and no experiment (issue #66)', async () => {
     const applied = await tool('workflow_stage', { action: 'apply' })
     expect(applied.value).toMatchObject({
       hand_in: 2,
       workflow_version: '1.0.0',
       level: 'major',
       changes: [{ change: 'add a build stage whose first step runs the tests', open_items: 'redo' }],
-      experiment: { id: 1, measure: 'tool_calls_per_item', baseline: 2, purpose: 'Agent runs the tests unasked', target: 0, judge_after: 2, version: '1.0.0' },
+      version_note: 'Owner stops asking for the tests',
     })
+    expect(applied.value).not.toHaveProperty('experiment')
+    const changed = (await state()).events.find((e: any) => e.type === 'workflow_changed')
+    expect(changed.staged.note).toBe('Owner stops asking for the tests')
+    expect(changed.workflow.experiments).toEqual([])
+    expect((await tool('workflow_get', {})).value.scoreboard).toMatchObject({ version: '1.0.0', note: 'Owner stops asking for the tests', delivered: [] })
     expect((await tool('workflow_stage', { action: 'apply' })).value).toMatch(/Nothing is staged/)
     const stage = await tool('workflow_get', { stage: 1 })
     expect(stage.value.steps[0]).toMatchObject({ n: '1.1', name: 'run the tests', instruction: 'Run npm test and fix what is red.', gate: 'self' })

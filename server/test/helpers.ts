@@ -7,6 +7,7 @@ import { MemoryArtifactStore } from '../src/adapters/artifacts.js'
 import { MemoryStore } from '../src/adapters/stores.js'
 import { pendingOwnerQuestions, wordsKeyOf, type OwnerQuestion } from '../src/core/questions.js'
 import { LABELS_REVIEW_KIND, OWNER_WORDS_REVIEW_KIND } from '../src/core/review.js'
+import { MEASURES_REVIEW_KIND } from '../src/core/retro.js'
 import type { ProjectState } from '../src/core/state.js'
 import { migrateWorkflow, type WorkflowDocument } from '../src/core/workflow.js'
 import { FolderResolver, folderKey } from '../src/adapters/projects.js'
@@ -48,6 +49,8 @@ export function withOwnerWordsJudge<Reviewer extends Pick<ScriptedReviewer, "rev
       return await review(request)
     } catch (failure) {
       if (request.kind === LABELS_REVIEW_KIND) return { answer: agreeWithEveryLabel(request.prompt) }
+      // Drillmaster's judgement of a delivered item's measures (issue #66), where a test scripts none: nothing occurred.
+      if (request.kind === MEASURES_REVIEW_KIND) return { answer: { measured: [] } }
       if (request.kind !== OWNER_WORDS_REVIEW_KIND) throw failure
       return { answer: judgeOwnerWordsInTests(request.prompt) }
     }
@@ -88,7 +91,7 @@ export async function tempDir(prefix: string) {
 }
 
 /** A post mortem with nothing in it, for a delivery under test. */
-export const EMPTY_POST_MORTEM = { keep: [], change: [], experiment_reflections: [] }
+export const EMPTY_POST_MORTEM = { keep: [], change: [] }
 
 /**
  * Test shorthand: { action, ...fields } becomes the work tool for that action (work_item_<action>),
@@ -145,7 +148,7 @@ export const WORKFLOW_DM: WorkflowDocument = {
 export const FINDINGS = { findings: { should: 's', did: 'd', why: 'w', keep: [], improve: [] } }
 
 /** Drillmaster's review of a hand-in, as it answers `hand_in`. */
-export const reviewOf = (measure = 'gate_rejections_per_item', review = 'Nothing to add.') => ({ review, experiment: { measure, purpose: 'p' } })
+export const reviewOf = (_measure = 'gate_rejections_per_item', review = 'Nothing to add.') => ({ review })
 
 type ToolCaller = { callTool(dir: string, name: string, args: Record<string, unknown>): Promise<{ isError?: boolean; content: { text?: string }[]; structuredContent?: unknown }> }
 

@@ -230,15 +230,14 @@ test('lists the changes to the workflow, numbers first, and opens one to why it 
   const changes = page.getByTestId('change')
   await expect(changes).toHaveCount(3)
   await expect(page.getByTestId('changes-header')).toContainText('your step-ins per work item · lower is better')
-  await expect(changes.getByTestId('measure')).toHaveText(['0.4→0', '0.67→0.33', '0.67→0.33'])
-  await expect(changes.getByTestId('verdict')).toHaveText(['insufficient data', 'not significant', 'not significant'])
-  await expect(changes.first().getByTestId('verdict')).toHaveAttribute('data-tone', 'tooEarly')
-  await expect(changes.nth(1).getByTestId('verdict')).toHaveAttribute('data-tone', 'notProven')
-  await expect(changes.first().getByTestId('verdict')).toHaveAttribute('data-tip', /^n = 2 of 3 · baseline 0\.4 ± /)
-  await expect(changes.nth(1).getByTestId('verdict')).toHaveAttribute('data-tip', 'n = 3 · baseline 0.67 ± 0.47 (SD)')
+  // Each version's scoreboard headline, before and after, and how many items it rests on: no experiment verdict (issue #66).
+  await expect(changes.getByTestId('measure')).toHaveText(['0→0', '1→0', '1→–'])
+  await expect(changes.getByTestId('verdict')).toHaveText(['2 items so far', '2 items so far', 'no items yet'])
+  await expect(changes.nth(1).getByTestId('verdict')).toHaveAttribute('data-tip', 'owner_friction_per_item: 0 over 2 items · 1 on 1.0.0, over 2 items')
   await changes.nth(1).getByRole('button').click()
   const detail = page.getByTestId('change-detail')
-  await expect(detail).toContainText('Removes the friction from #2')
+  await expect(detail).toContainText('quote the failing test output')
+  await expect(detail).not.toContainText(/hypothesis|experiment|Removes the friction from #2/)
   await expect(detail).toContainText('changedstep 3.1reproduce the bug with a failing test')
 })
 
@@ -247,13 +246,13 @@ test("ranks Drillmaster's tools by complaints, and opens one to every complaint 
   await page.goto(`${RUN_VIEWER}/#/p/${project}/workflow`)
   await page.getByRole('link', { name: 'complaints' }).click()
   const groups = page.getByTestId('complaint-group')
-  await expect(groups.getByTestId('heard')).toHaveText(['7', '3', '2', '1', '2'])
+  // Agent's complaints only, newest first, with no old grouping or Drillmaster post mortem (issue #66).
+  await expect(groups.getByTestId('heard')).toHaveText(['2', '1', '1'])
   await expect(groups.last()).toContainText('no step covers it')
   await groups.first().getByRole('button').click()
   const complaints = page.getByTestId('complaints')
-  await expect(groups.first().getByTestId('biggest')).toHaveText(/\(5 of 7\)$/)
-  await expect(complaints.getByTestId('problem')).toHaveCount(3)
-  await expect(complaints.getByRole('link')).toHaveCount(7)
+  await expect(complaints.getByTestId('problem')).toHaveCount(0)
+  await expect(complaints.getByRole('link')).toHaveText(['#3', '#2'])
   await complaints.getByRole('link', { name: '#2' }).first().click()
   await expect(page.getByTestId('item-state')).toHaveText(DELIVERED_2)
 })
@@ -437,6 +436,8 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     ops: [{ op: 'remove_step', step: '1.3' }],
     open_items: 'go_through',
   })
+  // The note on the version (issue #66).
+  await stage({ action: 'note', text: 'fewer lint fixes by hand' })
   try {
     const band = page.getByTestId('staged-band')
     await expect(band).toContainText('Staged: 3 changes to workflow 1.0.1, making 2.0.0 (major)')
@@ -450,6 +451,7 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     await band.getByRole('button', { name: 'the changes' }).click()
     await expect(band.getByTestId('staged-change')).toHaveCount(3)
     await expect(band.getByTestId('staged-change').first()).toHaveText('lint first: Owner fixed lint by hand (major; open work items go through)')
+    await expect(band.getByTestId('staged-note')).toContainText('fewer lint fixes by hand')
     // Changing the workflow keeps no link to a retrospective, so the band names none (issue #64).
     await expect(band).not.toContainText(/retrospective|retro_/)
 
@@ -609,13 +611,15 @@ test('overhaul: objective, measure cards, trends, unified step & stage modals, r
   await page.getByLabel('filter work items').fill('CSV')
   await expect(page.getByTestId('item-row')).toHaveCount(1)
 
-  // 5. Changes detail shows hypothesis, measurement, link to workflow, and Retrospectives tab.
+  // 5. Changes detail shows the version's scoreboard, link to workflow, and Retrospectives tab:
+  // this run's retrospectives are all from before 0.24, so the tab shows none (issue #66).
   await page.goto(`${RUN_VIEWER}/#/p/${project}/changes`)
   await page.getByTestId('change').nth(1).getByRole('button').click()
-  await expect(page.getByTestId('change-detail')).toContainText('hypothesis')
-  await expect(page.getByTestId('change-detail')).toContainText('n = 3 · baseline 0.67')
+  await expect(page.getByTestId('change-detail')).not.toContainText('hypothesis')
+  await expect(page.getByTestId('change-detail').getByTestId('scoreboard-measure').first()).toBeVisible()
   await page.getByTestId('changes-tabs').getByRole('tab', { name: /retrospectives/ }).click()
-  await expect(page.getByTestId('retro-card').first()).toBeVisible()
+  await expect(page.getByText('No retrospectives have been run yet.')).toBeVisible()
+  await expect(page.getByTestId('retro-card')).toHaveCount(0)
   await page.getByTestId('changes-tabs').getByRole('tab', { name: /workflow changes/ }).click()
   await page.getByTestId('change-workflow-link').click()
   await expect(page).toHaveURL(/\/process\?at=/)
@@ -870,4 +874,33 @@ test('opens the gathered timeline from the work item popup modal and Escape clos
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('timeline-modal')).toHaveCount(0)
   await expect(itemPopup).toBeVisible()
+})
+
+test("a retrospective of 0.24 shows Agent's analysis and proposals, and the summary from the log on demand (issue #66)", async ({ page }) => {
+  const stageless = `http://127.0.0.1:${STAGELESS_VIEWER_PORT}`
+  const project = await servedProject(page, stageless)
+  await page.goto(`${stageless}/#/p/${project}/changes`)
+  await page.getByTestId('changes-tabs').getByRole('tab', { name: /retrospectives/ }).click()
+  const card = page.getByTestId('retro-card').first()
+  await expect(card.getByTestId('retro-analysis')).toContainText('KEE-2 was abandoned: Owner went another way.')
+  await expect(card.getByTestId('retro-proposals')).toContainText('ask Owner before starting')
+  await expect(card.getByTestId('retro-proposals')).toContainText('tool work_item_start')
+  await expect(card.getByTestId('retro-summary')).toHaveCount(0)
+  await card.getByRole('button', { name: 'what happened' }).click()
+  await expect(card.getByTestId('retro-summary')).toContainText('Work items abandoned (1)')
+  await expect(card.getByTestId('retro-summary')).toContainText('waiting on the API team')
+})
+
+test('a workflow version since 0.24 shows its scoreboard, not an experiment (issue #66)', async ({ page }) => {
+  const project = await servedProject(page, `http://127.0.0.1:${VIEWER_PORT}`)
+  await page.goto(`/#/p/${project}/changes`)
+  // The demo's 1.0.1 sets the key pattern on 1.0.0, which ran an old experiment: 1.0.1 has a scoreboard and a note.
+  const change = page.getByTestId('change').filter({ hasText: '1.0.1' })
+  await expect(change.getByTestId('verdict')).toHaveText(/^(\d+ items? so far|no items yet)$/)
+  await change.getByRole('button').click()
+  const detail = page.getByTestId('change-detail')
+  await expect(detail).toContainText('note on the version')
+  await expect(detail).toContainText('no more refused keys')
+  await expect(detail.getByTestId('scoreboard-measure').first()).toBeVisible()
+  await expect(detail).not.toContainText('experiment (before 0.24)')
 })

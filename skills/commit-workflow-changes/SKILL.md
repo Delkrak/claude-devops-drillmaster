@@ -1,6 +1,6 @@
 ---
 name: commit-workflow-changes
-description: Commits the staged changes to the Drillmaster workflow. It hands them in, lists every change with Drillmaster's review and the planned experiment, and asks Owner in a question to approve the workflow version they make ("Approve workflow 0.4.0 (hand-in 4)") or send it back. Owner's yes applies them as one workflow version measured as one workflow experiment. Use when Owner wants to commit the workflow changes, approve the staged change, hand it in, or apply it. Not for git.
+description: Commits the staged changes to the Drillmaster workflow. It hands them in, lists every change with the note on the version and Drillmaster's review, and asks Owner in a question to approve the workflow version they make ("Approve workflow 0.4.0 (hand-in 4)") or send it back. Owner's yes applies them as one workflow version, which keeps a scoreboard of how work goes on it. Use when Owner wants to commit the workflow changes, approve the staged change, hand it in, or apply it. Not for git.
 ---
 
 # Committing the workflow changes
@@ -27,12 +27,12 @@ matters. Names, references and values stay plain.
 2. **Owner already approved the hand-in** (a session ended before it was applied): go to step 6
    without asking again.
 3. **A hand-in waits for Owner's answer:** ask about that same hand-in again (step 5), with the
-   review and the experiment `show` gives for it. Don't hand in anew.
+   review and the note `show` gives for it. Don't hand in anew.
 4. **No hand-in, or Owner sent it back, or an edit withdrew it:** hand it in:
    `workflow_stage({action: "hand_in"})`. Drillmaster reviews it (what it sees wrong or missing,
-   and the open work items it makes wait) and plans the experiment. It names the workflow version
-   the hand-in makes.
-5. **Ask Owner:** show every change, Drillmaster's review and how it is measured, then ask with
+   and the open work items it makes wait), and reads the note and the current version's
+   scoreboard with it. It names the workflow version the hand-in makes.
+5. **Ask Owner:** show every change, the note, and Drillmaster's review, then ask with
    your own AskUserQuestion, and don't fill in `answers`:
    - first option: "Approve workflow x.y.z (hand-in N)", the version and number the hand-in has;
    - second option: "Send it back", with a note on what to change.
@@ -48,6 +48,7 @@ matters. Names, references and values stay plain.
 7. **Report back:**
    - the new workflow version and its level;
    - which changes open work items redo and which they go through;
-   - the workflow experiment it opened, with its hypothesis, measure, baseline and target.
+   - the note it carries. Its scoreboard fills as work items are delivered on it: the viewer's
+     changes page and `workflow_get({})` show it.
 
    Then summarize the workflow with `workflow_get({})`.

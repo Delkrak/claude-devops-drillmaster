@@ -5,8 +5,7 @@ description: Sets up Drillmaster for a project - Owner states the objective and 
 
 # Setting up Drillmaster
 
-The first workflow holds only Owner's objective: no work stages, work policies or workflow
-experiments yet. Agent does its best, Owner steps in where needed, and the workflow grows from that
+The first workflow holds only Owner's objective: no work stages or work policies yet. Agent does its best, Owner steps in where needed, and the workflow grows from that
 as Owner changes it, often from a workflow retrospective's proposals. Nothing is copied from another
 workflow.
 
@@ -29,7 +28,7 @@ paths, commands and names, and **bold** for what matters. Names, references and 
    | `minutes_per_item` | Minutes from start to delivery |
    | `tool_calls_per_item` | Tool calls per work item |
 
-   Owner can also define a measure in words, which Drillmaster judges in its post mortem of each
+   Owner can also define a measure in words, which Drillmaster judges on each
    delivered work item: a name in plain words, a definition of what counts as one occurrence, a
    short name of 1 to 3 capital letters and a colour (orange, rose, violet or sky) for the viewer,
    and whether the viewer shows where it happened. For example:

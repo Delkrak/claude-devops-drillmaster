@@ -102,7 +102,6 @@ const styles = stylex.create({
   markRose: { borderLeftColor: colors.rose },
   markViolet: { borderLeftColor: colors.violet },
   markSky: { borderLeftColor: colors.sky },
-  markOld: { borderLeftColor: colors.dim },
   label: {
     display: 'block',
     marginTop: 0,
@@ -118,7 +117,6 @@ const styles = stylex.create({
   rose: { color: colors.rose },
   violet: { color: colors.violet },
   sky: { color: colors.sky },
-  old: { color: colors.dim },
   para: { marginTop: 0, marginBottom: 0 },
   bulletList: {
     margin: 0,
@@ -331,7 +329,6 @@ const MARK_BORDER: Record<MeasureTone, stylex.StyleXStyles> = {
   rose: styles.markRose,
   violet: styles.markViolet,
   sky: styles.markSky,
-  old: styles.markOld,
 }
 
 export const RouteColumn = ({ children }: { children: ReactNode }) => <div {...stylex.props(styles.column)}>{children}</div>

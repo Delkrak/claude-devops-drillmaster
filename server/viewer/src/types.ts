@@ -74,13 +74,13 @@ export interface StagedBand {
   does_not_apply: string | null
   workflow_moved: { from: string; to: string } | null
   changes: { n: number; change: string; purpose: string; open_items: 'redo' | 'go_through'; level: string }[]
+  /** What Owner expects from the version it makes, or what to watch (issue #66). */
+  note: string | null
   hand_in: {
     n: number
     /** The workflow version it makes, which Owner approves by naming (issue #64); null when it can't be told. */
     version: string | null
     review: string
-    experiment: { measure: string; purpose: string; hypothesis?: string; target?: number | null; judge_after?: number }
-    experiment_problem: string | null
     decided: 'approved' | 'declined' | null
     waiting_for_owner: boolean
   } | null
@@ -99,13 +99,12 @@ export interface WorkflowPageStage {
   steps: WorkflowPageStep[]
 }
 
-/** A measure the pages show; old is the friction Drillmaster judged before workflows defined measures. */
+/** A measure the pages show. */
 export interface ShownMeasure {
   name: string
   short: string
   color: string
   definition: string
-  old: boolean
 }
 
 /** How often a shown measure happened in one place, and on which work items. */
@@ -165,9 +164,7 @@ export interface WorkflowPage {
 export interface ItemMark {
   measure: string
   at: string
-  after_delivery: boolean
   why: string
-  placed_why: string | null
   prompts: string[]
 }
 
@@ -262,36 +259,41 @@ export interface ChangeRow {
   version: string
   change: string
   purpose: string | null
-  hypothesis: string | null
+  /** The objective's first measure, on this version's scoreboard and the version before it (issue #66). */
   measure: string | null
   before: number | null
-  before_sd: number | null
-  before_items: number | null
   after: number | null
   counted: number
-  judge_after: number | null
-  outcome: 'significant' | 'below target' | 'not significant' | 'insufficient data' | null
+  scoreboard: Scoreboard | null
+  note: string | null
   edits: WorkflowEdit[]
   /** The hand-in it applied, and its changes; no retrospective (issue #64). */
   staged: { hand_in: number; changes: { change: string; purpose: string; open_items: 'redo' | 'go_through' }[] } | null
 }
 
+/** How work went on a workflow version (issue #66). */
+export interface Scoreboard {
+  version: string
+  at: string | null
+  note: string | null
+  delivered: { work_item_id: string; issue: string }[]
+  abandoned: number
+  measures: { name: string; kind: 'counted' | 'judged'; average: number | null; items: number; before: { version: string; average: number; items: number } | null; definition_changed?: boolean }[]
+  steps: { step: string; rejections: number; occurrences: Record<string, number> }[]
+}
+
 export interface Complaint {
   id: string
   at: string
-  source: 'agent post mortem' | 'drillmaster post mortem' | 'agent impediment' | 'your step-in' | 'a measure'
+  source: 'agent post mortem' | 'agent impediment' | 'a measure'
   work_item_id: string
   issue: string
   text: string
 }
 
-export interface Problem {
-  summary: string
-  complaints: Complaint[]
-}
-
 export interface DrillmasterPage {
-  tools: { tool: string; heard: number; problems: Problem[]; ungrouped: Complaint[] }[]
+  /** Each tool's complaints, newest first. */
+  tools: { tool: string; heard: number; complaints: Complaint[] }[]
   uncovered: Complaint[]
 }
 
@@ -312,32 +314,16 @@ export interface RetrospectiveView {
   retro_id: string
   at: string
   work_items: string[]
-  findings: {
-    opening?: string
-    should?: string
-    did?: string
-    why?: string
-    keep?: (RetroFindingItem | string)[]
-    improve?: (RetroFindingItem | string)[]
-  }
-  proposals: {
-    id: number
-    change: string
-    purpose?: string
-    hypothesis?: string
-    status: 'applied' | 'approved' | 'declined' | 'open'
-  }[]
+  /** The summary built from the log, and Agent's analysis and proposals once recorded (issue #66). */
+  summary: string
+  analysis?: string
+  noted_proposals?: RetroFindingItem[]
   /** The versions applied after it until the next retrospective, by time (issue #64). */
   applied: {
     version: string
     at: string
     hand_in?: number
     changes?: { change: string; purpose: string }[]
-  }[]
-  decisions: {
-    at: string
-    prompt: string
-    comment?: string
   }[]
 }
 

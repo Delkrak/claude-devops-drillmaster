@@ -155,7 +155,6 @@ const styles = stylex.create({
   rose: { borderColor: colors.rose, color: colors.rose },
   violet: { borderColor: colors.violet, color: colors.violet },
   sky: { borderColor: colors.sky, color: colors.sky },
-  old: { borderColor: colors.dim, borderStyle: 'dashed', color: colors.dim },
   emptyMatch: { margin: 0, paddingBlock: space.xl, paddingInline: space.lg, color: colors.dim, fontSize: '14px' },
 })
 

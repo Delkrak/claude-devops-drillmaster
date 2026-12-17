@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DotDrillmasterResolver } from '../../src/adapters/projects.js'
+import { itemsWaitingForMeasures } from '../../src/core/judgedMeasures.js'
 import { Drillmaster } from '../../src/app.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { workflowJson } from '../../src/core/repositoryLayout.js'
@@ -110,8 +111,21 @@ describe('a history from before 0.15, published again (issue #39)', () => {
     const { work_item_id: newItem } = started.structuredContent as { work_item_id: string }
     expect(git(remote, 'show', `drillmaster/${newItem}:${FOLDER}/items/${newItem}/events/${WRITER}.jsonl`)).toContain('"key":"KEE-99"')
 
+    // A delivered item the old server never judged is judged now (issue #66): its measures_judged follows its old lines, which stay byte for byte.
+    const judgedNow = new Set(itemsWaitingForMeasures(OLD_EVENTS))
     for (const [branch, files] of oldFiles()) {
-      for (const [filePath, text] of files) expect(git(remote, 'show', `${branch}:${filePath}`), `${branch}:${filePath}`).toBe(text)
+      for (const [filePath, text] of files) {
+        const item = branch.replace('drillmaster/', '')
+        // Judged now, a delivered item with Agent's post mortem is complete: its branch merges to main.
+        const completeNow = judgedNow.has(item) && OLD_EVENTS.some((event) => event.type === 'post_mortem_written' && event.work_item_id === item && event.author === 'agent')
+        const published = git(remote, 'show', `${completeNow ? 'main' : branch}:${filePath}`)
+        if (!judgedNow.has(item) || !filePath.includes('/events/')) {
+          expect(published, `${branch}:${filePath}`).toBe(text)
+          continue
+        }
+        expect(published.startsWith(text), `${branch}:${filePath}`).toBe(true)
+        expect(published.slice(text.length).trim().split('\n').map((line) => JSON.parse(line).type)).toEqual(['measures_judged'])
+      }
     }
     expect(git(remote, 'show', `main:${FOLDER}/${VERSION_FILE}`)).toBe(workflowJson(OLD_WORKFLOW))
   }, 120_000)

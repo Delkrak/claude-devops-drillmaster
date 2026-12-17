@@ -1,7 +1,6 @@
 import type { DrillmasterEvent, MeasureJudgement } from './events.js'
 import { nameOf, namedOf, type Named } from './issueKey.js'
 import { deliveryCounts, firstClosingOf } from './closing.js'
-import { frictionJudgementsOf, isFriction, ownerInputsOf } from './ownerInputs.js'
 import { compareVersions, toSemver } from './versions.js'
 
 /** The measures Drillmaster counts from every work item's events. */
@@ -55,7 +54,12 @@ export interface ItemMeasures {
   passed_step_guids: string[]
   /** Gate rejections by the rule they cite. */
   rejections_by_rule: Record<string, number>
+  /** Gate rejections by the GUID of their step; an old verdict without one under STEP_NOT_RECORDED. */
+  rejections_by_step: Record<string, number>
 }
+
+/** Where a gate rejection recorded before verdicts named their step counts. */
+export const STEP_NOT_RECORDED = 'step not recorded'
 
 const zeroCounts = (): Record<CountedMeasure, number> => ({
   gate_rejections_per_item: 0,
@@ -72,14 +76,29 @@ export const writtenBeforeMeasuresWereJudged = (drillmasterVersion: string | und
 export const eventsOfWorkItem = (events: readonly DrillmasterEvent[], workItemId: string) => events.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId)
 
 /**
- * Each delivered work item's judged measures: its post mortem's, with the occurrences Drillmaster
- * judged later added. A work item whose post mortem judged no measures has none.
+ * The events that judged a work item's measures: Drillmaster's post mortem with its judgement
+ * (before 0.24), its judgement of what happened after it (before 0.24), and measures_judged with a
+ * judgement (issue #66). marksOf and judgedMeasuresOf both read these.
+ */
+export const measureJudgementEventsOf = (events: readonly DrillmasterEvent[]) =>
+  events.filter(
+    (event): event is Extract<DrillmasterEvent, { type: 'post_mortem_written' | 'late_measures_judged' | 'measures_judged' }> & { measured: MeasureJudgement[] } =>
+      (event.type === 'post_mortem_written' && event.author === 'drillmaster' && event.measured !== undefined) ||
+      event.type === 'late_measures_judged' ||
+      (event.type === 'measures_judged' && event.measured !== undefined),
+  )
+
+/**
+ * Each delivered work item's judged measures: its post mortem's or measures_judged's, with the
+ * occurrences Drillmaster judged later added. A work item whose measures were never judged has none.
  */
 export function judgedMeasuresOf(events: readonly DrillmasterEvent[]) {
   const judgementsByItemId = new Map<string, MeasureJudgement[]>()
-  for (const event of events) {
-    if (event.type === 'post_mortem_written' && event.author === 'drillmaster' && event.measured) judgementsByItemId.set(event.work_item_id, event.measured)
-    if (event.type !== 'late_measures_judged') continue
+  for (const event of measureJudgementEventsOf(events)) {
+    if (event.type !== 'late_measures_judged') {
+      judgementsByItemId.set(event.work_item_id, event.measured)
+      continue
+    }
     const judgements = judgementsByItemId.get(event.work_item_id)
     if (!judgements) continue
     const merged = judgements.map((judgement) => ({ ...judgement, occurrences: [...judgement.occurrences, ...(event.measured.find((late) => late.measure === judgement.measure)?.occurrences ?? [])] }))
@@ -100,17 +119,17 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
       deliveredAt?: string
       deliveredBy?: string
       counts: Record<CountedMeasure, number>
-      oldFriction: number
       inputs: Record<string, string>
       labels: Record<string, boolean>
       passedSteps: string[]
       rejectionsByRule: Record<string, number>
+      rejectionsByStep: Record<string, number>
     }
   >()
   const closings = firstClosingOf(events)
   for (const event of events) {
     if (event.type === 'work_item_started') {
-      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, counts: zeroCounts(), oldFriction: 0, inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {} })
+      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, counts: zeroCounts(), inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {}, rejectionsByStep: {} })
       continue
     }
     if (event.type === 'work_item_updated') {
@@ -151,8 +170,8 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
       case 'gate_verdict':
         if (event.accepted && event.step_guid) item.passedSteps.push(event.step_guid)
         if (!event.accepted) item.counts.gate_rejections_per_item++
+        if (!event.accepted) item.rejectionsByStep[event.step_guid ?? STEP_NOT_RECORDED] = (item.rejectionsByStep[event.step_guid ?? STEP_NOT_RECORDED] ?? 0) + 1
         if (!event.accepted && event.rule) for (const rule of event.rule.split(', ')) item.rejectionsByRule[rule] = (item.rejectionsByRule[rule] ?? 0) + 1
-        if (event.by === 'owner' && !event.accepted) item.oldFriction++
         break
       case 'work_item_delivered':
         // A delivery after the item was abandoned changes nothing (issue #44): the item counts in no measure.
@@ -164,11 +183,6 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
     }
   }
   const judgedByItemId = judgedMeasuresOf(events)
-  const frictionJudgements = frictionJudgementsOf(events)
-  for (const input of ownerInputsOf(events)) {
-    const item = input.work_item_id ? items.get(input.work_item_id) : undefined
-    if (item && isFriction(input, frictionJudgements)) item.oldFriction++
-  }
   return [...items.entries()]
     .filter(([, item]) => item.deliveredAt)
     .map(([workItemId, item]) => ({
@@ -177,7 +191,6 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
       workflow_version: item.workflowVersion,
       delivered_at: item.deliveredAt!,
       values: {
-        ...(!judgedByItemId.has(workItemId) && writtenBeforeMeasuresWereJudged(item.deliveredBy) ? { [OWNER_FRICTION.name]: item.oldFriction } : {}),
         ...judgedValues(judgedByItemId.get(workItemId) ?? []),
         ...item.counts,
       },
@@ -185,6 +198,7 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
       labels: item.labels,
       passed_step_guids: item.passedSteps,
       rejections_by_rule: item.rejectionsByRule,
+      rejections_by_step: item.rejectionsByStep,
     }))
     .sort((a, b) => a.delivered_at.localeCompare(b.delivered_at))
 }
@@ -210,15 +224,6 @@ export const BASELINE_WINDOW = 5
 export const lastItemsWithMeasure = (items: readonly ItemMeasures[], measure: string) => itemsWithMeasure(items, measure).slice(-BASELINE_WINDOW)
 
 export const measureBaseline = (items: readonly ItemMeasures[], measure: string) => averageMeasure(lastItemsWithMeasure(items, measure), measure) ?? 0
-
-export function standardDeviation(values: readonly number[]) {
-  if (values.length === 0) return 0
-  const mean = values.reduce((sum, value) => sum + value, 0) / values.length
-  const variance = values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length
-  return Math.round(Math.sqrt(variance) * 100) / 100
-}
-
-export const measureBaselineSd = (items: readonly ItemMeasures[], measure: string) => standardDeviation(lastItemsWithMeasure(items, measure).map((item) => item.values[measure]!))
 
 /** The value of a label for a delivered item: reported, or from the input it was made from; undefined if not reported. */
 export function labelOfItem(item: Pick<ItemMeasures, 'inputs' | 'labels'>, label: { guid: string; from_input?: { name: string; option?: string } }): boolean | undefined {

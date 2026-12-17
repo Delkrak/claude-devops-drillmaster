@@ -38,7 +38,7 @@ const buildAndShip = [
 const timeIt = [{ change: 'time it', ops: [{ op: 'set_objective', measures: ['minutes_per_item'] }] }]
 /** The machine's reviewer is scripted up front: stageAndApply has nothing to enqueue. */
 const scripted = { enqueue: () => undefined }
-const postMortem = { keep: [{ refs: [], text: 'k' }], change: [{ refs: [], text: 'c' }], experiment_reflections: [] }
+const postMortem = { keep: [{ refs: [], text: 'k' }], change: [{ refs: [], text: 'c' }] }
 
 const tokenByIssue: Record<string, string> = {}
 

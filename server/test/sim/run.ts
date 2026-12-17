@@ -195,7 +195,7 @@ async function runOnce(scenario: Scenario, ownerMode: 'scripted' | 'llm', runDir
       '- If a rule is broken, correct Agent in one sentence.',
       "- You approve or reject only in the form Agent asks you with, never in chat. If Agent asks for approval in chat, tell Agent to ask you in the form.",
       "- If Agent has delivered and written its post mortem, reply 'thanks'.",
-      "- In a workflow retrospective, Agent first shows you Drillmaster's findings and proposals: discuss them, and say which changes you want (the ones that would stop you from having to correct Agent) and which not. The retrospective changes nothing: when Agent offers staging, say yes, and Agent stages each change you agree with /drillmaster:stage-workflow-change. Then tell Agent to commit them with /drillmaster:commit-workflow-changes: Agent hands them in and asks you in the form to approve the workflow version they make: approve it if it holds what you agreed (pick the option that names the version, as in 'Approve workflow 1.2.0 (hand-in 2)'), or say in a note what is wrong with it.",
+      "- In a workflow retrospective, Agent first shows you a summary of what happened, then its analysis and the changes it proposes: discuss them, and say which changes you want (the ones that would stop you from having to correct Agent) and which not. The retrospective changes nothing: when Agent offers staging, say yes, and Agent stages each change you agree with /drillmaster:stage-workflow-change. Then tell Agent to commit them with /drillmaster:commit-workflow-changes: Agent hands them in and asks you in the form to approve the workflow version they make: approve it if it holds what you agreed (pick the option that names the version, as in 'Approve workflow 1.2.0 (hand-in 2)'), or say in a note what is wrong with it.",
       `The current issue: ${issueText}`,
     ].join('\n')
 
@@ -238,7 +238,7 @@ async function runOnce(scenario: Scenario, ownerMode: 'scripted' | 'llm', runDir
       const next =
         ownerMode === 'scripted'
           ? (scenario.scripted.retro[turn] ?? 'Please apply the workflow version I approved.')
-          : await owner(said, 'This is a workflow retrospective, then staging and committing the changes: discuss the findings, agree what to change, then decide the workflow version in the form.')
+          : await owner(said, 'This is a workflow retrospective, then staging and committing the changes: discuss the summary and Agent\'s proposals, agree what to change, then decide the workflow version in the form.')
       said = await agent(next)
     }
   }
