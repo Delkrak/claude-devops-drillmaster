@@ -187,7 +187,10 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 - 🟧 **D5. Filters.** Every filter narrows; within one filter a record passes when it matches any
   entry, as in `work_item_find`.
   - `kinds`: record kinds or groups. Left out: every kind but `tool_call` and `tokens`, the bulky
-    ones, which are asked for by name.
+    ones, which are asked for by name (Owner's Q3). Agent learns of them four ways: the tool's
+    description lists every kind and group and says these two come only when named; an answer
+    that left them out says how many matched (`left_out: {tool_call: 412, tokens: 9}`); the
+    retrospective skill uses `tool_call` for R11 and R12; and `tools` is checked as below.
   - `ids`: records by id, or by event id (every record of that event). With `ids`, `kinds` left out
     means every kind, so an occurrence's trace ids find their `tool_call`. The answer lists
     `not_records`: each id that gives no record, and why ("a PreToolUse trace", "a legacy
@@ -222,7 +225,9 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   - `text`: words that must each appear, without case, in the record's full texts (not the cut
     ones).
   - `accepted` (verdicts, skips, label checks), `failed` (tool calls, reviewer calls),
-    `report_kinds`, `tools` (tool calls, complaints).
+    `report_kinds`, `tools` (tool calls, complaints). `count_by: "tool"` lists the tools that were
+    called; a name in `tools` that no record has is refused, naming the tools that were called
+    (MCP prefixes cut, old names mapped).
   - An unknown kind, key, id format, step, rule, version, session or retrospective is refused,
     naming what is known, as `work_item_find` refuses an unknown label.
 - 🟧 **D6. Three views.**
@@ -389,9 +394,10 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   creating, not a reading tool".
 - 🟧 **Q2. Records or raw events?** Owner: records (D3), stable and readable, which leave out
   internals; no raw events.
-- 🟧 **Q3. Tool calls of every tool, or only failures and Drillmaster's?** Recommendation: every
-  tool's calls, but only when asked for by name (`kinds: ["tool_call"]`), so a plain query is not
-  flooded. They show how the work was done (R11, R12).
+- 🟧 **Q3. Tool calls of every tool, or only failures and Drillmaster's?** Owner: every tool's
+  calls, only when asked for by name (`kinds: ["tool_call"]`). Owner asked how Agent then knows
+  of them; Owner agreed to the four ways in D5 ("its an agent first tool, so agents should have
+  the biggest say").
 - 🟧 **Q4. Artifacts' content.** Recommendation: out this round; Agent sees the names, and Owner
   the files on the viewer. A later round could read a text artifact (a diff, a test log), bounded.
 - 🟧 **Q5. Should a recorded analysis name the records it rests on** (a new `evidence` field of
@@ -460,7 +466,8 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   do; a cursor with other filters refused; the
   40,000 character bound holds for 200 long records, and a single record of five 8,000-character
   fields with `full: true` comes back alone, cut further, with `cut` saying so; default kinds
-  leave out `tool_call` and `tokens`; `text` finds words past the 500-character cut.
+  leave out `tool_call` and `tokens` and count them in `left_out`; an unknown name in `tools` is
+  refused, naming the tools called; `text` finds words past the 500-character cut.
 - 🟧 **Unit, `records-cache.test.ts`:** a second query after one appended trace projects no plain
   event again (a projection counter, added for the test), and a query for `gate_verdict` does not
   run `ownerInputsOf` (a call counter); after a `work_item_edited` changes a key, the next query
