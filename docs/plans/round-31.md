@@ -99,7 +99,7 @@ summary's per-item numbers (rejections, measures) use the item scope.
 | R3 | Where are gates rejected, by which rule, and why? | verdicts with why and rule | `{retro_items, kinds: ["gate_verdict"], accepted: false, view: "counts", count_by: "rule"}`, then the records |
 | R4 | What did Agent hand in before a rejection: the self check and evidence? | hand-ins | `{kinds: ["gate_submitted"], items: [k], steps: ["1.2"]}` |
 | R5 | Which steps are skipped or asked to be skipped, and why; which skips were declined? | skip requests and decisions | `{retro, kinds: ["skip"]}` |
-| R6 | Where did Owner have to step in, correct after delivery, repeat words, or answer Agent's questions? | Owner's words with their role, answers, undecided whys | `{retro, kinds: ["owner_words"], view: "counts", count_by: "item"}`, then the words; `{retro, kinds: ["owner_question"]}` |
+| R6 | Where did Owner have to step in, correct after delivery, repeat words, or answer Agent's questions? | Owner's words with their role, answers, undecided whys | `{retro, kinds: ["owner_words"], roles: ["input", "answer"], after_delivery: false, view: "counts", count_by: "item"}` (the summary's count), then the words, and the corrections after delivery with `after_delivery: true`; `{retro, kinds: ["owner_question"]}` |
 | R7 | What did the judged measures count, where, and on which events? | occurrences with event ids and why | `{retro_items, kinds: ["measures_judged"]}`, then `{ids: [...]}` |
 | R8 | What impediments, better ways, assumptions and decisions did Agent report? | reports | `{retro, kinds: ["report"], report_kinds: ["impediment", "better_way"]}` |
 | R9 | What did Agent's post mortems say, in full? | post mortems | `{retro, kinds: ["post_mortem"], full: true}` |
@@ -139,8 +139,10 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   kind's own fields.
   - `id`: the event's id when one event gives one record. When one event gives several records,
     or two kinds read the same event, each gets `<event id>#<kind>:<n>` (a tokens read's parts, a
-    report's complaints per tool, a post mortem's complaints, a trace's Owner answers). Ids are
-    unique in the whole record list; a test checks it.
+    report's complaints per tool, a post mortem's complaints, a trace's Owner answers). The
+    event's primary kind keeps the bare id (`report`, `post_mortem`, `tool_call`, `agent_question`;
+    a tokens read's first part); the others take the suffix. Ids are unique in the whole record
+    list; a test checks it.
   - `items`: every work item the record is about. `reviewer_call` names each item it was booked
     to; a start's `labels_checked` and `labels_needed` (which name a key, no item) join the item
     that start made, as `labelRecordsOf` (`app.ts`) does; a record of no item has `[]`.
@@ -169,7 +171,7 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   | `post_mortem` | `post_mortem_written`, author agent only | keep and change, each with refs and text |
   | `measures_judged` | `measures_judged`, `late_measures_judged`, and the `measured` part of a Drillmaster `post_mortem_written` (counted, as round 27 AQ1 kept) | per measure: occurrences with step, event ids and why; error |
   | `owner_words` | `ownerInputsOf` over the prompts, and Owner's `answers` in AskUserQuestion traces | the words, role (start, resume, retrospective, decision, stop, input; `answer` to Agent's question; `drillmaster_answer` to one of Drillmaster's own questions, `state.ownerAsked`, which the summary leaves out of its counts), after_delivery, changed_work_after; for an answer, the question |
-  | `agent_question` | AskUserQuestion traces | the questions with options; the answers Agent filled in itself (`agent_answers`, read from the PreToolUse trace, where the hook puts them), marked as Agent's |
+  | `agent_question` | AskUserQuestion traces | the questions with options; the answers Agent filled in itself (`agent_answers`, read from the PreToolUse trace, where the hook puts them, and once only: when the PostToolUse trace repeats them they are not read again), marked as Agent's |
   | `agent_message` | Stop traces | the message |
   | `tool_call` | PostToolUse and PostToolUseFailure traces | tool (MCP prefix cut, old names mapped), what it did (`whatCallDid`, moved from `workItemPage.ts` to a shared module), failed, exit code; output tail or captures only with `full` |
   | `owner_question` | `owner_asked`, `owner_commented`, `owner_words_judged` | Drillmaster's questions; Owner's comment; what the judge read and the undecided why; error |
@@ -205,9 +207,16 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   - `sessions`: Claude Code session ids.
   - `retro: X`: the records after the retrospective before X, up to and with X itself: the time
     window X's summary covers, `(previous.at, X.at]` (`retroSummary.ts` 51). The retrospective's
-    own talk after X is outside it; `from: X.at` reads that.
+    own talk after X is outside it; `from: X.at` reads that. X must be a retrospective from 0.24
+    on (one with a summary), as `workflow_retrospective({retro_id})` requires; an older one is
+    refused as unknown. The lower bound is any earlier `retrospective_ran`, old ones included, as
+    `retroSummary` takes it.
   - `retro_items: X`: the records of the work items X's summary counts (`retrospective_ran.
-    work_items`), whatever their time. With `retro`, both apply.
+    work_items`, which `deliveredSinceLastRetro` fills), whatever their time. These are delivered
+    items only: an item abandoned in the window is reached with `retro` and
+    `kinds: ["item_abandoned"]`. With `retro`, both apply.
+  - `roles` and `after_delivery` (for `owner_words`): so the summary's count of Owner's words
+    per item (role `input`, not after delivery, plus `answer`) can be found again.
   - `from`, `to`: ISO times, `from` exclusive and `to` inclusive. `retro` with `from` or `to` is
     refused.
   - `text`: words that must each appear, without case, in the record's full texts (not the cut
@@ -223,17 +232,24 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   - `view: "counts"` with `count_by`: `kind`, `item`, `step`, `rule`, `version`, `session`,
     `tool`, `day` (UTC), `report_kind`, `review_kind`: how many matching records fall in each,
     most first, at most 200 rows and then how many more. A record of several items or rules
-    counts once under each. `sum: "tokens"` or `"cost"` adds the sum per row, for `tokens` and
-    `reviewer_call` records. No texts.
-  - `view: "measures"`: one row per delivered work item (from `measureDeliveredItems`): its
+    counts once under each, so such rows can add up to more than `total`, and the answer says so.
+    `sum: "tokens"` or `"cost"` adds the sum per row, for `tokens` and `reviewer_call` records;
+    a cost sum is the known part, with how many records had a model of unknown price. No texts.
+  - `view: "measures"`: one row per delivered work item whose delivery counts (from
+    `measureDeliveredItems`; a delivery after an abandon counts in no measure and is no row): its
     version, delivered at, every measure's value (counted, token and judged), rejections by step
-    and rule, and two time figures:
-    - minutes per step: from the item's first record at the step to its passing verdict or its
-      skip, per step, summed over the item's passes through it;
-    - Owner-gate waits: for each Owner gate, the minutes from its hand-in to its verdict.
+    (named with `stepLabel` in the version it was delivered on) and by rule, and two time figures:
+    - minutes per step: a pass through a step starts at the event that put the item there (the
+      start, the verdict or skip of the step before, a `goes_back`, a `work_item_updated`) and
+      ends at the step's hand-in when its gate is Owner's, else at its passing verdict or its
+      skip. A rejected and handed-in-again gate stays in the same pass. Time between a
+      `work_item_stopped` and the next take-up is left out. Passes through the same step sum.
+    - Owner-gate waits: for each Owner gate, from its hand-in to Owner's words the verdict rests
+      on (the trace `gate_verdict.owner_words` names), or to the verdict when it names none; a
+      rejected Owner gate gives one wait per hand-in.
     Filters `items`, `versions`, `retro_items`, `retro`, `from`, `to` apply (`retro`, `from`, `to`
-    on the delivery time); `sort_by` a measure, most first; `limit` and `next` as for records.
-    Abandoned items are no rows: they count in no measure.
+    on the delivery time); `sort_by` a measure, most first (`delivered_at` by default); `limit`
+    and `next` (D9). Abandoned items are no rows: they count in no measure.
 
 ### Where it reads from
 
@@ -245,15 +261,25 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 - 🟧 **D8. Records are made once per event, the derived lists only when asked for.** The cache per
   log version is cleared by every append (Background), so it cannot carry records from call to
   call.
-  - The record of a plain event (one that needs no other event) is cached per event object in a
-    `WeakMap`: events never change once in memory (they are frozen in check mode), and a dropped
-    event's record goes with it.
+  - The event-local part of a record (id, at, kind, work item ids, step GUID or numbers, version,
+    its own fields, its cut texts) is cached per event object in a `WeakMap`: events never change
+    once in memory (they are frozen in check mode), and a dropped event's part goes with it. When
+    the log is re-read whole (a write by another writer without a repository source,
+    `projectLog.ts` 430-437) the objects are new and the cache fills again once; a sync from the
+    repository keeps the old objects (423-428).
+  - What depends on other events is added at query time, from the query's snapshot: the items'
+    `KEY (wi_...)` labels (a key can change later), step names, the item a start's label check
+    joins, and a staging event's `ignored`.
   - The records that need the whole log (`owner_words` from `ownerInputsOf`, `complaint` from
-    `complaintsByTool`, `view: "measures"` from `measureDeliveredItems`, the step names of a
-    record's version) are made only when the query's kinds or view need them, through
-    `App.pageOf`, so two of them within one log version share the work.
-  - Filters run on the events first (type, work item, time) and only the events that pass are
-    projected, so a query on one item does not project the log.
+    `complaintsByTool`, the rows of `view: "measures"` from `measureDeliveredItems`) are made only
+    when the query's kinds or view need them, from the query's own snapshot, and cached per
+    `snapshot.version` in a cache of the tool's own (not `App.pageOf`, which takes a snapshot of
+    its own), so plain and derived records always come from the same log.
+  - Plain kinds keyed on the event's own `work_item_id` are filtered by type, item and time before
+    projection, so a query on one item does not project the log. Kinds whose items are found
+    otherwise (`owner_words`, whose item `ownerInputsOf` decides; `reviewer_call` and its
+    `work_item_ids`; a start's label checks; `tokens` parts) are filtered by item after
+    projection.
   - Targets, measured on round 28's 108 MB bench log: a query right after one appended trace
     answers in under 500 ms for `{retro, kinds: ["gate_verdict"]}` and under 2 s for
     `{retro, kinds: ["owner_words"]}`; the peak heap grows by under 100 MB over the load. A
@@ -276,9 +302,11 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   - A page stops before the record that would pass 40,000 characters, and says so. A page always
     carries at least its first record: when that record alone passes the bound, its longest
     fields are cut further until it fits, and `cut` says so.
-  - `next`: a cursor when there are more. It holds the last record's `at` and `id`, the snapshot
-    bound (the time of the newest event when the first page was made), and a hash of the
-    filters. A later page reads only records up to that bound, so events appended during the walk
+  - `next`: a cursor when there are more. It holds where the last row was (for records its `at`
+    and `id`; for measure rows the sort value and the work item id), the snapshot bound, and a
+    hash of the filters. The bound is the time of the newest event when the first page was made,
+    with the ids of the events at exactly that time (rarely more than one): a later page reads
+    only records before that time or among those ids, so events appended during the walk
     (Agent's own tool calls among them) never enter it, and `total` stays the same. A cursor with
     other filters is refused. An event imported from another machine during the walk, with a time
     inside it, can be missed; the answer's `as_of` (the bound) says what the walk covers.
@@ -369,9 +397,10 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 - 🟧 **Q6. Should Owner's words outside any work item show** (said in a session on no item, such as
   the retrospective's own talk)? Recommendation: yes; they are Owner's feedback on the workflow,
   and `item_less: true` reads just them.
-- 🟧 **Q7. Time per step in `view: "measures"`** (D6): is "from the first record at the step to its
-  passing verdict or skip" the time Owner wants, or wall time between gates? Recommendation: the
-  former, with Owner-gate waits apart, so a step's time is not inflated by Owner's wait.
+- 🟧 **Q7. Time per step in `view: "measures"`** (D6): a step's time runs from the item reaching it
+  to its hand-in (Owner gate) or passing verdict, without stopped time, and Owner's waits are
+  counted apart. Is that the time Owner wants, or plain wall time between gates?
+  Recommendation: as planned, so a step's time is not inflated by Owner's wait or a parked item.
 
 ## Build order
 
@@ -416,21 +445,29 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   is known; `ids` with no `kinds` finds a `tool_call`, and lists a PreToolUse trace id and a
   legacy id in `not_records`; `counts` with `count_by: "rule"` counts a two-rule verdict under
   both; `sum: "cost"` equals the sum of the records' costs; `measures` rows equal
-  `measureDeliveredItems`, sort, page, and give step minutes and Owner waits that match the
-  fixture's times; paging walks every record once with no repeat and no gap, also when events are
-  appended between pages (they stay out, `total` stays); a cursor with other filters refused; the
+  `measureDeliveredItems` (no row for a delivery after an abandon), sort, page by their own
+  cursor, and give step minutes and Owner waits that match the fixture's times, with a stop in
+  the middle of a step (left out) and a rejected Owner gate (two waits, one pass); paging walks
+  every record once with no repeat and no gap, also when events are appended between pages,
+  one of them at the same millisecond as the bound (they stay out, `total` stays); `items: [k]`
+  finds the prompt that started k, and a reviewer call booked to k and another item; `retro`
+  with a pre-0.24 retrospective refused, which still bounds the next window; `roles: ["input"],
+  after_delivery: false` plus `roles: ["answer"]` count per item as the summary's Owner's words
+  do; a cursor with other filters refused; the
   40,000 character bound holds for 200 long records, and a single record of five 8,000-character
   fields with `full: true` comes back alone, cut further, with `cut` saying so; default kinds
   leave out `tool_call` and `tokens`; `text` finds words past the 500-character cut.
 - 🟧 **Unit, `records-cache.test.ts`:** a second query after one appended trace projects no plain
   event again (a projection counter, added for the test), and a query for `gate_verdict` does not
-  run `ownerInputsOf` (a call counter).
+  run `ownerInputsOf` (a call counter); after a `work_item_edited` changes a key, the next query
+  names the item by its new key (labels are added at query time); a query's derived and plain
+  records come from one snapshot when an event is appended between them.
 - 🟧 **API, `log-tool.test.ts`:** through the MCP call path: the tool is listed and takes no token;
   works off any work item; a not-loaded log is refused with 503, and a folder that is no project
   as `work_item_find` refuses it; the summary's numbers can each be found again with the tool:
   rejections per rule of the summary equal `{retro_items, kinds: ["gate_verdict"], accepted:
-  false, view: "counts", count_by: "rule"}`, and the delivered items equal the `item_delivered`
-  records of `retro`.
+  false, view: "counts", count_by: "rule"}`, and the delivered items equal the rows of
+  `{view: "measures", retro_items}`.
 - 🟧 **API, `find-tools.test.ts`:** a `drillmaster_log` call in a session on a work item does not
   change that item's last activity in `work_item_find`.
 - 🟧 **API, `work-item-tools.test.ts`:** `work_item_status` has `tokens`, `measures` and
