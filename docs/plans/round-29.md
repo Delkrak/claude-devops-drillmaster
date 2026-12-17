@@ -105,7 +105,7 @@ sonnet run. Never Owner's real transcripts or `~/.drillmaster`.
     subagents apart; older versions put them in the main file); and replies dated before the
     session's `session_registered` (a fork's copied history, as checked above; a session registered only at a later hook, because
     no server ran at its start, loses its replies before that).
-  - Replies while the session held no work item are read past and not counted (Q5).
+  - Replies while the session was on no work item (D5) are read past and not counted (Q5).
   - The first read of a transcript without a mark starts at 0. A file shorter than its mark
     (rewritten) restarts the mark at its end and counts nothing.
   - The mark is kept in the events (D4), so it holds across restarts.
@@ -159,20 +159,22 @@ sonnet run. Never Owner's real transcripts or `~/.drillmaster`.
   unavailable reviewers report none (`ScriptedReviewer` may be given usage per answer in tests).
 - 🟧 **D8. The event, on every path.** Right after `review()` settles, before its answer is parsed,
   Drillmaster records `reviewer_used {kind, work_item_ids, key?, usage, unknown_attempts,
-  failed}` in its own lock turn, whatever the call then does with the answer: also for a gate or
+  failed}` in its own lock turn (with no single `work_item_id`, every `reviewer_used` goes to
+  `drillmaster/` in the Drillmaster repository; readers go by `work_item_ids`), whatever the call then does with the answer: also for a gate or
   skip decided meanwhile, an abandoned item, an answer that does not parse, and a stage review
   that fails (today it throws before any lock, app.ts:2019-2024). One helper wraps
   `ports.reviewer.review` for all six call sites. The item:
   - gate, skip and measures calls name their item; measures judging after delivery counts on it;
   - labels: on the item at a gate or skip. At `work_item_start` the item does not exist yet
-    (app.ts:2137-2160): the start's `reviewer_used` carries `key` and no `work_item_id`, exactly
+    (app.ts:2137-2160): the start's `reviewer_used` carries `key` and empty `work_item_ids`, exactly
     like its `labels_checked`, and is booked by the join `labelRecordsOf` already makes for a
     start's label records (review.ts:330-345: the item whose start gives that key, started next
     after them, after the previous start with that key), factored into one helper both use. So the
     calls of a start that was refused and then retried go on the item it finally made, as its label
     records do; a start no item joins (`recordsOfNoItem`) is not counted;
-  - Owner's words: on the items whose questions it read, shared evenly; a reading only about the
-    staged change is not counted;
+  - Owner's words: `work_item_ids` names the items whose questions it read; the event keeps the
+    whole usage once, and readers book an equal share on each item named. A reading only about the
+    staged change names none and is not counted; a mixed one is shared by its items alone;
   - the stage review: outside work items, so recorded but not counted (Q5).
 
 ### Cost
@@ -219,7 +221,8 @@ sonnet run. Never Owner's real transcripts or `~/.drillmaster`.
     "partial: started before Drillmaster counted tokens" for such items. The existing estimate in
     the gathered timeline ("~k tok", timeline.ts `formatTokens`) is labelled "estimated from the
     text" so it is not taken for the counted figure.
-  - The project: a running total over its work items, Agent and Drillmaster. Shown on the viewer's
+  - The project: a running total over its work items, Agent and Drillmaster, after-delivery parts
+    included (as on the item pages). Shown on the viewer's
     work items page header and in `workflow_get`'s overview.
   - Scoreboards (changes page, its label map in ChangesPage.tsx, `workflow_get`, the retrospective
     summary) show the four measures like the others.
@@ -243,7 +246,9 @@ sonnet run. Never Owner's real transcripts or `~/.drillmaster`.
 - 🟧 **Q4. Keeping the transcript paths.** Owner: in the events (D3), so a crashed session is
   counted after a restart too. The paths go into the Drillmaster repository, as
   `project_initialized.dir` already does.
-- 🟧 **Q5. Work outside work items.** Owner: "stuff outside work items should not be counted". The
+- 🟧 **Q5. Work outside work items.** Owner: "stuff outside work items should not be counted". A
+  session is on an item from its take-up until it takes up another or stops it; a delivered or
+  abandoned item stays the session's item (so Q1's after-delivery replies are on it). The
   reply that calls `work_item_start`, research before it, replies after `work_item_stop`, and
   Drillmaster's calls outside items (the stage review) are not counted; there is no project share
   (D5, D6, D8, D11).
@@ -319,8 +324,9 @@ Tests first in each step.
 
 - 🟧 A sandbox (`server/scripts/sandbox.mjs`, `--reviewer claude`) on this PR's build. Owner's
   guide: do some research, then start an item, let Agent run a subagent, pass a Drillmaster gate,
-  deliver, ask for one correction, then stop. The item page shows Agent's and Drillmaster's tokens
+  deliver, ask for one correction, then end the session (`/exit`). The item page shows Agent's and Drillmaster's tokens
   and cost, by model and kind, with the correction under "after delivery"; the research before the
   start is counted nowhere; the project total is the item's; the scoreboard shows the four measures
-  on one item. Kill a second session mid-turn, restart the server, start a new session: the killed
-  session's replies on its item appear.
+  on one item. Then start a second item in a new session and close its window mid-turn; restart the
+  sandbox's server (`node server/scripts/sandbox.mjs stop`, then `start`) and open a new session:
+  the closed session's replies on its item appear.
