@@ -444,9 +444,10 @@ Found while building; each says what changed against the approved plan.
 - 🟩 **A10. Tests of the plan not built,** though their behaviour is: a ref deleted between the
   listing and the read; SessionStart with a hanging remote; `movePin` racing a load retry; the
   measures judgement while not loaded; the git process count with 200 artifacts; a hand-in during
-  an artifact removal; the lock-order race; two writers' tie after a restart; a branch another
-  machine merged not recreated, and a late branch delete; a hook from a 0.24 build after the
-  first trim. They stay 🟥 above where a whole item is unbuilt.
+  an artifact removal; the lock-order race; two writers' tie after a restart; a late branch delete; a hook from a 0.24 build after the
+  first trim. They stay 🟥 above where a whole item is unbuilt. Built after Owner's test, on Owner's ask: a branch
+  another machine merged and deleted without this machine's last events is not brought back, and
+  those events reach main (`test/api/local-buffer.test.ts`).
 - 🟩 **A11. Bench results** (108 MB `events.jsonl`, 1000 items, this Windows machine): a load from
   the clone 2.6 s (target 5 s); the first start with the old file 7.0 s (target 10 s); the first
   trim 3.4 s to fetch and check plus 0.8 s to rewrite, with the longest append wait 0.7 s. Peak
