@@ -5,7 +5,7 @@ changed since the version Owner last saw; 🟩 built.
 
 ## Summary: what changes for you
 
-- 🟧 **One new read-only tool, `drillmaster_log`**, lets Agent read the project's whole record:
+- 🟧 **One new read-only tool, `query_logs`**, lets Agent read the project's whole record:
   every gate hand-in and verdict, skip, report, label check, Owner's chat words, Agent's end-of-turn
   messages, tool calls and their failures, post mortems, judged measures, tokens, reviewer calls,
   workflow versions and their staged changes and hand-ins, and past retrospectives. It filters by
@@ -94,7 +94,7 @@ summary's per-item numbers (rejections, measures) use the item scope.
 
 | # | Question | Data | Query (see D5, D6) |
 |---|---|---|---|
-| R1 | What came in, what got done, abandoned, stopped, and on which versions? | item records, scoreboards | summary; `drillmaster_log({retro, kinds: ["item"]})` |
+| R1 | What came in, what got done, abandoned, stopped, and on which versions? | item records, scoreboards | summary; `query_logs({retro, kinds: ["item"]})` |
 | R2 | Did each version applied since do what Owner expected? | version note, scoreboard, per-item measure values | `workflow_get({version})`; `{view: "measures", versions: [v]}` |
 | R3 | Where are gates rejected, by which rule, and why? | verdicts with why and rule | `{retro_items, kinds: ["gate_verdict"], accepted: false, view: "counts", count_by: "rule"}`, then the records |
 | R4 | What did Agent hand in before a rejection: the self check and evidence? | hand-ins | `{kinds: ["gate_submitted"], items: [k], steps: ["1.2"]}` |
@@ -118,13 +118,12 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
 ### The query surface
 
-- 🟧 **D1. One new tool, `drillmaster_log`, plus small additions to `work_item_status`.**
+- 🟧 **D1. One new tool, `query_logs`, plus small additions to `work_item_status`.**
   A general tool covers every question above with one set of filters, where extending each
   existing tool would add a filter set to each and still leave the cross-item questions (R3, R6,
   R8, R11) without a home. `work_item_find`, `work_item_status`, `workflow_get` and
-  `workflow_find` keep what they do; `drillmaster_log` is for history. The name follows
-  `drillmaster_upgrade` (Drillmaster-wide), and "log" is the word the tools already use for the
-  record ("a summary built from the log"). See Q1.
+  `workflow_find` keep what they do; `query_logs` is for history. The name is Owner's (Q1): a
+  verb and a noun, and it says the tool queries rather than reads one thing.
 - 🟧 **D2. It is read-only and Drillmaster's own.** It takes no token, as `work_item_find` takes
   none, and works in any session, on or off a work item. It writes no event, never reads Owner's
   words, and never calls the reviewer.
@@ -354,10 +353,10 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   as in `view: "measures"`, with the judged occurrences per measure: step, why, event ids; none
   for an open or abandoned item), and `post_mortem` (Agent's keep and change in full, as
   recorded). Its `{step}` / `{stage}` captured traces stay as they are; the description points to
-  `drillmaster_log` for history across steps and items.
+  `query_logs` for history across steps and items.
 - 🟧 **D13. `workflow_retrospective({})`** returns, beside its summary, `query: {retro: "<id>",
   retro_items: "<id>"}`, and its note says to read the evidence behind a line with
-  `drillmaster_log` and those filters. The tool description says the same. The summary's lines
+  `query_logs` and those filters. The tool description says the same. The summary's lines
   keep their item ids.
 - 🟧 **D14. No change** to `workflow_get`, `workflow_find`, `work_item_find` (beyond D2's
   `DRILLMASTER_TOOL`), `workflow_stage`: they already answer what they are for.
@@ -366,7 +365,7 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
 - 🟧 **D15. `skills/retrospective/SKILL.md` step 3 becomes "Read the evidence"**: before Agent
   explains a number of the summary or proposes a change, it reads the records behind it with
-  `drillmaster_log`, `retro` for what happened in the window and `retro_items` for the counted
+  `query_logs`, `retro` for what happened in the window and `retro_items` for the counted
   items' numbers, starting with `view: "counts"`, then the records. The skill lists R1 to R17 as
   a short checklist, each with its query, and says: every proposal says in its text which items
   (keys) and records it rests on, and when the evidence is thin (few items). It keeps "changes
@@ -386,8 +385,8 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
 ## Open questions for Owner
 
-- 🟧 **Q1. The tool's name.** Recommendation: `drillmaster_log`. Alternatives: `workflow_history`,
-  `work_item_history` (but it covers more than items), `drillmaster_query`.
+- 🟧 **Q1. The tool's name.** Owner: `query_logs`, "it looks like its a query tool you are
+  creating, not a reading tool".
 - 🟧 **Q2. Records or raw events?** Recommendation: records (D3), stable and readable, which
   leave out internals. Raw events would show everything as stored, but their shapes changed
   across versions and carry legacy and secret fields.
@@ -416,7 +415,7 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
    per-event cache and the derived lists (D8), the text cut (D9).
 4. 🟧 `core/logQuery.ts`: filters (D5), views (D6), paging, the cursor and the size bound (D9),
    refusals.
-5. 🟧 `app.ts`: the `drillmaster_log` tool definition, its zod arguments, its case;
+5. 🟧 `app.ts`: the `query_logs` tool definition, its zod arguments, its case;
    `DRILLMASTER_TOOL` and `READ_ONLY_TOOLS` (D2); `work_item_status` additions (D12);
    `workflow_retrospective` `query` and note (D13).
 6. 🟧 The retrospective skill (D15), README and concept text (D17).
@@ -474,12 +473,12 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   rejections per rule of the summary equal `{retro_items, kinds: ["gate_verdict"], accepted:
   false, view: "counts", count_by: "rule"}`, and the delivered items equal the rows of
   `{view: "measures", retro_items}`.
-- 🟧 **API, `find-tools.test.ts`:** a `drillmaster_log` call in a session on a work item does not
+- 🟧 **API, `find-tools.test.ts`:** a `query_logs` call in a session on a work item does not
   change that item's last activity in `work_item_find`.
 - 🟧 **API, `work-item-tools.test.ts`:** `work_item_status` has `tokens`, `measures` and
   `post_mortem` for a delivered item, and no `measures` for an open one.
 - 🟧 **API, `retro-light.test.ts`:** `workflow_retrospective({})` returns `query` with its id; the
-  note names `drillmaster_log`.
+  note names `query_logs`.
 - 🟧 **Contract tests:** `markdown-descriptions.test.ts` and the tool-list tests include the new
   tool; the shim lists it.
 - 🟧 **The issue's "done when":** a test on the fixture, after its second retrospective, answers
