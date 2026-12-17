@@ -136,6 +136,8 @@ describe("Owner's acceptance in Owner's own words", () => {
     const reading = ownerWordsReadings().at(-1)!.prompt
     expect(reading).toContain('spec A: CSV export')
     expect(reading).not.toContain('a customer is waiting')
+    // The reading is a reviewer call on the work item whose gate it read Owner's words for (issue #69).
+    expect((await events()).findLast((event) => event.type === 'reviewer_used' && event.kind === 'owner_words')).toMatchObject({ work_item_ids: ['wi_1'], failed: false })
     expect((await events()).find((event) => event.type === 'gate_verdict' && event.stage === 1 && event.step === 2)).toMatchObject({
       accepted: true,
       by: 'owner',

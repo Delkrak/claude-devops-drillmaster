@@ -1,4 +1,5 @@
 import type { Artifact, DrillmasterEvent } from './core/events.js'
+import type { UsageBucket } from './core/tokens.js'
 
 export interface EventStore {
   append(projectId: string, event: DrillmasterEvent): Promise<void>
@@ -35,6 +36,24 @@ export interface ReviewRequest {
 
 export interface ReviewResult {
   answer: unknown
+  /**
+   * The tokens the call used, failed attempts before it included (issue #69). Undefined from a
+   * reviewer that can't tell; [] from one that used none.
+   */
+  usage?: UsageBucket[]
+  /** Attempts before it whose tokens are not known: a timeout, or a reviewer that could not run. */
+  unknownAttempts?: number
+}
+
+/** A review that failed, with the tokens its attempts used: those that answered, and how many did not (issue #69). */
+export class ReviewerFailure extends Error {
+  constructor(
+    message: string,
+    readonly usage: UsageBucket[],
+    readonly unknownAttempts: number,
+  ) {
+    super(message)
+  }
 }
 
 export interface Reviewer {
