@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { AfterStep, RemovedStage, StepProcess } from '../../types'
 import { firstSentencePlain, InlineMarkdown, Markdown } from '../../ui/Markdown'
+import { TextDiff } from '../../ui/TextDiff'
 import { readsLabelsTip } from '../labelWords'
 
 // One stage as an archival timetable card: a filled stone band on top (its number, name, purpose,
@@ -50,6 +51,38 @@ const styles = stylex.create({
     borderBottomColor: colors.rule,
     borderTopLeftRadius: shape.radiusLg,
     borderTopRightRadius: shape.radiusLg,
+  },
+  stageTopNew: {
+    backgroundColor: colors.diffAddedTint,
+    boxShadow: `inset 3px 0 0 ${colors.diffAdded}`,
+  },
+  stageTopChanged: {
+    boxShadow: `inset 3px 0 0 ${colors.line}`,
+  },
+  stageTopRemoved: {
+    backgroundColor: colors.diffRemovedTint,
+    boxShadow: `inset 3px 0 0 ${colors.diffRemoved}`,
+  },
+  stageWasList: {
+    display: 'grid',
+    rowGap: '3px',
+    marginTop: space.xs,
+    paddingLeft: space.md,
+    borderLeftWidth: '2px',
+    borderLeftStyle: 'dashed',
+    borderLeftColor: colors.panelRule,
+  },
+  stageWasLine: {
+    margin: 0,
+    fontSize: font.sizeXs,
+    color: colors.dim,
+    lineHeight: 1.4,
+  },
+  stageWasTag: {
+    fontWeight: font.weightHeavy,
+    letterSpacing: '0.06em',
+    textTransform: 'uppercase',
+    marginRight: space.xs,
   },
   stageNumber: {
     fontSize: '34px',
@@ -220,6 +253,19 @@ const styles = stylex.create({
     paddingLeft: space.sm,
     paddingRight: space.xl,
     minHeight: '56px',
+    backgroundColor: colors.diffRemovedTint,
+    boxShadow: `inset 3px 0 0 ${colors.diffRemoved}`,
+  },
+  removedNumber: {
+    color: colors.diffRemovedInk,
+    backgroundColor: colors.diffRemovedBg,
+    borderColor: colors.diffRemovedBorder,
+  },
+  removedName: {
+    color: colors.diffRemovedInk,
+    textDecoration: 'line-through',
+    textDecorationColor: colors.diffRemoved,
+    textDecorationThickness: '1.5px',
   },
   line1: {
     display: 'flex',
@@ -293,6 +339,26 @@ const styles = stylex.create({
     paddingBlock: '1px',
     whiteSpace: 'nowrap',
   },
+  markNew: {
+    color: colors.surface,
+    borderColor: colors.diffAdded,
+    backgroundColor: colors.diffAdded,
+  },
+  markChanged: {
+    color: colors.surface,
+    borderColor: colors.line,
+    backgroundColor: colors.line,
+  },
+  markRemoved: {
+    color: colors.surface,
+    borderColor: colors.diffRemoved,
+    backgroundColor: colors.diffRemoved,
+  },
+  markMoved: {
+    color: colors.line,
+    borderColor: colors.panelRule,
+    backgroundColor: colors.surfaceBand,
+  },
   caption: {
     margin: 0,
     fontSize: '14px',
@@ -349,7 +415,7 @@ const styles = stylex.create({
     textOverflow: 'ellipsis',
   },
   readingLineBelowStaged: {
-    top: { default: '128px', [TOP_BAR]: `calc(${shape.headerHeight} + 128px)` },
+    top: { default: '152px', [TOP_BAR]: `calc(${shape.headerHeight} + 152px)` },
   },
   readingStage: {
     color: colors.dim,
@@ -375,6 +441,18 @@ const styles = stylex.create({
     display: 'grid',
     rowGap: space.lg,
   },
+  specBoxNew: {
+    backgroundColor: colors.diffAddedTint,
+    borderColor: colors.diffAddedBorder,
+    borderLeftWidth: '3px',
+    borderLeftColor: colors.diffAdded,
+  },
+  specBoxChanged: {
+    backgroundColor: colors.surface,
+    borderColor: colors.panelRule,
+    borderLeftWidth: '3px',
+    borderLeftColor: colors.line,
+  },
   specBoxInset: {
     marginTop: space.xs,
     marginBottom: space.lg,
@@ -385,9 +463,85 @@ const styles = stylex.create({
     display: 'grid',
     rowGap: space.lg,
   },
+  metaDiffList: {
+    margin: 0,
+    padding: 0,
+    listStyle: 'none',
+    display: 'grid',
+    rowGap: space.xs,
+  },
+  metaDiffRow: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'baseline',
+    columnGap: space.sm,
+    rowGap: '2px',
+    fontSize: font.sizeSm,
+    lineHeight: 1.45,
+  },
+  metaDiffLabel: {
+    color: colors.dim,
+    fontSize: '11px',
+    fontWeight: font.weightHeavy,
+    letterSpacing: '0.08em',
+    textTransform: 'uppercase',
+    minWidth: '76px',
+  },
+  metaDiffOld: {
+    backgroundColor: colors.diffRemovedBg,
+    color: colors.diffRemovedInk,
+    textDecoration: 'line-through',
+    textDecorationColor: colors.diffRemoved,
+    borderRadius: '3px',
+    paddingInline: '5px',
+    paddingBlock: '1px',
+  },
+  metaDiffArrow: {
+    color: colors.dim,
+    fontWeight: font.weightBold,
+  },
+  metaDiffNew: {
+    backgroundColor: colors.diffAddedBg,
+    color: colors.diffAddedInk,
+    fontWeight: font.weightBold,
+    borderRadius: '3px',
+    paddingInline: '5px',
+    paddingBlock: '1px',
+  },
+  changesFooter: {
+    ...hairline,
+    paddingTop: space.sm,
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+    fontSize: font.sizeXs,
+    color: colors.dim,
+  },
+  changesExpandBtn: {
+    fontFamily: font.sans,
+    fontSize: font.sizeXs,
+    fontWeight: font.weightBold,
+    color: { default: colors.accent, ':hover': colors.line },
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    borderStyle: 'none',
+    padding: 0,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+    outlineOffset: '2px',
+  },
   block: {
     display: 'grid',
     rowGap: space.md,
+  },
+  blockChanged: {
+    paddingLeft: space.md,
+    borderLeftWidth: '2px',
+    borderLeftStyle: 'solid',
+    borderLeftColor: colors.line,
   },
   policiesBlock: {
     display: 'grid',
@@ -398,6 +552,10 @@ const styles = stylex.create({
     paddingTop: space.lg,
     display: 'grid',
     rowGap: space.md,
+  },
+  policySectionFirst: {
+    borderTopWidth: 0,
+    paddingTop: 0,
   },
   blockHeader: {
     display: 'flex',
@@ -438,7 +596,12 @@ const styles = stylex.create({
   wasBlock: {
     display: 'grid',
     rowGap: space.xs,
-    paddingTop: space.xs,
+    marginTop: space.xs,
+    paddingLeft: space.md,
+    paddingBlock: '2px',
+    borderLeftWidth: '2px',
+    borderLeftStyle: 'dashed',
+    borderLeftColor: colors.panelRule,
   },
   wasLabel: {
     margin: 0,
@@ -477,6 +640,62 @@ const styles = stylex.create({
     gridTemplateColumns: 'minmax(44px, max-content) minmax(0, 65ch)',
     columnGap: space.md,
     alignItems: 'baseline',
+  },
+  ruleNew: {
+    backgroundColor: colors.diffAddedTint,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.diffAddedBorder,
+    borderLeftWidth: '3px',
+    borderLeftColor: colors.diffAdded,
+    borderRadius: '4px',
+    paddingBlock: space.sm,
+    paddingInline: space.md,
+  },
+  ruleChanged: {
+    backgroundColor: colors.surface,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.panelRule,
+    borderLeftWidth: '3px',
+    borderLeftColor: colors.line,
+    borderRadius: '4px',
+    paddingBlock: space.sm,
+    paddingInline: space.md,
+  },
+  ruleChangedCompact: {
+    backgroundColor: colors.surface,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.rule,
+    borderRadius: '4px',
+    paddingBlock: space.sm,
+    paddingInline: space.md,
+  },
+  ruleRemoved: {
+    backgroundColor: colors.diffRemovedTint,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.diffRemovedBorder,
+    borderLeftWidth: '3px',
+    borderLeftColor: colors.diffRemoved,
+    borderRadius: '4px',
+    paddingBlock: space.sm,
+    paddingInline: space.md,
+  },
+  ruleRemovedText: {
+    color: colors.diffRemovedInk,
+    textDecoration: 'line-through',
+    textDecorationColor: colors.diffRemoved,
+  },
+  checkedByDiff: {
+    display: 'flex',
+    alignItems: 'baseline',
+    gap: '4px',
+    color: colors.line,
+    fontSize: font.sizeXs,
+    fontWeight: font.weightMedium,
+    lineHeight: 1.45,
   },
   ruleNumber: {
     fontFamily: font.mono,
@@ -558,7 +777,7 @@ const styles = stylex.create({
   stopApprove: { fill: colors.surface, stroke: colors.sand, strokeWidth: '2.2px', strokeLinejoin: 'round' },
   reviewRing: { fill: colors.surface, stroke: colors.line, strokeWidth: '1.6px' },
   reviewCore: { fill: colors.line },
-  stopRemoved: { fill: colors.surface, stroke: colors.dim, strokeWidth: '1.6px', strokeDasharray: '3 3' },
+  stopRemoved: { fill: colors.diffRemovedTint, stroke: colors.diffRemoved, strokeWidth: '2px', strokeDasharray: '3 2' },
 })
 
 export const stepAnchorId = (guid: string) => `step-${guid}`
@@ -692,47 +911,13 @@ type RuleEntry =
   | { kind: 'live'; rule: StepProcess['rules'][number]; mark: 'new' | 'changed' | null; was: StepProcess['rules'][number] | null }
   | { kind: 'removed'; rule: StepProcess['rules'][number] }
 
-/** Reusable step specification body: Instruction (markdown + optional diff) and independent Policy sections. */
-export function StepSpecBody({
-  process,
-  before = null,
-  nameBefore = null,
-  actions,
-  framed = true,
-  inset = false,
-  instructionTestId = 'step-process',
-}: {
-  process: StepProcess
-  before?: StepProcess | null
-  nameBefore?: string | null
-  actions?: ReactNode
-  framed?: boolean
-  inset?: boolean
-  instructionTestId?: string
-}) {
-  const instructionBefore = before && before.instruction !== process.instruction ? before.instruction : null
-  return (
-    <div {...stylex.props(framed ? styles.specBox : styles.specBare, framed && inset && styles.specBoxInset)}>
-      <div {...stylex.props(styles.block)} data-testid={instructionTestId}>
-        <div {...stylex.props(styles.blockHeader)}>
-          <p {...stylex.props(styles.blockLabel)}>Instruction</p>
-          {actions && <div {...stylex.props(styles.blockActions)}>{actions}</div>}
-        </div>
-        <Markdown text={process.instruction} />
-        {(nameBefore || instructionBefore) && (
-          <div {...stylex.props(styles.wasBlock)}>
-            <p {...stylex.props(styles.wasLabel)}>Was</p>
-            {nameBefore && <p {...stylex.props(styles.wasName)}>{nameBefore}</p>}
-            {instructionBefore && <Markdown text={instructionBefore} dim struck />}
-          </div>
-        )}
-      </div>
-      <Policies process={process} before={before} />
-    </div>
-  )
+interface StepMetaDiff {
+  label: string
+  was: string
+  now: string
 }
 
-export function Policies({ process, before }: { process: StepProcess; before: StepProcess | null }) {
+function ruleEntriesOf(process: StepProcess, before: StepProcess | null): RuleEntry[] {
   const beforeByRef = new Map((before?.rules ?? []).map((rule) => [rule.ref, rule]))
   const currentRefs = new Set(process.rules.map((rule) => rule.ref))
   const entries: RuleEntry[] = process.rules.map((rule) => {
@@ -747,13 +932,194 @@ export function Policies({ process, before }: { process: StepProcess; before: St
       if (!currentRefs.has(old.ref)) entries.push({ kind: 'removed', rule: old })
     }
   }
+  return entries
+}
+
+function gateSummary(gate: StepProcess['gate'], when: string | null): string {
+  const base = STOP_TIPS[stopKindOf(gate, when)]
+  return when ? `${base} (only when ${when})` : base
+}
+
+function skipSummary(skippable: StepProcess['skippable']): string {
+  if (!skippable) return 'not skippable'
+  return skippable === 'owner' ? 'Owner decides' : `${BY_WORDS[skippable]} decides`
+}
+
+function stepMetaDiffsOf(step: ShownStep): StepMetaDiff[] {
+  const before = step.was
+  if (!before) return []
+  const diffs: StepMetaDiff[] = []
+  if (before.name !== step.name) {
+    diffs.push({ label: 'Name', was: before.name, now: step.name })
+  }
+  if (before.gate !== step.gate || before.when !== step.process.when) {
+    diffs.push({ label: 'Gate', was: gateSummary(before.gate, before.when), now: gateSummary(step.gate, step.process.when) })
+  }
+  if (before.report.join('\0') !== step.process.report.join('\0')) {
+    diffs.push({
+      label: 'Reports',
+      was: before.report.length ? before.report.join(', ') : 'none',
+      now: step.process.report.length ? step.process.report.join(', ') : 'none',
+    })
+  }
+  if (before.skippable !== step.process.skippable) {
+    diffs.push({ label: 'Skippable', was: skipSummary(before.skippable), now: skipSummary(step.process.skippable) })
+  }
+  if (before.update !== step.process.update) {
+    diffs.push({
+      label: 'Updates',
+      was: before.update ? UPDATE_WORDS[before.update] : 'default',
+      now: step.process.update ? UPDATE_WORDS[step.process.update] : 'default',
+    })
+  }
+  return diffs
+}
+
+function MetaDiffs({ diffs }: { diffs: readonly StepMetaDiff[] }) {
+  if (diffs.length === 0) return null
+  return (
+    <ul {...stylex.props(styles.metaDiffList)} data-testid="step-meta-diffs">
+      {diffs.map((diff) => (
+        <li key={diff.label} {...stylex.props(styles.metaDiffRow)}>
+          <span {...stylex.props(styles.metaDiffLabel)}>{diff.label}</span>
+          <span {...stylex.props(styles.metaDiffOld)}>{diff.was}</span>
+          <span {...stylex.props(styles.metaDiffArrow)} aria-hidden>
+            →
+          </span>
+          <span {...stylex.props(styles.metaDiffNew)}>{diff.now}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function markStyleOf(label: string) {
+  if (label === 'new') return styles.markNew
+  if (label === 'changed') return styles.markChanged
+  if (label === 'removed') return styles.markRemoved
+  return styles.markMoved
+}
+
+/** Reusable step specification body: Instruction (markdown + optional diff) and independent Policy sections. */
+export function StepSpecBody({
+  process,
+  before = null,
+  nameBefore = null,
+  metaDiffs = [],
+  tone,
+  actions,
+  framed = true,
+  inset = false,
+  instructionTestId = 'step-process',
+}: {
+  process: StepProcess
+  before?: StepProcess | null
+  nameBefore?: string | null
+  metaDiffs?: readonly StepMetaDiff[]
+  tone?: 'new' | 'changed'
+  actions?: ReactNode
+  framed?: boolean
+  inset?: boolean
+  instructionTestId?: string
+}) {
+  const instructionBefore = before && before.instruction !== process.instruction ? before.instruction : null
+  const showNameInWas = Boolean(nameBefore && !metaDiffs.some((diff) => diff.label === 'Name'))
+  return (
+    <div
+      {...stylex.props(
+        framed ? styles.specBox : styles.specBare,
+        framed && inset && styles.specBoxInset,
+        framed && tone === 'new' && styles.specBoxNew,
+      )}
+    >
+      <MetaDiffs diffs={metaDiffs} />
+      <div {...stylex.props(styles.block, Boolean(instructionBefore) && styles.blockChanged)} data-testid={instructionTestId}>
+        <div {...stylex.props(styles.blockHeader)}>
+          <p {...stylex.props(styles.blockLabel)}>Instruction</p>
+          {instructionBefore && <span {...stylex.props(styles.mark, styles.markChanged)}>changed</span>}
+          {actions && <div {...stylex.props(styles.blockActions)}>{actions}</div>}
+        </div>
+        {showNameInWas && <p {...stylex.props(styles.wasName)}>{nameBefore}</p>}
+        {instructionBefore ? <TextDiff before={instructionBefore} after={process.instruction} testId="instruction-diff" /> : <Markdown text={process.instruction} />}
+      </div>
+      <Policies process={process} before={before} />
+    </div>
+  )
+}
+
+/** Compact folded-in diff for a changed step: shows ONLY what actually changed, hiding unchanged instruction & rules. */
+function StepChangesOnly({
+  step,
+  metaDiffs,
+  onExpand,
+}: {
+  step: ShownStep
+  metaDiffs: readonly StepMetaDiff[]
+  onExpand: () => void
+}) {
+  const before = step.was ?? null
+  if (!before) return null
+  const instructionBefore = before.instruction !== step.process.instruction ? before.instruction : null
+  const allRuleEntries = ruleEntriesOf(step.process, before)
+  const changedRuleCount = allRuleEntries.filter((entry) => entry.kind === 'removed' || entry.mark !== null).length
+  const unchangedRuleCount = allRuleEntries.filter((entry) => entry.kind === 'live' && entry.mark === null).length
+
+  if (metaDiffs.length === 0 && !instructionBefore && changedRuleCount === 0) return null
+
+  const hiddenParts: string[] = []
+  if (!instructionBefore) hiddenParts.push('unchanged instruction')
+  if (unchangedRuleCount > 0) hiddenParts.push(`${unchangedRuleCount} unchanged ${unchangedRuleCount === 1 ? 'rule' : 'rules'}`)
+  const hasTopContent = metaDiffs.length > 0 || Boolean(instructionBefore)
+
+  return (
+    <div {...stylex.props(styles.specBox, styles.specBoxInset, styles.specBoxChanged)} data-testid="step-changes-summary">
+      <MetaDiffs diffs={metaDiffs} />
+      {instructionBefore && (
+        <div {...stylex.props(styles.block)} data-testid="step-process">
+          <div {...stylex.props(styles.blockHeader)}>
+            <p {...stylex.props(styles.blockLabel)}>Instruction</p>
+            <span {...stylex.props(styles.mark, styles.markChanged)}>changed</span>
+          </div>
+          <TextDiff before={instructionBefore} after={step.process.instruction} testId="instruction-diff" />
+        </div>
+      )}
+      {changedRuleCount > 0 && <Policies process={step.process} before={before} onlyChanges noFirstHairline={!hasTopContent} />}
+      {hiddenParts.length > 0 && (
+        <div {...stylex.props(styles.changesFooter)}>
+          <span>Showing changes only · {hiddenParts.join(' and ')} hidden</span>
+          <button type="button" onClick={onExpand} {...stylex.props(styles.changesExpandBtn)}>
+            show full step ›
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function Policies({
+  process,
+  before,
+  onlyChanges = false,
+  noFirstHairline = false,
+}: {
+  process: StepProcess
+  before: StepProcess | null
+  onlyChanges?: boolean
+  noFirstHairline?: boolean
+}) {
+  const allEntries = ruleEntriesOf(process, before)
+  const entries = onlyChanges ? allEntries.filter((entry) => entry.kind === 'removed' || entry.mark !== null) : allEntries
 
   if (entries.length === 0) return null
   const policies = [...new Set(entries.map((entry) => entry.rule.policy))]
   return (
     <div {...stylex.props(styles.policiesBlock)} data-testid="step-policies" aria-label="policies its work must meet">
-      {policies.map((policy) => (
-        <section key={policy} {...stylex.props(styles.policySection)} aria-label={`policy ${policy}`}>
+      {policies.map((policy, policyIndex) => (
+        <section
+          key={policy}
+          {...stylex.props(styles.policySection, noFirstHairline && policyIndex === 0 && styles.policySectionFirst)}
+          aria-label={`policy ${policy}`}
+        >
           <p {...stylex.props(styles.blockLabel)} data-testid="policy-name">
             Policy: {policy}
           </p>
@@ -764,15 +1130,17 @@ export function Policies({ process, before }: { process: StepProcess; before: St
                 const { rule } = entry
                 if (entry.kind === 'removed') {
                   return (
-                    <li key={`gone-${rule.ref}`} {...stylex.props(styles.rule, styles.faded)} data-testid="rule">
+                    <li key={`gone-${rule.ref}`} {...stylex.props(styles.rule, styles.ruleRemoved)} data-testid="rule">
                       <span {...stylex.props(styles.ruleNumber)} data-testid="rule-number">
                         §{rule.id}
                       </span>
                       <div {...stylex.props(styles.ruleBody)}>
                         <div {...stylex.props(styles.ruleMarkRow)}>
-                          <span {...stylex.props(styles.mark)}>removed</span>
+                          <span {...stylex.props(styles.mark, styles.markRemoved)}>removed</span>
                         </div>
-                        <Markdown text={rule.rule} dim struck />
+                        <div {...stylex.props(styles.ruleRemovedText)}>
+                          <Markdown text={rule.rule} />
+                        </div>
                         <p {...stylex.props(styles.checkedBy)} data-testid="rule-checked-by">
                           ✓ {rule.verified_by}
                         </p>
@@ -783,27 +1151,39 @@ export function Policies({ process, before }: { process: StepProcess; before: St
                 const oldText = entry.was && entry.was.rule !== rule.rule ? entry.was.rule : null
                 const oldChecked = entry.was && entry.was.verified_by !== rule.verified_by ? entry.was.verified_by : null
                 return (
-                  <li key={`live-${rule.ref}`} {...stylex.props(styles.rule)} data-testid="rule">
+                  <li
+                    key={`live-${rule.ref}`}
+                    {...stylex.props(
+                      styles.rule,
+                      entry.mark === 'new' && styles.ruleNew,
+                      entry.mark === 'changed' && (onlyChanges ? styles.ruleChangedCompact : styles.ruleChanged),
+                    )}
+                    data-testid="rule"
+                  >
                     <span {...stylex.props(styles.ruleNumber)} data-testid="rule-number">
                       §{rule.id}
                     </span>
                     <div {...stylex.props(styles.ruleBody)}>
                       {entry.mark && (
                         <div {...stylex.props(styles.ruleMarkRow)}>
-                          <span {...stylex.props(styles.mark)}>{entry.mark}</span>
+                          <span {...stylex.props(styles.mark, markStyleOf(entry.mark))}>{entry.mark}</span>
                         </div>
                       )}
-                      <Markdown text={rule.rule} emphasizeFirstSentence />
-                      {oldText && (
-                        <div {...stylex.props(styles.wasBlock)}>
-                          <p {...stylex.props(styles.wasLabel)}>Was</p>
-                          <Markdown text={oldText} dim struck />
-                        </div>
+                      {oldText ? (
+                        <TextDiff before={oldText} after={rule.rule} testId="rule-diff" />
+                      ) : (
+                        <Markdown text={rule.rule} emphasizeFirstSentence />
                       )}
-                      <p {...stylex.props(styles.checkedBy)} data-testid="rule-checked-by">
-                        ✓ {rule.verified_by}
-                        {oldChecked ? ` (was: ${oldChecked})` : ''}
-                      </p>
+                      {oldChecked ? (
+                        <div {...stylex.props(styles.checkedByDiff)} data-testid="rule-checked-by">
+                          <span aria-hidden>✓</span>
+                          <TextDiff before={oldChecked} after={rule.verified_by} compact forceInline testId="rule-checked-by-diff" />
+                        </div>
+                      ) : (
+                        <p {...stylex.props(styles.checkedBy)} data-testid="rule-checked-by">
+                          ✓ {rule.verified_by}
+                        </p>
+                      )}
                     </div>
                   </li>
                 )
@@ -1125,7 +1505,14 @@ export function StageSteps({
   hasStaged = false,
   isRemovedStage = false,
 }: {
-  stage: { n: number; name: string; purpose: string; when: string | null; mark?: 'new' | 'changed' | null }
+  stage: {
+    n: number
+    name: string
+    purpose: string
+    when: string | null
+    mark?: 'new' | 'changed' | null
+    was?: { name: string; purpose: string; when: string | null } | null
+  }
   steps: ShownStep[]
   removed?: { ref: string; name: string }[]
   openSteps: ReadonlySet<string>
@@ -1140,32 +1527,65 @@ export function StageSteps({
   const trackSpecs = trackSpecsOf(rows)
   const stageGuids = steps.map((step) => step.guid)
   const allOpen = stageGuids.length > 0 && stageGuids.every((guid) => openSteps.has(guid))
+  const stageWas = stage.mark === 'changed' ? stage.was ?? null : null
+  const stageNameChanged = Boolean(stageWas && stageWas.name !== stage.name)
+  const stagePurposeChanged = Boolean(stageWas && stageWas.purpose !== stage.purpose)
+  const stageWhenChanged = Boolean(stageWas && stageWas.when !== stage.when)
 
   return (
-    <section id={stageAnchorId(stage.n)} {...stylex.props(styles.stage, isRemovedStage && styles.faded)} data-testid="stage-steps" aria-label={`stage ${stage.n}, ${stage.name}`}>
-      <header {...stylex.props(styles.stageTop)}>
-        <span {...stylex.props(styles.stageNumber, isRemovedStage && styles.struck)} aria-hidden>
+    <section id={stageAnchorId(stage.n)} {...stylex.props(styles.stage)} data-testid="stage-steps" aria-label={`stage ${stage.n}, ${stage.name}`}>
+      <header
+        {...stylex.props(
+          styles.stageTop,
+          stage.mark === 'new' && styles.stageTopNew,
+          stage.mark === 'changed' && styles.stageTopChanged,
+          isRemovedStage && styles.stageTopRemoved,
+        )}
+      >
+        <span {...stylex.props(styles.stageNumber, isRemovedStage && styles.removedName)} aria-hidden>
           {stage.n}
         </span>
         <div {...stylex.props(styles.stageText)}>
           <h2 {...stylex.props(styles.stageHead)}>
-            <span {...stylex.props(styles.stageName, isRemovedStage && styles.struck)}>{stage.name}</span>
+            {stageNameChanged && stageWas ? (
+              <span {...stylex.props(styles.stageName)} data-testid="stage-diff">
+                <TextDiff before={stageWas.name} after={stage.name} forceInline />
+              </span>
+            ) : (
+              <span {...stylex.props(styles.stageName, isRemovedStage && styles.removedName)}>{stage.name}</span>
+            )}
             {stage.mark && (
-              <span {...stylex.props(styles.mark)} data-testid="stage-mark">
+              <span {...stylex.props(styles.mark, markStyleOf(stage.mark))} data-testid="stage-mark">
                 {stage.mark}
               </span>
             )}
             {isRemovedStage && (
-              <span {...stylex.props(styles.mark)} data-testid="stage-mark">
+              <span {...stylex.props(styles.mark, styles.markRemoved)} data-testid="stage-mark">
                 removed
               </span>
             )}
           </h2>
-          {(stage.purpose || stage.when) && (
-            <p {...stylex.props(styles.stagePurpose)} data-testid="stage-purpose">
-              {stage.purpose && <InlineMarkdown text={stage.purpose} allowLinks />}
-              {stage.when && <span {...stylex.props(styles.stageWhen)}> Only when {stage.when}.</span>}
-            </p>
+          {stagePurposeChanged && stageWas ? (
+            <div data-testid="stage-purpose">
+              <TextDiff before={stageWas.purpose} after={stage.purpose} fullWidth testId="stage-diff" />
+            </div>
+          ) : (
+            (stage.purpose || stage.when) && (
+              <p {...stylex.props(styles.stagePurpose)} data-testid="stage-purpose">
+                {stage.purpose && <InlineMarkdown text={stage.purpose} allowLinks />}
+                {stage.when && !stageWhenChanged && <span {...stylex.props(styles.stageWhen)}> Only when {stage.when}.</span>}
+              </p>
+            )
+          )}
+          {stageWhenChanged && stageWas && (
+            <div {...stylex.props(styles.metaDiffRow)} data-testid="stage-diff">
+              <span {...stylex.props(styles.metaDiffLabel)}>Condition</span>
+              <span {...stylex.props(styles.metaDiffOld)}>{stageWas.when ? `only when ${stageWas.when}` : 'always'}</span>
+              <span {...stylex.props(styles.metaDiffArrow)} aria-hidden>
+                →
+              </span>
+              <span {...stylex.props(styles.metaDiffNew)}>{stage.when ? `only when ${stage.when}` : 'always'}</span>
+            </div>
           )}
         </div>
         {stageGuids.length > 0 && !isRemovedStage && (
@@ -1179,12 +1599,12 @@ export function StageSteps({
           const spec = trackSpecs[index]!
           if (row.kind === 'removed') {
             return (
-              <li key={`removed-${row.ref}`} {...stylex.props(styles.step, styles.faded)} data-testid="step-removed">
+              <li key={`removed-${row.ref}`} {...stylex.props(styles.step)} data-testid="step-removed">
                 <TrackRail spec={spec} stop={<GateStop kind="removed" size={18} />} />
                 <div {...stylex.props(styles.removedRow, !spec.isFirst && styles.stepContentDivider)}>
-                  <span {...stylex.props(styles.stepNumber)}>was {row.ref}</span>
-                  <span {...stylex.props(styles.stepName, styles.struck)}>{row.name}</span>
-                  <span {...stylex.props(styles.mark)}>removed</span>
+                  <span {...stylex.props(styles.stepNumber, styles.removedNumber)}>was {row.ref}</span>
+                  <span {...stylex.props(styles.stepName, styles.removedName)}>{row.name}</span>
+                  <span {...stylex.props(styles.mark, styles.markRemoved)}>removed</span>
                 </div>
               </li>
             )
@@ -1259,8 +1679,14 @@ function StepRow({
   const kind = stopKindOf(step.gate, step.process.when)
   const gateBefore = before && (before.gate !== step.gate || before.when !== step.process.when) ? ` (was: ${STOP_TIPS[stopKindOf(before.gate, before.when)]})` : ''
   const nameBefore = before && before.name !== step.name ? before.name : null
+  const metaDiffs = step.mark === 'changed' ? stepMetaDiffsOf(step) : []
+  const instructionChanged = Boolean(before && before.instruction !== step.process.instruction)
+  const showFoldedNew = !open && step.mark === 'new'
+  const showFoldedChanges = !open && step.mark === 'changed'
+  const instructionShownInline = open || showFoldedNew || (showFoldedChanges && instructionChanged)
   const caption = firstSentencePlain(step.process.instruction)
   const applies = policySummary(step.process.rules)
+  const specTone = step.mark === 'new' ? 'new' : step.mark === 'changed' ? 'changed' : undefined
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'Enter' && event.key !== ' ') return
@@ -1292,7 +1718,7 @@ function StepRow({
               <h3 {...stylex.props(styles.stepName)}>{step.name}</h3>
               {trackSpec.branchLabel && <span {...stylex.props(styles.branchBadge)}>{trackSpec.branchLabel}</span>}
               {marks.map((label) => (
-                <span key={label} {...stylex.props(styles.mark)} data-testid="step-mark">
+                <span key={label} {...stylex.props(styles.mark, markStyleOf(label))} data-testid="step-mark">
                   {label}
                 </span>
               ))}
@@ -1306,13 +1732,21 @@ function StepRow({
               </span>
             </div>
           </div>
-          <p {...stylex.props(styles.caption)} data-testid="step-caption">
-            {caption}
-          </p>
+          {!instructionShownInline && (
+            <p {...stylex.props(styles.caption)} data-testid="step-caption">
+              {caption}
+            </p>
+          )}
           <p {...stylex.props(styles.applies)} data-testid="step-applies">
             {applies}
           </p>
         </div>
+        {showFoldedNew && (
+          <div data-testid="step-changes-summary">
+            <StepSpecBody process={step.process} tone="new" inset />
+          </div>
+        )}
+        {showFoldedChanges && <StepChangesOnly step={step} metaDiffs={metaDiffs} onExpand={onToggle} />}
         {open && (
           <>
             {headOutOfView && (
@@ -1332,6 +1766,8 @@ function StepRow({
               process={step.process}
               before={before}
               nameBefore={nameBefore}
+              metaDiffs={metaDiffs}
+              tone={specTone}
               inset
               actions={
                 (onOpenHistory || linkHash) && (

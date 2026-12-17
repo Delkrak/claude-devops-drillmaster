@@ -46,6 +46,17 @@ export const colors = stylex.defineVars({
   /** High-contrast dark ink tooltip on daylight paper. */
   tipGround: '#171a18',
   tipText: '#fdfcf9',
+  /** Crisp inline staged-diff tokens: added (green) and removed (red), never muted and never sand. */
+  diffAdded: '#15803d',
+  diffAddedInk: '#14532d',
+  diffAddedBg: '#dcfce7',
+  diffAddedTint: '#f0fdf4',
+  diffAddedBorder: '#86efac',
+  diffRemoved: '#b91c1c',
+  diffRemovedInk: '#7f1d1d',
+  diffRemovedBg: '#fee2e2',
+  diffRemovedTint: '#fef2f2',
+  diffRemovedBorder: '#fca5a5',
 })
 
 export const space = stylex.defineVars({

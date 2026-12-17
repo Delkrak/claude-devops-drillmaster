@@ -10,6 +10,7 @@ import { Tip } from '../ui/workflow/Tip'
 import { ProjectNav, stagedIndicatorOf } from './ProjectNav'
 import { AskedBand } from './workflow/AskedBand'
 import { KeyFormat } from './workflow/KeyFormat'
+import { MeasuresCard, type ShownMeasureDef } from './workflow/MeasuresCard'
 import { StagedBand } from './workflow/StagedBand'
 import { StepHistoryModal } from './workflow/StepHistoryModal'
 import { RemovedStages, stageAnchorId, StageSteps, stepAnchorId, stopKindOf, type ShownStep } from './workflow/StepProcess'
@@ -67,7 +68,7 @@ const styles = stylex.create({
     gap: space.sm,
   },
   filterInput: {
-    width: '210px',
+    width: '252px',
     height: '28px',
     paddingInline: space.md,
     borderRadius: '14px',
@@ -175,6 +176,29 @@ const styles = stylex.create({
     paddingInline: '5px',
     paddingBlock: '1px',
   },
+  markNew: {
+    color: colors.surface,
+    borderColor: colors.diffAdded,
+    backgroundColor: colors.diffAdded,
+  },
+  markChanged: {
+    color: colors.surface,
+    borderColor: colors.line,
+    backgroundColor: colors.line,
+  },
+  stageChangeNote: {
+    color: colors.line,
+    fontSize: '11px',
+    fontWeight: font.weightBold,
+    backgroundColor: colors.surfaceBand,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.panelRule,
+    borderRadius: '4px',
+    paddingInline: '6px',
+    paddingBlock: '1px',
+    whiteSpace: 'nowrap',
+  },
   stageRemoved: {
     display: 'grid',
     gridTemplateColumns: '28px minmax(0, 1fr)',
@@ -216,7 +240,7 @@ const styles = stylex.create({
     fontWeight: font.weightBold,
   },
   keyBelowStaged: {
-    top: { default: '76px', [TOP_BAR]: `calc(${shape.headerHeight} + 76px)` },
+    top: { default: '98px', [TOP_BAR]: `calc(${shape.headerHeight} + 98px)` },
   },
   keyEntry: {
     display: 'inline-flex',
@@ -242,6 +266,7 @@ interface ShownStage {
   purpose: string
   when: string | null
   mark?: 'new' | 'changed' | null
+  was?: { name: string; purpose: string; when: string | null } | null
   steps: ShownStep[]
   removed?: { ref: string; name: string }[]
 }
@@ -305,6 +330,7 @@ function ProcessKey({ symbols, hasStaged }: { symbols: readonly KeySymbol[]; has
 export function ProcessPage({ projectId, at, step = null }: { projectId: string; at: string | null; step?: string | null }) {
   const loaded = usePolled(() => api.workflowPage(projectId, at), `${projectId}@${at ?? 'now'}`, at ? null : undefined, projectId)
   const [chosenView, setChosenView] = useState<'now' | 'after'>('after')
+  const [changesOnly, setChangesOnly] = useState(false)
   const [openSteps, setOpenSteps] = useState<Set<string>>(() => (step ? new Set([step]) : new Set()))
   const [query, setQuery] = useState('')
   const [historyTarget, setHistoryTarget] = useState<{ guid: string; label: string } | null>(null)
@@ -355,8 +381,13 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
         {(page) => {
           const showing = page.after ? chosenView : 'now'
           const after = showing === 'after' ? page.after : null
+          const onlyChanges = Boolean(after && changesOnly)
           const stages: ShownStage[] = after ? after.stages : page.stages
           const removedStages = after?.removed_stages ?? []
+          const rawMeasures: readonly ShownMeasureDef[] = after
+            ? (after.workflow_measures ?? [])
+            : (page.workflow_measures ?? page.measures.map((measure) => ({ ...measure, show: true })))
+          const rawRemovedMeasures = after?.removed_measures ?? []
           const stepMatches = (candidate: ShownStep) => {
             if (!needle) return true
             if (candidate.name.toLowerCase().includes(needle) || candidate.process.instruction.toLowerCase().includes(needle)) return true
@@ -364,17 +395,41 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
               (rule) => rule.policy.toLowerCase().includes(needle) || rule.id.toLowerCase().includes(needle) || rule.rule.toLowerCase().includes(needle),
             )
           }
-          const visibleStages: ShownStage[] = needle
+          const measureMatches = (candidate: { name: string; short: string; definition: string }) => {
+            if (!needle) return true
+            return (
+              candidate.name.toLowerCase().includes(needle) ||
+              candidate.short.toLowerCase().includes(needle) ||
+              candidate.definition.toLowerCase().includes(needle)
+            )
+          }
+          const visibleMeasures = rawMeasures.filter(measureMatches)
+          const visibleRemovedMeasures = rawRemovedMeasures.filter(measureMatches)
+          const hasVisibleMeasures =
+            (onlyChanges ? visibleMeasures.some((measure) => Boolean(measure.mark)) : visibleMeasures.length > 0) || visibleRemovedMeasures.length > 0
+
+          const stagesAfterChangesFilter: ShownStage[] = onlyChanges
             ? stages
+                .map((stage) => ({
+                  ...stage,
+                  steps: stage.mark === 'new' ? stage.steps : stage.steps.filter((candidate) => Boolean(candidate.mark)),
+                }))
+                .filter((stage) => Boolean(stage.mark) || stage.steps.length > 0 || (stage.removed?.length ?? 0) > 0)
+            : stages
+
+          const visibleStages: ShownStage[] = needle
+            ? stagesAfterChangesFilter
                 .map((stage) => ({
                   ...stage,
                   steps: stage.steps.filter(stepMatches),
                   removed: (stage.removed ?? []).filter((removedStep) => removedStep.name.toLowerCase().includes(needle)),
                 }))
                 .filter((stage) => stage.steps.length > 0 || (stage.removed?.length ?? 0) > 0)
-            : stages
+            : stagesAfterChangesFilter
           const matchCount = visibleStages.reduce((sum, stage) => sum + stage.steps.length, 0)
           const symbols = drawnSymbolsOf(visibleStages)
+          const navStages = onlyChanges ? stagesAfterChangesFilter : stages
+          const showKeyFormat = !onlyChanges || Boolean(after && after.key_pattern !== page.key_pattern)
           const stageCounts = (stage: ShownStage) => {
             const ruleCount = stage.steps.reduce((sum, candidate) => sum + candidate.process.rules.length, 0)
             const stepsPart = `${stage.steps.length} ${stage.steps.length === 1 ? 'step' : 'steps'}`
@@ -384,12 +439,18 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
             <div {...stylex.props(styles.page)} data-testid="process-body">
               {page.asked && <AskedBand band={page.asked} />}
               {page.staged ? (
-                <StagedBand band={page.staged} showing={showing} show={setChosenView} />
+                <StagedBand
+                  band={page.staged}
+                  showing={showing}
+                  show={setChosenView}
+                  changesOnly={onlyChanges}
+                  onToggleChangesOnly={() => setChangesOnly((was) => !was)}
+                />
               ) : (
                 <p {...stylex.props(styles.version)}>Workflow {page.workflow_version}</p>
               )}
-              {after ? <KeyFormat pattern={after.key_pattern} before={page.key_pattern} /> : <KeyFormat pattern={page.key_pattern} />}
-              {(stages.length > 0 || removedStages.length > 0) && (
+              {showKeyFormat && (after ? <KeyFormat pattern={after.key_pattern} before={page.key_pattern} /> : <KeyFormat pattern={page.key_pattern} />)}
+              {(navStages.length > 0 || removedStages.length > 0) && (
                 <nav {...stylex.props(styles.stagesNav)} aria-label="stages" data-testid="stages-list">
                   <div {...stylex.props(styles.stagesHeader)}>
                     <h2 {...stylex.props(styles.stagesHeading)}>Stages</h2>
@@ -414,7 +475,7 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
                             event.currentTarget.blur()
                           }
                         }}
-                        placeholder="filter steps or policies…"
+                        placeholder="filter steps, policies, or measures…"
                         aria-label="filter process"
                         data-testid="process-filter"
                         {...stylex.props(styles.filterInput)}
@@ -422,23 +483,41 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
                     </div>
                   </div>
                   <ol {...stylex.props(styles.stagesList)}>
-                    {stages.map((stage) => (
-                      <li key={stage.guid} {...stylex.props(styles.stageItem)}>
-                        <button type="button" onClick={() => scrollTo(stageAnchorId(stage.n))} {...stylex.props(styles.stageButton)}>
-                          <span {...stylex.props(styles.stageNumber)}>{stage.n}</span>
-                          <span {...stylex.props(styles.stageSummary)}>
-                            <span {...stylex.props(styles.stageName)}>{stage.name}</span>
-                            {stage.mark && <span {...stylex.props(styles.mark)}>{stage.mark}</span>}
-                            {stage.purpose && (
-                              <span {...stylex.props(styles.stagePurpose)}>
-                                <InlineMarkdown text={stage.purpose} />
-                              </span>
-                            )}
-                          </span>
-                          <span {...stylex.props(styles.stageMeta)}>{stageCounts(stage)}</span>
-                        </button>
-                      </li>
-                    ))}
+                    {navStages.map((stage) => {
+                      const innerChanges = stage.steps.filter((candidate) => Boolean(candidate.mark)).length + (stage.removed?.length ?? 0)
+                      return (
+                        <li key={stage.guid} {...stylex.props(styles.stageItem)}>
+                          <button type="button" onClick={() => scrollTo(stageAnchorId(stage.n))} {...stylex.props(styles.stageButton)}>
+                            <span {...stylex.props(styles.stageNumber)}>{stage.n}</span>
+                            <span {...stylex.props(styles.stageSummary)}>
+                              <span {...stylex.props(styles.stageName)}>{stage.name}</span>
+                              {stage.mark && (
+                                <span
+                                  {...stylex.props(
+                                    styles.mark,
+                                    stage.mark === 'new' && styles.markNew,
+                                    stage.mark === 'changed' && styles.markChanged,
+                                  )}
+                                >
+                                  {stage.mark}
+                                </span>
+                              )}
+                              {!stage.mark && innerChanges > 0 && (
+                                <span {...stylex.props(styles.stageChangeNote)}>
+                                  {innerChanges} {innerChanges === 1 ? 'change' : 'changes'}
+                                </span>
+                              )}
+                              {stage.purpose && (
+                                <span {...stylex.props(styles.stagePurpose)}>
+                                  <InlineMarkdown text={stage.purpose} />
+                                </span>
+                              )}
+                            </span>
+                            <span {...stylex.props(styles.stageMeta)}>{stageCounts(stage)}</span>
+                          </button>
+                        </li>
+                      )
+                    })}
                     {removedStages.map((stage) => (
                       <li key={`removed-${stage.n}`} {...stylex.props(styles.stageRemoved)}>
                         <span>{stage.n}</span>
@@ -449,8 +528,14 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
                 </nav>
               )}
               <ProcessKey symbols={symbols} hasStaged={Boolean(page.staged)} />
+              <MeasuresCard measures={visibleMeasures} removed={visibleRemovedMeasures} changesOnly={onlyChanges} />
               {stages.length === 0 && removedStages.length === 0 && <p {...stylex.props(styles.version)}>The workflow has no stages yet.</p>}
-              {needle && visibleStages.length === 0 && <p {...stylex.props(styles.version)}>No steps or rules match “{query.trim()}”.</p>}
+              {onlyChanges && !needle && visibleStages.length === 0 && removedStages.length === 0 && !hasVisibleMeasures && (
+                <p {...stylex.props(styles.version)}>No stage, step, or measure changes in the staged edit.</p>
+              )}
+              {needle && visibleStages.length === 0 && !hasVisibleMeasures && (
+                <p {...stylex.props(styles.version)}>No steps, rules, or measures match “{query.trim()}”.</p>
+              )}
               <div {...stylex.props(styles.stagesStack)}>
                 {visibleStages.map((stage) => (
                   <StageSteps

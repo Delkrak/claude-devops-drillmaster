@@ -10,7 +10,7 @@
 // Everything lives in a throwaway temp DRILLMASTER_HOME and is removed on Ctrl+C.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -33,7 +33,18 @@ function folderKey(projectDir) {
   return `${readable}-${shortHash}`
 }
 
-const cli = existsSync(BUNDLE_CLI) ? BUNDLE_CLI : existsSync(DIST_CLI) ? DIST_CLI : null
+const hasBundle = existsSync(BUNDLE_CLI)
+const hasDist = existsSync(DIST_CLI)
+const cli =
+  hasDist && hasBundle
+    ? statSync(DIST_CLI).mtimeMs >= statSync(BUNDLE_CLI).mtimeMs
+      ? DIST_CLI
+      : BUNDLE_CLI
+    : hasDist
+      ? DIST_CLI
+      : hasBundle
+        ? BUNDLE_CLI
+        : null
 if (!cli) {
   console.error('No built Drillmaster server found. Run `npm run bundle` (or `npm run build`) inside server/ first.')
   process.exit(1)
@@ -165,13 +176,47 @@ if (staged) {
       ops: [{ op: 'remove_step', step: '3.4' }],
     },
     {
+      id: 'demo_stage_4',
+      at,
+      type: 'change_staged',
+      base: 'demo_stage_3',
+      edit: 'add',
+      on_version: baseVersion,
+      change: 'verify edge-case coverage during review and track rework',
+      purpose: 'Review should explicitly check edge-case tests, and we should measure rework separately.',
+      open_items: 'go_through',
+      ops: [
+        {
+          op: 'change_rule',
+          rule: 'review 1.1',
+          text: 'The change does what the issue asks, covers at least one edge input in its tests, and changes nothing unrelated.',
+          verified_by: 'reading the diff and test assertions against the issue',
+        },
+        {
+          op: 'change_measure',
+          measure: 'policy friction',
+          definition: 'The agent had to redo work because a written policy rule was missed or ambiguous.',
+        },
+        {
+          op: 'add_measure',
+          measure: {
+            name: 'rework',
+            short: 'RW',
+            color: 'sky',
+            definition: 'A completed step had to be reopened after review or testing uncovered a missed edge case.',
+            show: true,
+          },
+        },
+      ],
+    },
+    {
       id: 'demo_hand_in_1',
       at,
       type: 'stage_handed_in',
-      base: 'demo_stage_3',
+      base: 'demo_stage_4',
       hand_in: 1,
       review:
-        'Checked all three staged edits against workflow `3.0.0`.\n\n- **Low risk**: `lint and typecheck` runs fast and catches broken imports before test runs.\n- **Stronger bug reproduction**: probing edge inputs directly addresses the `#8` `formatMoney` finding.\n- **Watch out**: removing `document it for users` shifts README checks onto `4.4 have the change reviewed`.',
+        'Checked all four staged edits against workflow `3.0.0`.\n\n- **Low risk**: `lint and typecheck` runs fast and catches broken imports before test runs.\n- **Stronger bug reproduction**: probing edge inputs directly addresses the `#8` `formatMoney` finding.\n- **Watch out**: removing `document it for users` shifts README checks onto `4.4 have the change reviewed`.\n- **Measures**: clarifying `policy friction` and adding `rework` makes post-review bouncebacks visible.',
     },
   )
 }

@@ -48,6 +48,19 @@ export interface AfterStep extends Omit<WorkflowPageStep, 'here_now' | 'waiting_
   was: (StepProcess & { name: string }) | null
 }
 
+export interface WorkflowPageMeasure {
+  name: string
+  short: string
+  color: string
+  definition: string
+  show: boolean
+}
+
+export interface AfterMeasure extends WorkflowPageMeasure {
+  mark: 'new' | 'changed' | null
+  was: WorkflowPageMeasure | null
+}
+
 export interface AfterStage {
   n: number
   guid: string
@@ -56,6 +69,7 @@ export interface AfterStage {
   if: string | null
   when: string | null
   mark: 'new' | 'changed' | null
+  was?: { name: string; purpose: string; when: string | null } | null
   steps: AfterStep[]
   removed: { ref: string; name: string }[]
 }
@@ -151,13 +165,23 @@ export interface WorkflowPage {
   /** Open work items at the built-in step 0.1 "do the work", which a workflow with no stages yet gives them. */
   at_built_in_step: WorkItemRef[]
   measures: ShownMeasure[]
+  workflow_measures?: WorkflowPageMeasure[]
   no_step: MarkCount[]
   tool_captures: ToolCaptureLine[]
   /** The project's own key format, which a new work item's key must match; null: the built-in formats. */
   key_pattern: string | null
   staged: StagedBand | null
   asked: AskedBand | null
-  after: { workflow_version: string; stages: AfterStage[]; policies?: WorkflowPagePolicy[]; removed_stages: RemovedStage[]; tool_captures: ToolCaptureLine[]; key_pattern: string | null } | null
+  after: {
+    workflow_version: string
+    stages: AfterStage[]
+    policies?: WorkflowPagePolicy[]
+    workflow_measures?: AfterMeasure[]
+    removed_measures?: WorkflowPageMeasure[]
+    removed_stages: RemovedStage[]
+    tool_captures: ToolCaptureLine[]
+    key_pattern: string | null
+  } | null
 }
 
 /** One occurrence of a shown measure on a work item. */
