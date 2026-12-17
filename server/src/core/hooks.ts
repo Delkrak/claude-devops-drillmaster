@@ -130,6 +130,8 @@ export interface HookContext {
   repositoryProblem?: string
   /** The project's pin holds this server's writes: shown to Owner, and told to Agent. */
   pinNotice?: string
+  /** What Owner is told once about where this machine keeps events (issue #68), each line as it is. */
+  storeNotes?: string[]
 }
 
 export function handleHook(state: ProjectState, hookEvent: string, payload: HookPayload, recordRaw: boolean, context: HookContext = {}): HookOutcome {
@@ -335,6 +337,7 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
   if (context.repositoryProblem) {
     lines.push(`The Drillmaster repository could not be updated (${context.repositoryProblem}). Drillmaster keeps every event and tries again at the next stage end; tell Owner.`)
   }
+  for (const note of context.storeNotes ?? []) lines.push(`${note} Tell Owner.`)
   if (context.retrospectiveDue) {
     lines.push(`A workflow retrospective is due: ${context.retrospectiveDue}. Suggest it to Owner (/drillmaster:retrospective); Owner decides when.`)
   }

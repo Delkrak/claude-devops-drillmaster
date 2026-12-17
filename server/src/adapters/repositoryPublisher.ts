@@ -1,7 +1,10 @@
 import path from 'node:path'
 import type { DrillmasterEvent } from '../core/events.js'
+import type { OrderKey } from '../core/eventOrder.js'
 import {
   artifactFile,
+  eventFile,
+  itemBranch,
   filesOfWriter,
   FIRST_VERSION_OF_LAYOUT,
   gitBlobId,
@@ -34,6 +37,34 @@ export class RepositoryConflict extends Error {}
 
 /** The repository is in a layout this Drillmaster doesn't know: it writes nothing there, and reads nothing. */
 export class RepositoryLayoutTooNew extends RepositoryConflict {}
+
+/** The project has no clone on this machine yet. */
+export class NoClone extends Error {}
+
+/** An event as the repository holds it, with where it sits there (issue #68). */
+export interface KeyedEvent {
+  event: DrillmasterEvent
+  key: OrderKey
+}
+
+/** What a read of the repository gives: its events, and the version files some of them wait for. */
+export interface RepositoryRead {
+  events: KeyedEvent[]
+  /** Every version file a held-back event waits for. */
+  waitingFor: string[]
+  /** The version files events in this writer's own files wait for: a load with any is not whole. */
+  ownWaitingFor: string[]
+}
+
+/** What the remote has of some events and artifacts, read after a fetch (issue #68). */
+export interface RemoteCheck {
+  /** The pin on the remote's main, as just fetched. */
+  pin: string | undefined
+  /** The ids of the events asked about that the remote has, in the file each belongs to. */
+  ids: Set<string>
+  /** By `<work item id>/<name>`: the blob ids the remote has for that artifact. */
+  artifactBlobs: Map<string, Set<string>>
+}
 
 type Pin = Record<string, unknown>
 const pinJson = (pin: Pin) => JSON.stringify(pin, null, 2) + '\n'
@@ -223,11 +254,20 @@ export class RepositoryPublisher {
     if (!(await this.layoutKnown())) return
     const folder = this.place.folder
     const files = filesOfWriter(events, foldState(events), folder, this.writer, await this.versionBlobs())
-    const itemFilesOf = async (entry: (typeof files.items)[number]) => {
+    // The artifacts a tree already has are kept by it: only those it lacks are read (issue #68).
+    const treePaths = new Map<string, Set<string>>()
+    const pathsOn = async (ref: string) => {
+      if (!treePaths.has(ref)) treePaths.set(ref, (await this.git.tip(ref)) ? new Set((await this.git.filesUnder(ref, `${folder}/items`)).map((file) => file.path)) : new Set())
+      return treePaths.get(ref)!
+    }
+    const itemFilesOf = async (entry: (typeof files.items)[number], branch: string) => {
       const itemFiles: Record<string, string | Buffer> = { ...entry.files }
+      const has = (await this.git.tip(`refs/heads/${branch}`)) ? await pathsOn(`refs/heads/${branch}`) : await pathsOn(`refs/heads/${MAIN}`)
       for (const artifact of entry.artifacts) {
+        const filePath = artifactFile(folder, entry.item.work_item_id, artifact.name)
+        if (has.has(filePath)) continue
         const bytes = await readArtifact(entry.item.work_item_id, artifact.name)
-        if (bytes) itemFiles[artifactFile(folder, entry.item.work_item_id, artifact.name)] = bytes
+        if (bytes) itemFiles[filePath] = bytes
       }
       return itemFiles
     }
@@ -237,22 +277,25 @@ export class RepositoryPublisher {
     // Another machine may have merged it: the remote's main counts too, since publish doesn't adopt it.
     for (const entry of files.items) if ((await this.git.hasPath(MAIN, entry.folder)) || (await this.git.hasPath(REMOTE_MAIN, entry.folder))) merged.push(entry)
     const onMain: Record<string, string | Buffer> = { ...files.project, ...files.versions }
-    for (const entry of merged) Object.assign(onMain, await itemFilesOf(entry))
+    for (const entry of merged) Object.assign(onMain, await itemFilesOf(entry, MAIN))
     const staleOfItem = merged.map((entry) => isStaleInItem(entry.folder, this.writer, entry.files))
     const staleOfProject = isStaleOnMain(folder, this.writer, files.project)
     const staleOnMain = (filePath: string) => staleOfProject(filePath) || staleOfItem.some((stale) => stale(filePath))
     const moving = (await this.git.tip(`refs/heads/${MAIN}`)) !== null && (await this.git.filesUnder(`refs/heads/${MAIN}`, folder)).some((file) => staleOnMain(file.path))
     const message = moving ? `Drillmaster: project events, moved to layout ${LAYOUT}` : 'Drillmaster: project events'
-    if (await this.git.writeFiles(MAIN, onMain, message, { under: folder, stale: staleOnMain })) {
-      await this.git.push(MAIN, this.ownsEventFile, { addOnly: this.isVersionFile, stale: staleOnMain })
-    }
+    await this.git.writeFiles(MAIN, onMain, message, { under: folder, stale: staleOnMain })
+    // Whatever main has that the remote lacks is pushed, also a commit an earlier push failed to take (issue #68).
+    if (await this.isAhead(MAIN)) await this.git.push(MAIN, this.ownsEventFile, { addOnly: this.isVersionFile, stale: staleOnMain })
+    // A complete item whose merge reached main only now: its branch goes.
+    for (const entry of merged) if (entry.complete && (await this.git.tip(`refs/heads/${entry.branch}`))) await this.git.deleteBranch(entry.branch)
     for (const entry of files.items) {
       if (merged.includes(entry)) continue
       const workItemId = entry.item.work_item_id
-      const itemFiles = await itemFilesOf(entry)
+      const itemFiles = await itemFilesOf(entry, entry.branch)
       const stale = isStaleInItem(entry.folder, this.writer, entry.files)
       const where = entry.item.stage === null ? 'past its last work step' : `at work step ${entry.item.stage}.${entry.item.step}`
-      if (await this.git.writeFiles(entry.branch, itemFiles, `${workItemId} (${entry.item.issue}) ${where}`, { under: entry.folder, stale })) await this.git.push(entry.branch, this.ownsEventFile, { stale })
+      await this.git.writeFiles(entry.branch, itemFiles, `${workItemId} (${entry.item.issue}) ${where}`, { under: entry.folder, stale })
+      if (await this.isAhead(entry.branch)) await this.git.push(entry.branch, this.ownsEventFile, { stale })
       if (!entry.complete) continue
       await this.git.squashMerge(entry.branch, entry.folder, mergeMessage(entry.item))
       await this.git.push(MAIN, this.ownsEventFile, { addOnly: this.isVersionFile })
@@ -260,49 +303,150 @@ export class RepositoryPublisher {
     }
   }
 
+  /** Whether the local branch has commits the fetched remote one lacks (or the remote has no such branch). */
+  private async isAhead(branch: string) {
+    const local = await this.git.tip(`refs/heads/${branch}`)
+    if (!local) return false
+    const remote = await this.git.tip(`refs/remotes/origin/${branch}`)
+    return !remote || !(await this.git.isAncestor(local, remote))
+  }
+
   /**
    * Every event in the repository, in either layout. A workflow event that names its version file
-   * gets its workflow back from it; while that file can't be read yet, the event and every event at
-   * or after it wait for the next import, so events still come in order.
+   * gets its workflow back from it; while that file can't be read yet, the event and every later
+   * event of the same writer wait for the next import, so each writer's events still come in order.
    */
   async importEvents(): Promise<DrillmasterEvent[]> {
+    return (await this.importKeyedEvents()).map((keyed) => keyed.event)
+  }
+
+  /** The import, with where each event sits in the repository. */
+  async importKeyedEvents(): Promise<KeyedEvent[]> {
     await this.git.ensureClone()
     await this.git.fetch()
     this.refuseNewer(layoutOfPin(await this.git.readFile(REMOTE_MAIN, pinFile(this.place.folder))))
-    const texts = await this.git.readJsonlFiles(this.place.folder)
-    const lines = texts.flatMap((text) =>
-      text
-        .split('\n')
-        .filter((line) => line.trim() !== '')
-        .map((line) => JSON.parse(line) as DrillmasterEvent & { workflow_file?: string }),
-    )
+    const read = await this.eventsOf(await this.git.readJsonlEntries(this.place.folder))
+    this.waitingFor = read.waitingFor
+    return read.events
+  }
+
+  /**
+   * Every event of the clone as it is, without network: local branches and fetched ones (issue
+   * #68). Any git error throws, as does a clone that isn't there or a layout this Drillmaster
+   * doesn't know. Events of this writer's own files that wait for a version file are reported.
+   */
+  async localEvents(): Promise<RepositoryRead> {
+    if (!this.git.hasClone()) throw new NoClone(`There is no clone of ${this.place.url} on this machine yet.`)
+    const pinText = (await this.git.readFile(REMOTE_MAIN, pinFile(this.place.folder))) ?? (await this.git.readFile(`refs/heads/${MAIN}`, pinFile(this.place.folder)))
+    this.refuseNewer(layoutOfPin(pinText))
+    return this.eventsOf(await this.git.readJsonlEntries(this.place.folder, { strict: true }))
+  }
+
+  /** Clones the repository when this machine has no clone of it yet. */
+  ensureClone() {
+    return this.git.ensureClone()
+  }
+
+  private async eventsOf(entries: readonly { path: string; text: string }[]): Promise<RepositoryRead> {
+    const folder = this.place.folder
     const workflows = new Map<string, WorkflowDocument | undefined>()
     const workflowIn = async (workflowFile: string) => {
       if (!workflows.has(workflowFile)) {
-        const filePath = `${this.place.folder}/${workflowFile}`
+        const filePath = `${folder}/${workflowFile}`
         const text = (await this.git.readFile(REMOTE_MAIN, filePath)) ?? (await this.git.readFile(`refs/heads/${MAIN}`, filePath))
         workflows.set(workflowFile, text === undefined ? undefined : (JSON.parse(text) as WorkflowDocument))
       }
       return workflows.get(workflowFile)
     }
-    const events: DrillmasterEvent[] = []
-    let waitFrom: string | undefined
+    const keyed: KeyedEvent[] = []
+    const waitFromByWriter = new Map<string, string>()
     const waitingFor = new Set<string>()
-    for (const line of lines) {
-      if (line.workflow_file === undefined) {
-        events.push(line)
-        continue
-      }
-      const { workflow_file: workflowFile, ...event } = line
-      const workflow = await workflowIn(workflowFile)
-      if (workflow) events.push({ ...event, workflow } as DrillmasterEvent)
-      else {
-        waitingFor.add(workflowFile)
-        if (waitFrom === undefined || line.at < waitFrom) waitFrom = line.at
+    const ownWaitingFor = new Set<string>()
+    for (const entry of entries) {
+      const relative = entry.path.startsWith(`${folder}/`) ? entry.path.slice(folder.length + 1) : entry.path
+      const writer = path.posix.basename(relative, '.jsonl')
+      const lines = entry.text.split('\n').filter((line) => line.trim() !== '')
+      for (const [line, text] of lines.entries()) {
+        const parsed = JSON.parse(text) as DrillmasterEvent & { workflow_file?: string }
+        const key = { writer, path: relative, line }
+        if (parsed.workflow_file === undefined) {
+          keyed.push({ event: parsed, key })
+          continue
+        }
+        const { workflow_file: workflowFile, ...event } = parsed
+        const workflow = await workflowIn(workflowFile)
+        if (workflow) keyed.push({ event: { ...event, workflow } as DrillmasterEvent, key })
+        else {
+          waitingFor.add(workflowFile)
+          if (writer === this.writer) ownWaitingFor.add(workflowFile)
+          const from = waitFromByWriter.get(writer)
+          if (from === undefined || parsed.at < from) waitFromByWriter.set(writer, parsed.at)
+        }
       }
     }
-    this.waitingFor = waitingFor.size ? [...waitingFor].sort() : []
-    return waitFrom === undefined ? events : events.filter((event) => event.at < waitFrom)
+    const events = keyed.filter(({ event, key }) => {
+      const from = waitFromByWriter.get(key.writer)
+      return from === undefined || event.at < from
+    })
+    return { events, waitingFor: [...waitingFor].sort(), ownWaitingFor: [...ownWaitingFor].sort() }
+  }
+
+  /**
+   * After a fetch, what the remote has of these events and artifacts (issue #68): each event is
+   * looked for in the file it belongs to, on the remote's main and, for a work item's event, on
+   * its fetched branch. One listing per ref, one read of the files' contents. A failed fetch throws.
+   */
+  async checkRemote(events: readonly DrillmasterEvent[], artifacts: readonly { workItemId: string; name: string }[] = []): Promise<RemoteCheck> {
+    await this.git.ensureClone()
+    await this.git.fetch()
+    const folder = this.place.folder
+    const pinText = await this.git.readFile(REMOTE_MAIN, pinFile(folder))
+    const pinVersion = pinText ? (JSON.parse(pinText) as Pin).drillmaster_version : undefined
+    const refsOf = (workItemId: string | undefined) => [REMOTE_MAIN, ...(workItemId ? [`refs/remotes/origin/${itemBranch(workItemId)}`] : [])]
+    const listings = new Map<string, Map<string, string>>()
+    const listing = async (ref: string) => {
+      if (!listings.has(ref)) listings.set(ref, (await this.git.tip(ref)) ? new Map((await this.git.filesUnder(ref, folder)).map((file) => [file.path, file.blob])) : new Map())
+      return listings.get(ref)!
+    }
+    const wanted = new Set<string>()
+    for (const event of events) {
+      const workItemId = 'work_item_id' in event && typeof event.work_item_id === 'string' ? event.work_item_id : undefined
+      const filePath = eventFile(folder, event.writer ?? this.writer, event)
+      for (const ref of refsOf(workItemId)) {
+        const blob = (await listing(ref)).get(filePath)
+        if (blob) wanted.add(blob)
+      }
+    }
+    const blobs = [...wanted]
+    const ids = new Set<string>()
+    for (const bytes of await this.git.readBlobs(blobs)) {
+      if (!bytes) continue
+      for (const line of bytes.toString('utf8').split('\n')) {
+        if (line.trim() === '') continue
+        const id = (JSON.parse(line) as { id?: unknown }).id
+        if (typeof id === 'string') ids.add(id)
+      }
+    }
+    const artifactBlobs = new Map<string, Set<string>>()
+    for (const { workItemId, name } of artifacts) {
+      const found = new Set<string>()
+      for (const ref of refsOf(workItemId)) {
+        const blob = (await listing(ref)).get(artifactFile(folder, workItemId, name))
+        if (blob) found.add(blob)
+      }
+      artifactBlobs.set(`${workItemId}/${name}`, found)
+    }
+    return { pin: typeof pinVersion === 'string' ? pinVersion : undefined, ids, artifactBlobs }
+  }
+
+  /** An artifact's bytes from the clone: main, then the remote's, then the item's branch, local and fetched. */
+  async readArtifact(workItemId: string, name: string): Promise<Buffer | undefined> {
+    const filePath = artifactFile(this.place.folder, workItemId, name)
+    for (const ref of [`refs/heads/${MAIN}`, REMOTE_MAIN, `refs/heads/${itemBranch(workItemId)}`, `refs/remotes/origin/${itemBranch(workItemId)}`]) {
+      const bytes = await this.git.readBytes(ref, filePath)
+      if (bytes) return bytes
+    }
+    return undefined
   }
 
   /** The version files the last import waited for: the events from the first that names one on wait. */
