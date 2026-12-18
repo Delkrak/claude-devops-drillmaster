@@ -20,7 +20,8 @@ changed since the version Owner last saw; 🟩 built.
 - 🟩 **Working time and token cost per stage and step** (Gemini's request, folded in by Owner):
   on the work item's page data for the viewer, and for Agent in `work_item_status`. Tokens per
   step are recorded from 0.27.0 on; older items show their item total only.
-- 🟩 Nothing changes in `server/viewer` (Gemini's), or in how events are stored.
+- 🟧 Nothing changes in `server/viewer`'s code (Gemini's), or in how events are stored. The data
+  it shows changes with D34, D40 and D41: rejections by rule, working time and marks.
 - 🟩 **Agent's pressure test in the sandbox, folded in** (Owner: "fold gaps and clarifications into
   77"): Drillmaster's questions find their work item; a filter or sum that no asked kind carries
   is refused instead of answering zero; and the answers say what was cut when it was recorded, including the capture that found nothing on
@@ -638,9 +639,8 @@ Agent ran 36 read-only calls on the D25-D30 build and confirmed those fixes. Of 
 findings, three are folded in here, each checked in the code. The other two stay out:
 
 - `changed_work_after` is true after any Bash or PowerShell call (`WORK_CHANGING_TOOLS`,
-  `ownerInputs.ts` 38), so an `ls` counts as a change. That predates #74 (it came with #66), the
-  viewer uses it too, and telling a changing shell command from a reading one is a design
-  question: its own issue.
+  `ownerInputs.ts` 38), so an `ls` counts as a change. That predates #74 (it came with #66).
+  (Folded in later as D42; only `query_logs` shows the field, not the viewer.)
 - Talk after a retrospective lands in the next one's window. That is what `(prev, X]` means:
   the next retrospective should see what was said after the last one. No change.
 
@@ -666,8 +666,9 @@ own).
     `left_out`. `steps` given with a widening `count_by` doesn't stop it: `{steps: ["1.2"],
     count_by: "tool"}` reads the kinds that carry `tool`, and `steps` then narrows them as D26
     says, to tool calls (a complaint has no step).
-  - A widened count can still show "no rule": an accepted verdict names no rule (it names only
-    the failed ones, D30), and neither does a hand-in of a step without rules.
+  - A widened count can still show "no rule": an accepted verdict by Agent names no rule, an
+    Owner verdict names its step's rules as `step_rules` and no `rules` (D34), and a hand-in of a
+    step without rules names none.
   - The description's sentence on widening (`app.ts` 740) says that `count_by` alone widens too,
     except `step`, and that an accepted verdict counts under "no rule". The D26 test titled
     "without kinds, steps and count_by narrow among the default kinds" is renamed: only `steps`
@@ -728,54 +729,90 @@ then), and grouping by more than one field.
   (`questions.ts` 295-307) writes every rule of the step into an Owner verdict's `rule`, accepted
   or rejected: Owner judges the whole step. So in Keeper `concept 1.5` shows 81 verdicts against 24
   hand-ins, and D30's sentence "a verdict names only the rules that failed" is wrong for Owner's.
-  - The record of a verdict `by: "owner"` shows them as `step_rules`, has no `rules` field and no
-    `rules` facet: `rules` and `count_by: "rule"` find only verdicts that name failed rules
-    (Agent's self check, Drillmaster's review). Its hand-in keeps its self check's rules.
+  Agent's verdict names the one rule its self check failed (`work.ts` 606); Drillmaster's cites
+  the one rule its review names, accepted or not (`review.ts` 130-135).
+  - The record of a verdict `by: "owner"` shows them as `step_rules` (`[]` for a step without
+    rules), and has no `rules` field and no `rules` facet. So `rules` and `count_by: "rule"` find
+    the rule Agent's or Drillmaster's verdict cites, never an Owner verdict. A hand-in keeps its
+    self check's rules.
   - `measureDeliveredItems` (`measures.ts` 208) counts a rejection by rule only when the verdict
-    is not Owner's; an Owner rejection still counts by step and in `gate_rejections_per_item`.
-    `rejections_by_rule` reaches the measures view, `work_item_status` (`app.ts` 2899) and the
-    retrospective summary's rule lines (`retroSummary.ts` 79), which all change with it.
-  - The description: an Owner verdict judges the whole step and names its rules as `step_rules`.
+    is not Owner's; an Owner rejection still counts by step and in `gate_rejections_per_item`, so
+    `rejections_by_rule` can add up to less. This reaches the measures view, `work_item_status`
+    (`app.ts` 2899) and the retrospective summary's rule lines (`retroSummary.ts` 79).
+  - A rule's history (`history.ts` 100-101) no longer lists an Owner verdict as "citing it".
+  - The description: an Owner verdict judges the whole step and names its rules as `step_rules`;
+    `rejections_by_rule` leaves Owner's rejections out. The retrospective skill's "per rule" line
+    (`SKILL.md` 22) says the same.
 - 🟧 **D35. Owner's words as recorded.** About half of Keeper's `owner_words` records are text
   Claude Code put into the prompt (task notifications, messages from other sessions, system
   reminders). Owner asked whether removing it is needed. It isn't for this round: no Owner gate
   or skip decision in Keeper quotes such text (0 of each), Agent reading the records tells it
-  apart, and recognising every injected format is a nest of special cases. So the words stay as
-  recorded, and the description says that they hold such text too.
+  apart, and recognising every injected format is a nest of special cases. Accepted with it: the
+  retrospective summary's count of Owner's inputs (`retroSummary.ts` 104) counts such prompts,
+  and the measures judge reads them, so an Owner friction may cite one. The description says
+  Owner's words hold such text too.
 - 🟧 **D36. Days in date order.** `count_by: "day"` rows are ordered by count like the others
-  (`countsOf`); they are ordered by day, oldest first, instead.
+  (`countsOf`, `logQuery.ts` 682). They are ordered by day instead, oldest first, or newest first
+  with `newest_first`. Past `MAX_COUNT_ROWS` (200) the newest days are kept and `more_rows`
+  counts the older ones.
 - 🟧 **D37. Empty filters refused.** `kinds: []` answers "No asked kind carries . Asked: .", and
-  a blank `text` matches everything. An empty list in any list filter (`kinds`, `ids`, `items`,
-  `steps`, `rules`, `versions`, `sessions`, `roles`, `report_kinds`, `tools`, `by`) is refused
-  naming the filter, and a `text` with no words in it is refused.
-- 🟧 **D38. An empty sum says why.** When `sum` finds no record to sum, the answer gets a `note`:
-  tokens and costs are recorded from Drillmaster `FIRST_VERSION_COUNTING_TOKENS` (0.26.0,
-  `measures.ts` 30) on, so work before it has none.
-- 🟧 **D39. Measures cover delivered work.** The description says the measures view has a row per
-  delivered work item only, and that rejections on work not delivered are in the records and
-  counts views.
-- 🟧 **D40. Working time drops idle gaps over 30 minutes** (Owner: "a gap over 30 minutes should be
-  dropped ... 15 minutes could be a really long test"). It counted every second a session held an
-  item (D20), so KEE-68 shows 502,330 seconds, 5.8 days. Now, within a holding, the times that
-  count are its start, the holding session's own events on the item (`isOwnEventOfItem`, as for
-  the holding's end) and its end; a gap between two of them longer than 30 minutes counts zero,
-  one of 30 minutes or less counts whole. Steps get their seconds from the counted spans only.
-  This changes `working_seconds` everywhere it is shown: the page data, `work_item_status` and
-  the measures view. The holdings themselves are unchanged.
+  a blank `text` matches everything (`logQuery.ts` 238). An empty list in any list filter
+  (`kinds`, `ids`, `items`, `steps`, `rules`, `versions`, `sessions`, `roles`, `report_kinds`,
+  `tools`, and `by` from D33, so built after it) is refused naming the filter, and a `text` with
+  no words in it is refused. It is a `queryLog` refusal, not zod's, so the message names the
+  filter, and it runs before the measures view returns (`logQuery.ts` 200), so every view
+  refuses.
+- 🟧 **D38. An empty sum says why.** When no matched record is of a summed kind, so every row's
+  sum is `null` (D27), the answer's `note` says why it may be: tokens and costs are recorded from
+  Drillmaster 0.26.0 (`FIRST_VERSION_COUNTING_TOKENS`, `measures.ts` 30), per step from 0.27.0,
+  and a session's transcript may not have been read. When the count also has its "several" note
+  (`logQuery.ts` 694), the two sentences share the `note`.
+- 🟧 **D39. Measures cover delivered work.** The description already says the measures view has a
+  row per delivered work item (`app.ts` 744); it adds that rejections on work not delivered are
+  in the records and counts views.
+- 🟧 **D40. Working time drops gaps over 30 minutes** (Owner: "a gap over 30 minutes should be
+  dropped ... 15 minutes could be a really long test"; "both must be counted the same. both is
+  dropped if above 30 minutes"). It counted every second a session held an item (D20), so KEE-68
+  shows 502,330 seconds, 5.8 days. This supersedes Q8 and amends D20 and D22.
+  - Within a holding, the times that mark activity are its start, its end, and the holding
+    session's own events on the item (`isOwnEventOfItem`, as the holding's end uses today; any
+    session's when the holding has none, as `lastOwn` does). Times outside the holding are
+    ignored, and they are sorted, since log order is not time order across machines.
+  - Between two neighbouring times, on whole seconds (`secondsAt`), a gap of 1,800 seconds or
+    less counts whole and a longer one counts zero; so the steps' seconds still add up to the
+    item's.
+  - A running call counts whole, however long: a gap inside the span from a `PreToolUse` trace to
+    the `PostToolUse` or `PostToolUseFailure` trace of the same `tool_use_id` and session counts,
+    since both are recorded for every call (Owner: "wouldn't this require call time"; it needs
+    nothing new). Not an `AskUserQuestion` call: it waits on Owner, and a wait counts like any
+    gap. A span without its end counts nothing beyond the gap rule.
+  - Owner's waits count like any gap: a gate or a question left waiting over 30 minutes counts
+    zero.
+  - This changes `working_seconds` wherever it shows: the page data, `work_item_status`, the
+    measures view and its `sort_by`. The holdings themselves are unchanged. The doc comments
+    saying the seconds are the holdings' sum (`workingTime.ts` 5-16 and 26, `workItemPage.ts` 44)
+    are rewritten, and the description says gaps over 30 minutes don't count.
 - 🟧 **D41. Old late measure judgements no longer count** (Owner: ignore them). Builds before 0.24
   judged an item's measures again after delivery (`late_measures_judged`), and
-  `judgedMeasuresOf` (`measures.ts` 128-140) adds their occurrences to the judgement at delivery.
-  In Keeper two late runs over the same events count twice, and a long-lived session's later
-  words count against a delivered item: KEE-55 shows 37 Owner frictions, 22 distinct, 36 of them
-  judged after delivery. Since 0.24 measures are judged once, at delivery
-  (`itemsWaitingForMeasures`, `judgedMeasures.ts` 64). So late judgements are left out of
-  `measureJudgementEventsOf` and `judgedMeasuresOf`, for old and new items alike; their records
-  still show in `query_logs` as `measures_judged` with `late: true`.
+  `judgedMeasuresOf` (`measures.ts` 128-140) adds their occurrences to the judgement at delivery,
+  and measures only they judged (`newlyJudged`, 138). In Keeper two late runs over the same
+  events count twice, and a long-lived session's later words count against a delivered item:
+  KEE-55 shows 37 Owner frictions, 22 distinct, 36 judged after delivery. Since 0.24 measures are
+  judged once, at delivery (`itemsWaitingForMeasures`, `judgedMeasures.ts` 64).
+  - Late judgements are left out of `measureJudgementEventsOf` and `judgedMeasuresOf`, for old
+    and new items alike. This amends round 27's A6/D11, which kept adding them.
+  - What changes with it: the measures, the scoreboards (`scoreboards.ts` 72) and so the
+    retrospective summary, the changes page and the stage review's prompt; and the marks
+    (`marks.ts` 40, 57) on the work item, workflow and Drillmaster pages (`workItemPage.ts` 122 and
+    311, `workflowPage.ts` 432, `drillmasterPage.ts` 65). The stale comment at `marks.ts` 56 goes.
+  - What stays: the item's timeline still shows a late judgement as what was recorded
+    (`views.ts` 148, `no-legacy.test.ts` 84), and `query_logs` lists it as `measures_judged` with
+    `late: true`; the description says late judgements count in no measure.
 - 🟧 **D42. `changed_work_after` counts file edits only** (Owner: no preference). It was true after
   any Bash or PowerShell call (`WORK_CHANGING_TOOLS`, `ownerInputs.ts` 38), so an `ls` counted.
   Telling a changing shell command from a reading one is guesswork, so it now means a Write, Edit,
   MultiEdit or NotebookEdit call followed Owner's words; the description says so. Only
-  `query_logs` shows this field.
+  `query_logs` shows this field (`records.ts` 544).
 
 ### Release
 
@@ -811,8 +848,10 @@ then), and grouping by more than one field.
   allready have". The step minutes and Owner waits are out of the plan; time shows as the
   records' own `at`, and minutes per item as already counted.
 
-- 🟩 **Q8. Does a gate left waiting overnight count as working time?** Owner: yes, while a session
-  holds the item; a stop, a switch or closing the session pauses it.
+- 🟧 **Q8. Does a gate left waiting overnight count as working time?** Owner: yes, while a session
+  holds the item; a stop, a switch or closing the session pauses it. Superseded by D40 (Owner:
+  "both must be counted the same. both is dropped if above 30 minutes"): a wait over 30 minutes
+  counts zero.
 - 🟩 **Q9. Where does the clock end after a crash with no stop?** Owner: at the holding session's
   SessionEnd when there is one, else at its last own event on the item, not at the next take-up.
 - 🟩 **Q10. Where do replies and time go that are on no step?** Owner: on the item's last step,
@@ -844,10 +883,11 @@ then), and grouping by more than one field.
    `kindsOf` widening for `count_by` alone, `by` in `FILTER_KEYS` and `FACET_FILTERS` and its
    refusal, `valuesOf` for "by", `matched_in` on the match and in `out`), `app.ts` (the `by`
    argument, its zod schema and the description); bundle, still 0.27.0.
-11. 🟧 Tests first for D34 and D36 to D42, committed failing; then `records.ts` (D34),
-   `measures.ts` (D34, D41), `logQuery.ts` (D36, D37, D38), `workingTime.ts` (D40),
-   `ownerInputs.ts` (D42), `app.ts` (the description: D34, D35, D38, D39, D42); bundle, still
-   0.27.0.
+11. 🟧 Tests first for D34 and D36 to D42, committed failing, with the existing tests that flip
+   changed with them; then `records.ts` (D34), `measures.ts` (D34, D41), `history.ts` (D34),
+   `marks.ts` (D41's comment), `logQuery.ts` (D36, D37, D38), `workingTime.ts` and
+   `workItemPage.ts` (D40), `ownerInputs.ts` (D42), `app.ts` (the description: D34, D35, D38 to
+   D42), the retrospective skill (D34); bundle, still 0.27.0. After step 10 (D37 takes `by`).
 
 ## Tests
 
@@ -1002,20 +1042,32 @@ then), and grouping by more than one field.
     The D26 test that checks `FILTER_KINDS` against the facets over the fixture gets `by`.
 
 - 🟧 **Agent's test on Keeper's copy, as tests** (on the fixture unless said):
-  - D34: the fixture's Owner gate verdicts show `step_rules` and no `rules`, and `rules: ["test
-    1.1"]` finds no Owner verdict; a measures row's `rejections_by_rule` leaves out Owner's
-    rejection (`owner_corrections` item) while `rejections_by_step` keeps it; the retrospective
-    summary's rule lines leave it out too.
-  - D36: `count_by: "day"` over a log of three days gives them oldest first.
-  - D37: `kinds: []`, `items: []` and `text: "  "` are each refused, naming the filter.
-  - D38: `sum: "tokens"` over records before tokens were counted has the note.
-  - D40 (`working-time.test.ts`): a holding with events 10, 20 and 50 minutes apart counts 30
-    minutes, the 50-minute gap none, and its step seconds add up to it; a 30-minute gap counts.
-    The existing working-time and page tests are rechecked against the new rule.
-  - D41: an item with a late judgement repeating its delivery judgement's occurrences counts each
-    once, from the delivery judgement only; the late record is still listed by `query_logs`.
-  - D42: Owner's words followed by Bash only have `changed_work_after: false`; followed by an
-    Edit, `true`.
+  - D34: the Owner gate verdicts of the fixture's `gated` item (#1, Owner gate 2.1 rejected)
+    show `step_rules` and no `rules`; `rules: ["test 1.1"]` on `gate_verdict` finds no Owner
+    verdict; that item's measures row has the rejection in `rejections_by_step` and not in
+    `rejections_by_rule`; the retrospective summary's rule lines and the rule's history leave it
+    out. Existing tests that change: `log-query.test.ts` 198-203 ("counts by rule counts a
+    two-rule verdict under both") moves to a hand-in with two self check rules; 139 checks a
+    verdict that names a rule; the fixture's description ("rejections with one and two rules")
+    and `full-log-fixture.test.ts` 44 are reworded.
+  - D36 (hand-made events over three days): the days come oldest first, and newest first with
+    `newest_first`.
+  - D37: `kinds: []`, `items: []` and `text: "  "` are each refused naming the filter, and
+    `{view: "measures", items: []}` too.
+  - D38: `{kinds: ["tokens", "reviewer_call"], view: "counts", count_by: "kind", sum: "tokens",
+    to: <the fixture's first event>}` has the note, its rows `null`.
+  - D40 (`working-time.test.ts`): activity 10, 20 and 50 minutes apart counts 30 minutes, the
+    50-minute gap none, its step seconds adding up; a 30-minute gap counts; a 40-minute Bash call
+    (PreToolUse to PostToolUse) counts whole; a 40-minute AskUserQuestion counts zero. The
+    existing "counts an Owner gate waiting overnight" (102-117) changes from 710 minutes to 21
+    (step 1.1 12, step 1.2 9); the page and viewer-api sums (`work-item-page.test.ts` 122 and
+    130, `viewer-api.test.ts` 66) still add up.
+  - D41 (a late judgement injected, as `work-item-page.test.ts` 47 does): the item's measures,
+    marks and scoreboard count only its delivery judgement; the late record is still listed by
+    `query_logs` and the timeline. Existing tests that change: `judged-measures.test.ts` 142-146
+    and `work-item-page.test.ts` 45-49.
+  - D42: Owner's words followed by Bash or PowerShell only have `changed_work_after: false`;
+    followed by Write, Edit, MultiEdit or NotebookEdit, `true`.
 
 ## Verification
 
@@ -1050,9 +1102,10 @@ then), and grouping by more than one field.
   count_by: "tool"}` keeps its "no tool" row; `text: "Fix before approving"` shows
   `matched_in`; and `{kinds: ["skip"], by: ["condition"]}` gives the automatic skips.
 - 🟧 After D34 to D42, the same checks, and on the Keeper copy: KEE-55's Owner friction is 1 (its
-  delivery judgement), KEE-68's working time is far below 5.8 days, `concept 1.5` is no longer
-  counted on Owner verdicts, `kinds: []` is refused, and days come in date order. Agent reruns
-  its test there.
+  delivery judgement); KEE-68's working time matches a count by hand over its traces (no gap over
+  30 minutes counted, its long calls whole); `concept 1.5` is no longer counted on Owner verdicts,
+  and the retrospective summary's rule lines leave them out; KEE-55's page data has no late
+  marks; `kinds: []` is refused; days come in date order. Then Agent reruns its test there.
 - 🟩 A sandbox for Owner: `node server/scripts/sandbox.mjs create <dir> --seed --history 12
   --reviewer claude`. Owner runs `/drillmaster:retrospective` and checks that Agent can read the
   records behind the summary's numbers with `query_logs`.
