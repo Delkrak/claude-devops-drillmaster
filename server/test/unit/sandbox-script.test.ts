@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -28,6 +28,15 @@ const runWith = (env: NodeJS.ProcessEnv, ...args: string[]) => {
     return { out: `${failure.stdout}${failure.stderr}`, failed: true }
   }
 }
+/**
+ * As runWith, without blocking this process: the stand-in servers are its children, and on Linux and
+ * macOS a child that exited stays a zombie, one `kill(pid, 0)` still finds, until its parent reaps it,
+ * which a parent blocked in execFileSync cannot.
+ */
+const runWithAsync = (env: NodeJS.ProcessEnv, ...args: string[]) =>
+  new Promise<{ out: string; failed: boolean }>((resolve) =>
+    execFile(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', env: { ...process.env, ...env } }, (error, stdout, stderr) => resolve({ out: `${stdout}${stderr}`, failed: error !== null })),
+  )
 const daemon = () => {
   const projects = path.join(sandbox, 'home', 'projects')
   const [key] = readdirSync(projects)
@@ -235,7 +244,7 @@ describe('server/scripts/sandbox.mjs', () => {
 
     it('stop waits for the server to finish its work and exit', async () => {
       const server = await busyServer({ workMs: 3_000 })
-      const stopped = run('stop', other)
+      const stopped = await runWithAsync({}, 'stop', other)
       expect(stopped.failed, stopped.out).toBe(false)
       expect(stopped.out).toMatch(/Stopped the sandbox's Drillmaster server \(pid \d+\)/)
       // It returned only once the work was done and the process gone.
@@ -247,7 +256,7 @@ describe('server/scripts/sandbox.mjs', () => {
       const server = await busyServer({ runsOn: true })
       try {
         for (const command of ['stop', 'remove', 'remove']) {
-          const refused = runWith({ DRILLMASTER_SANDBOX_STOP_MS: '1000' }, command, other)
+          const refused = await runWithAsync({ DRILLMASTER_SANDBOX_STOP_MS: '1000' }, command, other)
           expect(refused.failed, refused.out).toBe(true)
           expect(refused.out).toMatch(/still finishing its work after 1s: nothing was killed or removed/)
           expect(existsSync(path.join(other, 'project'))).toBe(true)
