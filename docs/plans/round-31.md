@@ -435,8 +435,8 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   not designing the retrospective. only exposing data for potential retrospective". D15 and D16
   are trimmed to that.
 - 🟧 **Q6. Should Owner's words outside any work item show** (said in a session on no item, such as
-  the retrospective's own talk)? Recommendation: yes; they are Owner's feedback on the workflow,
-  and `item_less: true` reads just them.
+  the retrospective's own talk)? Owner: yes; they come with `items: []`, and `item_less: true`
+  reads just them.
 - 🟧 **Q7. Time per step in `view: "measures"`** (D6): a step's time runs from the item reaching it
   to its hand-in (Owner gate) or passing verdict, without stopped time, and Owner's waits are
   counted apart. Is that the time Owner wants, or plain wall time between gates?
