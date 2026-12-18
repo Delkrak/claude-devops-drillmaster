@@ -666,7 +666,13 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
 ## Verification
 
 - 🟥 `npm run typecheck`, `npm test`, `npm run bundle`; no viewer tests (the viewer is untouched).
-- 🟥 The bench figures of D8 on round 28's 108 MB log, recorded here against their targets.
+- 🟩 The bench figures of D8 on round 28's 108 MB log, recorded here against their targets.
+  `node --expose-gc server/scripts/bench-query.mjs --items 1000 --traces 100` (112,002 events,
+  108.2 MB, this Windows machine), median of 7 queries each right after one appended trace:
+  `{retro, kinds: ["gate_verdict"]}` 25 ms (target 500 ms); `{retro, kinds: ["owner_words"]}`
+  70 ms (target 2 s); `{retro, kinds: ["tool_call"], view: "counts", count_by: "tool"}` over
+  49,000 calls 53 ms; `{view: "measures", retro_items}` 41 ms. The heap grows by at most 87 MB
+  over the loaded log (target 100 MB). The first query after the load takes 44 ms.
 - 🟥 A sandbox for Owner: `node server/scripts/sandbox.mjs create <dir> --seed --history 12
   --reviewer claude`. Owner runs `/drillmaster:retrospective` and checks that Agent can read the
   records behind the summary's numbers with `query_logs`.
