@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ItemLabelRecord, WorkItemsEntry } from '../../viewer/src/types.js'
 import { editWords } from '../../viewer/src/views/changeWords.js'
-import { labelRecordWords, labelValueWords, labelsTip, readsLabelsTip } from '../../viewer/src/views/labelWords.js'
+import { hashCondition, hashLabelList, labelRecordWords, labelValueWords, labelsTip, readsLabelsTip } from '../../viewer/src/views/labelWords.js'
 import { BUILT_IN_KEYS, findWorkItem, keyPatternMark, soughtOf } from '../../viewer/src/views/keys.js'
 
 // The viewer's words for keys, labels and key pattern edits (issue #39).
@@ -61,15 +61,23 @@ describe("a work item's labels", () => {
   })
 
   it('says which labels tell whether a step applies, and what each means', () => {
-    expect(readsLabelsTip([{ name: 'ui', description: 'The change shows in the UI.' }])).toBe('Whether it applies reads the label ui (The change shows in the UI.)')
+    expect(readsLabelsTip([{ name: 'ui', description: 'The change shows in the UI.' }])).toBe('Whether it applies reads the label #ui (The change shows in the UI.)')
     expect(readsLabelsTip([{ name: 'ui', description: '' }, { name: 'build', description: 'It changes the build.' }, { name: 'docs', description: 'Users read about it.' }])).toBe(
-      'Whether it applies reads the labels ui, build (It changes the build.) and docs (Users read about it.)',
+      'Whether it applies reads the labels #ui, #build (It changes the build.) and #docs (Users read about it.)',
     )
   })
 
+  it('tags each label in a condition with #, also one the server wrote in words', () => {
+    expect(hashCondition('feature or user visible', [{ name: 'feature' }, { name: 'user_visible' }])).toBe('#feature or #user_visible')
+    expect(hashCondition('not user visible and visible', [{ name: 'visible' }, { name: 'user_visible' }])).toBe('not #user_visible and #visible')
+    expect(hashCondition('not bug and docs')).toBe('not #bug and #docs')
+    expect(hashLabelList('small, docs')).toBe('#small, #docs')
+    expect(hashLabelList(null)).toBeNull()
+  })
+
   it('explains a label by its description', () => {
-    expect(labelsTip({ name: 'ui', description: 'The change shows in the UI.', value: null })).toBe('ui: not reported. The change shows in the UI.')
-    expect(labelsTip({ name: 'ui', description: '', value: true })).toBe('ui: true')
+    expect(labelsTip({ name: 'ui', description: 'The change shows in the UI.', value: null })).toBe('#ui: not reported. The change shows in the UI.')
+    expect(labelsTip({ name: 'ui', description: '', value: true })).toBe('#ui: true')
   })
 
   const checked = (fields: Partial<Extract<ItemLabelRecord, { type: 'labels_checked' }>>): ItemLabelRecord => ({
@@ -88,18 +96,18 @@ describe("a work item's labels", () => {
   })
 
   it("says what Drillmaster's label check found, and where", () => {
-    expect(labelRecordWords(checked({}))).toEqual({ head: 'Drillmaster agreed · at 1.2', labels: 'ui true, build false', text: null, refused: false })
-    expect(labelRecordWords(checked({ accepted: false, why: 'Nothing in the UI changes.' }))).toEqual({ head: 'Drillmaster disagreed · at 1.2', labels: 'ui true, build false', text: 'Nothing in the UI changes.', refused: true })
-    expect(labelRecordWords(checked({ at_start: true, accepted: false, why: 'timed out', error: 'timed out' }))).toEqual({ head: 'label check failed · at start', labels: 'ui true, build false', text: 'timed out', refused: true })
+    expect(labelRecordWords(checked({}))).toEqual({ head: 'Drillmaster agreed · at 1.2', labels: '#ui true, #build false', text: null, refused: false })
+    expect(labelRecordWords(checked({ accepted: false, why: 'Nothing in the UI changes.' }))).toEqual({ head: 'Drillmaster disagreed · at 1.2', labels: '#ui true, #build false', text: 'Nothing in the UI changes.', refused: true })
+    expect(labelRecordWords(checked({ at_start: true, accepted: false, why: 'timed out', error: 'timed out' }))).toEqual({ head: 'label check failed · at start', labels: '#ui true, #build false', text: 'timed out', refused: true })
     expect(labelRecordWords(checked({ step: null })).head).toBe('Drillmaster agreed · after the gates')
   })
 
   it('says which labels a refused call had not reported, and what needs them', () => {
     const needed: ItemLabelRecord = { type: 'labels_needed', at: '2026-12-01T10:00:00.000Z', at_start: false, step: '1.2', labels: [{ name: 'docs' }, { name: 'ui' }], needed_by: { kind: 'step', name: 'Owner approves' } }
-    expect(labelRecordWords(needed)).toEqual({ head: 'refused: labels not reported · at 1.2', labels: 'docs, ui', text: 'Step "Owner approves" needs them to tell whether it applies.', refused: true })
+    expect(labelRecordWords(needed)).toEqual({ head: 'refused: labels not reported · at 1.2', labels: '#docs, #ui', text: 'Step "Owner approves" needs them to tell whether it applies.', refused: true })
     expect(labelRecordWords({ ...needed, at_start: true, labels: [{ name: 'ui' }], needed_by: { kind: 'stage', name: 'review' } })).toEqual({
       head: 'start refused: label not reported · at start',
-      labels: 'ui',
+      labels: '#ui',
       text: 'Stage "review" needs it to tell whether it applies.',
       refused: true,
     })

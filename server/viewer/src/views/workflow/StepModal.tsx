@@ -2,6 +2,8 @@ import * as stylex from '@stylexjs/stylex'
 import { useEffect } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { ShownMeasure, StepProcess, WorkItemPageStep } from '../../types'
+import { ConditionTags, tokenizeConditionString } from '../../ui/LabelTag'
+import { hashCondition, readsLabelsTip } from '../labelWords'
 import { StepRunSection } from '../item/StepDetail'
 import { Facts, GateStop, StepSpecBody, stopKindOf } from './StepProcess'
 
@@ -131,19 +133,6 @@ const styles = stylex.create({
     color: colors.line,
     lineHeight: 1.25,
   },
-  chip: {
-    fontFamily: font.mono,
-    fontSize: '11px',
-    fontWeight: font.weightBold,
-    color: colors.dim,
-    backgroundColor: colors.surface,
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: colors.rule,
-    borderRadius: '4px',
-    paddingInline: '6px',
-    paddingBlock: '1px',
-  },
   metaRow: {
     display: 'flex',
     flexWrap: 'wrap',
@@ -243,7 +232,12 @@ export function StepModal({
 
   const resolvedProcess = process ?? step.process
   const kind = stopKindOf(step.gate, resolvedProcess?.when ?? step.when)
-  const conditionLabel = step.alternative ? `${step.alternative.input}: ${step.alternative.value}` : step.when ? `only when ${step.when}` : null
+  const conditionLabel = step.alternative
+    ? hashCondition(step.alternative.value, resolvedProcess?.labels)
+    : step.when
+      ? `if ${hashCondition(step.when, resolvedProcess?.labels)}`
+      : null
+  const conditionTip = resolvedProcess?.labels.length ? readsLabelsTip(resolvedProcess.labels) : undefined
 
   return (
     <div {...stylex.props(styles.backdrop)} onClick={onClose} data-testid="step-popup-backdrop">
@@ -288,11 +282,11 @@ export function StepModal({
               {stage.n}.{step.n}
             </span>
             <h2 {...stylex.props(styles.title)}>{step.name}</h2>
-            {conditionLabel && <span {...stylex.props(styles.chip)}>{conditionLabel}</span>}
+            {conditionLabel && <ConditionTags tokens={tokenizeConditionString(conditionLabel)} tip={conditionTip} size="md" />}
           </div>
           {resolvedProcess && (
             <div {...stylex.props(styles.metaRow)}>
-              <Facts process={resolvedProcess} before={null} />
+              <Facts process={resolvedProcess} before={null} coveredCondition={conditionLabel} />
             </div>
           )}
         </header>

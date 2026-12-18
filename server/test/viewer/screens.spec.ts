@@ -122,12 +122,12 @@ test('the Process page closed, opened, and staged at 800 and 1440 @screens', asy
     await page.setViewportSize({ width, height: 900 })
     await page.goto(`http://127.0.0.1:${VIEWER_PORT}/`)
     await page.getByRole('navigation', { name: 'pages' }).getByRole('link', { name: 'process' }).click()
-    await page.getByTestId('stages-list').waitFor()
+    await page.getByTestId('process-controls').waitFor()
     await page.evaluate(() => document.fonts.ready)
     await page.screenshot({ path: path.join(SCREENS, `process-closed-${width}.png`) })
 
     const runTests = page.getByTestId('step-line').filter({ hasText: 'run the tests' })
-    await runTests.getByRole('button').click()
+    await runTests.getByRole('button').first().click()
     await runTests.getByTestId('step-process').waitFor()
     await page.screenshot({ path: path.join(SCREENS, `process-open-${width}.png`) })
 
@@ -162,7 +162,7 @@ test('the Process page closed, opened, and staged at 800 and 1440 @screens', asy
     }
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.getByTestId('staged-band').getByRole('button', { name: 'the changes' }).click()
-    await page.getByTestId('step-line').filter({ hasText: 'run the tests' }).getByRole('button').click()
+    await page.getByTestId('step-line').filter({ hasText: 'run the tests' }).getByRole('button').first().click()
     await page.screenshot({ path: path.join(SCREENS, 'process-staged-open-1440.png') })
   } finally {
     await yes()
@@ -173,7 +173,7 @@ test('the Process page closed, opened, and staged at 800 and 1440 @screens', asy
 })
 
 // Issue #39 on the demo: #1 by its key and title, its labels as reported, Drillmaster's label checks
-// opened, and the screenshot handed in at the Owner gate; the work items list; the key format.
+// opened, and the screenshot handed in at the Owner gate; the work items list; the key format on Settings.
 test('the work item labels, label checks and handed-in files @screens', async ({ page }) => {
   mkdirSync(SCREENS, { recursive: true })
   const { VIEWER_PORT } = await import('./port.js')
@@ -193,9 +193,9 @@ test('the work item labels, label checks and handed-in files @screens', async ({
   await page.goto(`${demo}/#/p/${project}/items`)
   await page.getByTestId('item-row').first().waitFor()
   await page.screenshot({ path: path.join(SCREENS, 'labels-2-list.png') })
-  await page.goto(`${demo}/`)
+  await page.goto(`${demo}/#/p/${project}/settings`)
   await page.getByTestId('key-format').waitFor()
-  await page.screenshot({ path: path.join(SCREENS, 'labels-3-workflow.png') })
+  await page.screenshot({ path: path.join(SCREENS, 'labels-3-settings.png') })
 })
 
 test('the work item gathered timeline modal @screens', async ({ page }) => {

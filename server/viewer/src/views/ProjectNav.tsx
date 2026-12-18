@@ -12,6 +12,7 @@ const PAGES = [
   ['workItems', 'work items'],
   ['changes', 'changes'],
   ['complaints', 'complaints'],
+  ['settings', 'settings'],
 ] as const
 
 export type StagedIndicator = 'draft' | 'waiting' | null
@@ -34,7 +35,7 @@ export function ProjectNav({
   at: string | null
   version?: string
   nowHref: string
-  currentPage: 'workflow' | 'process' | 'policies' | 'workItems' | 'workItem' | 'changes' | 'complaints'
+  currentPage: 'workflow' | 'process' | 'policies' | 'workItems' | 'workItem' | 'changes' | 'complaints' | 'settings'
   staged?: StagedIndicator
 }) {
   const polled = usePolled(

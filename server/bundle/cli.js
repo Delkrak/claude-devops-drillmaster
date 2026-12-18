@@ -219,7 +219,7 @@ import {
   workflowOfWorkItem,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-2R3V3Q73.js";
+} from "./chunk-YQNAHMTU.js";
 import {
   VERSION,
   __commonJS,
@@ -232,7 +232,7 @@ import {
   requestJson,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-APN5I2XD.js";
+} from "./chunk-EHDEPNK7.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -9061,6 +9061,7 @@ function processOf(workflow, stage, step) {
   };
 }
 var capturesOf = (workflow) => workflow.tool_captures.map(({ name, command, keep }) => ({ name, command, keep }));
+var workflowMeasuresOf = (workflow) => workflow.measures.map(({ name, short: short2, color, definition, show }) => ({ name, short: short2, color, definition, show }));
 function policiesOf(workflow) {
   const stepsByRuleRef = /* @__PURE__ */ new Map();
   for (const stage of workflow.stages) {
@@ -9095,14 +9096,25 @@ function stepsOf3(workflow) {
 function afterView(base, after) {
   const before = stepsOf3(base);
   const afterSteps = new Set(stepsOf3(after).map(({ step }) => step.guid));
+  const baseMeasures = workflowMeasuresOf(base);
+  const afterMeasures = workflowMeasuresOf(after);
+  const afterMeasureNames = new Set(afterMeasures.map((measure) => measure.name));
   return {
     workflow_version: after.version,
     policies: policiesOf(after),
+    workflow_measures: afterMeasures.map((measure) => {
+      const earlier = baseMeasures.find((candidate) => candidate.name === measure.name);
+      if (!earlier) return { ...measure, mark: "new", was: null };
+      const changed = earlier.short !== measure.short || earlier.color !== measure.color || earlier.definition !== measure.definition || earlier.show !== measure.show;
+      return { ...measure, mark: changed ? "changed" : null, was: changed ? earlier : null };
+    }),
+    removed_measures: baseMeasures.filter((measure) => !afterMeasureNames.has(measure.name)),
     tool_captures: capturesOf(after),
     key_pattern: after.key_pattern ?? null,
     removed_stages: base.stages.filter((stage) => !after.stages.some((candidate) => candidate.guid === stage.guid)).map((stage) => ({ n: stage.n, name: stage.name, steps: stage.steps.map((step) => ({ ref: `${stage.n}.${step.n}`, name: step.name })) })),
     stages: after.stages.map((stage) => {
       const earlierStage = base.stages.find((candidate) => candidate.guid === stage.guid);
+      const stageMark = !earlierStage ? "new" : earlierStage.name !== stage.name || earlierStage.purpose !== stage.purpose || earlierStage.if !== stage.if ? "changed" : null;
       return {
         n: stage.n,
         guid: stage.guid,
@@ -9110,7 +9122,8 @@ function afterView(base, after) {
         purpose: stage.purpose,
         if: stage.if ?? null,
         when: conditionTextInWords(stage.if),
-        mark: !earlierStage ? "new" : earlierStage.name !== stage.name || earlierStage.purpose !== stage.purpose || earlierStage.if !== stage.if ? "changed" : null,
+        mark: stageMark,
+        was: stageMark === "changed" && earlierStage ? { name: earlierStage.name, purpose: earlierStage.purpose, when: conditionTextInWords(earlierStage.if) } : null,
         removed: earlierStage ? earlierStage.steps.filter((step) => !afterSteps.has(step.guid)).map((step) => ({ ref: `${earlierStage.n}.${step.n}`, name: step.name })) : [],
         steps: stage.steps.map((step) => {
           const earlier = before.find((candidate) => candidate.step.guid === step.guid);
@@ -9303,6 +9316,7 @@ function workflowPageView(events, at) {
     waiting_to_deliver: waitingToDeliver,
     at_built_in_step: atBuiltInStep,
     measures,
+    workflow_measures: workflowMeasuresOf(workflow),
     no_step: inKeyOrder(noStep),
     tool_captures: capturesOf(workflow),
     key_pattern: workflow.key_pattern ?? null,

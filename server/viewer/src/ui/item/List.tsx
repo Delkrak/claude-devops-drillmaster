@@ -1,6 +1,7 @@
 import * as stylex from '@stylexjs/stylex'
 import type { ReactNode } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
+import { LabelTag } from '../LabelTag'
 import { InlineMarkdown } from '../Markdown'
 import type { MeasureTone } from '../workflow/marks'
 
@@ -130,7 +131,14 @@ const styles = stylex.create({
   // Abandoned (issue #44): closed like a delivered one, but hollow, as it never got there.
   dotAbandoned: { boxSizing: 'border-box', backgroundColor: 'transparent', borderWidth: '2px', borderStyle: 'solid', borderColor: colors.notReached },
   issue: { fontSize: font.sizeLg, fontWeight: font.weightHeavy, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
-  kind: { color: colors.dim, fontSize: font.sizeSm, fontWeight: font.weightBold, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
+  kind: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: '6px',
+    minWidth: 0,
+    overflow: 'hidden',
+  },
   summary: { color: colors.line, fontSize: '14px', lineHeight: 1.4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
   rowTitle: { fontWeight: font.weightHeavy, marginInlineEnd: space.sm },
   rowSummary: { color: colors.dim },
@@ -264,7 +272,13 @@ export function ItemRow({
           {itemKey}
         </span>
         <span data-testid="item-row-labels" title={labels ?? undefined} {...stylex.props(styles.kind)}>
-          {labels}
+          {labels
+            ? labels
+                .split(',')
+                .map((part) => part.trim())
+                .filter(Boolean)
+                .map((tag) => <LabelTag key={tag} label={tag} size="md" />)
+            : null}
         </span>
         <span title={title ? `${title}: ${summary}` : summary} {...stylex.props(styles.summary)}>
           {title && (

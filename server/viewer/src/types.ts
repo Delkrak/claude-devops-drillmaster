@@ -20,6 +20,10 @@ export interface WorkflowPageStep {
   marks?: MarkCount[]
   reviews: { passed: number; sent_back: number }
   process: StepProcess
+  /** Optional canonical average working time per item (seconds) populated by backend. */
+  working_seconds?: number | null
+  /** Optional canonical average USD token cost per item populated by backend. */
+  cost?: number | null
 }
 
 /** What a step asks: the work, how it is checked, and the labels whether it applies reads. */
@@ -48,6 +52,19 @@ export interface AfterStep extends Omit<WorkflowPageStep, 'here_now' | 'waiting_
   was: (StepProcess & { name: string }) | null
 }
 
+export interface WorkflowPageMeasure {
+  name: string
+  short: string
+  color: string
+  definition: string
+  show: boolean
+}
+
+export interface AfterMeasure extends WorkflowPageMeasure {
+  mark: 'new' | 'changed' | null
+  was: WorkflowPageMeasure | null
+}
+
 export interface AfterStage {
   n: number
   guid: string
@@ -56,6 +73,7 @@ export interface AfterStage {
   if: string | null
   when: string | null
   mark: 'new' | 'changed' | null
+  was?: { name: string; purpose: string; when: string | null } | null
   steps: AfterStep[]
   removed: { ref: string; name: string }[]
 }
@@ -97,6 +115,10 @@ export interface WorkflowPageStage {
   waiting_here?: WorkItemRef[]
   marks: MarkCount[]
   steps: WorkflowPageStep[]
+  /** Optional canonical average working time per item (seconds) populated by backend. */
+  working_seconds?: number | null
+  /** Optional canonical average USD token cost per item populated by backend. */
+  cost?: number | null
 }
 
 /** A measure the pages show. */
@@ -151,13 +173,23 @@ export interface WorkflowPage {
   /** Open work items at the built-in step 0.1 "do the work", which a workflow with no stages yet gives them. */
   at_built_in_step: WorkItemRef[]
   measures: ShownMeasure[]
+  workflow_measures?: WorkflowPageMeasure[]
   no_step: MarkCount[]
   tool_captures: ToolCaptureLine[]
   /** The project's own key format, which a new work item's key must match; null: the built-in formats. */
   key_pattern: string | null
   staged: StagedBand | null
   asked: AskedBand | null
-  after: { workflow_version: string; stages: AfterStage[]; policies?: WorkflowPagePolicy[]; removed_stages: RemovedStage[]; tool_captures: ToolCaptureLine[]; key_pattern: string | null } | null
+  after: {
+    workflow_version: string
+    stages: AfterStage[]
+    policies?: WorkflowPagePolicy[]
+    workflow_measures?: AfterMeasure[]
+    removed_measures?: WorkflowPageMeasure[]
+    removed_stages: RemovedStage[]
+    tool_captures: ToolCaptureLine[]
+    key_pattern: string | null
+  } | null
 }
 
 /** One occurrence of a shown measure on a work item. */
@@ -191,6 +223,12 @@ export interface WorkItemPageStep {
   }
   calls: { at: string; tool: string; did: string; failed: boolean }[]
   marks: ItemMark[]
+  /** Active working time spent on this step in seconds (populated by backend when tracked). */
+  working_seconds?: number
+  /** USD token cost attributed to this step (null when not tracked per step). */
+  cost?: number | null
+  /** Token count attributed to this step (null when not tracked per step). */
+  tokens?: number | null
 }
 
 /** A label check or a call refused for labels not reported, its start's included (issue #39). */
@@ -210,7 +248,15 @@ export interface WorkItemPage {
   description: string
   status: 'active' | 'delivered' | 'abandoned'
   workflow_version: string
-  stages: { n: number; guid: string; name: string; steps: WorkItemPageStep[] }[]
+  stages: {
+    n: number
+    guid: string
+    name: string
+    steps: WorkItemPageStep[]
+    working_seconds?: number
+    cost?: number | null
+    tokens?: number | null
+  }[]
   delivered: { at: string; summary: string | null; artifacts: WorkItemArtifact[]; added_steps: { at: string; text: string; why: string }[]; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
   /** A work item Owner had abandoned (issue #44): its route's step marked `here` is where it stopped. */
   abandoned: { at: string; why: string; quote: string; step: string | null; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
@@ -225,6 +271,9 @@ export interface WorkItemPage {
   label_records: ItemLabelRecord[]
   /** The tokens Agent and Drillmaster spent on it (issue #69). */
   tokens: ItemTokensView
+  /** Total active working time spent on this work item in seconds (populated by backend when tracked). */
+  working_seconds?: number
+  measures_judged?: boolean
 }
 
 /** One model's tokens, by kind, and what they cost when its price is known (issue #69). */

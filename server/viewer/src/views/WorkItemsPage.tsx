@@ -7,6 +7,7 @@ import { ItemList, ItemRow, type StatusFilter } from '../ui/item/List'
 import { Loading } from '../ui/Loading'
 import { Shell } from '../ui/Shell'
 import { Tip } from '../ui/workflow/Tip'
+import { hashLabelList } from './labelWords'
 import { shortOfMeasure, timesWord, toneOfMeasure } from './measures'
 import { projectTokensInWords } from './item/Tokens'
 import { ProjectNav } from './ProjectNav'
@@ -31,7 +32,7 @@ export function WorkItemsPage({ projectId, at }: { projectId: string; at: string
           const visible = items.filter((item) => {
             if (filter !== 'all' && item.status !== filter) return false
             if (!needle) return true
-            return [item.issue, item.key ?? '', item.title, item.work_item_id, item.kind ?? '', item.summary, item.at_step ?? ''].some((field) => field.toLowerCase().includes(needle))
+            return [item.issue, item.key ?? '', item.title, item.work_item_id, item.kind ?? '', hashLabelList(item.kind) ?? '', item.summary, item.at_step ?? ''].some((field) => field.toLowerCase().includes(needle))
           })
           return (
             <>
@@ -53,7 +54,7 @@ export function WorkItemsPage({ projectId, at }: { projectId: string; at: string
                   itemHref={href.workItem(projectId, item.work_item_id, at)}
                   itemKey={item.key}
                   title={item.title}
-                  labels={item.kind}
+                  labels={hashLabelList(item.kind)}
                   summary={item.summary}
                   where={item.status === 'delivered' ? 'delivered' : item.status === 'abandoned' ? (item.at_step ? `abandoned at ${item.at_step}` : 'abandoned') : item.stopped_at ? `stopped at ${item.stopped_at}` : item.at_step ? `at ${item.at_step}` : `started ${dayAndTime(item.started_at)}`}
                   delivered={item.status === 'delivered'}

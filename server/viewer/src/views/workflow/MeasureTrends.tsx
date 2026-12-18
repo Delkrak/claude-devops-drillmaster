@@ -1,6 +1,8 @@
 import * as stylex from '@stylexjs/stylex'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { ProjectMeasureTrend } from '../../types'
+import { LabelTag } from '../../ui/LabelTag'
+import { hashLabel } from '../labelWords'
 
 const NARROW = '@media (max-width: 720px)'
 
@@ -246,7 +248,9 @@ export function MeasureTrends({
                 <div {...stylex.props(styles.splits)}>
                   {splits.map((group) => (
                     <div key={group.label} data-testid="measure-split" data-label={group.label} {...stylex.props(styles.splitRow)}>
-                      <span {...stylex.props(styles.splitName)}>{group.label}</span>
+                      <span {...stylex.props(styles.splitName)}>
+                        <LabelTag label={hashLabel(group.label)} />
+                      </span>
                       {group.options
                         .filter((opt) => opt.items > 0)
                         .map((opt) => (

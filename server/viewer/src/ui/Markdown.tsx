@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex'
 import { colors, font, shape, space } from '../styles/tokens.stylex'
+import { highlightNode } from './HighlightText'
 import { renderInlineMarkdown, renderMarkdown, type MarkdownRenderProps } from './markdownParse'
 
 export { firstSentencePlain } from './markdownParse'
@@ -94,12 +95,14 @@ export function Markdown({
   dim = false,
   struck = false,
   fullWidth = false,
+  highlight,
 }: {
   text: string
   emphasizeFirstSentence?: boolean
   dim?: boolean
   struck?: boolean
   fullWidth?: boolean
+  highlight?: string
 }) {
   const props: MarkdownRenderProps = {
     root: stylex.props(styles.root, fullWidth && styles.fullWidth, dim && styles.dim, struck && styles.struck),
@@ -115,16 +118,18 @@ export function Markdown({
     link: stylex.props(styles.link),
     firstSentence: stylex.props(styles.firstSentence),
   }
-  return <>{renderMarkdown(text, { emphasizeFirstSentence, props })}</>
+  const rendered = renderMarkdown(text, { emphasizeFirstSentence, props })
+  return <>{highlight ? highlightNode(rendered, highlight) : rendered}</>
 }
 
 /** Renders inline markdown (`code`, **bold**, *italic*, optional links) inside single-line summaries and headings. */
-export function InlineMarkdown({ text, allowLinks = false }: { text: string; allowLinks?: boolean }) {
+export function InlineMarkdown({ text, allowLinks = false, highlight }: { text: string; allowLinks?: boolean; highlight?: string }) {
   const props: MarkdownRenderProps = {
     code: stylex.props(styles.code),
     strong: stylex.props(styles.strong),
     em: stylex.props(styles.em),
     link: stylex.props(styles.link),
   }
-  return <>{renderInlineMarkdown(text, { props, allowLinks })}</>
+  const rendered = renderInlineMarkdown(text, { props, allowLinks })
+  return <>{highlight ? highlightNode(rendered, highlight) : rendered}</>
 }

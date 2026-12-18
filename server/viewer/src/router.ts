@@ -8,6 +8,7 @@ export type Route =
   | { page: 'workItems'; projectId: string; at: string | null }
   | { page: 'changes'; projectId: string; at: string | null }
   | { page: 'complaints'; projectId: string; at: string | null }
+  | { page: 'settings'; projectId: string; at: string | null }
   | { page: 'workItem'; projectId: string; workItemId: string; at: string | null }
 
 export function parseRoute(hash: string): Route {
@@ -22,6 +23,7 @@ export function parseRoute(hash: string): Route {
   if (page === 'policies') return { page: 'policies', projectId, at, policy: params.get('policy') }
   if (page === 'changes') return { page: 'changes', projectId, at }
   if (page === 'complaints') return { page: 'complaints', projectId, at }
+  if (page === 'settings') return { page: 'settings', projectId, at }
   return { page: 'workflow', projectId, at }
 }
 
@@ -41,6 +43,7 @@ export const href = {
   policies: (projectId: string, at?: string | null, policy?: string | null) => `#/p/${encodeURIComponent(projectId)}/policies${buildQuery({ at, policy })}`,
   changes: (projectId: string, at?: string | null) => `#/p/${encodeURIComponent(projectId)}/changes${buildQuery({ at })}`,
   complaints: (projectId: string, at?: string | null) => `#/p/${encodeURIComponent(projectId)}/complaints${buildQuery({ at })}`,
+  settings: (projectId: string, at?: string | null) => `#/p/${encodeURIComponent(projectId)}/settings${buildQuery({ at })}`,
   workItems: (projectId: string, at?: string | null) => `#/p/${encodeURIComponent(projectId)}/items${buildQuery({ at })}`,
   workItem: (projectId: string, workItemId: string, at?: string | null) => `#/p/${encodeURIComponent(projectId)}/items/${encodeURIComponent(workItemId)}${buildQuery({ at })}`,
 }

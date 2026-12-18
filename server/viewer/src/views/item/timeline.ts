@@ -578,8 +578,8 @@ function describeEvent(event: WorkItemTimelineEvent): {
 
     case 'labels_reported': {
       const labels = asArray<{ name: string; value: boolean }>(event.labels)
-      const text = labels.map((l) => `${l.name}=${l.value}`).join(', ')
-      blocks.push({ kind: 'kv', label: 'labels reported', items: labels.map((l) => ({ key: l.name, value: String(l.value) })) })
+      const text = labels.map((l) => `#${l.name}=${l.value}`).join(', ')
+      blocks.push({ kind: 'kv', label: 'labels reported', items: labels.map((l) => ({ key: `#${l.name}`, value: String(l.value) })) })
       return {
         category: 'lifecycle',
         badge: 'labels reported',
@@ -595,7 +595,7 @@ function describeEvent(event: WorkItemTimelineEvent): {
       const accepted = event.accepted === true
       const why = asString(event.why) ?? ''
       const error = asString(event.error)
-      const labelStr = labels.map((l) => `${l.name}=${l.value}`).join(', ')
+      const labelStr = labels.map((l) => `#${l.name}=${l.value}`).join(', ')
       blocks.push({
         kind: 'kv',
         label: 'label check',
@@ -622,7 +622,7 @@ function describeEvent(event: WorkItemTimelineEvent): {
     case 'labels_needed': {
       const labels = asArray<{ name: string }>(event.labels)
       const neededBy = event.needed_by as { kind?: string; name?: string } | undefined
-      const names = labels.map((l) => l.name).join(', ')
+      const names = labels.map((l) => `#${l.name}`).join(', ')
       const target = neededBy?.name ? `${neededBy.kind ?? 'step'} "${neededBy.name}"` : 'workflow condition'
       blocks.push({
         kind: 'kv',
