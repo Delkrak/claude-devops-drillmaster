@@ -350,9 +350,13 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 - 🟧 **D19. Agent can read one artifact's content, when the project turns it on.**
   - The setting: `"read_artifacts": true` in the project's `.drillmaster` file, committed with the
     code, so everyone on the project has the same. Missing, false or not a boolean: off, the
-    default. `DotDrillmasterResolver.resolve` reads it with the place (`readPlace`, `projects.ts`)
-    and gives it on `ProjectRef`; `link` (setup) keeps any field the file already has instead of
-    writing only its two. `FolderResolver` (tests) takes it as an option.
+    default. Only the committed value counts (Owner): each artifact read runs
+    `git show HEAD:.drillmaster` in the call's own work folder, so an edit not committed turns
+    nothing on, and a turn-on shows in git history. It is no guard (Agent can commit), and the
+    refusal says Owner decides it. Not a git folder, no commit, or no `.drillmaster` at HEAD: off.
+    It is read per call from the call's folder, never from a cache by project key: two worktrees
+    of one project can differ. `link` (setup) keeps any field `.drillmaster` already has instead
+    of writing only its two. Tests set it by committing the file in a test work folder.
   - The call: `query_logs({artifact: {item: "KEY or wi_...", name: "<name>"}, offset?})`, alone:
     with any other argument it is refused. One artifact per call, never inlined into records.
   - Off: refused, saying that `"read_artifacts": true` in `.drillmaster` turns it on and that
@@ -422,7 +426,8 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   of them; Owner agreed to the four ways in D5 ("its an agent first tool, so agents should have
   the biggest say").
 - 🟧 **Q4. Artifacts' content.** Owner: yes, as a setting per project in `.drillmaster`, off by
-  default, as long as Agent knows the size before it reads (D19). Weighed with Owner: a
+  default, as long as Agent knows the size before it reads (D19); only the committed value
+  counts (Owner, after the review found Agent can edit the file). Weighed with Owner: a
   retrospective is mostly about the workflow, not the product; context cost; code has a better
   source in git; the clone read path; unredacted content. None forbids it; the cost ones are why
   it is one artifact per call, and sizes show first.
@@ -516,8 +521,11 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   branch before its merge, from main after it, and from this machine's own copy before its first
   push; a 3.75 MB image comes back and a larger one is refused with its size; an SVG comes back
   as text; a key shared by two items is refused, listing them.
-- 🟧 **Unit, `projects.test.ts`:** `.drillmaster` with `read_artifacts` true, false, missing and
-  not a boolean (off); setup's `link` keeps a `read_artifacts` field already in the file.
+- 🟧 **Unit, `projects.test.ts`:** committed `.drillmaster` with `read_artifacts` true, false,
+  missing and not a boolean (off); true in the working file but not committed (off); a folder that
+  is no git repository or has no commit (off); two worktrees of one project with different
+  committed values each answer by their own; setup's `link` keeps a `read_artifacts` field
+  already in the file.
 - 🟧 **Contract tests:** `markdown-descriptions.test.ts` and the tool-list tests include the new
   tool; the shim lists it.
 - 🟧 **The issue's "done when":** a test on the fixture, after its second retrospective, answers
