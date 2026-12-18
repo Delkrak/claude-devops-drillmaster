@@ -25,6 +25,10 @@ changed since the version Owner last saw; 🟩 built.
   77"): Drillmaster's questions find their work item; a filter or sum that no asked kind carries
   is refused instead of answering zero; and the answers say what was cut when it was recorded, including the capture that found nothing on
   a green run that Drillmaster's stage review warned of.
+- 🟧 **Agent's second pressure test, folded in** (Owner: "Yes, fold them in"): `count_by: "tool"`
+  or `"rule"` without `kinds` counts the kinds that carry it, so no tool call is left out; a
+  text search says which fields its words were found in, also the ones shown only with `full`;
+  and a `by` filter tells automatic skips from Agent's, Drillmaster's and Owner's.
 
 ## Background
 
@@ -624,6 +628,57 @@ retrospective summary (a change to `retroSummary`, its own issue).
   - the limits cut when recorded (D28);
   - start times are in `work_item_find`, and time per step in `work_item_status.steps`.
 
+### Agent's second pressure test (Owner: "Yes, fold them in")
+
+Agent ran 36 read-only calls on the D25-D30 build and confirmed those fixes. Of its five new
+findings, three are folded in here, each checked in the code. The other two stay out:
+
+- `changed_work_after` is true after any Bash or PowerShell call (`WORK_CHANGING_TOOLS`,
+  `ownerInputs.ts` 38), so an `ls` counts as a change. That predates #74 (it came with #66), the
+  viewer uses it too, and telling a changing shell command from a reading one is a design
+  question: its own issue.
+- Talk after a retrospective lands in the next one's window. That is what `(prev, X]` means:
+  the next retrospective should see what was said after the last one. No change.
+
+Also still out: finer durations than whole seconds, `count_by` on more than one field, a filter
+by artifact, grouping identical texts, and the richer sandbox seed (a sandbox script fix of its
+own).
+
+- 🟧 **D31. `count_by` without `kinds` counts the kinds that carry it.** Today
+  `{view: "counts", count_by: "tool"}` reads the default kinds, which leave tool calls out, so it
+  answers one row, "no tool: 413", and puts the 686 calls under `left_out`; `count_by: "rule"`
+  answers 389 under "no rule". From now on, without `kinds` and `ids`, a `count_by` value listed
+  in `COUNT_BY_KINDS` other than `step` (`rule`, `tool`, `report_kind`, `review_kind`, and `by`
+  from D33) widens exactly as the facet filters and `sum` do (D26): it reads the kinds that carry
+  it, the bulky ones included, with no `left_out`, together with the facet filters and `sum` as
+  the kinds that carry all of them; when none does, refused, naming each one's kinds. `count_by:
+  "step"`, like `steps`, does not widen (nearly every kind carries it) and keeps `left_out`. With
+  `kinds` or `ids` nothing changes: asked kinds are counted, and a record of an asked kind
+  without the field counts under "no <field>". A widened count can still show "no rule": an
+  accepted verdict names no rule (it names only the failed ones, D30), and neither does a hand-in
+  of a step without rules; the description says so.
+- 🟧 **D32. A text search says where it matched.** `text` searches every field of a record
+  (`textOf`, `logQuery.ts` 374), including those shown only with `full` (`input`, `output`,
+  `captures`, `ops`). So "Fix before approving" found a `change_staged` record whose visible
+  fields hold none of the words: they are in its `ops`. With `text`, each record gets
+  `matched_in`: the record's fields, by the names the record shows them under, in which at least
+  one of the words was found, in the record's field order. A field shown only with `full` is
+  named all the same, so Agent knows to ask for `full`. What a search covers is unchanged: every
+  word must be found somewhere in the record. The fields `named` (`logQuery.ts` 484) adds at
+  query time (`did`, a version's edits, a retrospective's `work_items`) are searched as today,
+  which is not at all: the search reads the event's fields only. The description says that
+  `matched_in` names hidden fields too.
+- 🟧 **D33. A `by` filter: who decided.** All 24 skips in the sandbox count under `skip`, and
+  only `by: "condition"` in each record tells an automatic skip from one Owner approved. A new
+  filter `by` takes a list of `agent`, `drillmaster`, `owner` and `condition`, and keeps records
+  whose `by` is among them. It carries on `gate_verdict` (`by`: `agent`, `drillmaster` or
+  `owner`) and `skip_decided` (`by`: also `condition`), so `FILTER_KINDS.by` is those two and
+  their records get a `by` facet. `skip_requested`'s `decided_by` says who is to decide, not who
+  did, so it is not this filter. A value outside the four is refused with the list. `count_by:
+  "by"` counts by it, carried on the same two kinds (`COUNT_BY_KINDS.by`), and widens as D31
+  says. Like the other facet filters, with `kinds` it narrows to the asked kinds that carry it,
+  and without `kinds` it reads exactly those two.
+
 ### Release
 
 - 🟩 **D18. 0.27.0**, stacked on round 30's PR #75 (0.26.1): the two touch the same files after all
@@ -686,6 +741,10 @@ retrospective summary (a change to `retroSummary`, its own issue).
 9. 🟩 Tests first for D25 to D29, committed failing; then `records.ts` (D25, `FILTER_KINDS`,
    D28), `toolCalls.ts` (`whatCallDid`'s optional limit), `logQuery.ts` (D25's join, D26, D27,
    D29), `app.ts` (the description, D30), the retrospective skill (D29); bundle, still 0.27.0.
+10. 🟧 Tests first for D31 to D33, committed failing; then `records.ts` (the `by` facet,
+   `FILTER_KINDS.by`, `COUNT_BY_KINDS.by`), `logQuery.ts` (`by` in the query and `COUNT_BY`,
+   `kindsOf` widening for `count_by`, `matched_in`), `app.ts` (the `by` argument, its zod
+   schema and the description); bundle, still 0.27.0.
 
 ## Tests
 
@@ -815,6 +874,21 @@ retrospective summary (a change to `retroSummary`, its own issue).
     reads `full: true`.
   - The R1-R17 test passes; the description test names each filter's kinds (D30,
     `log-tool.test.ts` 23-29).
+- 🟧 **Agent's second pressure test, as tests** (`log-query-pressure.test.ts`, on the fixture):
+  - D31: `{view: "counts", count_by: "tool"}` without `kinds` has no "no tool" row and no
+    `left_out`, and its total equals the tool call and complaint records; `count_by: "rule"`
+    without `kinds` counts only hand-ins and verdicts; `{roles: ["input"], count_by: "tool"}` is
+    refused; `{kinds: ["gate_verdict", "tool_call"], count_by: "rule"}` still counts the tool
+    calls under "no rule"; `count_by: "step"` without `kinds` keeps `left_out`.
+  - D32: a word found only in a full-only field names that field in `matched_in` though the
+    record doesn't show it; a word in a shown field names that one; two words in two fields name
+    both; without `text`, no `matched_in`.
+  - D33: `by: ["condition"]` gives only skip decisions by condition, at least one; `by:
+    ["owner"]` gives the fixture's Owner gate verdicts and Owner-approved skips, both kinds;
+    `{kinds: ["gate_submitted"], by: ["owner"]}` is refused; `by: ["nobody"]` is refused with
+    the four values; `{view: "counts", count_by: "by"}` without `kinds` counts only verdicts and
+    skip decisions. `FILTER_KINDS` agrees with the facets over the fixture (the D26 test), `by`
+    included.
 
 ## Verification
 
@@ -843,6 +917,10 @@ retrospective summary (a change to `retroSummary`, its own issue).
   (the unit test covers both). The bench, back to back with the sources before D25 to D30, is as
   fast: 55 ms gate verdicts, 165 ms Owner's words, 108 ms tool call counts, 121 and 150 ms
   measures.
+- 🟧 After D31 to D33: `npm run typecheck`, `npm test`, the viewer tests and `npm run bundle`
+  again, and in the sandbox: `{view: "counts", count_by: "tool"}` counts the Bash calls with no
+  "no tool" row, `text: "Fix before approving"` shows `matched_in`, and `{kinds: ["skip"], by:
+  ["condition"]}` gives the automatic skips.
 - 🟩 A sandbox for Owner: `node server/scripts/sandbox.mjs create <dir> --seed --history 12
   --reviewer claude`. Owner runs `/drillmaster:retrospective` and checks that Agent can read the
   records behind the summary's numbers with `query_logs`.
