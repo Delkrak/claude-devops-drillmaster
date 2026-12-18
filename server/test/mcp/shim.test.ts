@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { projectKey } from '../../src/adapters/projects.js'
+import { stopProjectServer } from '../../src/projectServer.js'
 import { VERSION } from '../../src/version.js'
 import { OBJECTIVE, pinByHand, tempDir } from '../helpers.js'
 import { OLD_UPGRADE_COMMAND } from '../oldNames.js'
@@ -21,7 +22,11 @@ let drillmasterRepository: string
 
 const text = (result: Awaited<ReturnType<Client['callTool']>>) =>
   (result.content as { type: string; text: string }[])[0]!.text
-const serverInfoFile = () => path.join(home.dir, 'projects', projectKey({ url: drillmasterRepository, folder: 'shim' }), 'daemon.json')
+const key = () => projectKey({ url: drillmasterRepository, folder: 'shim' })
+const serverInfoFile = () => path.join(home.dir, 'projects', key(), 'daemon.json')
+const cloneDir = () => path.join(home.dir, 'projects', key(), 'repository.git')
+/** Stops the project's server as `drillmaster upgrade` does: it finishes its work and its git commands first. */
+const stopServer = () => stopProjectServer(key(), { ...process.env, DRILLMASTER_HOME: home.dir })
 
 beforeAll(async () => {
   home = await tempDir('home')
@@ -42,12 +47,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await client?.close()
-  try {
-    const { pid } = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { pid: number }
-    process.kill(pid)
-  } catch {
-    // The server never started.
-  }
+  // Only a server that answers as the project's: the file may name a stopped one's pid, which another
+  // program may have taken since.
+  await stopServer().catch(() => {})
   await project.remove()
   await home.remove()
 })
@@ -140,17 +142,17 @@ describe('stdio MCP shim', () => {
 
   it("starts the project's server when it isn't running, and says so", async () => {
     const before = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string; pid: number }
-    process.kill(before.pid)
-    await waitUntil(async () => !(await fetch(`${before.url}/health`).then(() => true, () => false)))
+    // Stopped, not killed: a kill ended the server inside its git write, and the lock it left failed
+    // every later fetch in the clone (round 30).
+    expect(await stopServer()).toMatchObject({ stopped: true, exited: true })
     // A call with an argument the tool doesn't take is refused, and starts no server (issue #42).
     for (const args of [{ browser: 'pane' }, { system_browser: 'no' }]) {
       const refused = await client.callTool({ name: 'viewer_open', arguments: args })
       expect(refused.isError).toBe(true)
       expect(text(refused)).toMatch(/viewer_open takes one optional argument, system_browser \(true or false\)/)
     }
-    // A killed server leaves its daemon.json (Windows) or removes it (SIGTERM elsewhere): no new one is announced.
-    const announced = await readFile(serverInfoFile(), 'utf8').then((info) => JSON.parse(info) as { pid: number }, () => undefined)
-    expect(announced?.pid ?? before.pid).toBe(before.pid)
+    // A stopped server removes its daemon.json: no new one is announced.
+    expect(await readFile(serverInfoFile(), 'utf8').catch(() => undefined)).toBeUndefined()
     const result = await client.callTool({ name: 'viewer_open', arguments: {} })
     expect(result.isError).toBeFalsy()
     const after = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string; pid: number }
@@ -195,10 +197,7 @@ describe("the upgrade tool, answered by the plugin's own shim", () => {
 
   it("lists the tools and says at once what to do when no server here can serve the pin", async () => {
     await pin(`${MAJOR}.${MINOR + 1}.0`)
-    // Killed as Windows does: its daemon.json stays behind, naming a dead server.
-    const { pid, url } = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { pid: number; url: string }
-    process.kill(pid)
-    await waitUntil(async () => !(await fetch(`${url}/health`).then(() => true, () => false)))
+    expect(await stopServer()).toMatchObject({ stopped: true, exited: true })
     const started = Date.now()
     const upgrade = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
     expect(upgrade.isError).toBe(true)
@@ -209,6 +208,42 @@ describe("the upgrade tool, answered by the plugin's own shim", () => {
     expect(Date.now() - started).toBeLessThan(10_000)
     expect((await client.listTools()).tools.map((t) => t.name)).toContain('drillmaster_upgrade')
     await pin(VERSION)
+  })
+
+  it('says it could not read the pin, and moves nothing, when the fetch fails: never "already pinned" from an old view', async () => {
+    await pin('0.4.0')
+    await client.callTool({ name: 'workflow_get', arguments: {} })
+    execFileSync('git', ['remote', 'set-url', 'origin', path.join(home.dir, 'nowhere.git')], { cwd: cloneDir() })
+    try {
+      const result = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
+      expect(result.isError).toBe(true)
+      expect(text(result)).toMatch(/could not read the pin in .*Nothing moved\./s)
+      expect(pinOnMain().drillmaster_version).toBe('0.4.0')
+    } finally {
+      execFileSync('git', ['remote', 'set-url', 'origin', drillmasterRepository], { cwd: cloneDir() })
+      await pin(VERSION)
+    }
+  })
+
+  it('names a lock file a killed git left in the clone, and moves the pin once it is deleted', async () => {
+    await pin('0.4.0')
+    const lock = path.join(cloneDir(), 'refs', 'remotes', 'origin', 'main.lock')
+    await mkdir(path.dirname(lock), { recursive: true })
+    await writeFile(lock, '')
+    try {
+      await ownerTypes('/drillmaster:upgrade')
+      const refused = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
+      expect(refused.isError).toBe(true)
+      expect(text(refused)).toMatch(/main\.lock is a lock file\. If no Drillmaster server and no git runs for this project.*delete it.*Nothing moved\./s)
+      expect(text(refused)).not.toMatch(/Update the plugin/)
+      expect(pinOnMain().drillmaster_version).toBe('0.4.0')
+    } finally {
+      await rm(lock, { force: true })
+    }
+    await ownerTypes('/drillmaster:upgrade')
+    const moved = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
+    expect(moved.isError).toBeFalsy()
+    expect(text(moved)).toMatch(/Moved this project's pin from Drillmaster 0\.4\.0/)
   })
 })
 

@@ -458,9 +458,9 @@ holds writes, and how to move it", gets no `systemMessage`.
 
 ### Not in this round
 
-- 🟧 Removing a lock a killed git left, automatically (see Owner's answers). A separate issue if
-  Owner wants it, designed on its own: it must be safe against live gits taking the same lock and
-  against git's own housekeeping.
+- 🟧 Removing a lock a killed git left, automatically (see Owner's answers): issue #76, designed
+  on its own: it must be safe against live gits taking the same lock and against git's own
+  housekeeping.
 - 🟥 Making `movePin` cheaper (Q3): `readPin`, `checkPin` and `pushPin` fetch three times before the
   push, and a pin move from before layout 2 pushes the layout move separately. Fewer git processes
   would help users on Windows too, but #68 changes `movePin` and the publisher now.

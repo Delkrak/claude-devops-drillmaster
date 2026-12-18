@@ -16,6 +16,8 @@ export interface DaemonInfo {
   pid: number
   url: string
   version?: string
+  /** The token a stop request must carry (from 0.26.1 on); never shown by /health. */
+  stopToken?: string
 }
 
 export const projectServerInfoFile = (projectKeyOfServer: string, env: NodeJS.ProcessEnv = process.env) =>

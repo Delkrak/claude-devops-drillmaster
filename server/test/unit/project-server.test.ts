@@ -1,16 +1,19 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { projectKey } from '../../src/adapters/projects.js'
+import { GitRepository } from '../../src/adapters/gitRepository.js'
 import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { workflowZero } from '../../src/core/workflow.js'
 import { projectServerInfoFile, runningProjectServerOf } from '../../src/projectLocator.js'
-import { CannotServeProject, findOrStartProjectServer, ownBuildServes, pinStanding, serverCommandFor, stopProjectServer, upgradeProject, type StartCommand } from '../../src/projectServer.js'
+import { CannotServeProject, findOrStartProjectServer, ownBuildServes, pinnedVersion, pinStanding, serverCommandFor, stopProjectServer, upgradeProject, type StartCommand } from '../../src/projectServer.js'
 import { VERSION } from '../../src/version.js'
-import { fromSources, OBJECTIVE, pinByHand, tempDir } from '../helpers.js'
+import { Drillmaster } from '../../src/app.js'
+import { fromSources, OBJECTIVE, pinByHand, tempDir, testPorts } from '../helpers.js'
 
 const SERVER_DIR = path.resolve(import.meta.dirname, '../..')
 /** How late the losing start of a race starts its server (issue: a late loser announced itself after the winner stopped). */
@@ -34,22 +37,22 @@ async function standInServer(version: string) {
   return { standIn, url: `http://127.0.0.1:${port}`, exited }
 }
 
-const WINDOWS = process.platform === 'win32'
 
 /**
- * A stand-in server that stops as a real one does on SIGTERM (not on Windows, where a stop ends it
- * at once): it stops answering, finishes its work for `workMs`, then exits with code 0; with
- * `runsOn`, it stops answering and runs on. Each SIGTERM adds a line to its marker file; with
- * `pinOf`, the pin on main of that repository is added just before it exits.
+ * A stand-in server that stops as a real one does on a stop request (`POST /stop` with the token its
+ * daemon.json holds), or on SIGTERM: it stops answering, finishes its work for `workMs`, then exits
+ * with code 0; with `runsOn`, it stops answering and runs on. Each stop adds a line to its marker
+ * file ("stop requested", or "SIGTERM"); with `pinOf`, the pin on main of that repository is added
+ * just before it exits.
  */
 async function stoppingStandIn({ workMs = 1_500, runsOn = false, pinOf }: { workMs?: number; runsOn?: boolean; pinOf?: string } = {}) {
+  const stopToken = randomBytes(32).toString('hex')
   const marker = path.join(root.dir, `stand-in-${Date.now()}-${Math.random().toString(36).slice(2)}.log`)
   const script = `
     const fs = require('fs')
     let terms = 0
-    // Set before the port is printed: a stop may come as soon as the test reads it.
-    process.on('SIGTERM', () => {
-      fs.appendFileSync(process.env.MARKER, 'SIGTERM\\n')
+    const stop = (how) => {
+      fs.appendFileSync(process.env.MARKER, how + '\\n')
       if (++terms > 1) return
       server.close()
       server.closeAllConnections()
@@ -59,18 +62,34 @@ async function stoppingStandIn({ workMs = 1_500, runsOn = false, pinOf }: { work
         fs.appendFileSync(process.env.MARKER, 'done\\n')
         process.exit(0)
       }, Number(process.env.WORK_MS))
-    })
+    }
+    // Set before the port is printed: a stop may come as soon as the test reads it.
+    process.on('SIGTERM', () => stop('SIGTERM'))
     setInterval(() => {}, 1000)
-    const server = require('http').createServer((q, s) => s.end(JSON.stringify({ name: 'drillmaster', version: process.env.VERSION, pid: process.pid, project: process.env.KEY }))).listen(0, '127.0.0.1', function () { console.log(this.address().port) })
+    const server = require('http').createServer((q, s) => {
+      if (q.method === 'POST' && q.url === '/stop') {
+        let body = ''
+        q.on('data', (chunk) => (body += chunk))
+        q.on('end', () => {
+          let token
+          try { token = JSON.parse(body).token } catch {}
+          if (token !== process.env.STOP_TOKEN) { s.writeHead(403); return s.end('{}') }
+          s.writeHead(202)
+          s.end('{}', () => stop('stop requested'))
+        })
+        return
+      }
+      s.end(JSON.stringify({ name: 'drillmaster', version: process.env.VERSION, pid: process.pid, project: process.env.KEY }))
+    }).listen(0, '127.0.0.1', function () { console.log(this.address().port) })
   `
   const standIn = spawn(process.execPath, ['-e', script], {
     stdio: ['ignore', 'pipe', 'ignore'],
-    env: { ...process.env, MARKER: marker, WORK_MS: String(workMs), RUNS_ON: runsOn ? '1' : '', PIN_OF: pinOf ?? '', VERSION, KEY: key },
+    env: { ...process.env, MARKER: marker, WORK_MS: String(workMs), RUNS_ON: runsOn ? '1' : '', PIN_OF: pinOf ?? '', VERSION, KEY: key, STOP_TOKEN: stopToken },
   })
   const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => standIn.on('exit', (code, signal) => resolve({ code, signal })))
   const port = await new Promise<string>((resolve) => standIn.stdout!.once('data', (data) => resolve(String(data).trim())))
   await mkdir(path.dirname(projectServerInfoFile(key, env)), { recursive: true })
-  await writeFile(projectServerInfoFile(key, env), JSON.stringify({ port: Number(port), pid: standIn.pid, url: `http://127.0.0.1:${port}`, version: VERSION }))
+  await writeFile(projectServerInfoFile(key, env), JSON.stringify({ port: Number(port), pid: standIn.pid, url: `http://127.0.0.1:${port}`, version: VERSION, stopToken }))
   const markerLines = async () => (existsSync(marker) ? (await readFile(marker, 'utf8')).split('\n').filter(Boolean) : [])
   return { standIn, pid: standIn.pid!, url: `http://127.0.0.1:${port}`, exit, markerLines }
 }
@@ -371,11 +390,9 @@ describe('a stop of the project\'s server waits until its process has exited', (
     const server = await stoppingStandIn()
     expect(await stopProjectServer(key, env)).toEqual({ stopped: true, exited: true, pid: server.pid })
     expect(processRuns(server.pid)).toBe(false)
-    if (!WINDOWS) {
-      // Its own stop ran to the end: not ended by a signal, nor killed past a bound.
-      expect(await server.markerLines()).toEqual(['SIGTERM', 'done'])
-      expect(await server.exit).toEqual({ code: 0, signal: null })
-    }
+    // Asked, on every OS, and its own stop ran to the end: not ended by a signal, nor killed past a bound.
+    expect(await server.markerLines()).toEqual(['stop requested', 'done'])
+    expect(await server.exit).toEqual({ code: 0, signal: null })
     expect(existsSync(projectServerInfoFile(key, env))).toBe(false)
   })
 
@@ -386,19 +403,14 @@ describe('a stop of the project\'s server waits until its process has exited', (
     expect(await until(async () => (await runningProjectServerOf(key, env)) === undefined, 5_000)).toBe(true)
     const second = await stopProjectServer(key, env, server.pid)
     expect(await first).toMatchObject({ stopped: true, exited: true })
-    expect(second).toMatchObject({ exited: true })
-    if (!WINDOWS) {
-      // On Windows the first stop ends the process at once, so the second may find nothing to stop.
-      expect(second).toMatchObject({ stopped: true })
-      expect(await server.markerLines()).toEqual(['SIGTERM', 'done'])
-    }
+    expect(second).toMatchObject({ stopped: true, exited: true })
+    expect(await server.markerLines()).toEqual(['stop requested', 'done'])
   })
 
   it('gives up waiting past its bound, without killing, and keeps daemon.json', async () => {
     const server = await stoppingStandIn({ runsOn: true })
     try {
       const outcome = await stopProjectServer(key, env, undefined, { exitWithinMs: 1_000 })
-      if (WINDOWS) return
       expect(outcome).toEqual({ stopped: true, exited: false, pid: server.pid })
       expect(processRuns(server.pid)).toBe(true)
       expect(JSON.parse(await readFile(projectServerInfoFile(key, env), 'utf8'))).toMatchObject({ pid: server.pid })
@@ -408,6 +420,33 @@ describe('a stop of the project\'s server waits until its process has exited', (
       // A daemon.json whose pid no process has is removed, as always.
       expect(await stopProjectServer(key, env)).toMatchObject({ stopped: false, exited: true })
       expect(existsSync(projectServerInfoFile(key, env))).toBe(false)
+    }
+  })
+})
+
+describe('a stop is a request to the server, and a signal only for an older build', () => {
+  it('stops a server of an older build, which has no stop token, with a signal, as before', async () => {
+    const old = await standInServer('0.3.0')
+    // It answers every request with its /health: a stop posted to it would not be a stop.
+    expect(await stopProjectServer(key, env)).toEqual({ stopped: true, exited: true, pid: old.standIn.pid })
+    await old.exited
+    expect(existsSync(projectServerInfoFile(key, env))).toBe(false)
+  })
+
+  it('takes a refused stop request as no stop: it says why, waits for nothing and keeps daemon.json', async () => {
+    const server = await stoppingStandIn()
+    try {
+      const info = JSON.parse(await readFile(projectServerInfoFile(key, env), 'utf8'))
+      await writeFile(projectServerInfoFile(key, env), JSON.stringify({ ...info, stopToken: 'f'.repeat(64) }))
+      const outcome = await stopProjectServer(key, env)
+      expect(outcome).toMatchObject({ stopped: false, exited: false, pid: server.pid, refused: expect.stringMatching(/403/) })
+      expect(processRuns(server.pid)).toBe(true)
+      expect(await server.markerLines()).toEqual([])
+      expect(existsSync(projectServerInfoFile(key, env))).toBe(true)
+    } finally {
+      server.standIn.kill('SIGKILL')
+      await server.exit
+      await stopProjectServer(key, env)
     }
   })
 })
@@ -428,17 +467,17 @@ describe('drillmaster upgrade', () => {
     const server = await stoppingStandIn({ workMs: 5_000, pinOf: place.url })
     expect(await upgradeProject(work, env)).toMatchObject({ from: '0.3.0', version: VERSION, stopped: true })
     expect(processRuns(server.pid)).toBe(false)
-    if (!WINDOWS) expect(await server.markerLines()).toEqual(['SIGTERM', 'pin 0.3.0', 'done'])
+    expect(await server.markerLines()).toEqual(['stop requested', 'pin 0.3.0', 'done'])
     expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: VERSION })
   }, 60_000)
 
-  it.skipIf(WINDOWS)('moves no pin while the old server has not exited, nor on a second run while it still runs', async () => {
+  it('moves no pin while the old server has not exited, nor on a second run while it still runs', async () => {
     await pin('0.3.0')
     const server = await stoppingStandIn({ runsOn: true })
     try {
       for (let run = 1; run <= 2; run++) {
         // The second run finds it silent, as after a first refusal: it waits for it all the same.
-        await expect(upgradeProject(work, env, { exitWithinMs: 1_000 })).rejects.toThrow(new RegExp(`server \\(pid ${server.pid}, named in .*daemon\\.json\\) has not exited.*still finishing its work.*Nothing moved`, 's'))
+        await expect(upgradeProject(work, env, { exitWithinMs: 1_000 })).rejects.toThrow(new RegExp(`server \\(pid ${server.pid}, named in .*daemon\\.json\\) has not exited.*still be finishing its work.*Nothing moved`, 's'))
         expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: '0.3.0' })
         expect(JSON.parse(await readFile(projectServerInfoFile(key, env), 'utf8'))).toMatchObject({ pid: server.pid })
         expect(processRuns(server.pid)).toBe(true)
@@ -452,10 +491,247 @@ describe('drillmaster upgrade', () => {
     await pin(VERSION)
   }, 60_000)
 
+  it('moves no pin when another server took the project over while it waited for the old one', async () => {
+    await pin('0.3.0')
+    const server = await stoppingStandIn({ workMs: 3_000 })
+    // A session's hook starts a server during the wait: here, a stand-in that claims daemon.json.
+    let other: Awaited<ReturnType<typeof stoppingStandIn>> | undefined
+    const takeOver = (async () => {
+      await until(async () => (await runningProjectServerOf(key, env)) === undefined, 5_000)
+      other = await stoppingStandIn({ workMs: 100 })
+    })()
+    try {
+      await expect(upgradeProject(work, env)).rejects.toThrow(/no Claude Code session open in this project.*Nothing moved|Nothing moved.*no Claude Code session open/s)
+      expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: '0.3.0' })
+    } finally {
+      await takeOver
+      await server.exit
+      if (other) {
+        expect(await stopProjectServer(key, env)).toMatchObject({ exited: true })
+        await other.exit
+      }
+      await pin(VERSION)
+    }
+  }, 60_000)
+
   it('never moves a pin back', async () => {
     await pin(`${MAJOR}.${MINOR + 1}.0`)
     await expect(upgradeProject(work, env)).rejects.toThrow(/never moves back/)
     expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: `${MAJOR}.${MINOR + 1}.0` })
     await pin(VERSION)
+  })
+})
+
+describe("a real server's stop", () => {
+  /** The server's env with `ext::` remotes allowed (GIT_CONFIG_* needs git 2.31). */
+  const withExt = (base: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
+    const count = Number(base.GIT_CONFIG_COUNT ?? 0)
+    return { ...base, GIT_CONFIG_COUNT: String(count + 1), [`GIT_CONFIG_KEY_${count}`]: 'protocol.ext.allow', [`GIT_CONFIG_VALUE_${count}`]: 'always' }
+  }
+  const cloneOf = () => path.join(env.DRILLMASTER_HOME!, 'projects', key, 'repository.git')
+  const locksIn = (clone: string) => (readdirSync(clone, { recursive: true }) as string[]).filter((name) => name.endsWith('.lock'))
+  const sessionStart = (url: string, sessionId: string) =>
+    fetch(`${url}/hooks/SessionStart`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project: work, payload: { session_id: sessionId, hook_event_name: 'SessionStart', source: 'startup', cwd: work } }) })
+
+  /**
+   * A remote that serves the project's repository through a node script (`ext::`), for whatever
+   * service git asks (`%S`). Once the flag file exists, an upload-pack (a fetch) waits `delayMs`
+   * first. Each slow one logs "started <ms>" and "served <ms>".
+   */
+  async function slowRemote(delayMs: number) {
+    const name = `slow-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const files = { flag: path.join(root.dir, `${name}.flag`), log: path.join(root.dir, `${name}.log`) }
+    const script = path.join(root.dir, `${name}.mjs`)
+    await writeFile(
+      script,
+      `import { spawnSync } from 'node:child_process'
+import { appendFileSync, existsSync } from 'node:fs'
+const service = process.argv[2].replace(/^git-/, '')
+const slow = service === 'upload-pack' && existsSync(${JSON.stringify(files.flag)})
+if (slow) appendFileSync(${JSON.stringify(files.log)}, 'started ' + Date.now() + '\\n')
+if (slow) await new Promise((resolve) => setTimeout(resolve, ${delayMs}))
+spawnSync('git', [service, ${JSON.stringify(place.url)}], { stdio: 'inherit' })
+if (slow) appendFileSync(${JSON.stringify(files.log)}, 'served ' + Date.now() + '\\n')
+`,
+    )
+    const spaced = (file: string) => file.replace(/\\/g, '/').replace(/%/g, '%%').replace(/ /g, '% ')
+    const lines = () => (existsSync(files.log) ? readFileSync(files.log, 'utf8').split('\n').filter(Boolean).map((line) => line.split(' ') as [string, string]) : [])
+    return { url: `ext::${spaced(process.execPath)} ${spaced(script)} %S`, ...files, lines, count: (what: string) => lines().filter(([kind]) => kind === what).length }
+  }
+
+  /** This build's server, started here so its exit code shows; resolved once its claim is done. */
+  async function startRealServer(serverEnv: NodeJS.ProcessEnv) {
+    await pin(VERSION)
+    const { command, args } = fromSources(VERSION, key)
+    const child = spawn(command, args, { stdio: 'ignore', env: serverEnv, windowsHide: true })
+    const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => child.on('exit', (code, signal) => resolve({ code, signal })))
+    expect(await until(async () => (await runningProjectServerOf(key, env))?.pid === child.pid && !(await ownFilesOf(child.pid!)).some((name) => name.endsWith('.tmp')), 60_000)).toBe(true)
+    const info = JSON.parse(await readFile(projectServerInfoFile(key, env), 'utf8')) as { url: string; stopToken: string }
+    // The clone the server uses, so a test can point it at a slow remote.
+    await new GitRepository(cloneOf(), place.url).ensureClone()
+    return { child, pid: child.pid!, url: info.url, token: info.stopToken, exit }
+  }
+  const postStop = (url: string, body: string, method = 'POST') => fetch(`${url}/stop`, { method, headers: { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : body })
+
+  afterEach(async () => {
+    if (existsSync(cloneOf())) git(cloneOf(), 'remote', 'set-url', 'origin', place.url)
+    await stopRealServer()
+  })
+
+  it('takes a stop request only with the token of its daemon.json, then finishes and exits with code 0', async () => {
+    const server = await startRealServer(env)
+    expect(server.token).toMatch(/^[0-9a-f]{64}$/)
+    if (process.platform !== 'win32') expect((await stat(projectServerInfoFile(key, env))).mode & 0o777).toBe(0o600)
+    expect(JSON.stringify(await (await fetch(`${server.url}/health`)).json())).not.toContain(server.token)
+    expect((await postStop(server.url, '{}')).status).toBe(403)
+    expect((await postStop(server.url, JSON.stringify({ token: '0'.repeat(64) }))).status).toBe(403)
+    expect((await postStop(server.url, JSON.stringify({ token: 'abc' }))).status).toBe(403)
+    expect((await postStop(server.url, JSON.stringify({ token: server.token, pad: 'x'.repeat(2048) }))).status).toBe(413)
+    expect((await postStop(server.url, '', 'GET')).status).toBe(405)
+    expect(await runningProjectServerOf(key, env)).toMatchObject({ pid: server.pid })
+    expect((await postStop(server.url, JSON.stringify({ token: server.token }))).status).toBe(202)
+    expect(await server.exit).toEqual({ code: 0, signal: null })
+    expect(await infoFilesNow()).toEqual([])
+  }, 90_000)
+
+  it('keeps a stop that comes before its claim is done, and stops as soon as the claim is won', async () => {
+    const server = await startRealServer({ ...env, DRILLMASTER_TEST_HOLD_AFTER_CLAIM_MS: '3000' })
+    expect((await postStop(server.url, JSON.stringify({ token: server.token }))).status).toBe(202)
+    expect(await server.exit).toEqual({ code: 0, signal: null })
+    expect(await infoFilesNow()).toEqual([])
+  }, 90_000)
+
+  it("lets the git command it runs finish its write before it exits", async () => {
+    const server = await startRealServer(withExt(env))
+    const slow = await slowRemote(2_000)
+    git(cloneOf(), 'remote', 'set-url', 'origin', slow.url)
+    await pinByHand(place.url, 'shop', VERSION, root.dir)
+    const tip = git(place.url, 'rev-parse', 'main')
+    await writeFile(slow.flag, '')
+    // Session start imports from the repository: a fetch, held 2 s by the remote.
+    void sessionStart(server.url, 't6').catch(() => {})
+    expect(await until(() => slow.count('started') > 0, 30_000)).toBe(true)
+    expect(await stopProjectServer(key, env)).toMatchObject({ stopped: true, exited: true })
+    expect(await server.exit).toEqual({ code: 0, signal: null })
+    expect(slow.count('served')).toBe(slow.count('started'))
+    expect(git(cloneOf(), 'rev-parse', 'refs/remotes/origin/main')).toBe(tip)
+    expect(locksIn(cloneOf())).toEqual([])
+    expect(await infoFilesNow()).toEqual([])
+  }, 90_000)
+
+  it('starts no sync after a stop began, and lets the one running finish', async () => {
+    const server = await startRealServer({ ...withExt(env), DRILLMASTER_SYNC_INTERVAL_MS: '1000' })
+    const slow = await slowRemote(1_500)
+    git(cloneOf(), 'remote', 'set-url', 'origin', slow.url)
+    await sessionStart(server.url, 't15')
+    await writeFile(slow.flag, '')
+    // A sync tick's fetch.
+    expect(await until(() => slow.count('started') > 0, 30_000)).toBe(true)
+    expect((await postStop(server.url, JSON.stringify({ token: server.token }))).status).toBe(202)
+    const stopAt = Date.now()
+    expect(await server.exit).toEqual({ code: 0, signal: null })
+    await new Promise((resolve) => setTimeout(resolve, 2_500))
+    expect(slow.lines().filter(([kind, at]) => kind === 'started' && Number(at) > stopAt + 200)).toEqual([])
+    expect(slow.count('served')).toBe(slow.count('started'))
+    expect(await infoFilesNow()).toEqual([])
+  }, 90_000)
+
+  it.skipIf(process.platform === 'win32')('stops gracefully on SIGTERM too, as Ctrl-C or a shutdown sends', async () => {
+    const server = await startRealServer(withExt(env))
+    const slow = await slowRemote(2_000)
+    git(cloneOf(), 'remote', 'set-url', 'origin', slow.url)
+    await pinByHand(place.url, 'shop', VERSION, root.dir)
+    await writeFile(slow.flag, '')
+    void sessionStart(server.url, 't16').catch(() => {})
+    expect(await until(() => slow.count('started') > 0, 30_000)).toBe(true)
+    server.child.kill('SIGTERM')
+    expect(await server.exit).toEqual({ code: 0, signal: null })
+    expect(slow.count('served')).toBe(slow.count('started'))
+    expect(await infoFilesNow()).toEqual([])
+  }, 90_000)
+})
+
+describe("a stop's wait for the server's work", () => {
+  it('waits also for work that running work schedules, such as a publish of an event it appended', async () => {
+    const app = new Drillmaster(testPorts())
+    const inBackground = (app as unknown as { runInBackground: (task: () => Promise<void>) => void }).runInBackground.bind(app)
+    const done: string[] = []
+    inBackground(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      inBackground(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        done.push('scheduled by it')
+      })
+      done.push('running')
+    })
+    await app.idle()
+    expect(done).toEqual(['running', 'scheduled by it'])
+  })
+})
+
+describe('the pin read at a session start, which takes no lock', () => {
+  const cloneOf = () => path.join(env.DRILLMASTER_HOME!, 'projects', key, 'repository.git')
+  const mainLock = () => path.join(cloneOf(), 'refs', 'remotes', 'origin', 'main.lock')
+  const holdLock = async () => {
+    await mkdir(path.dirname(mainLock()), { recursive: true })
+    await writeFile(mainLock(), '')
+  }
+  const locksIn = (clone: string) => (readdirSync(clone, { recursive: true }) as string[]).filter((name) => name.endsWith('.lock'))
+  afterEach(async () => {
+    await rm(mainLock(), { force: true })
+    await pin(VERSION)
+  })
+
+  it("reads the remote's pin with a lock a killed git left in the clone", async () => {
+    await new GitRepository(cloneOf(), place.url).ensureClone()
+    await holdLock()
+    await pin('0.3.0')
+    expect(await pinnedVersion(key, place, env)).toBe('0.3.0')
+    expect(await pinnedVersion(key, place, env, { strict: true })).toBe('0.3.0')
+  })
+
+  it("reads main's pin when another fetch overwrote FETCH_HEAD in between, and falls back when it names no main", async () => {
+    await pin('0.3.0')
+    const writer = new GitRepository(path.join(root.dir, `branch-writer-${Date.now()}`), place.url)
+    await writer.ensureClone()
+    await writer.writeFiles('drillmaster/aaa', { 'shop/drillmaster.json': JSON.stringify({ drillmaster_version: '0.1.0' }) }, 'another branch')
+    await writer.tryPush('drillmaster/aaa')
+    // The server's own fetch of every branch, between the read's fetch and its read of FETCH_HEAD.
+    const globFetch = () => void execFileSync('git', ['fetch', '--quiet', 'origin', '+refs/heads/*:refs/remotes/origin/*'], { cwd: cloneOf() })
+    const reading = new RepositoryPublisher(cloneOf(), place, 'w_test', { afterLocklessFetch: globFetch })
+    expect(await reading.readPinWithoutLock()).toBe('0.3.0')
+    // A torn FETCH_HEAD: the pin as last fetched (refs/remotes/origin/main, 0.3.0 since the glob fetch).
+    const torn = new RepositoryPublisher(cloneOf(), place, 'w_test', { afterLocklessFetch: () => writeFile(path.join(cloneOf(), 'FETCH_HEAD'), 'not a line') })
+    await pin(VERSION)
+    expect(await torn.readPinWithoutLock()).toBe('0.3.0')
+    // Strict, it never goes by the old view: twice no main, and it throws.
+    await expect(torn.readPinWithoutLock({ strict: true })).rejects.toThrow(/named no commit of main, twice/)
+    execFileSync('git', ['push', '--quiet', place.url, '--delete', 'drillmaster/aaa'], { cwd: cloneOf() })
+  })
+
+  it.skipIf(process.platform !== 'win32')('leaves no lock in the clone when the process reading the pin is killed outright, 50 times', async () => {
+    const module = pathToFileURL(path.join(SERVER_DIR, 'src', 'projectServer.ts')).href
+    for (let run = 0; run < 50; run++) {
+      await pinByHand(place.url, 'shop', VERSION, root.dir)
+      const reader = spawn(process.execPath, ['--import', 'tsx', '-e', `import(${JSON.stringify(module)}).then(async ({ pinnedVersion }) => { console.log('ready'); for (;;) await pinnedVersion(${JSON.stringify(key)}, ${JSON.stringify(place)}, process.env) })`], { cwd: SERVER_DIR, stdio: ['ignore', 'pipe', 'ignore'], env })
+      const exit = new Promise((resolve) => reader.on('exit', resolve))
+      await new Promise((resolve) => reader.stdout!.once('data', resolve))
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * 400))
+      reader.kill()
+      await exit
+    }
+    expect(locksIn(cloneOf())).toEqual([])
+  }, 300_000)
+
+  it('drillmaster upgrade names a lock file in the clone, without telling to update the plugin, and moves nothing', async () => {
+    await new GitRepository(cloneOf(), place.url).ensureClone()
+    await pin('0.3.0')
+    await holdLock()
+    const refusal = String(await upgradeProject(work, env).catch((error: unknown) => error))
+    expect(refusal).toMatch(/main\.lock is a lock file\..*delete it.*Nothing moved\./s)
+    expect(refusal).not.toMatch(/update it as the Drillmaster README says/)
+    expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: '0.3.0' })
+    await rm(mainLock())
+    expect(await upgradeProject(work, env)).toMatchObject({ from: '0.3.0', version: VERSION })
   })
 })

@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -169,27 +169,33 @@ describe('the git runner', () => {
     process.env.GIT_CONFIG_COUNT = String(count + 1)
   })
 
-  it('a git command outlives a killed server and finishes its write', async () => {
-    const { ahead, clone } = await remoteAheadOfClone('killed')
-    const slow = await slowRemote(ahead, 'killed', 2_000)
-    git(clone, 'remote', 'set-url', 'origin', slow.url)
-    // A detached node process, as the server is, runs the fetch, and is killed while git waits on the remote.
+  it.skipIf(process.platform !== 'win32')('leaves no git behind by a process killed while it starts one', async () => {
+    // On Windows, libuv starts a detached child suspended and resumes it a moment later: a parent
+    // killed in between left it suspended for good, holding its folder (round 30). Attached, a git
+    // ends with its parent. The git processes are found by their parent, so ones a child never got
+    // to report count too, and by their start time, so a reused pid of another program does not.
+    const since = new Date()
+    const killed: number[] = []
+    const store = path.join(root.dir, 'clone-a')
     const module = pathToFileURL(path.join(SERVER_DIR, 'src', 'adapters', 'gitRepository.ts')).href
-    const server = spawn(process.execPath, ['--import', 'tsx', '-e', `import(${JSON.stringify(module)}).then(({ GitRepository }) => new GitRepository(${JSON.stringify(clone)}, 'unused').fetch()); setInterval(() => {}, 1000)`], {
-      cwd: SERVER_DIR,
-      detached: true,
-      stdio: 'ignore',
-    })
-    expect(await until(() => existsSync(slow.started), 30_000)).toBe(true)
-    process.kill(server.pid!)
-    // The remote's script runs on either way; the ref is what shows whether git finished.
-    expect(await until(() => existsSync(slow.served), 30_000)).toBe(true)
-    expect(await until(() => refOf(clone, 'refs/remotes/origin/main') !== '', 10_000)).toBe(true)
-    expect(refOf(clone, 'refs/remotes/origin/main')).toBe(git(ahead, 'rev-parse', 'main'))
-    expect(locksIn(clone)).toEqual([])
-    git(clone, 'remote', 'set-url', 'origin', ahead)
-    await new GitRepository(clone, ahead).fetch()
-  }, 60_000)
+    for (let run = 0; run < 20; run++) {
+      const starter = spawn(process.execPath, ['--import', 'tsx', '-e', `import(${JSON.stringify(module)}).then(({ GitRepository }) => { const store = new GitRepository(${JSON.stringify(store)}, 'unused'); console.log('ready'); setInterval(() => void store.tip('HEAD').catch(() => {}), 1) })`], { cwd: SERVER_DIR, stdio: ['ignore', 'pipe', 'ignore'] })
+      const exit = new Promise((resolve) => starter.on('exit', resolve))
+      await new Promise((resolve) => starter.stdout!.once('data', resolve))
+      await new Promise((resolve) => setTimeout(resolve, 200 + Math.random() * 800))
+      killed.push(starter.pid!)
+      starter.kill()
+      await exit
+    }
+    await new Promise((resolve) => setTimeout(resolve, 3_000))
+    const listed = execFileSync('powershell.exe', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "Name='git.exe'" | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.ToUniversalTime().ToString('o'))" }`], { encoding: 'utf8' })
+    const leftBehind = listed
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => line.split(' ') as [string, string, string])
+      .filter(([, parent, created]) => killed.includes(Number(parent)) && new Date(created) >= since)
+    expect(leftBehind).toEqual([])
+  }, 120_000)
 
   it('fails a command with git\'s message, or answers it with allowFailure', async () => {
     const store = new GitRepository(path.join(root.dir, 'no-remote'), path.join(root.dir, 'none.git'))
@@ -251,4 +257,75 @@ describe('the git runner', () => {
     await expect(new GitRepository(clone, ahead, { beforeFetchRetry: () => void retries++ }).fetch()).rejects.toThrow(/lock/i)
     expect(retries).toBe(1)
   }, 60_000)
+
+  it("names a lock file a git left, and says it may be deleted, without removing it", async () => {
+    const { ahead, clone } = await remoteAheadOfClone("O'Brien locked")
+    const lock = path.join(clone, 'refs', 'remotes', 'origin', 'main.lock')
+    await import('node:fs/promises').then((fs) => fs.mkdir(path.dirname(lock), { recursive: true }))
+    await writeFile(lock, '')
+    let retries = 0
+    const failure = String(await new GitRepository(clone, ahead, { beforeFetchRetry: () => void retries++ }).fetch().catch((error: unknown) => error))
+    // A path with an apostrophe still matches: the retry ran, and the word names the file.
+    expect(retries).toBe(1)
+    expect(failure).toMatch(/main\.lock is a lock file\. If no Drillmaster server and no git runs for this project, it is left from a git that was ended .*: delete it, and the next command works\./s)
+    expect(failure).toContain(`O'Brien locked-clone`)
+    expect(existsSync(lock)).toBe(true)
+  }, 60_000)
+
+  it('gives no such word for a ref another process moved (a lost race, not a lock file)', async () => {
+    const store = new GitRepository(path.join(root.dir, 'clone-a'), remote)
+    const run = (store as unknown as { git: (run: { args: string[] }) => Promise<unknown> }).git.bind(store)
+    const tip = (await store.tip('refs/heads/main'))!
+    const failure = String(await run({ args: ['update-ref', 'refs/heads/main', tip, '1'.repeat(40)] }).catch((error: unknown) => error))
+    expect(failure).toMatch(/cannot lock ref/)
+    expect(failure).not.toMatch(/delete it/)
+  })
+
+  it("runs no housekeeping in the lock-free fetch of main, which a server's own fetch runs", async () => {
+    const { ahead, clone } = await remoteAheadOfClone('housekeeping')
+    // Housekeeping on (the tests' env turns it off), with a threshold of one object: it would run
+    // after any fetch that brings one. A command line's `-c` still wins over these.
+    const traced = async (fetch: (store: GitRepository) => Promise<unknown>) => {
+      const trace = path.join(root.dir, `trace-${Date.now()}.log`)
+      const saved = { ...process.env }
+      const count = Number(process.env.GIT_CONFIG_COUNT ?? 0)
+      Object.assign(process.env, {
+        GIT_TRACE: trace,
+        GIT_CONFIG_COUNT: String(count + 2),
+        [`GIT_CONFIG_KEY_${count}`]: 'maintenance.auto',
+        [`GIT_CONFIG_VALUE_${count}`]: 'true',
+        [`GIT_CONFIG_KEY_${count + 1}`]: 'gc.auto',
+        [`GIT_CONFIG_VALUE_${count + 1}`]: '1',
+      })
+      try {
+        await fetch(new GitRepository(clone, ahead))
+      } finally {
+        for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name]
+        Object.assign(process.env, saved)
+      }
+      return readFileSync(trace, 'utf8')
+    }
+    const writer = new GitRepository(path.join(root.dir, 'housekeeping-writer'), ahead)
+    const another = async (n: number) => {
+      await writer.writeFiles('main', { [`p/project/${n}.jsonl`]: `{"id":"e${n}"}\n` }, `more ${n}`)
+      await writer.push('main', () => true)
+    }
+    await another(1)
+    expect(await traced((store) => store.fetchMainWithoutLock())).not.toMatch(/maintenance run|gc --auto|pack-refs/)
+    await another(2)
+    expect(await traced((store) => store.fetch())).toMatch(/maintenance run|gc --auto/)
+  }, 60_000)
+
+  it("runs git with English messages, git's housekeeping never detached, and the caller's settings kept", async () => {
+    const store = new GitRepository(path.join(root.dir, 'clone-a'), remote)
+    const run = (store as unknown as { git: (run: { args: string[] }) => Promise<{ stdout: string }> }).git.bind(store)
+    // An alias that runs `env` shows the environment git runs its commands in.
+    const envOfGit = (await run({ args: ['-c', 'alias.show-env=!env', 'show-env'] })).stdout
+    expect(envOfGit).toMatch(/^LC_ALL=C$/m)
+    expect(envOfGit).toMatch(/^LANGUAGE=C$/m)
+    // This describe's own setting (protocol.ext.allow), through GIT_CONFIG_*, is kept.
+    expect(envOfGit).toMatch(/^GIT_CONFIG_KEY_\d+=protocol\.ext\.allow$/m)
+    expect((await run({ args: ['config', '--get', 'gc.autoDetach'] })).stdout.trim()).toBe('false')
+    expect((await run({ args: ['config', '--get', 'maintenance.autoDetach'] })).stdout.trim()).toBe('false')
+  })
 })

@@ -28,7 +28,8 @@ export async function upgradeInSession(projectDir: string, env: NodeJS.ProcessEn
   if (!project) return { text: NOT_A_PROJECT, isError: true }
   let pin: string
   try {
-    pin = await pinnedVersion(project.key, project.place, env)
+    // From a fetch that worked: never "already pinned" from an old view (round 30, D5e).
+    pin = await pinnedVersion(project.key, project.place, env, { strict: true })
   } catch (error) {
     return { text: `Drillmaster could not read the pin in ${project.place.url}: ${error instanceof Error ? error.message : String(error)}. Nothing moved.`, isError: true }
   }
