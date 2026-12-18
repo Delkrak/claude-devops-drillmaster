@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { appendFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { Drillmaster } from '../app.js'
@@ -49,8 +50,11 @@ export async function runDaemon(projectKeyOfServer: string, env: NodeJS.ProcessE
   holdsClaim = true
   // Test-only: holds the server between its claim and its stop being set up, where a stop is kept.
   if (env.DRILLMASTER_TEST_HOLD_AFTER_CLAIM_MS) await new Promise((resolve) => setTimeout(resolve, Number(env.DRILLMASTER_TEST_HOLD_AFTER_CLAIM_MS)))
-  // Only the server that won syncs the project's clone. The interval is shorter in tests only.
-  const stopSyncing = app.syncRepositoriesEvery(Number(env.DRILLMASTER_SYNC_INTERVAL_MS) || REPOSITORY_SYNC_INTERVAL_MS)
+  // Only the server that won syncs the project's clone. The interval is shorter in tests only, and
+  // only tests have the server write down each sync tick and its stop, in the order they ran.
+  const syncLog = env.DRILLMASTER_TEST_SYNC_LOG
+  const noteForTest = (what: string) => syncLog && appendFileSync(syncLog, `${what}\n`)
+  const stopSyncing = app.syncRepositoriesEvery(Number(env.DRILLMASTER_SYNC_INTERVAL_MS) || REPOSITORY_SYNC_INTERVAL_MS, syncLog ? () => noteForTest('tick') : undefined)
   console.error(`Drillmaster ${VERSION} serves project ${projectKeyOfServer} at ${server.url}.`)
 
   // One stop, however it comes: a request, a signal, or daemon.json naming another server. No sync
@@ -63,6 +67,7 @@ export async function runDaemon(projectKeyOfServer: string, env: NodeJS.ProcessE
     if (stopping) return
     stopping = true
     holdsClaim = false
+    noteForTest('stop')
     stopSyncing()
     stopWatching()
     await server.close()
