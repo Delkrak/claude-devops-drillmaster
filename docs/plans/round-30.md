@@ -21,7 +21,7 @@ changed since the version Owner last saw; 🟩 built.
   inside its write (a server killed in Task Manager, a crash, a stop of a server of 0.26.0 or
   before on Windows) leaves a lock file in the clone, and until now every later fetch there failed:
   Drillmaster read an old pin, and imports and publishes failed. A lock no git command can still
-  hold (older than 2 minutes) is now removed, and the command tried again (D5).
+  hold (no git runs in the clone) is now removed, and the command tried again, at once (D5).
 - **Moving a pin never works from an old view of it**: `/drillmaster:upgrade` and `drillmaster
   upgrade` say where the pin moved from only after a fetch that worked.
 - **No other change you can see.** The rest is tests: the claim tests now fail when a server that
@@ -281,51 +281,87 @@ The design, in layers:
   the spawn's `error` event, the timeout, settling on `close`, or at `exit` for a command the
   runner ended (a helper it started may hold its output open long after). The runner sets
   `LC_ALL=C` and `LANGUAGE=C` for git, so its messages are the English ones D5d and the fetch
-  retry read, and `gc.autoDetach=false` (through `GIT_CONFIG_*`), so an automatic gc runs inside
-  the command that started it and within its bound, not in the background past it.
-- 🟧 **D5d. A lock left by an ended git is removed.**
-  - What makes a lock stale: git holds a lock file only for the moment of one update (a ref, the
-    packed refs, the config) and removes it on success, failure or a signal it can handle. Only a
-    git ended outright (TerminateProcess on Windows, SIGKILL, a crash, a power cut) leaves one.
-    Every git Drillmaster runs is bounded (the runner ends it at 60 s; with `gc.autoDetach=false`
-    none runs on in the background), and only Drillmaster's processes use its clones. So a lock
-    older than `STALE_LOCK_MS`, 2 minutes, is one an ended git left.
+  retry read, and turns git's automatic housekeeping off (`gc.auto=0`, `maintenance.auto=false`,
+  through `GIT_CONFIG_*`): an automatic gc would run as a child git that names no clone on its
+  command line, and it takes locks in the clone (`packed-refs.lock`, `commit-graph.lock`), which
+  D5d's process check could not see. Drillmaster does the housekeeping itself instead, not
+  through `gc` (whose own children, `pack-refs` among them, carry no token, and `gc.auto=0` would
+  turn an explicit `gc --auto` off anyway). In the 5-minute repository sync, after its fetch and
+  inside the project's repository chain (`inRepositoryChain`), so the server's own publishes and
+  pin moves never overlap it, it reads `count-objects -v` and runs, as separate commands of the
+  runner, each with the token and each bounded, what git's `gc` would:
+  - more than 1000 loose objects (Drillmaster writes many: `hash-object -w`, `write-tree` and
+    `commit-tree` at every publish): `pack-refs --all`, `repack -d -l`, then
+    `prune --expire=2.weeks.ago`. The expiry is git's own default (`gc.pruneExpire`): a publish
+    writes its blobs, trees and commit before the `update-ref` that makes them reachable, in this
+    server or in another process using the clone (the CLI's `pushPin`, the shim), and a prune
+    without it would delete them in between;
+  - more than 50 packs (git's `gc.autoPackLimit`; `repack -d` adds one at each run): `repack -d
+    -l -A --unpack-unreachable=2.weeks.ago`, as `gc` consolidates, so packed objects not reachable
+    yet are turned loose rather than dropped, and `prune --expire` takes them only once old.
+  A bare clone keeps no reflogs, so there is no `reflog expire` to run. The helper `repack` starts
+  (`pack-objects`) takes no lock in the clone. Another process writing to the clone meanwhile (the
+  CLI, the shim) may meet `pack-refs`' ref locks: D5d then keeps the lock, as a git with the token
+  runs, and the command fails as for any lock in use (a fetch is tried once more).
+- 🟧 **D5d. A lock left by an ended git is removed, once no git runs in the clone.**
+  - What makes a lock left behind: git holds a lock file only for the moment of one update (a ref,
+    the packed refs, the config) and removes it on success, failure or a signal it can handle. Only
+    a git ended outright (TerminateProcess on Windows, SIGKILL, a crash, a power cut) leaves one.
+    Only Drillmaster's processes use its clones, and (Owner, Q8) every one runs this build or a
+    later one. So a lock in a clone where no git runs is one an ended git left.
+  - How Drillmaster knows whether a git runs in the clone: every git command it starts names the
+    clone on its command line as one token, `git --git-dir=<clone> ...` (the runner and #68's
+    `cat-file --batch` reader alike), always, except `ensureClone`'s clone, which writes a new
+    folder beside it and names that as its target. `--git-dir` is one token to find, and skips
+    git's search for a bare repository (which a `safe.bareRepository=explicit` setting refuses).
+    Before the clone exists, a read (`tip()` with `allowFailure`, say) still fails, now with git's
+    "not a git repository" instead of today's; the results are the same. No git may take a lock in
+    the clone without that token: with automatic housekeeping off (D5c), the helpers git still
+    starts (`index-pack`, `pack-objects`, `remote-https`, and `upload-pack` in a local remote's
+    folder) take no lock in the clone.
+  - The list: when a command meets a lock, the runner lists the running processes once
+    (`Get-CimInstance Win32_Process` on Windows, `/proc/*/cmdline` on Linux, `ps -axww -o
+    pid=,command=` on macOS) and looks for a git holding the token. Matching: on Linux the arguments
+    are parsed (`cmdline` is NUL-separated) and compared exactly; elsewhere the token is matched as
+    a whole, bounded by a space, a quote or the line's end (Node and Git for Windows' `cmd\git.exe`
+    wrapper quote a path with a space, and both processes are listed), without regard to case and
+    slashes on Windows. The runner writes the token with exactly the real path the match uses. A
+    path that merely begins with the clone's (`ensureClone`'s `<clone>.<pid>-...`) is not a match by
+    the whole-token rule; where in doubt the lock is kept, never removed. Nothing is written to disk
+    for this, and the list is read only on that rare failure, in under a second. Owner's reason for
+    this over an age rule: a clone a crash left locked works again at the next command, not minutes
+    later, and nothing is written all the time.
   - What triggers it: only git's "Unable to create '<path>.lock': File exists", with its path. Any
     other failure, "cannot lock ref 'X': is at A but expected B" included (a lost race, not a lock
     file), never removes anything; a fetch failing on that is tried once more after 500 ms, as
-    built, and so is a fetch meeting a young lock.
+    built, and so is a fetch meeting a lock while a git runs in the clone.
   - Which lock: only one inside the clone. Both paths are compared after `fs.realpathSync.native`
     (git prints forward slashes; a temp folder or home can be an 8.3 short name, as GitHub's
     `C:\Users\RUNNER~1`; the case can differ). A lock in a local remote, as tests and sandboxes
     use, is never removed.
-  - Where its own files go: never under `refs/` (any file there that is not named `*.lock` is a
-    ref to git: `for-each-ref` would list it, `fetch --prune` delete it, and a probe there is a
-    broken ref). They go in the clone's own folder `drillmaster-locks/`, on the same volume as the
-    lock, so a rename works, and never read by git.
-  - How old: the lock's mtime is compared with that of a probe file the runner writes in
-    `drillmaster-locks/`, not with the clock, as a network home may skew mtimes (the claim does the
-    same).
-  - How it is removed, safely against another process doing the same: the lock is renamed to
-    `drillmaster-locks/<pid>-<random>`, and the renamed file is checked again: its age, and that it
-    is the file first looked at, by the claim's identity (inode, size and `mtimeNs` as bigints, as
-    `sameFile` in `claim.ts`), so a new lock written in the same millisecond with the same size is
-    not taken for the old one. If it is still stale it is removed. If not (another process removed
-    the old lock and its git took a new one meanwhile) it is put back with `link`, which fails with
-    EEXIST if a lock exists there again; where hard links don't work (EPERM, ENOTSUP: FAT, some
-    network or synced homes) it is put back as a copy with an exclusive create (`wx`), where EEXIST
-    still means another lock is there. The renamed file is removed only after that; then the
-    command fails as below. The claim's `removeIfStill` and `putBack` handle the same race for
-    `daemon.json`.
-  - Copies a remover left in `drillmaster-locks/` (ended between its rename and its removal) are
-    harmless to git; each removal also clears copies there older than `STALE_LOCK_MS`. A remover
-    whose renamed copy is gone at its re-check or removal (another process's clearing took it, as a
-    stale one) counts it as removed and tries the command again.
+  - The order, safe against a git that starts meanwhile and against another process removing the
+    same lock:
+    1. the lock's identity is read (inode, size and `mtimeNs` as bigints, as `sameFile` in
+       `claim.ts`);
+    2. the processes are listed; if a git runs in the clone, or the list cannot be read (no
+       PowerShell, `ps` failing), nothing is removed and the command fails as below;
+    3. the lock is renamed to `drillmaster-locks/<pid>-<random>` in the clone's own folder (never
+       under `refs/`, where any file not named `*.lock` is a ref to git; on the same volume, so the
+       rename works; never read by git);
+    4. the renamed file's identity is compared with step 1's. The same file: it is removed (a git
+       that started after step 2 has not taken this lock: it would have made a new file). Another
+       file (a git took a new lock between steps 1 and 3): it is put back with `link`, which fails
+       with EEXIST if a lock exists there again; where hard links don't work (EPERM, ENOTSUP: FAT,
+       some network or synced homes) as a copy with an exclusive create (`wx`), where EEXIST still
+       means another lock is there; the renamed file is removed only after that; then the command
+       fails as below. The claim's `removeIfStill` and `putBack` handle the same race for
+       `daemon.json`.
   - A lock Windows refuses to rename (EACCES, EPERM or EBUSY: git for Windows opens its files
     without delete sharing, so a git holding it, or a scanner reading it, makes the rename fail)
-    is in use: nothing is removed, and the command fails as for a young lock, at once, without a
-    loop.
-  - What is left, and accepted as the claim accepts its own: two removers and two gits
-    interleaving within a fraction of a millisecond right after a crash.
+    is in use: nothing is removed, and the command fails at once, without a loop.
+  - A remover whose renamed copy is gone at step 4 (another process's clearing took it) counts it as
+    removed. Copies a remover ended between steps 3 and 4 left in `drillmaster-locks/` are harmless
+    to git; each removal clears the ones there once no git runs in the clone (step 2).
   - Then the command is tried again, once. That is safe for every command the adapter runs: a fetch
     is idempotent (`--prune` updates refs one by one, so some may have moved before the failing
     one); a push may have updated the remote before its remote-tracking ref's lock failed, and
@@ -333,10 +369,15 @@ The design, in layers:
     second attempt fails cleanly if the first got through; `update-ref -d`, `commit-tree`,
     `hash-object -w`, `mktree` and the reads take no ref lock or are atomic; index locks are in
     temporary index files under `os.tmpdir()` with random names, outside the clone.
-  - A young lock: the command fails as today, with git's message and a word that a lock left by an
-    ended git is removed once it is 2 minutes old.
-  - The threshold comes from the runner's options (`staleLockMs`), so tests need not wait.
-  - #68's `cat-file --batch` reader takes no locks and is not concerned.
+  - A lock kept: the command fails as today, with git's message, and:
+    - when a git runs in the clone: a word that the lock is removed at the next command once that
+      git has ended;
+    - when the list could not be read (PowerShell or CIM blocked by policy, `ps` missing): the
+      lock's path, and that Owner may delete it when no Drillmaster runs for this project, as it
+      would otherwise stay.
+  - What is left, and accepted as the claim accepts its own: two removers and two gits
+    interleaving within a fraction of a millisecond right after a crash.
+  - #68's `cat-file --batch` reader takes no locks; it carries the token so the list sees it.
 - 🟧 **D5e. A pin moves only from a fresh view.** `movePin` (`app.ts`) and `upgradeProject` read
   "from" after `checkPin`, whose fetch must work, not before it with `readPin`, which falls back
   to the pin as last fetched when its fetch fails. Other reads of the pin (session start, the
@@ -365,17 +406,22 @@ The design, in layers:
   the shim tests, run from sources on both OSes, prove it. That they can be left suspended stays (a
   hook or shim killed in that moment), now holding no folder of Owner's.
 - 🟧 What still ends a server at once:
-  - a crash, Task Manager, or Windows shutting down: D5d makes the lock such a kill may leave cost
-    at most 2 minutes of failing fetches (said in the tools' messages; readPin's fallback answers
-    meanwhile), instead of a clone broken until Owner removes the file by hand;
+  - a crash, Task Manager, or Windows shutting down: D5d removes the lock such a kill may leave at
+    the next command that meets it, instead of a clone broken until Owner removes the file by hand;
   - a session of an older plugin (0.26.0 or before) that replaces this build's server, for
     instance one whose pin it can serve: it signals, as before; D5d covers the same way;
   - `stopOwnServer` in `findOrStartProjectServer`, which ends a server this start launched that
     lost the race and has not claimed the project, so has not written to the clone.
 - 🟧 Smaller things left as they are, and said:
-  - with `gc.autoDetach=false`, an automatic gc runs inside its command's 60 s; a repack longer
-    than that would be ended each time and its fetch reported as failed: unlikely for Drillmaster's
-    small repositories;
+  - the loose pass counts unreachable objects too, so for up to two weeks after much was left
+    unreachable it may run at each sync and do little; harmless, as with git's own `gc`;
+  - on Windows, a pack another process holds open (a `cat-file --batch` reader in the shim or the
+    CLI) cannot be deleted by `repack -d`: git warns under the runner's pipes (it asks "Should I
+    try again?" only on a terminal) and goes on, and the next consolidation removes the leftover;
+  - the housekeeping is background work, so a graceful stop waits for it (up to four bounded
+    commands): it can make `drillmaster upgrade`'s 60 s refuse once, which its refusal text covers;
+  - each housekeeping command runs inside its 60 s; a repack longer than that would be ended each
+    time and the sync would say so: unlikely for Drillmaster's small repositories;
   - a claim of an older build that puts back a copy of `daemon.json` writes it with the default
     mode, showing the token to other users on Linux and macOS until the next claim of this build.
 - 🟧 A consequence on Windows, as on Linux and macOS already: a session that replaces an older
@@ -445,7 +491,7 @@ holds writes, and how to move it", gets no `systemMessage`.
 
 - 🟧 After building, D5 as first approved was found to leave suspended git processes behind on
   Windows (see D5). Owner asked for a robust and reliable fix instead of a quick one: the revised
-  D5 above, put to Owner for approval with Q7 and Q8 below.
+  D5 above, put to Owner for approval with Q7 and Q8 below (both answered; D5d rests on Q8's).
 
 - 🟩 Owner approved the plan with its recommendations for Q1, Q3, Q4 and Q5, and these changes:
   - Q2: #71 and #72 are merged and main is at 0.26.0, so the round merges `origin/main` and is
@@ -504,9 +550,14 @@ holds writes, and how to move it", gets no `systemMessage`.
   `daemon.json` (D5a): it answers at once that the stop is under way, so the stopper knows the
   server took it. Otherwise: a file the server watches (`daemon.json.<pid>.stop`), needing no
   route, but slower and with nothing that says the server saw it.
-- 🟧 **Q8. When a lock counts as left behind.** Recommended: older than 2 minutes, twice the 60 s
-  any git command of Drillmaster may run. Shorter risks removing a lock a slow git still holds;
-  longer keeps a clone failing longer after a crash.
+- 🟩 **Q7 answered:** `POST /stop` with the token (D5a).
+- 🟩 **Q8 answered:** not by age. Owner: "isn't there a smarter way, like a discovery process that
+  can ask if it's running", and "assume everything is going to be updated and everything is
+  running latest". So a lock is left behind when no git runs in the clone (D5d), found from the
+  process list, as every git Drillmaster starts names the clone with `--git-dir`.
+- 🟧 **Q8. When a lock counts as left behind.** (Superseded by the answer above.) Recommended then:
+  older than 2 minutes, twice the 60 s any git command of Drillmaster may run. Shorter risks
+  removing a lock a slow git still holds; longer keeps a clone failing longer after a crash.
 
 ## Build order
 
@@ -592,11 +643,16 @@ and keeps itself alive with a `setInterval`, so it exits only when it chooses to
   the timeout ending a command whose helper holds its output open, a fetch retried once after a
   young lock through the `beforeFetchRetry` seam, a lock held for good failing after one retry).
   And for D5d:
-  - a lock older than 2 minutes (its mtime set back with `utimes`) in the clone is removed, and the
-    fetch succeeds at its first retry; the test also checks a push and an `update-ref` the same way;
-  - a young lock is kept, and a non-fetch command fails with git's message and the 2-minute word;
-  - a stale lock in the *remote* (a local bare repository) is never removed: the push fails;
-  - the threshold comes from the runner's options (`staleLockMs`), so tests do not wait 2 minutes.
+  - a lock in the clone while no git runs there is removed, and the fetch succeeds at its first
+    retry; the test also checks a push and an `update-ref` the same way;
+  - a lock while a git runs in the clone (the test holds `git --git-dir=<clone> cat-file --batch`
+    open, waiting on its input) is kept, and a non-fetch command fails with git's message;
+  - a lock kept when the process list cannot be read (through a seam that makes it fail);
+  - every git the runner starts has `--git-dir=<clone>` (through the env/args seam), the reader
+    included, and `git config --get gc.auto` under the runner's env answers 0;
+  - the list's matching: a command line with the clone's path quoted (a space in it), another case
+    and slashes on Windows, and `<clone>.<pid>-x` (no match), through a seam fed made-up lines;
+  - a left lock in the *remote* (a local bare repository) is never removed: the push fails.
 - 🟧 **T9** (`daemon` tests, "a stop request"): a real server: `POST /stop` without a token, with
   a wrong one of the right length, with one of another length, with a body over 1 KiB, and
   `GET /stop` get 403, 413 or 405, and the server still answers after each; with the token from
@@ -613,17 +669,28 @@ and keeps itself alive with a `setInterval`, so it exits only when it chooses to
   old pin as last fetched and the remote's pin is newer; a fetch that fails once (the
   `beforeFetchRetry` seam, a lock held for good) makes `movePin` refuse with git's message, not
   answer "already pinned" from the old view. The same for `upgradeProject`.
-- 🟧 **T13** (`shim.test.ts` or `project-server.test.ts`, "a clone a killed server left locked
-  works again"): a real server serving a project is killed outright (`process.kill`); the test
-  then puts a lock at `refs/remotes/origin/main.lock` in its clone, aged past a short
-  `staleLockMs` (the server's runner gets it through a test-only `DRILLMASTER_STALE_LOCK_MS`), and
-  a pin move through the shim works and says where the pin moved from.
-- 🟧 **T14** (`git-repository.test.ts`, "two processes removing the same stale lock"): through
-  seams, as `claim.test.ts` interleaves claims: B finds the lock stale, A removes it and puts a
-  fresh one there (a git's new lock), then B renames, re-checks, finds it young, puts it back with
-  `link` and fails. The fresh lock is still there, unchanged, and nothing is lost. Through the whole
-  removal, `for-each-ref` in the clone lists exactly the refs it listed before (nothing appears
-  under `refs/`).
+- 🟧 **T13** (`shim.test.ts` or `project-server.test.ts`, "a clone a killed server left locked works
+  again"): a real server serving a project is killed outright (`process.kill`, with `SIGKILL` off
+  Windows, as SIGTERM is this build's graceful stop); the test waits until no git with its clone's
+  token runs (off Windows the killed server's git children run on as orphans), then puts a lock at
+  `refs/remotes/origin/main.lock` in its clone, and a pin move through the shim, right after, works
+  and says where the pin moved from.
+- 🟧 **T14** (`git-repository.test.ts`, "two processes removing the same left lock"): through seams,
+  as `claim.test.ts` interleaves claims: B reads the lock's identity and finds no git running, A
+  removes the lock and puts a fresh one there (a git's new lock), then B renames, compares, finds
+  another file, puts it back with `link` and fails. The fresh lock is still there, unchanged, and
+  nothing is lost. Through the whole removal, `for-each-ref` in the clone lists exactly the refs it
+  listed before (nothing appears under `refs/`).
+- 🟧 **T17** (`git-repository.test.ts`, "the sync's housekeeping packs a clone"), with low
+  thresholds through a seam: a clone with more loose objects than the threshold, after the
+  housekeeping, holds no reachable object loose (`count-objects -v` and `rev-list --objects --all`
+  against the loose ones); an unreachable object written with `hash-object -w` just before is still
+  there (the expiry); its refs are packed and every ref still resolves; with more packs than the
+  pack threshold they become one, and an unreachable object that was in a pack (a commit packed,
+  then its ref deleted) is turned loose by that, not dropped; every
+  command it ran had the token (the args seam); below both thresholds it runs nothing. In the
+  server, the housekeeping runs in the repository chain: a publish held in the chain (a seam)
+  makes it wait.
 - 🟧 **T15** (`daemon` tests, "a stop during a sync tick starts nothing new"): a server with a short
   sync interval (test-only), stopped while a sync's fetch runs: the fetch finishes, no new one
   starts after the stop began (the runner's start count, through a seam), and the process exits 0.
@@ -631,12 +698,13 @@ and keeps itself alive with a `setInterval`, so it exits only when it chooses to
   of this build gets SIGTERM (as Ctrl-C or a shutdown send) while a slow publish runs; the publish
   finishes, `daemon.json` is removed, exit code 0. Keeps the signal path tested now that T1 to T4
   go through the route.
-- 🟧 **T7 additions** for D5d: a stale lock under an 8.3 short path of the clone (on Windows,
+- 🟧 **T7 additions** for D5d: a left lock under an 8.3 short path of the clone (on Windows,
   `fsutil` or `GetShortPathName` via PowerShell; skipped where short names are off) is found inside
-  the clone; a push whose remote-tracking ref lock is stale succeeds on the retry; a lock message
+  the clone; a push whose remote-tracking ref lock was left succeeds on the retry; a lock message
   in another language is not produced, as the runner forces `LC_ALL=C` (asserted from the env git
-  gets, through a seam); on Windows, an aged lock the test holds open is kept (the rename is
-  refused) and the command fails at once with the young-lock message.
+  gets, through a seam); on Windows, a left lock the test holds open is kept (the rename is
+  refused) and the command fails at once; with the list made unreadable (seam), the message names
+  the lock's path.
 - 🟧 **T12** (`sandbox-script.test.ts`): the existing "removes the sandbox, stopping its server
   first" now says what `remove` printed when it fails, and passes in 10 runs in a row of the file
   under the full suite's load; a new case starts a slow publish in the sandbox's server and checks
@@ -675,8 +743,9 @@ and keeps itself alive with a `setInterval`, so it exits only when it chooses to
   the whole machine's git processes started since the run began). The probe again, as "300 stops
   of a real server in the middle of a fetch: no lock left, every next fetch works", and a second
   probe of D5d: 300 kills of the server process outright (Task Manager's way) in the middle of a
-  fetch, then the next fetch a little over 2 minutes later (the lock's age set back in the probe,
-  so it runs in minutes): it works every time.
+  fetch, then the next fetch as soon as no git with the clone's token runs (at once on Windows,
+  where the server's git dies with it; off Windows its orphaned git finishes first): it works
+  every time, and no lock is left.
 
 - 🟥 `npm run typecheck`, `npm test`, `npm run test:viewer` is not needed (the viewer does not
   change), `npm run bundle`.
