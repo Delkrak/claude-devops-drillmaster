@@ -136,7 +136,9 @@ describe('filters', () => {
   })
 
   it('rules, accepted, failed, report kinds, tools, sessions and versions narrow', () => {
-    expect(run({ kinds: ['gate_verdict'], rules: ['pr 1.1'], limit: 200 }).records.every((record) => (record.rules as string[]).includes('pr 1.1'))).toBe(true)
+    const citing = run({ kinds: ['gate_verdict'], rules: ['pr 1.1'], limit: 200 }).records
+    expect(citing.length).toBeGreaterThan(0)
+    expect(citing.every((record) => (record.rules as string[]).includes('pr 1.1'))).toBe(true)
     expect(run({ kinds: ['gate_verdict'], accepted: false, limit: 200 }).records.every((record) => record.accepted === false)).toBe(true)
     expect(run({ kinds: ['tool_call'], failed: true, limit: 200 }).records.every((record) => record.failed === true)).toBe(true)
     expect(run({ kinds: ['report'], report_kinds: ['impediment'] }).records.map((record) => record.report_kind)).toEqual(['impediment'])
@@ -195,8 +197,10 @@ describe('filters', () => {
 })
 
 describe('views', () => {
-  it('counts by rule counts a two-rule verdict under both', () => {
-    const answer = run({ ids: [log.marks.twoRuleVerdict!], view: 'counts', count_by: 'rule' })
+  it('counts by rule counts a two-rule hand-in under both', () => {
+    // Only a hand-in names two rules: an Owner verdict names its step's as step_rules (D34).
+    const twoRules = run({ kinds: ['gate_submitted'], rules: ['pr 1.1'], limit: 200 }).records.find((record) => (record.self_check as unknown[]).length === 2)!
+    const answer = run({ ids: [twoRules.id], view: 'counts', count_by: 'rule' })
     expect(answer.total).toBe(1)
     expect(answer.rows!.map((row) => row.rule).sort()).toEqual(['pr 1.1', 'test 1.1'])
     expect(answer.note).toMatch(/counts once under each/)

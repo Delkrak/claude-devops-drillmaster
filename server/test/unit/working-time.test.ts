@@ -99,7 +99,7 @@ describe('working time (round 31, D20)', () => {
     expect(time.seconds).toBe(32 * MIN)
   })
 
-  it('counts an Owner gate waiting overnight while the session stays open', () => {
+  it('drops an Owner gate waiting overnight, like any gap over 30 minutes (D40, superseding Q8)', () => {
     const events = [
       ...init(),
       started(0, 's1'),
@@ -111,9 +111,9 @@ describe('working time (round 31, D20)', () => {
       trace(710, 's1'),
     ]
     const time = workingTimeOf(events, WI)
-    // Still open and held: it counts up to the holder's last own event.
-    expect(time.seconds).toBe(710 * MIN)
-    expect(Object.fromEntries(time.bySteps)).toEqual({ [STEP_1_1!]: 701 * MIN, [STEP_1_2!]: 9 * MIN })
+    // Held up to the holder's last own event, but the 689 minutes from 11 to 700 count zero.
+    expect(time.seconds).toBe(21 * MIN)
+    expect(Object.fromEntries(time.bySteps)).toEqual({ [STEP_1_1!]: 12 * MIN, [STEP_1_2!]: 9 * MIN })
   })
 
   it('opens no second holding at a resume by the session that holds the item', () => {
@@ -191,5 +191,32 @@ describe('working time (round 31, D20)', () => {
     const time = workingTimeOf(events, WI)
     expect(Object.fromEntries(time.bySteps)).toEqual({ '0.1': 12 * MIN })
     expect(time.seconds).toBe(time.holdings.reduce((sum, holding) => sum + (Date.parse(holding.to) - Date.parse(holding.from)) / 1000, 0))
+  })
+})
+
+describe('working time drops gaps over 30 minutes, but not a running call (round 31, D40)', () => {
+  const call = (minutes: number, hook: 'PreToolUse' | 'PostToolUse', id: string, tool = 'Bash', session = 's1') =>
+    event(minutes, { type: 'work_trace', session_id: session, work_item_id: WI, stage: null, step: null, hook, tool, tool_use_id: id })
+  const sumOfSteps = (time: ReturnType<typeof workingTimeOf>) => [...time.bySteps.values()].reduce((a, b) => a + b, 0)
+
+  it('counts gaps of 10 and 20 minutes, drops one of 50, and the steps add up', () => {
+    const time = workingTimeOf([...init(), started(0, 's1'), trace(10, 's1'), verdict(30, [1, 1], [1, 2], { session_id: 's1' }), trace(80, 's1'), delivered(80, 's1')], WI)
+    expect(time.seconds).toBe(30 * MIN)
+    expect(sumOfSteps(time)).toBe(time.seconds)
+  })
+
+  it('counts a gap of exactly 30 minutes', () => {
+    expect(workingTimeOf([...init(), started(0, 's1'), delivered(30, 's1')], WI).seconds).toBe(30 * MIN)
+  })
+
+  it('counts a 40-minute call whole, but not a 40-minute AskUserQuestion or ExitPlanMode', () => {
+    expect(workingTimeOf([...init(), started(0, 's1'), call(5, 'PreToolUse', 't1'), call(45, 'PostToolUse', 't1'), delivered(50, 's1')], WI).seconds).toBe(50 * MIN)
+    for (const tool of ['AskUserQuestion', 'ExitPlanMode']) {
+      expect(workingTimeOf([...init(), started(0, 's1'), call(5, 'PreToolUse', 't1', tool), call(45, 'PostToolUse', 't1', tool), delivered(50, 's1')], WI).seconds, tool).toBe(10 * MIN)
+    }
+  })
+
+  it("counts a call that started before the holding only from the holding's start", () => {
+    expect(workingTimeOf([...init(), call(-5, 'PreToolUse', 't1'), started(0, 's1'), call(40, 'PostToolUse', 't1'), delivered(45, 's1')], WI).seconds).toBe(45 * MIN)
   })
 })

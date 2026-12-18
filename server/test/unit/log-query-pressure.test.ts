@@ -209,3 +209,158 @@ describe("D29: a version's edits as a count unless full", () => {
     expect(full).not.toHaveProperty('edit_count')
   })
 })
+
+// Agent's second pressure test (round 31, D31 to D33).
+
+describe('D31: count_by alone counts the kinds that carry it', () => {
+  it('count_by "tool" alone counts every call and complaint, with no "no tool" row and nothing left out', () => {
+    const answer = run({ view: 'counts', count_by: 'tool' }) as Answer & { more_rows?: number }
+    expect(answer.rows!.some((row) => row.tool === 'no tool')).toBe(false)
+    expect(answer.left_out).toBeUndefined()
+    expect(answer.total).toBe(run({ kinds: ['tool_call', 'complaint'], view: 'counts', count_by: 'kind' }).total)
+  })
+
+  it('count_by "rule" alone counts only hand-ins and verdicts', () => {
+    const answer = run({ view: 'counts', count_by: 'rule' })
+    expect(answer.total).toBe(run({ kinds: ['gate_submitted', 'gate_verdict'], view: 'counts', count_by: 'kind' }).total)
+    expect(answer.left_out).toBeUndefined()
+  })
+
+  it('with a facet filter, sum, kinds or steps, it checks as before, or steps narrows', () => {
+    const failed = run({ failed: true, view: 'counts', count_by: 'tool' })
+    expect(failed.rows!.find((row) => row.tool === 'no tool')?.count).toBeGreaterThan(0)
+    const asked = run({ kinds: ['gate_verdict', 'tool_call'], view: 'counts', count_by: 'rule' })
+    expect(asked.rows!.find((row) => row.rule === 'no rule')?.count).toBeGreaterThan(0)
+    expect(run({ view: 'counts', count_by: 'step' }).left_out).toBeDefined()
+    expect(refusal({ roles: ['input'], view: 'counts', count_by: 'tool' })).toMatch(/`count_by: "tool"`/)
+    const atStep = run({ steps: ['1.1'], view: 'counts', count_by: 'tool' })
+    expect(atStep.total).toBe(run({ kinds: ['tool_call'], steps: ['1.1'], view: 'counts', count_by: 'kind' }).total)
+  })
+})
+
+describe('D32: a text search says where it matched', () => {
+  it('names a hidden field, a shown one, and both', () => {
+    const [hidden] = run({ kinds: ['change_staged'], text: 'Write' }).records
+    expect(hidden!.matched_in).toContain('ops')
+    expect(hidden).not.toHaveProperty('ops')
+    const [shown] = run({ kinds: ['change_staged'], text: 'redo' }).records
+    expect(shown!.matched_in).toEqual(['open_items'])
+    const [both] = run({ kinds: ['change_staged'], text: 'redo Write' }).records
+    expect(both!.matched_in).toEqual(expect.arrayContaining(['open_items', 'ops']))
+  })
+
+  it('names a field by the name the record shows, and is absent without text', () => {
+    const retros = run({ kinds: ['retrospective'], text: log.items.moved.id }).records
+    expect(retros.length).toBeGreaterThan(0)
+    expect(retros.every((record) => (record.matched_in as string[]).includes('work_items'))).toBe(true)
+    expect(run({ kinds: ['change_staged'] }).records[0]).not.toHaveProperty('matched_in')
+  })
+})
+
+describe('D33: who decided', () => {
+  it('by: condition gives only skips by condition; by: owner gives verdicts, skips and inputs', () => {
+    const condition = run({ by: ['condition'] }).records
+    expect(condition.length).toBeGreaterThan(0)
+    expect(condition.every((record) => record.kind === 'skip_decided' && record.by === 'condition')).toBe(true)
+    const owner = run({ by: ['owner'] }).records
+    expect(new Set(owner.map((record) => record.kind))).toEqual(new Set(['gate_verdict', 'skip_decided', 'input_set']))
+    expect(owner.every((record) => record.by === 'owner')).toBe(true)
+  })
+
+  it('is refused where no kind carries it, for an unknown value, in measures, and for another cursor', () => {
+    expect(refusal({ kinds: ['gate_submitted'], by: ['owner'] })).toMatch(/`by`/)
+    expect(refusal({ by: ['nobody'] })).toMatch(/agent, drillmaster, owner, condition/)
+    expect(refusal({ view: 'measures', by: ['owner'] })).toMatch(/by/)
+    const first = run({ kinds: ['gate_verdict', 'skip_decided'], by: ['owner'], limit: 1 }) as Answer & { next?: string }
+    expect(first.next).toBeDefined()
+    expect(refusal({ kinds: ['gate_verdict', 'skip_decided'], by: ['condition'], limit: 1, next: first.next })).toMatch(/cursor|next/i)
+  })
+
+  it('count_by "by" alone counts verdicts, skip decisions and inputs; asked skips count requests under "no by"', () => {
+    const answer = run({ view: 'counts', count_by: 'by' })
+    expect(answer.total).toBe(run({ kinds: ['gate_verdict', 'skip_decided', 'input_set'], view: 'counts', count_by: 'kind' }).total)
+    expect(run({ kinds: ['skip'], view: 'counts', count_by: 'by' }).rows!.find((row) => row.by === 'no by')?.count).toBeGreaterThan(0)
+  })
+})
+
+// Agent's test on a copy of Keeper's history (round 31, D34 to D42).
+
+describe("D34: an Owner verdict names its step's rules", () => {
+  it('shows step_rules and no rules, and the rules filter never finds it', () => {
+    const owner = run({ kinds: ['gate_verdict'], items: [log.items.gated.key], by: ['owner'] }).records
+    expect(owner.length).toBeGreaterThan(0)
+    for (const record of owner) {
+      expect(record).not.toHaveProperty('rules')
+      expect(record.step_rules).toEqual(['test 1.1', 'pr 1.1'])
+    }
+    expect(run({ kinds: ['gate_verdict'], rules: ['test 1.1'] }).records.some((record) => record.by === 'owner')).toBe(false)
+  })
+
+  it("leaves Owner's rejections out of the measures' rejections by rule, not by step", () => {
+    const [row] = (run({ view: 'measures', items: [log.items.gated.key] }) as unknown as { rows: { rejections_by_rule: Record<string, number>; rejections_by_step: Record<string, number> }[] }).rows
+    const cited: Record<string, number> = {}
+    for (const event of log.events) {
+      if (event.type !== 'gate_verdict' || event.work_item_id !== log.items.gated.id || event.accepted || event.by === 'owner' || !event.rule) continue
+      for (const rule of event.rule.split(', ')) cited[rule] = (cited[rule] ?? 0) + 1
+    }
+    expect(log.events.some((event) => event.type === 'gate_verdict' && event.work_item_id === log.items.gated.id && !event.accepted && event.by === 'owner')).toBe(true)
+    expect(row!.rejections_by_rule).toEqual(cited)
+    expect(row!.rejections_by_step['2.1 Owner approves']).toBeGreaterThan(0)
+  })
+
+  it("a rule's history no longer says an Owner verdict cited it", async () => {
+    const { componentHistory } = await import('../../src/core/history.js')
+    const rule = state.workflow!.policies.find((policy) => policy.name === 'pr')!.rules[0]!
+    const lines = (componentHistory(log.events, rule.guid) as unknown as { text: string }[]) ?? []
+    expect(JSON.stringify(lines)).not.toMatch(/by owner, citing it/)
+  })
+})
+
+describe('D36 to D38: small faults', () => {
+  const daysApart = (n: number) => {
+    const last = Date.parse(log.events.at(-1)!.at)
+    return [...log.events, ...Array.from({ length: n }, (_, i) => trace(`t_day_${i}`, { input: '{"command":"ls"}', at: new Date(last + (i + 1) * 86_400_000).toISOString() })(new Date(last + (i + 1) * 86_400_000).toISOString()))]
+  }
+
+  it('D36: days come in date order, newest first with newest_first, and past the cap the oldest go', () => {
+    const three = daysApart(3)
+    const q: LogQuery = { kinds: ['tool_call'], ids: ['t_day_0', 't_day_1', 't_day_2'], view: 'counts', count_by: 'day' }
+    const days = run(q, three, foldState(three)).rows!.map((row) => row.day as string)
+    expect(days).toEqual([...days].sort())
+    expect(run({ ...q, newest_first: true }, three, foldState(three)).rows!.map((row) => row.day)).toEqual([...days].reverse())
+    const many = daysApart(201)
+    const ids = Array.from({ length: 201 }, (_, i) => `t_day_${i}`)
+    const capped = run({ kinds: ['tool_call'], ids, view: 'counts', count_by: 'day' }, many, foldState(many)) as Answer & { more_rows?: number }
+    expect(capped.more_rows).toBe(1)
+    expect(capped.rows![0]!.day).toBe(many.find((event) => event.id === 't_day_1')!.at.slice(0, 10))
+  })
+
+  it('D37: an empty list filter and a blank text are refused, in every view', () => {
+    expect(refusal({ kinds: [] })).toMatch(/`kinds`/)
+    expect(refusal({ items: [] })).toMatch(/`items`/)
+    expect(refusal({ text: '  ' })).toMatch(/`text`/)
+    expect(refusal({ view: 'measures', items: [] })).toMatch(/`items`/)
+  })
+
+  it('D38: a sum with nothing to sum says why', () => {
+    const none = run({ kinds: ['tokens', 'reviewer_call'], view: 'counts', count_by: 'kind', sum: 'tokens', to: log.events[0]!.at }) as Answer & { note?: string }
+    expect(none.rows).toEqual([])
+    expect(none.note).toMatch(/0\.26\.0/)
+    const nulls = run({ kinds: ['gate_verdict', 'reviewer_call'], ids: [log.marks.oneRuleVerdict!], view: 'counts', count_by: 'kind', sum: 'tokens' }) as Answer & { note?: string }
+    expect(nulls.rows![0]!.tokens).toBeNull()
+    expect(nulls.note).toMatch(/0\.26\.0/)
+  })
+})
+
+describe('D42: changed_work_after counts file edits only', () => {
+  it('is false after Bash or PowerShell, true after Write, Edit, MultiEdit or NotebookEdit', () => {
+    const prompt = (id: string) => (at: string) => ({ id, at, type: 'work_trace', session_id: 'sW', work_item_id: null, stage: null, step: null, hook: 'UserPromptSubmit', prompt: `words ${id}` }) as unknown as DrillmasterEvent
+    const call = (id: string, tool: string) => (at: string) => ({ id, at, type: 'work_trace', session_id: 'sW', work_item_id: null, stage: null, step: null, hook: 'PostToolUse', tool, input: '{}' }) as unknown as DrillmasterEvent
+    const shell = ['Bash', 'PowerShell']
+    const edits = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']
+    const made = withEvents(...[...shell, ...edits].flatMap((tool) => [prompt(`p_${tool}`), call(`c_${tool}`, tool)]))
+    const words = new Map(run({ kinds: ['owner_words'], sessions: ['sW'] }, made, foldState(made)).records.map((record) => [record.words, record.changed_work_after]))
+    for (const tool of shell) expect(words.get(`words p_${tool}`), tool).toBe(false)
+    for (const tool of edits) expect(words.get(`words p_${tool}`), tool).toBe(true)
+  })
+})

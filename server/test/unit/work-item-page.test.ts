@@ -42,10 +42,10 @@ describe('the work item page', () => {
     expect(bug.marks_no_step).toMatchObject([{ measure: 'process friction', why: expect.stringContaining('no step requires the evidence') }])
   })
 
-  it('adds what Drillmaster judged later at the retrospective to what its post mortem judged', () => {
+  it('adds nothing an old Drillmaster judged later to what its post mortem judged (round 31 D41)', () => {
     const id = idOf('#2')
     const late = { id: 'ev_late', at: '2026-11-20T23:00:00.000Z', type: 'late_measures_judged', work_item_id: id, through: 'ev_x', measured: [{ measure: 'policy friction', occurrences: [{ step_guid: stepOf(bug, '3.1').guid, events: [], why: 'again' }] }] } as DrillmasterEvent
-    expect(stepOf(workItemPageView([...fixture, late], id)!, '3.1').marks.map((mark) => mark.why)).toEqual([expect.stringContaining('Rule test 1.2'), 'again'])
+    expect(stepOf(workItemPageView([...fixture, late], id)!, '3.1').marks.map((mark) => mark.why)).toEqual([expect.stringContaining('Rule test 1.2')])
   })
 
   it('shows no old friction Drillmaster 0.3 judged, on a work item it did not judge the measures of (issue #66)', () => {
