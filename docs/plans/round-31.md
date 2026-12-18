@@ -82,7 +82,7 @@ where `eventFolder` puts it in the repository.
 | Complaints about Drillmaster's tools (`work_reported` and post mortems naming a `tool`) | - | summary: 3 per tool | all of them |
 | Legacy: `retrospective_ran.findings` and `.proposals`, `retrospective_planned`, `plan_decided`, `owner_decided`, `complaints_grouped`, `owner_inputs_judged`, `friction_placed`, Drillmaster post mortems' keep and change, `experiment_reflections`, `staged.experiment_purpose`, `stage_handed_in.experiment` | various | none (round 27 Amendment A) | stays out |
 | Secrets and internals: `token_hash`, `work_trace.raw`, `writer`, `session_transcript.path`, the repository layout | various | none | stays out |
-| Artifact bytes | items/*/artifacts | none (names in status) | stays out (see Q4) |
+| Artifact bytes | items/*/artifacts | none (names in status) | read one at a time when the project turns it on (D19, Q4) |
 
 ## The retrospective's questions, and the data each needs
 
@@ -157,16 +157,16 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
   | Kind | From | Fields |
   |---|---|---|
-  | `item_started`, `item_resumed`, `item_edited`, `item_updated`, `item_stopped`, `item_abandoned`, `item_delivered` (group `item`) | the work item events | title, key, description; target stage; took_over_from; edit from/to and why; version move and kept steps; why, quote; summary, artifact names |
+  | `item_started`, `item_resumed`, `item_edited`, `item_updated`, `item_stopped`, `item_abandoned`, `item_delivered` (group `item`) | the work item events | title, key, description; target stage; took_over_from; edit from/to and why; version move and kept steps; why, quote; summary, artifacts |
   | `take_up_refused` | `take_up_refused` | the refused tool, the key or item it named, the item the session held |
   | `holding` (group: `item_stopped`, `item_resumed`, `take_up_refused`) | as their kinds | as their kinds; a resume says whether it took over |
-  | `gate_submitted` | `gate_submitted` | gate kind, text, self check (rule, accepted, evidence), artifact names, capture trace ids |
+  | `gate_submitted` | `gate_submitted` | gate kind, text, self check (rule, accepted, evidence), artifacts, capture trace ids |
   | `gate_verdict` | `gate_verdict` | accepted, by, via, rules (the recorded `rule` split on ", "), why, next, done |
   | `review_failed` | `review_failed` | error |
   | `skip` (group: `skip_requested`, `skip_decided`) | the skip events | decided_by or by, accepted, why |
   | `input_set` | `input_set` | name, value, explanation, by, goes_back |
   | `labels` (group: `labels_reported`, `labels_checked`, `labels_needed`) | the label events | labels by name, accepted, why, error, needed_by |
-  | `report` | `work_reported` | report kind, text, why (and the pre-0.15 fields), artifact names |
+  | `report` | `work_reported` | report kind, text, why (and the pre-0.15 fields), artifacts |
   | `post_mortem` | `post_mortem_written`, author agent only | keep and change, each with refs and text |
   | `measures_judged` | `measures_judged`, `late_measures_judged`, and the `measured` part of a Drillmaster `post_mortem_written` (counted, as round 27 AQ1 kept) | per measure: occurrences with step, event ids and why; error |
   | `owner_words` | `ownerInputsOf` over the prompts, and Owner's `answers` in AskUserQuestion traces | the words, role (start, resume, retrospective, decision, stop, input; `answer` to Agent's question; `drillmaster_answer` to one of Drillmaster's own questions, `state.ownerAsked`, which the summary leaves out of its counts), after_delivery, changed_work_after; for an answer, the question |
@@ -184,6 +184,9 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
   `tool_call` records come from PostToolUse traces only (a PreToolUse trace repeats the call); a
   call whose PostToolUse never came (a crash) does not show. See Q3.
+
+  "artifacts" in a record lists each as `{name, media_type, bytes}`, as recorded when it was
+  attached, so Agent knows what a read would cost before it reads (D19).
 - 🟧 **D5. Filters.** Every filter narrows; within one filter a record passes when it matches any
   entry, as in `work_item_find`.
   - `kinds`: record kinds or groups. Left out: every kind but `tool_call` and `tokens`, the bulky
@@ -263,8 +266,8 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 - 🟧 **D7. From the project's log in memory, and nothing else.** Every event this machine has is
   there whenever a tool can answer (see Background); a log that did not load gets the same
   not-loaded refusal as `work_item_find`, and a folder that is no project the same refusal as
-  there. Version files hold nothing the events don't. The tool reads no artifact, no transcript
-  and no git object.
+  there. Version files hold nothing the events don't. The tool reads no transcript, and no git
+  object except one artifact when asked for it (D19).
 - 🟧 **D8. Records are made once per event, the derived lists only when asked for.** The cache per
   log version is cleared by every append (Background), so it cannot carry records from call to
   call.
@@ -330,8 +333,8 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
     `recordRawHookPayloads`; bulky, and payloads can carry what redaction missed.
   - `session_transcript.path`, `writer`, `drillmaster_version`, the repository layout: paths of
     one machine and internals; they tell the retrospective nothing about the work.
-  - Artifact bytes: binary or large; the names show in the records, and the viewer shows the
-    files (Q4).
+  - Artifact bytes in records: binary or large. Records give each artifact's name, type and size;
+    its content is read on its own, when the project allows it (D19).
   - The workflow document inside version events: `workflow_get({version})` and
     `workflow_find({version})` read it.
   - Legacy records, as round 27 Amendment A decided: experiments and their reflections
@@ -350,6 +353,34 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   own tools (reports, hand-ins, inputs, post mortems) are stored as given, unredacted, as Agent
   wrote them; `input_set` values, which no tool shows today, show in `input_set` records. That
   is Agent reading back what Agent wrote.
+
+### Artifact contents, behind a project setting (Owner's Q4)
+
+- 🟧 **D19. Agent can read one artifact's content, when the project turns it on.**
+  - The setting: `"read_artifacts": true` in the project's `.drillmaster` file, committed with the
+    code, so everyone on the project has the same. Missing, false or not a boolean: off, the
+    default. `DotDrillmasterResolver.resolve` reads it with the place (`readPlace`, `projects.ts`)
+    and gives it on `ProjectRef`; `link` (setup) keeps any field the file already has instead of
+    writing only its two. `FolderResolver` (tests) takes it as an option.
+  - The call: `query_logs({artifact: {item: "KEY or wi_...", name: "<name>"}, offset?})`, alone:
+    with any other argument it is refused. One artifact per call, never inlined into records.
+  - Off: refused, saying that `"read_artifacts": true` in `.drillmaster` turns it on and that
+    Owner decides it; the tool's description says the same, and that records always show each
+    artifact's name, type and size.
+  - An unknown item or name is refused, naming the item's artifacts with their sizes.
+  - The bytes come from the clone, as the viewer reads them (`RepositoryPublisher.readArtifact`:
+    main, then the remote's, then the item's branch). One this machine has not fetched yet says
+    so; no fetch is made.
+  - Text (the text and source types of `artifacts.ts`, SVG included): its characters from
+    `offset` (0 by default), at most 40,000, with `total_chars` and the `offset` of the next part.
+  - Images (PNG, JPEG, GIF, WebP): returned as an MCP image content block
+    (`{type: "image", data, mimeType}`) beside a short text block naming it and its size.
+    `ToolResult` (`app.ts`) widens to allow it; the shim already passes results through as they
+    are. Artifacts are at most 5 MB (`MAX_ARTIFACT_BYTES`); the build checks in Claude Code what
+    image size it takes, and an image too big for it is refused with its size, never cut.
+  - The tool's description says an image costs Agent at most about 1,600 tokens of context, and
+    text about one token per four characters, so Agent can weigh a read by the size the record
+    gave.
 
 ### Additions to the existing tools
 
@@ -398,8 +429,11 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   calls, only when asked for by name (`kinds: ["tool_call"]`). Owner asked how Agent then knows
   of them; Owner agreed to the four ways in D5 ("its an agent first tool, so agents should have
   the biggest say").
-- 🟧 **Q4. Artifacts' content.** Recommendation: out this round; Agent sees the names, and Owner
-  the files on the viewer. A later round could read a text artifact (a diff, a test log), bounded.
+- 🟧 **Q4. Artifacts' content.** Owner: yes, as a setting per project in `.drillmaster`, off by
+  default, as long as Agent knows the size before it reads (D19). Weighed with Owner: a
+  retrospective is mostly about the workflow, not the product; context cost; code has a better
+  source in git; the clone read path; unredacted content. None forbids it; the cost ones are why
+  it is one artifact per call, and sizes show first.
 - 🟧 **Q5. Should a recorded analysis name the records it rests on** (a new `evidence` field of
   ids per proposal, shown on the viewer)? Recommendation: not now; it needs the viewer, which
   Gemini is reworking. The skill asks Agent to name items and record ids in the text.
@@ -422,7 +456,8 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
    refusals.
 5. 🟧 `app.ts`: the `query_logs` tool definition, its zod arguments, its case;
    `DRILLMASTER_TOOL` and `READ_ONLY_TOOLS` (D2); `work_item_status` additions (D12);
-   `workflow_retrospective` `query` and note (D13).
+   `workflow_retrospective` `query` and note (D13); the artifact read, `ToolResult` images, and
+   the `.drillmaster` setting in `projects.ts` (D19).
 6. 🟧 The retrospective skill (D15), README and concept text (D17).
 7. 🟧 The bench measurements (D8), version 0.27.0, bundle, plans index.
 
@@ -485,6 +520,14 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   `post_mortem` for a delivered item, and no `measures` for an open one.
 - 🟧 **API, `retro-light.test.ts`:** `workflow_retrospective({})` returns `query` with its id; the
   note names `query_logs`.
+- 🟧 **API, `log-artifacts.test.ts`:** with the setting off, an artifact read is refused naming
+  the setting, and records still show name, type and size; with it on, a text artifact pages by
+  `offset` to its end with `total_chars`, an image comes back as an image block with its media
+  type, an image too big is refused with its size, an unknown name is refused listing the item's
+  artifacts, and `artifact` with any other argument is refused; the artifact is read from an item
+  branch before its merge and from main after it.
+- 🟧 **Unit, `projects.test.ts`:** `.drillmaster` with `read_artifacts` true, false, missing and
+  not a boolean (off); setup's `link` keeps a `read_artifacts` field already in the file.
 - 🟧 **Contract tests:** `markdown-descriptions.test.ts` and the tool-list tests include the new
   tool; the shim lists it.
 - 🟧 **The issue's "done when":** a test on the fixture, after its second retrospective, answers
