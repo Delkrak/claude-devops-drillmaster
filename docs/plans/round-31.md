@@ -428,7 +428,9 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
 - 🟧 **D20. Working time, derived from the recorded events.** An item's clock runs only while a
   session holds it:
   - A holding opens at `work_item_started` or `work_item_resumed`; a resume by the session that
-    already holds the item opens no second one.
+    already holds the item opens no second one. The holder is the take-up's `session_id`, else
+    the session the hook's `session_bound` bound for that take-up; failing both, the holding has
+    no session, and its time runs to the item's next own event.
   - It closes at the first of: `work_item_stopped` (an explicit stop, or `implicit: 'switched'`
     when the session took up another item), `work_item_delivered`, `work_item_abandoned`, or the
     holding session's `SessionEnd` trace.
@@ -463,7 +465,7 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   - `reviewer_used` gets `step_guid?` for the reviews of one step: a gate review
     (`GATE_REVIEW_KIND`) and a skip review (`SKIP_REVIEW_KIND`), from the step they judge; and a
     labels check made at a gate or skip, at that step. Owner-words, measures and stage reviews get
-    none: they count in the item total only, as do Agent's replies after delivery (`closed`).
+    `step_guid: null`, written out (0.27 writes the field on every part and reviewer call): they count in the item total only, as do Agent's replies after delivery (`closed`).
   - No migration. An item with any `tokens_used` part or `reviewer_used` written by a
     Drillmaster before 0.27.0 (by the event's `drillmaster_version`) gets `cost: null` and
     `tokens: null` on all its stages and steps, never guessed; its item total stays as it is. So
