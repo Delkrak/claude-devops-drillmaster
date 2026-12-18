@@ -275,6 +275,10 @@ let handPins = 0
  * Pins a project by hand, as a Drillmaster of that version would: an older one without the layout
  * it doesn't know. The publisher refuses a pin that moves back or below the layout, which tests of
  * old and moved pins need.
+ *
+ * The clone copies the objects instead of hard-linking them: after each link, git checks that the
+ * file is still the one it listed, and on Windows CI that check failed once ("hardlink different
+ * from source").
  */
 export async function pinByHand(repository: string, folder: string, version: string, scratch: string) {
   const { execFileSync } = await import('node:child_process')
@@ -283,7 +287,7 @@ export async function pinByHand(repository: string, folder: string, version: str
   const { FIRST_VERSION_OF_LAYOUT, LAYOUT } = await import('../src/core/repositoryLayout.js')
   const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' })
   const clone = path.join(scratch, `hand-pin-${process.pid}-${++handPins}`)
-  git(scratch, 'clone', '--quiet', repository, clone)
+  git(scratch, 'clone', '--quiet', '--no-hardlinks', repository, clone)
   const layout = compareVersions(version, FIRST_VERSION_OF_LAYOUT) < 0 ? {} : { layout: LAYOUT }
   await writeFile(path.join(clone, folder, 'drillmaster.json'), JSON.stringify({ drillmaster_version: version, ...layout }, null, 2) + '\n')
   git(clone, 'commit', '--quiet', '--allow-empty', '-am', `pin ${version}`)

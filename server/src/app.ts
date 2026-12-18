@@ -835,6 +835,8 @@ export class Drillmaster {
   private readonly repositoryProblemByProject = new Map<string, string>()
   /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
   private readonly pinByProject = new Map<string, string | null>()
+  /** The pin as last read or moved here. An import clears `pinByProject`, to have it read again, but not this. */
+  private readonly lastReadPinByProject = new Map<string, string | null>()
   /**
    * By project, the sessions whose start had no answer from the pin's read in time, each with
    * whether that read has finished: once it has, the session's next prompt tells the pin's notice.
@@ -1052,6 +1054,11 @@ export class Drillmaster {
     return thisChange
   }
 
+  private keepPin(projectKey: string, pin: string | null) {
+    this.pinByProject.set(projectKey, pin)
+    this.lastReadPinByProject.set(projectKey, pin)
+  }
+
   /**
    * Why this server writes nothing to the project's Drillmaster repository now: a pin behind this
    * build (older builds can't read what it writes, and the pin invites them), newer than it, or not
@@ -1060,7 +1067,7 @@ export class Drillmaster {
   private async repositoryHoldOf(project: ProjectRef, publisher: RepositoryPublisher): Promise<{ reason: string; problem: boolean } | undefined> {
     if (!this.pinByProject.has(project.key)) {
       try {
-        this.pinByProject.set(project.key, (await publisher.readPin()) ?? null)
+        this.keepPin(project.key, (await publisher.readPin()) ?? null)
       } catch (error) {
         return { reason: `its pin could not be read (${error instanceof Error ? error.message : String(error)})`, problem: true }
       }
@@ -1084,14 +1091,15 @@ export class Drillmaster {
     const read = this.runInBackground(() =>
       this.inRepositoryChain(project, async () => {
         try {
-          this.pinByProject.set(project.key, (await publisher.readPin()) ?? null)
+          this.keepPin(project.key, (await publisher.readPin()) ?? null)
         } catch {
           // Not known now: the next publish reads it again, and says why if it still can't.
           this.pinByProject.delete(project.key)
+          this.lastReadPinByProject.delete(project.key)
         }
       }).finally(() => {
         state.readDone = true
-        const pin = this.pinByProject.get(project.key)
+        const pin = this.lastReadPinByProject.get(project.key)
         if (!(pin && heldBecause(pin))) this.forgetFinishedMissedPinNotices(project.key)
       }),
     )
@@ -1122,7 +1130,8 @@ export class Drillmaster {
     if (!state?.readDone) return undefined
     missed!.delete(sessionId!)
     if (missed!.size === 0) this.missedPinNoticeByProject.delete(project.key)
-    const pin = this.pinByProject.get(project.key)
+    // Not the cached pin: the start's own import, or a sync, may have cleared it since the read.
+    const pin = this.lastReadPinByProject.get(project.key)
     return pin && heldBecause(pin) ? pinNotice(pin) : undefined
   }
 
@@ -1274,7 +1283,7 @@ export class Drillmaster {
           throw new UserError(`${error instanceof Error ? error.message : String(error)} Nothing moved.`, 503)
         })) ?? null
       if (from !== VERSION) await publisher.pushPin(VERSION)
-      this.pinByProject.set(project.key, VERSION)
+      this.keepPin(project.key, VERSION)
       let published = true
       try {
         await publisher.publish(await this.logOf(project.key).events(), (workItemId, name) => this.artifactBytes(project, publisher, workItemId, name))
@@ -1477,7 +1486,7 @@ export class Drillmaster {
         throw new UserError(`The Drillmaster repository ${place.url} does not take a push from Drillmaster: ${error instanceof Error ? error.message : String(error)}`)
       })
     }
-    if (publisher) this.pinByProject.set(candidate.key, VERSION)
+    if (publisher) this.keepPin(candidate.key, VERSION)
     const project = await this.ports.projects.link(projectDir, place)
     await this.withProjectLock(projectDir, () => this.appendEvent(project, { type: 'project_initialized', dir: path.resolve(projectDir), workflow }))
     return { workflow, project }

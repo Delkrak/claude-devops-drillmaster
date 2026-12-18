@@ -100,10 +100,13 @@ describe('the pin notice that a slow read kept from the session start', () => {
     await announce()
     return app
   }
-  /** Holds the project's repository chain, where the pin is read, for `ms`. */
-  const holdRepositoryChain = (held: Drillmaster, ms: number) => {
+  /** Holds the project's repository chain, where the pin is read, until the returned release is called. */
+  const holdRepositoryChain = (held: Drillmaster) => {
     const chain = held as unknown as ReturnType<typeof internals>
-    void chain.inRepositoryChain(chain.resolve(work), () => new Promise((resolve) => setTimeout(resolve, ms)))
+    let release!: () => void
+    const released = new Promise<void>((resolve) => (release = resolve))
+    void chain.inRepositoryChain(chain.resolve(work), () => released)
+    return release
   }
   afterEach(async () => {
     await app.idle()
@@ -114,8 +117,8 @@ describe('the pin notice that a slow read kept from the session start', () => {
   it("is given once, at that session's first prompt after the read, and to no other session", async () => {
     const app = await freshServer({ pinReadAtSessionStartMs: 300 })
     await pin('0.4.0')
-    holdRepositoryChain(app, 2_000)
-    const late = await sessionStart({ sessionId: 's-late' })
+    const release = holdRepositoryChain(app)
+    const late = await sessionStart({ sessionId: 's-late' }).finally(release)
     expect(late.output.systemMessage).toBeUndefined()
     expect(late.output.hookSpecificOutput?.additionalContext).toMatch(/Drillmaster runs this project/)
     await app.idle()
@@ -126,6 +129,18 @@ describe('the pin notice that a slow read kept from the session start', () => {
     expect((await runHook('UserPromptSubmit', { sessionId: 's-other' })).output.systemMessage).toBeUndefined()
   }, 60_000)
 
+  it('is still given when an import finished after the read and cleared the known pin', async () => {
+    const app = await freshServer({ pinReadAtSessionStartMs: 300 })
+    await pin('0.4.0')
+    const release = holdRepositoryChain(app)
+    await sessionStart({ sessionId: 's-cleared' }).finally(release)
+    await app.idle()
+    // As the start's own import does, or a sync minutes later, when it ends after the read.
+    internals().pinByProject.clear()
+    expect((await runHook('UserPromptSubmit', { sessionId: 's-cleared' })).output.systemMessage).toMatch(PIN_NOTICE)
+    expect((await runHook('UserPromptSubmit', { sessionId: 's-cleared' })).output.systemMessage).toBeUndefined()
+  }, 60_000)
+
   it('is given at the session start when the read is in time, and not again at its prompt', async () => {
     await freshServer({ pinReadAtSessionStartMs: 5_000 })
     await pin('0.4.0')
@@ -134,15 +149,20 @@ describe('the pin notice that a slow read kept from the session start', () => {
     expect((await runHook('UserPromptSubmit', { sessionId: 's-in-time' })).output.systemMessage).toBeUndefined()
   }, 60_000)
 
-  it("gives the whole session-start answer within the hook's request limit, for a read that takes almost all of the server's wait", async () => {
+  it("answers the session start within the hook's request limit when the read takes all of the server's wait, and gives the notice at the next prompt", async () => {
     const app = await freshServer()
     await pin('0.4.0')
-    holdRepositoryChain(app, 4_000)
-    const start = await sessionStart({ sessionId: 's-slow' })
-    expect(start.output.systemMessage).toMatch(PIN_NOTICE)
-    expect(start.output.hookSpecificOutput?.additionalContext).toMatch(/Drillmaster runs this project[\s\S]*pinned to Drillmaster 0\.4\.0/)
-    // One request: a second, after the hook gave up on the first, would come seconds later.
+    // Held until the answer is there: the server's real wait runs out on any machine, fast or slow.
+    const release = holdRepositoryChain(app)
+    const start = await sessionStart({ sessionId: 's-slow' }).finally(release)
+    expect(start.output.hookSpecificOutput?.additionalContext).toMatch(/Drillmaster runs this project/)
+    expect(start.output.systemMessage).toBeUndefined()
+    // The server's whole wait (5 s), in one request: a second, after the hook gave up on the first,
+    // would come after the limit of 10 s.
+    expect(start.ms).toBeGreaterThanOrEqual(5_000)
     expect(start.ms).toBeLessThan(10_000)
+    await app.idle()
+    expect((await runHook('UserPromptSubmit', { sessionId: 's-slow' })).output.systemMessage).toMatch(PIN_NOTICE)
   }, 60_000)
 })
 
