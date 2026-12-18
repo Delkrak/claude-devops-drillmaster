@@ -140,43 +140,33 @@ function serverInfo(dir) {
   return undefined
 }
 
-const answers = (url) => fetch(`${url}/health`, { signal: AbortSignal.timeout(2000) }).then((response) => response.json(), () => undefined)
+/** How long stop and remove wait for the server to finish its work and exit (shorter in tests). */
+const STOP_WAIT_MS = Number(process.env.DRILLMASTER_SANDBOX_STOP_MS) || 30_000
 
-/** Whether a process with this pid still runs (signal 0 only checks). */
-function isAlive(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return error.code === 'EPERM'
-  }
-}
-
+/**
+ * Stops the sandbox project's server the way the build itself does (its stopProjectServer): a server
+ * of this build is asked, finishes its work and its git commands, removes its daemon.json and exits;
+ * only one that answers as the sandbox's server is stopped. Never killed: one still at work past the
+ * bound is left running, and nothing is removed, as a running server holds the folder.
+ */
 async function stop(dir, { quiet = false } = {}) {
   readSandbox(dir)
   const info = serverInfo(dir)
-  const health = info && (await answers(info.url))
-  // Only the process that answers as this sandbox's server: its port may have gone to another.
-  if (!health || health.name !== 'drillmaster' || health.project !== info.key || health.pid !== info.pid) {
+  if (!info) {
     if (!quiet) console.log("The sandbox's Drillmaster server isn't running.")
     return
   }
-  process.kill(info.pid)
-  // Until it is done, not only until it stops answering: after closing its port it still finishes
-  // its work and deletes its daemon.json, and a file vanishing under remove's rmSync makes Node 24's
-  // rmSync return early, leaving the sandbox in place. Done: its daemon.json no longer names it and
-  // the .stale it moved the file to on its way out is gone too (its last acts on a SIGTERM), or it is
-  // gone (Windows ends it at once, leaving the file).
-  const staleOf = path.join(homeOf(dir), 'projects', info.key, `daemon.json.${info.pid}.stale`)
-  const done = () => (serverInfo(dir)?.pid !== info.pid && !existsSync(staleOf)) || !isAlive(info.pid)
-  const deadline = Date.now() + 10_000
-  while (Date.now() < deadline && !done()) await new Promise((resolve) => setTimeout(resolve, 100))
-  if (!done()) throw new Error(`The sandbox's Drillmaster server (pid ${info.pid}) did not stop within 10s.`)
-  if (!quiet) console.log(`Stopped the sandbox's Drillmaster server (pid ${info.pid}).`)
+  const { stopProjectServer } = await import(pathToFileURL(path.join(REPO, 'server', 'bundle', 'projectServer.js')).href)
+  const outcome = await stopProjectServer(info.key, { ...process.env, DRILLMASTER_HOME: homeOf(dir) }, undefined, { exitWithinMs: STOP_WAIT_MS, waitForSilent: true })
+  if (outcome.refused !== undefined) throw new Error(`The sandbox's Drillmaster server (pid ${outcome.pid}) refused to stop: ${outcome.refused}. Nothing was removed.`)
+  // Not exited, whatever `stopped` says: a second run finds the server silent, still at work.
+  if (!outcome.exited) throw new Error(`The sandbox's Drillmaster server (pid ${outcome.pid}) is still finishing its work after ${STOP_WAIT_MS / 1000}s: nothing was killed or removed. Run it again in a minute.`)
+  if (!quiet) console.log(outcome.stopped ? `Stopped the sandbox's Drillmaster server (pid ${outcome.pid}).` : "The sandbox's Drillmaster server isn't running.")
 }
 
 async function remove(dir) {
   readSandbox(dir)
+  // Only once the server has exited: a refusal throws, and nothing is deleted.
   await stop(dir)
   // rmSync can return without an error and leave the folder, when something in it vanishes meanwhile.
   for (let attempt = 0; attempt < 3 && existsSync(dir); attempt++) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })

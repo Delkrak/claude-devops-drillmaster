@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { checkClaim, claimInfoFile, removeInfoFileOf, watchClaim, type ClaimOptions, type ClaimOutcome } from '../../src/daemon/claim.js'
+import { checkClaim, claimInfoFile, removeInfoFileOf, removeOwnFilesOf, watchClaim, type ClaimOptions, type ClaimOutcome } from '../../src/daemon/claim.js'
 import type { DaemonInfo } from '../../src/projectLocator.js'
 import { everySchedule, makeWorld, type FakeFsOptions, type World } from '../claimWorld.js'
 
@@ -320,6 +320,29 @@ describe('removing daemon.json only while it is one\'s own', () => {
     )
     expect(runs).toBeGreaterThan(1)
   }, 120_000)
+})
+
+describe('removing what a claim ended from outside left', () => {
+  const ownFiles = (pid: number) => ['tmp', 'stale', 'probe', 'probe-link'].map((kind) => `${INFO}.${pid}.${kind}`)
+
+  it("removes the ended process's own files only, never daemon.json, nor another's", async () => {
+    const world = makeWorld()
+    world.scheduler.free = true
+    world.fs.put(INFO, JSON.stringify(infoOf(pidOf(0))))
+    for (const file of ownFiles(pidOf(1))) world.fs.put(file, '{}')
+    world.fs.put(`${INFO}.${pidOf(2)}.tmp`, '{}')
+    await removeOwnFilesOf(INFO, pidOf(1), world.portsOf(0, pidOf(0)), OPTIONS)
+    expect(world.fs.list(DIR).sort()).toEqual(['daemon.json', `daemon.json.${pidOf(2)}.tmp`])
+  })
+
+  it('keeps them while that process still runs', async () => {
+    const world = makeWorld()
+    world.scheduler.free = true
+    world.alive.add(pidOf(1))
+    world.fs.put(`${INFO}.${pidOf(1)}.tmp`, '{}')
+    await removeOwnFilesOf(INFO, pidOf(1), world.portsOf(0, pidOf(0)), OPTIONS)
+    expect(world.fs.list(DIR)).toEqual([`daemon.json.${pidOf(1)}.tmp`])
+  })
 })
 
 describe("a server's watch on its claim", () => {

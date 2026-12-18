@@ -54,7 +54,14 @@ changed.
 
 A pin newer than the plugin, or of another major version, isn't served: the tools say so at once,
 and what to do (update the plugin). From a terminal, `node "<plugin folder>/server/bundle/cli.js"
-upgrade --project <work folder>` also moves the pin, after stopping the project's server.
+upgrade --project <work folder>` also moves the pin, after stopping the project's server and
+waiting, up to a minute, until it has finished its work and exited. A server still busy then (judging
+measures, say) keeps the pin where it is: run the command again a few minutes later.
+
+A server crash, Task Manager or a shutdown can end a git command in the middle of its write, which
+leaves a lock file in the project's clone, and every later fetch there then fails. A pin move says
+so, and names the file: delete it while no Drillmaster server and no git runs for the project, and
+the next command works.
 
 ## Moving from devops-drillmaster
 
@@ -369,7 +376,8 @@ on different versions run side by side and know nothing of each other.
   and again after each sync, so a pin another machine moves past it holds its writes too.
 - `/drillmaster:upgrade` (the `drillmaster_upgrade` tool) moves the pin to the server's
   version when Owner's latest message is that command; the server pushes what it kept and serves
-  on. `drillmaster upgrade` does the same from a terminal, stopping the server first.
+  on. `drillmaster upgrade` does the same from a terminal, stopping the server first and moving the
+  pin only once its process has exited.
 - **Where events live (0.25).** The Drillmaster repository is the only lasting store. The server
   keeps each project's events in memory, loaded from its clone of the repository
   (`projects/<project>/repository.git`, one per project on each machine) and its buffer,

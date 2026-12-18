@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { DotDrillmasterResolver, projectKey } from '../../src/adapters/projects.js'
 import { Drillmaster } from '../../src/app.js'
 import { listen, type RunningServer } from '../../src/daemon/http.js'
@@ -16,6 +16,7 @@ const HOOK = path.resolve(import.meta.dirname, '../../../scripts/hook.mjs')
 const [MAJOR, MINOR] = VERSION.split('.').map(Number) as [number, number]
 let root: Awaited<ReturnType<typeof tempDir>>
 let server: RunningServer
+let app: Drillmaster
 let work: string
 let place: { url: string; folder: string }
 const home = () => path.join(root.dir, 'home')
@@ -24,16 +25,21 @@ const pin = (version: string) => pinByHand(place.url, place.folder, version, roo
 
 const claudeConfig = () => path.join(root.dir, 'claude-config')
 
-function sessionStart({ projectDir = work, env = withoutClaudeConfig(process.env, claudeConfig()) }: { projectDir?: string; env?: NodeJS.ProcessEnv } = {}) {
-  return new Promise<{ code: number | null; output: { systemMessage?: string; hookSpecificOutput?: { additionalContext?: string } }; ms: number }>((resolve) => {
+type HookOutput = { systemMessage?: string; hookSpecificOutput?: { hookEventName?: string; additionalContext?: string } }
+
+/** Runs scripts/hook.mjs for one hook event of a session, as Claude Code does. */
+function runHook(hookEvent: string, { projectDir = work, env = withoutClaudeConfig(process.env, claudeConfig()), sessionId = `s${Date.now()}-${Math.random().toString(36).slice(2)}` }: { projectDir?: string; env?: NodeJS.ProcessEnv; sessionId?: string } = {}) {
+  return new Promise<{ code: number | null; output: HookOutput; ms: number }>((resolve) => {
     const started = Date.now()
-    const child = spawn(process.execPath, [HOOK, 'SessionStart'], { env: { ...env, DRILLMASTER_HOME: home(), CLAUDE_PROJECT_DIR: projectDir, DRILLMASTER_REVIEWER: 'none' } })
+    const child = spawn(process.execPath, [HOOK, hookEvent], { env: { ...env, DRILLMASTER_HOME: home(), CLAUDE_PROJECT_DIR: projectDir, DRILLMASTER_REVIEWER: 'none' } })
     let stdout = ''
     child.stdout.on('data', (d) => (stdout += d))
     child.on('close', (code) => resolve({ code, output: stdout ? JSON.parse(stdout) : {}, ms: Date.now() - started }))
-    child.stdin.end(JSON.stringify({ session_id: `s${Date.now()}`, source: 'startup', hook_event_name: 'SessionStart' }))
+    const payload = hookEvent === 'SessionStart' ? { source: 'startup' } : { prompt: 'Go on.' }
+    child.stdin.end(JSON.stringify({ session_id: sessionId, hook_event_name: hookEvent, cwd: projectDir, ...payload }))
   })
 }
+const sessionStart = (options: Parameters<typeof runHook>[1] = {}) => runHook('SessionStart', options)
 
 const announce = () => writeFile(infoFile(), JSON.stringify({ port: server.port, pid: process.pid, url: server.url, version: VERSION }))
 
@@ -44,7 +50,7 @@ beforeAll(async () => {
   work = path.join(root.dir, 'work')
   await mkdir(work)
   execFileSync('git', ['init', '--quiet'], { cwd: work })
-  const app = new Drillmaster({ ...testPorts(), projects: new DotDrillmasterResolver() }, { repositories: { writer: 'w_n', projectsRoot: path.join(root.dir, 'server-home', 'projects') } })
+  app = new Drillmaster({ ...testPorts(), projects: new DotDrillmasterResolver() }, { repositories: { writer: 'w_n', projectsRoot: path.join(root.dir, 'server-home', 'projects') } })
   server = await listen(app)
   expect((await app.callTool(work, 'workflow_setup', { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: place.url, folder: place.folder })).isError).toBeUndefined()
   await app.idle()
@@ -81,6 +87,63 @@ describe('the session-start notice about the pin', () => {
     expect(ms).toBeLessThan(15_000)
     await pin(VERSION)
   })
+})
+
+describe('the pin notice that a slow read kept from the session start', () => {
+  const PIN_NOTICE = /pinned to Drillmaster 0\.4\.0.*writes nothing to the Drillmaster repository.*\/drillmaster:upgrade/s
+  const internals = () => app as unknown as { options: { pinReadAtSessionStartMs?: number }; pinByProject: Map<string, unknown>; resolve: (dir: string) => unknown; inRepositoryChain: (project: unknown, change: () => Promise<unknown>) => Promise<unknown> }
+  /** The test's server as one just started is: it knows no pin of the project yet; and its wait for the read. */
+  async function freshServer({ pinReadAtSessionStartMs }: { pinReadAtSessionStartMs?: number } = {}) {
+    await app.idle()
+    internals().pinByProject.clear()
+    internals().options.pinReadAtSessionStartMs = pinReadAtSessionStartMs
+    await announce()
+    return app
+  }
+  /** Holds the project's repository chain, where the pin is read, for `ms`. */
+  const holdRepositoryChain = (held: Drillmaster, ms: number) => {
+    const chain = held as unknown as ReturnType<typeof internals>
+    void chain.inRepositoryChain(chain.resolve(work), () => new Promise((resolve) => setTimeout(resolve, ms)))
+  }
+  afterEach(async () => {
+    await app.idle()
+    internals().options.pinReadAtSessionStartMs = undefined
+    await pin(VERSION)
+  })
+
+  it("is given once, at that session's first prompt after the read, and to no other session", async () => {
+    const app = await freshServer({ pinReadAtSessionStartMs: 300 })
+    await pin('0.4.0')
+    holdRepositoryChain(app, 2_000)
+    const late = await sessionStart({ sessionId: 's-late' })
+    expect(late.output.systemMessage).toBeUndefined()
+    expect(late.output.hookSpecificOutput?.additionalContext).toMatch(/Drillmaster runs this project/)
+    await app.idle()
+    const prompt = await runHook('UserPromptSubmit', { sessionId: 's-late' })
+    expect(prompt.output.systemMessage).toMatch(PIN_NOTICE)
+    expect(prompt.output.hookSpecificOutput).toMatchObject({ hookEventName: 'UserPromptSubmit', additionalContext: expect.stringMatching(PIN_NOTICE) })
+    expect((await runHook('UserPromptSubmit', { sessionId: 's-late' })).output.systemMessage).toBeUndefined()
+    expect((await runHook('UserPromptSubmit', { sessionId: 's-other' })).output.systemMessage).toBeUndefined()
+  }, 60_000)
+
+  it('is given at the session start when the read is in time, and not again at its prompt', async () => {
+    await freshServer({ pinReadAtSessionStartMs: 5_000 })
+    await pin('0.4.0')
+    const start = await sessionStart({ sessionId: 's-in-time' })
+    expect(start.output.systemMessage).toMatch(PIN_NOTICE)
+    expect((await runHook('UserPromptSubmit', { sessionId: 's-in-time' })).output.systemMessage).toBeUndefined()
+  }, 60_000)
+
+  it("gives the whole session-start answer within the hook's request limit, for a read that takes almost all of the server's wait", async () => {
+    const app = await freshServer()
+    await pin('0.4.0')
+    holdRepositoryChain(app, 4_000)
+    const start = await sessionStart({ sessionId: 's-slow' })
+    expect(start.output.systemMessage).toMatch(PIN_NOTICE)
+    expect(start.output.hookSpecificOutput?.additionalContext).toMatch(/Drillmaster runs this project[\s\S]*pinned to Drillmaster 0\.4\.0/)
+    // One request: a second, after the hook gave up on the first, would come seconds later.
+    expect(start.ms).toBeLessThan(10_000)
+  }, 60_000)
 })
 
 describe('the session-start warning that the plugin of before 0.16.0 still runs here', () => {

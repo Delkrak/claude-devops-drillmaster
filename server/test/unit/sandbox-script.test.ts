@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -18,14 +19,24 @@ const SCRIPT = path.resolve(import.meta.dirname, '../../scripts/sandbox.mjs')
 let root: Awaited<ReturnType<typeof tempDir>>
 let sandbox: string
 
-const run = (...args: string[]) => {
+const run = (...args: string[]) => runWith({}, ...args)
+const runWith = (env: NodeJS.ProcessEnv, ...args: string[]) => {
   try {
-    return { out: execFileSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', stdio: 'pipe' }), failed: false }
+    return { out: execFileSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, ...env } }), failed: false }
   } catch (error) {
     const failure = error as { stdout: string; stderr: string }
     return { out: `${failure.stdout}${failure.stderr}`, failed: true }
   }
 }
+/**
+ * As runWith, without blocking this process: the stand-in servers are its children, and on Linux and
+ * macOS a child that exited stays a zombie, one `kill(pid, 0)` still finds, until its parent reaps it,
+ * which a parent blocked in execFileSync cannot.
+ */
+const runWithAsync = (env: NodeJS.ProcessEnv, ...args: string[]) =>
+  new Promise<{ out: string; failed: boolean }>((resolve) =>
+    execFile(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', env: { ...process.env, ...env } }, (error, stdout, stderr) => resolve({ out: `${stdout}${stderr}`, failed: error !== null })),
+  )
 const daemon = () => {
   const projects = path.join(sandbox, 'home', 'projects')
   const [key] = readdirSync(projects)
@@ -188,6 +199,76 @@ describe('server/scripts/sandbox.mjs', () => {
     expect(run('stop', sandbox).out).toContain("The sandbox's Drillmaster server isn't running.")
   })
 
+  describe('with a server still finishing its work', () => {
+    let other: string
+    beforeAll(() => {
+      other = path.join(root.dir, 'busy-sandbox')
+      expect(run('create', other).failed).toBe(false)
+      // create sets the project up through its own server: stopped, so only the stand-in answers.
+      expect(run('stop', other).failed).toBe(false)
+    })
+    afterAll(() => {
+      run('remove', other)
+    })
+
+    /**
+     * A stand-in of the sandbox's server, answering /health as its project's: a stop request with
+     * its token makes it stop answering, then exit after `workMs`, or (with `runsOn`) run on.
+     */
+    async function busyServer({ workMs = 0, runsOn = false }: { workMs?: number; runsOn?: boolean }) {
+      const key = 'standin-key'
+      const token = randomBytes(32).toString('hex')
+      const done = path.join(root.dir, `done-${Date.now()}`)
+      const script = `
+        const fs = require('fs')
+        setInterval(() => {}, 1000)
+        const server = require('http').createServer((q, s) => {
+          if (q.method === 'POST' && q.url === '/stop') {
+            s.writeHead(202)
+            return s.end('{}', () => {
+              server.close()
+              server.closeAllConnections()
+              if (!process.env.RUNS_ON) setTimeout(() => { fs.writeFileSync(process.env.DONE, ''); process.exit(0) }, Number(process.env.WORK_MS))
+            })
+          }
+          s.end(JSON.stringify({ name: 'drillmaster', version: '0.0.0', pid: process.pid, project: process.env.KEY }))
+        }).listen(0, '127.0.0.1', function () { console.log(this.address().port) })
+      `
+      const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, KEY: key, WORK_MS: String(workMs), RUNS_ON: runsOn ? '1' : '', DONE: done } })
+      const exit = new Promise((resolve) => child.on('exit', resolve))
+      const port = await new Promise<string>((resolve) => child.stdout!.once('data', (data) => resolve(String(data).trim())))
+      await mkdir(path.join(other, 'home', 'projects', key), { recursive: true })
+      await writeFile(path.join(other, 'home', 'projects', key, 'daemon.json'), JSON.stringify({ port: Number(port), pid: child.pid, url: `http://127.0.0.1:${port}`, version: '0.0.0', stopToken: token }))
+      return { child, exit, done: () => existsSync(done) }
+    }
+
+    it('stop waits for the server to finish its work and exit', async () => {
+      const server = await busyServer({ workMs: 3_000 })
+      const stopped = await runWithAsync({}, 'stop', other)
+      expect(stopped.failed, stopped.out).toBe(false)
+      expect(stopped.out).toMatch(/Stopped the sandbox's Drillmaster server \(pid \d+\)/)
+      // It returned only once the work was done and the process gone.
+      expect(server.done()).toBe(true)
+      await server.exit
+    }, 60_000)
+
+    it('stop and remove refuse past their bound, killing nothing and deleting nothing, a second time too', async () => {
+      const server = await busyServer({ runsOn: true })
+      try {
+        for (const command of ['stop', 'remove', 'remove']) {
+          const refused = await runWithAsync({ DRILLMASTER_SANDBOX_STOP_MS: '1000' }, command, other)
+          expect(refused.failed, refused.out).toBe(true)
+          expect(refused.out).toMatch(/still finishing its work after 1s: nothing was killed or removed/)
+          expect(existsSync(path.join(other, 'project'))).toBe(true)
+          expect(isAlive(server.child.pid!)).toBe(true)
+        }
+      } finally {
+        server.child.kill()
+        await server.exit
+      }
+    }, 60_000)
+  })
+
   it('refuses to remove a folder it did not make', async () => {
     const other = path.join(root.dir, 'not-a-sandbox')
     await mkdir(other)
@@ -206,7 +287,7 @@ describe('server/scripts/sandbox.mjs', () => {
     const { url } = daemon()
     expect(await answers(url)).toBe(true)
     const removed = run('remove', sandbox)
-    expect(removed.failed).toBe(false)
+    expect(removed.failed, removed.out).toBe(false)
     expect(removed.out).toContain('Stopped the sandbox')
     expect(removed.out).toContain(`Removed the sandbox ${sandbox}.`)
     expect(existsSync(sandbox)).toBe(false)

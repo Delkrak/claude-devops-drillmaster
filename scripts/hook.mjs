@@ -4,6 +4,9 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const POST_TIMEOUT_MS = 4000
+// A session start waits up to 5 s for the project's pin to be read (a fetch, queued behind any publish
+// running), and then still builds its brief. Later hooks keep 4 s: they must stay fast.
+const SESSION_START_POST_TIMEOUT_MS = 10_000
 // The plugin's committed bundle: a marketplace install has no build of its own.
 const SERVER_BUILD = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'server', 'bundle')
 const buildModule = (name) => import(pathToFileURL(path.join(SERVER_BUILD, name)).href)
@@ -21,7 +24,7 @@ const postHookEvent = async (serverUrl, hookEvent, body) => {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(POST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(hookEvent === 'SessionStart' ? SESSION_START_POST_TIMEOUT_MS : POST_TIMEOUT_MS),
   })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return response.json()

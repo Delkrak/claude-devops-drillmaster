@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { UserError, type Drillmaster } from '../app.js'
@@ -5,6 +6,7 @@ import { VERSION } from '../version.js'
 import { serveViewer } from './static.js'
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024
+const MAX_STOP_BODY_BYTES = 1024
 const HOOK_ROUTE = /^POST \/hooks\/([A-Za-z]+)$/
 const VIEWER_API_ROUTE = /^GET \/api\/projects\/([\w-]+)(?:\/items\/([\w-]+))?$/
 const HISTORY_ROUTE = /^GET \/api\/projects\/([\w-]+)\/history\/([\w-]+)$/
@@ -19,12 +21,12 @@ const STORED_PUSH_EVERY_MS = 500
 const WORK_ITEMS_ROUTE = /^GET \/api\/projects\/([\w-]+)\/work-items(?:\/([\w-]+))?$/
 const ARTIFACT_ROUTE = /^GET \/api\/projects\/([\w-]+)\/items\/([\w-]+)\/artifacts\/([\w.-]+)$/
 
-async function readJsonBody(request: http.IncomingMessage): Promise<Record<string, unknown>> {
+async function readJsonBody(request: http.IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = []
   let bodyBytes = 0
   for await (const chunk of request) {
     bodyBytes += (chunk as Buffer).length
-    if (bodyBytes > MAX_BODY_BYTES) throw new UserError('Request body too large', 413)
+    if (bodyBytes > maxBytes) throw new UserError('Request body too large', 413)
     chunks.push(chunk as Buffer)
   }
   const bodyText = Buffer.concat(chunks).toString('utf8')
@@ -102,7 +104,21 @@ function openStream(app: Drillmaster, projectId: string, request: http.IncomingM
   response.on('error', close)
 }
 
-export function createRequestHandler(app: Drillmaster, servedProject?: string, streams = new Set<http.ServerResponse>()) {
+/** The server's own stop: `POST /stop` with this token runs `request`, once it has answered. */
+export interface StopRoute {
+  token: string
+  request: () => void
+}
+
+/** Whether `given` is the token, in a time that says nothing of how much of it matched. */
+const isToken = (given: unknown, token: string) => {
+  if (typeof given !== 'string') return false
+  const a = Buffer.from(given)
+  const b = Buffer.from(token)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+export function createRequestHandler(app: Drillmaster, servedProject?: string, streams = new Set<http.ServerResponse>(), stop?: StopRoute) {
   const refuseOtherProject = (projectId: string) => {
     if (servedProject && projectId !== servedProject) throw new UserError(`This server serves project ${servedProject}, not ${projectId}.`, 404)
   }
@@ -167,6 +183,13 @@ export function createRequestHandler(app: Drillmaster, servedProject?: string, s
         refuseOtherProject(projectId!)
         return sendJson(response, 200, workItemId ? await app.workItemView(projectId!, workItemId) : await app.projectView(projectId!))
       }
+      if (url.pathname === '/stop' && stop) {
+        if (request.method !== 'POST') return sendJson(response, 405, { error: 'Only POST /stop stops the server.' })
+        const body = await readJsonBody(request, MAX_STOP_BODY_BYTES)
+        if (!isToken(body.token, stop.token)) return sendJson(response, 403, { error: "A stop needs the token of the server's daemon.json." })
+        response.on('finish', () => stop.request())
+        return sendJson(response, 202, { stopping: true })
+      }
       if (request.method === 'GET' && isViewerPath(url.pathname)) {
         return serveViewer(response, url.pathname.startsWith('/assets/') ? url.pathname : '/index.html')
       }
@@ -218,9 +241,9 @@ export interface RunningServer {
   close(): Promise<void>
 }
 
-export async function listen(app: Drillmaster, port = 0, servedProject?: string): Promise<RunningServer> {
+export async function listen(app: Drillmaster, port = 0, servedProject?: string, stop?: StopRoute): Promise<RunningServer> {
   const streams = new Set<http.ServerResponse>()
-  const server = http.createServer(createRequestHandler(app, servedProject, streams))
+  const server = http.createServer(createRequestHandler(app, servedProject, streams, stop))
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(port, '127.0.0.1', () => resolve())
