@@ -1107,16 +1107,25 @@ then), and grouping by more than one field.
   (the unit test covers both). The bench, back to back with the sources before D25 to D30, is as
   fast: 55 ms gate verdicts, 165 ms Owner's words, 108 ms tool call counts, 121 and 150 ms
   measures.
-- 🟥 After D31 to D33: `npm run typecheck`, `npm test`, the viewer tests and `npm run bundle`
+- 🟩 After D31 to D33: `npm run typecheck`, `npm test`, the viewer tests and `npm run bundle`
   again, and in the sandbox: `{view: "counts", count_by: "tool"}` counts the Bash calls with no
   "no tool" row; `count_by: "rule"` alone counts only hand-ins and verdicts; `{failed: true,
   count_by: "tool"}` keeps its "no tool" row; `text: "Fix before approving"` shows
   `matched_in`; and `{kinds: ["skip"], by: ["condition"]}` gives the automatic skips.
-- 🟥 After D34 to D42, the same checks, and on the Keeper copy: KEE-55's Owner friction is 1 (its
+- 🟩 After D34 to D42, the same checks, and on the Keeper copy: KEE-55's Owner friction is 1 (its
   delivery judgement); KEE-68's working time matches a count by hand over its traces (no gap over
   30 minutes counted, its long calls whole); `concept 1.5` is no longer counted on Owner verdicts,
   and the retrospective summary's rule lines leave them out; KEE-55's page data has no late
   marks; `kinds: []` is refused; days come in date order. Then Agent reruns its test there.
+  Done (bc1f369): `npm run typecheck` clean, `npm test` 1,213 passed (6 skipped), viewer tests 56
+  passed, bundle rebuilt, still 0.27.0. On the Keeper copy: KEE-55's Owner friction is 1;
+  KEE-68's working time is 6,551 s, against 6,549 s counted by hand over its traces (the 2 s are
+  its holding's start and end); `concept 1.5` on gate verdicts went from 81 to 2 (the cited
+  ones); `count_by: "tool"` alone counts 33,827 records with no "no tool" row; `kinds: []` is
+  refused; `{kinds: ["skip"], by: ["condition"]}` gives 113 skip decisions; `text: "Fix before
+  approving"` names `words`; days come in date order and newest first with `newest_first`. The
+  copy has no retrospective with a summary, so the summary's rule lines and the page's marks
+  are checked by the unit tests, which read the same code. Agent's rerun is Owner's to start.
 - 🟩 A sandbox for Owner: `node server/scripts/sandbox.mjs create <dir> --seed --history 12
   --reviewer claude`. Owner runs `/drillmaster:retrospective` and checks that Agent can read the
   records behind the summary's numbers with `query_logs`.
