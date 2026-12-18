@@ -74,7 +74,8 @@ export function componentHistory(events: readonly DrillmasterEvent[], guid: stri
       .map(({ entry, from, workItemId }) => ({ id: event.id, at: event.at, type: event.type, work_item_id: workItemId, text: `${from}: ${entry.text}` }))
   })
   const activity: HistoryEntry[] = events.flatMap((event): HistoryEntry[] => {
-    if ('step_guid' in event && event.step_guid === guid) {
+    // A reviewer call's step (round 31) is bookkeeping of tokens, no activity at the step.
+    if (event.type !== 'reviewer_used' && 'step_guid' in event && event.step_guid === guid) {
       const text =
         event.type === 'gate_verdict'
           ? `${event.accepted ? 'accepted' : 'rejected'} by ${event.by}: ${event.why}`

@@ -58,4 +58,21 @@ describe('query_logs, the tool', () => {
     const delivered = [...summary.matchAll(/^- .+ \((wi_\d+)\), on workflow/gm)].map((match) => match[1])
     expect(rows.map((row) => /\((wi_\d+)\)/.exec(row.work_item)![1]).sort()).toEqual(delivered.sort())
   })
+
+  it('measures rows carry working_seconds, and sort by it (D23)', async () => {
+    const rows = (await call({ view: 'measures', sort_by: 'working_seconds' })).rows as { work_item: string; working_seconds: number }[]
+    expect(rows.length).toBeGreaterThan(1)
+    expect(rows.every((row) => Number.isInteger(row.working_seconds))).toBe(true)
+    expect(rows.map((row) => row.working_seconds)).toEqual([...rows.map((row) => row.working_seconds)].sort((a, b) => b - a))
+    const status = (await log.app.callTool(log.dir, 'work_item_status', { work_item_id: log.items.gated.id })).structuredContent as { working_seconds: number }
+    expect(rows.find((row) => row.work_item.endsWith(`(${log.items.gated.id})`))!.working_seconds).toBe(status.working_seconds)
+  })
+
+  it("steps filters tokens records by the step they were booked to; a part from before 0.27 has none (D23)", async () => {
+    const all = (await call({ kinds: ['tokens'], items: [log.items.gated.id] })).records as { id: string; step?: string }[]
+    const booked = all.find((record) => record.step)!
+    expect(all.some((record) => !record.step)).toBe(true)
+    const atStep = (await call({ kinds: ['tokens'], steps: [booked.step!.split(' ')[0]!] })).records as { id: string }[]
+    expect(atStep.map((record) => record.id)).toEqual([booked.id])
+  })
 })

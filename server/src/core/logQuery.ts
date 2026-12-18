@@ -77,8 +77,11 @@ export interface QueryLog {
   events: readonly DrillmasterEvent[]
   state: ProjectState
   toolNames: readonly string[]
-  /** Extra measure values per delivered item, by work item id (working time, D23). */
-  extraMeasures?: (events: readonly DrillmasterEvent[]) => ReadonlyMap<string, Record<string, unknown>>
+  /**
+   * Extra values on a measures row (working time, D23): their names, and the values of one item over
+   * the events in the bound. Asked for only for the rows on the page, or every row when one sorts by them.
+   */
+  extraMeasures?: { names: readonly string[]; of: (events: readonly DrillmasterEvent[], workItemId: string) => Record<string, number> }
 }
 
 export class QueryRefused extends Error {}
@@ -662,16 +665,21 @@ function measuresView(
   if (other.length) refuse(`view "measures" takes items, versions, retro_items, retro, from, to, sort_by, newest_first, limit and next; not ${other.join(', ')}.`)
   checkVersions(log, query.versions)
   const events = eventsInBound()
-  const extra = log.extraMeasures?.(events)
+  const extraValues = new Map<string, Record<string, number>>()
+  const extraOf = (workItemId: string) => {
+    if (!log.extraMeasures) return undefined
+    if (!extraValues.has(workItemId)) extraValues.set(workItemId, log.extraMeasures.of(events, workItemId))
+    return extraValues.get(workItemId)
+  }
   const rows = measureDeliveredItems(events).filter(
     (item) => window(item.delivered_at) && (!itemFilter || itemFilter.has(item.work_item_id)) && (!query.versions || query.versions.includes(item.workflow_version)),
   )
   const measureNames = [...new Set(rows.flatMap((row) => Object.keys(row.values)))]
   const sortBy = query.sort_by ?? 'delivered_at'
-  if (sortBy !== 'delivered_at' && !measureNames.includes(sortBy) && !(extra && [...extra.values()].some((values) => sortBy in values))) {
-    refuse(`There is no measure "${sortBy}" on these rows. Sort by delivered_at or a measure: ${measureNames.join(', ') || 'none'}.`)
+  if (sortBy !== 'delivered_at' && !measureNames.includes(sortBy) && !log.extraMeasures?.names.includes(sortBy)) {
+    refuse(`There is no measure "${sortBy}" on these rows. Sort by delivered_at or a measure: ${[...measureNames, ...(log.extraMeasures?.names ?? [])].join(', ') || 'none'}.`)
   }
-  const valueOf = (row: ItemMeasures): number | string | null => (sortBy === 'delivered_at' ? row.delivered_at : ((row.values[sortBy] ?? (extra?.get(row.work_item_id)?.[sortBy] as number | undefined)) ?? null))
+  const valueOf = (row: ItemMeasures): number | string | null => (sortBy === 'delivered_at' ? row.delivered_at : ((row.values[sortBy] ?? extraOf(row.work_item_id)?.[sortBy]) ?? null))
   // A measure sorts most first; delivered_at oldest first; newest_first turns either. Rows without a value go last.
   const descending = (sortBy !== 'delivered_at') !== (query.newest_first === true)
   const compare = (a: { value: number | string | null; id: string }, b: { value: number | string | null; id: string }) => {
@@ -686,7 +694,7 @@ function measuresView(
   const limit = Math.min(query.limit ?? DEFAULT_LIMIT, MAX_LIMIT)
   const page = rest.slice(0, limit)
   const head = { total: rows.length, as_of: bound.at }
-  const outRows = page.map(({ row }) => measureRow(row, context, extra?.get(row.work_item_id)))
+  const outRows = page.map(({ row }) => measureRow(row, context, extraOf(row.work_item_id)))
   const fitted: unknown[] = []
   let used = JSON.stringify({ ...head, rows: [], next: 'x'.repeat(200) }, null, 2).length
   for (const row of outRows) {
