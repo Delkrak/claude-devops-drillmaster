@@ -66,6 +66,55 @@ export const NAMED_ONLY_KINDS: readonly RecordKind[] = ['tool_call', 'tokens']
 /** The kinds made from more than one event, or from the whole log: made only when a query needs them. */
 export const DERIVED_KINDS: ReadonlySet<RecordKind> = new Set(['owner_words', 'agent_question', 'complaint', 'retrospective'])
 
+/** The kinds whose records can have a step (D26): `steps` and `count_by: "step"` carry on these only. */
+export const STEP_KINDS: readonly RecordKind[] = [
+  'item_started',
+  'item_updated',
+  'item_stopped',
+  'item_abandoned',
+  'gate_submitted',
+  'gate_verdict',
+  'review_failed',
+  'skip_requested',
+  'skip_decided',
+  'input_set',
+  'labels_reported',
+  'labels_checked',
+  'labels_needed',
+  'report',
+  'owner_words',
+  'agent_question',
+  'agent_message',
+  'tool_call',
+  'owner_question',
+  'tokens',
+  'reviewer_call',
+]
+
+/** The kinds `sum` adds up (D27). */
+export const SUM_KINDS: readonly RecordKind[] = ['tokens', 'reviewer_call']
+
+/** The kinds each kind-specific filter carries on, from the records' facets (D26). */
+export const FILTER_KINDS = {
+  accepted: ['gate_verdict', 'skip_decided', 'labels_checked'],
+  failed: ['tool_call', 'reviewer_call'],
+  rules: ['gate_submitted', 'gate_verdict'],
+  report_kinds: ['report'],
+  roles: ['owner_words'],
+  after_delivery: ['owner_words'],
+  tools: ['tool_call', 'complaint'],
+  steps: STEP_KINDS,
+} as const satisfies Record<string, readonly RecordKind[]>
+
+/** The kinds each `count_by` value carries on; the others carry on every kind (D26). */
+export const COUNT_BY_KINDS: Readonly<Record<string, readonly RecordKind[]>> = {
+  rule: FILTER_KINDS.rules,
+  tool: FILTER_KINDS.tools,
+  report_kind: ['report'],
+  review_kind: ['reviewer_call'],
+  step: STEP_KINDS,
+}
+
 /** A step as an event places it: by its GUID, else by its numbers (before GUIDs, and the built-in step 0.1). */
 export interface StepPlace {
   guid?: string
@@ -87,6 +136,11 @@ export interface BaseRecord {
   item_ids: string[]
   /** A start's record, which names a key and no item: it joins the item that start made, at query time. */
   join_key?: string
+  /**
+   * The items an Owner's question names by its keys (D25), and its step when the keys name exactly
+   * one item and one step: the step is named at query time, in the version that item was on then.
+   */
+  asked?: { items: string[]; place?: { item: string; stage: number; step: number } }
   step?: StepPlace
   version?: string
   session?: string
@@ -120,6 +174,11 @@ const positionOf = (position: { stage: number | null; step: number | null }) => 
 const artifactsOf = (artifacts: readonly Artifact[] | undefined) => (artifacts ?? []).map((artifact) => ({ name: artifact.name, path: artifact.path, media_type: artifact.media_type, bytes: artifact.bytes }))
 
 const feedbackOf = (feedback: readonly Feedback[]) => feedback.map((entry) => ({ text: entry.text, refs: entry.refs.map((mention) => mention.ref) }))
+
+/** What the hooks keep of a trace (`hooks.ts`): an input's first 2,000 characters, an output's last 20 lines, a message's first 4,000. */
+const MAX_RECORDED_INPUT = 2000
+const MAX_RECORDED_OUTPUT_LINES = 20
+const MAX_RECORDED_MESSAGE = 4000
 
 const sessionOf = (event: DrillmasterEvent) => event.session_id ?? event.owner_session_id
 
@@ -290,14 +349,18 @@ function project(event: DrillmasterEvent): BaseRecord[] {
     case 'owner_asked':
       return [head('owner_question', { asked: 'drillmaster', questions: event.questions })]
     case 'owner_commented':
-      return [head('owner_question', { asked: 'owner_comment', question: event.question, comment: event.comment })]
+      return [head('owner_question', { asked: 'owner_comment', question: event.question, comment: event.comment }, askedOf([event.question]))]
     case 'owner_words_judged':
       return [
-        head('owner_question', {
-          asked: 'owner_words_judged',
-          judged: event.judged.map((judged) => ({ question: judged.question, last_words: judged.last_words, ...(judged.undecided_why ? { undecided_why: judged.undecided_why } : {}) })),
-          ...(event.error ? { error: event.error } : {}),
-        }),
+        head(
+          'owner_question',
+          {
+            asked: 'owner_words_judged',
+            judged: event.judged.map((judged) => ({ question: judged.question, last_words: judged.last_words, ...(judged.undecided_why ? { undecided_why: judged.undecided_why } : {}) })),
+            ...(event.error ? { error: event.error } : {}),
+          },
+          askedOf(event.judged.map((judged) => judged.question)),
+        ),
       ]
     case 'tokens_used':
       return event.parts.map((part, index) => {
@@ -379,6 +442,24 @@ function project(event: DrillmasterEvent): BaseRecord[] {
   }
 }
 
+/** The question key forms that name a work item (`questionKeyOf`): `<kind> <work item id> <stage>.<step> | <last move>`. */
+const ITEM_QUESTION_KEY = /^(owner_gate|step_skip|item_abandon) (\S+)(?: (\d+)\.(\d+))?/
+
+/** What an Owner's question's keys name (D25): its items, and its step when there is exactly one of each. */
+function askedOf(keys: readonly string[]): Partial<BaseRecord> {
+  const named = keys.flatMap((key) => {
+    const match = ITEM_QUESTION_KEY.exec(key)
+    if (!match) return []
+    const stage = match[3] === undefined ? undefined : Number(match[3])
+    return [{ item: match[2]!, ...(stage !== undefined ? { stage, step: Number(match[4]) } : {}) }]
+  })
+  if (!named.length) return {}
+  const items = [...new Set(named.map((entry) => entry.item))]
+  const places = [...new Set(named.filter((entry) => entry.stage !== undefined).map((entry) => `${entry.item} ${entry.stage}.${entry.step}`))]
+  const only = items.length === 1 && places.length === 1 && named.every((entry) => entry.stage !== undefined) ? named[0]! : undefined
+  return { asked: { items, ...(only ? { place: { item: only.item, stage: only.stage!, step: only.step! } } : {}) } }
+}
+
 function measuredFields(measured: readonly MeasureJudgement[], through: string | undefined) {
   return {
     measures: measured.map((judgement) => ({ measure: judgement.measure, occurrences: judgement.occurrences.map((occurrence) => ({ step_guid: occurrence.step_guid, events: occurrence.events, why: occurrence.why })) })),
@@ -388,7 +469,11 @@ function measuredFields(measured: readonly MeasureJudgement[], through: string |
 
 /** A trace's records: a finished tool call, Agent's end-of-turn message. Owner's words and Agent's questions are derived (D8). */
 function traceRecords(event: WorkTrace, head: (kind: RecordKind, fields: Record<string, unknown>, more?: Partial<BaseRecord>) => BaseRecord): BaseRecord[] {
-  if (event.hook === 'Stop' && event.agent_message !== undefined) return [head('agent_message', { message: event.agent_message }, { step: placeOf(event) })]
+  if (event.hook === 'Stop' && event.agent_message !== undefined) {
+    // The hook cut a long message at 4,000 characters with "..." (D28).
+    const cutWhenRecorded = event.agent_message.length === MAX_RECORDED_MESSAGE + 3 && event.agent_message.endsWith('...')
+    return [head('agent_message', { message: event.agent_message, ...(cutWhenRecorded ? { message_cut: true } : {}) }, { step: placeOf(event) })]
+  }
   if (!FINISHED_CALL_HOOKS.has(event.hook) || !event.tool) return []
   const failed = event.error === true || event.hook === 'PostToolUseFailure'
   const tool = shownToolName(event.tool)
@@ -397,7 +482,12 @@ function traceRecords(event: WorkTrace, head: (kind: RecordKind, fields: Record<
   if (event.exit_code !== undefined) fields.exit_code = event.exit_code
   if (event.input !== undefined) fields.input = event.input
   if (event.output !== undefined) fields.output = event.output
-  if (event.captures?.length) fields.captures = event.captures.map((capture) => ({ name: capture.name, lines: capture.lines }))
+  if (event.captures?.length) fields.captures = event.captures.map((capture) => ({ name: capture.name, lines: capture.lines, fields: capture.fields }))
+  // What the hook cut before storing it (D28): the record says so, as the query's own `cut` can't.
+  if (event.input !== undefined && event.input.length === MAX_RECORDED_INPUT + 3 && event.input.endsWith('...')) fields.input_cut = true
+  if (event.output !== undefined && (event.output.startsWith('...') || event.output.split(/\r?\n/).length >= MAX_RECORDED_OUTPUT_LINES)) fields.output_tail = true
+  if (event.output_may_be_shortened) fields.output_may_be_shortened = true
+  if (event.capture_found_nothing?.length) fields.capture_found_nothing = event.capture_found_nothing
   return [head('tool_call', fields, { step: gateCallStep(event) ?? placeOf(event), facets: { tool, failed } })]
 }
 

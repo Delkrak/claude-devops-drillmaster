@@ -52,7 +52,7 @@ paths, commands and names, and **bold** for what matters. Names, references and 
      "tool"}`, and `{retro, kinds: ["complaint", "take_up_refused", "labels_needed"]}`;
    - where time went: `{view: "measures", retro_items}`, then one item's records in time order;
    - what changed in the workflow and what Owner sent back: `{retro, kinds: ["workflow_version",
-     "staging"]}`;
+     "staging"], full: true}` (without `full`, a version gives only its `edit_count`);
    - the last retrospectives: `{kinds: ["retrospective"], newest_first: true, limit: 2}`;
    - labels Drillmaster disagreed with: `{retro, kinds: ["labels"], accepted: false}`;
    - stops, take-overs and refused take-ups: `{retro, kinds: ["holding"]}`;

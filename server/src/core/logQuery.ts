@@ -11,6 +11,9 @@ import {
   FULL_ONLY_FIELDS,
   joinedItemOf,
   NAMED_ONLY_KINDS,
+  COUNT_BY_KINDS,
+  FILTER_KINDS,
+  SUM_KINDS,
   RECORD_GROUPS,
   RECORD_KINDS,
   recordsOfEvent,
@@ -23,6 +26,7 @@ import type { ProjectState } from './state.js'
 import { whatCallDid } from './toolCalls.js'
 import { currentToolName } from './toolNames.js'
 import type { WorkflowDocument } from './workflow.js'
+import { toSemver } from './versions.js'
 
 /**
  * query_logs (issue #74): Agent's query over everything Drillmaster recorded, as records (records.ts).
@@ -179,6 +183,10 @@ export function queryLog(log: QueryLog, query: LogQuery) {
   if (query.from !== undefined && Number.isNaN(Date.parse(query.from))) refuse(`\`from\` is no time: give an ISO time, e.g. "2026-11-09T10:00:00Z".`)
   if (query.to !== undefined && Number.isNaN(Date.parse(query.to))) refuse(`\`to\` is no time: give an ISO time, e.g. "2026-11-09T10:00:00Z".`)
 
+  if (query.from !== undefined && query.to !== undefined && Date.parse(query.from) >= Date.parse(query.to)) refuse('`from` must be before `to`: `from` is exclusive and `to` inclusive, so a window from a time to itself holds nothing.')
+  if (query.item_less === true && query.items !== undefined) refuse('`items` and `item_less: true` exclude each other: `item_less` keeps only records of no work item.')
+  if (query.item_less === true && query.retro_items !== undefined) refuse('`retro_items` and `item_less: true` exclude each other: `retro_items` keeps only records of work items.')
+
   const cursor = query.next !== undefined ? decodeCursor(query.next, query) : undefined
   const bound = cursor?.bound ?? boundOf(log.events)
   const isInBound = inBound(bound)
@@ -199,8 +207,7 @@ export function queryLog(log: QueryLog, query: LogQuery) {
   checkRules(log, query.rules)
 
   const named = query.kinds ? expandKinds(query.kinds) : undefined
-  const kinds = new Set<RecordKind>(named ?? RECORD_KINDS.filter((kind) => query.ids !== undefined || !NAMED_ONLY_KINDS.includes(kind)))
-  const leftOutKinds = named || query.ids !== undefined ? [] : NAMED_ONLY_KINDS
+  const { kinds, leftOutKinds, sumKinds } = kindsOf(query, named)
 
   // The tools that were called, for `tools` and its refusal.
   const tools = query.tools?.map((tool) => currentToolName(tool.replace(/^mcp__.*?__/, '')))
@@ -212,7 +219,7 @@ export function queryLog(log: QueryLog, query: LogQuery) {
   const wordsOf = query.text?.toLowerCase().split(/\s+/).filter(Boolean)
   const ids = query.ids ? new Set(query.ids) : undefined
 
-  const matches = (base: BaseRecord, itemIds: string[]): Matched | undefined => {
+  const matches = (base: BaseRecord, itemIds: string[], stepBase: Pick<BaseRecord, 'step' | 'version'> = base): Matched | undefined => {
     if (ids && !ids.has(base.id) && !ids.has(base.event_id)) return undefined
     if (!window(base.at)) return undefined
     if (itemFilter && !itemIds.some((id) => itemFilter.has(id))) return undefined
@@ -226,7 +233,7 @@ export function queryLog(log: QueryLog, query: LogQuery) {
     if (query.roles && !(base.facets.role && query.roles.includes(base.facets.role))) return undefined
     if (query.after_delivery !== undefined && base.facets.after_delivery !== query.after_delivery) return undefined
     if (tools && !(base.facets.tool && tools.includes(base.facets.tool))) return undefined
-    const step = context.stepOf(base)
+    const step = context.stepOf(stepBase)
     if (stepMatch && !stepMatch(step)) return undefined
     if (wordsOf?.length) {
       const text = textOf(base.fields).toLowerCase()
@@ -245,8 +252,15 @@ export function queryLog(log: QueryLog, query: LogQuery) {
     if (ids && !ids.has(event.id) && ![...ids].some((id) => id.startsWith(`${event.id}#`))) return
     for (const base of recordsOfEvent(event)) {
       if (!plainKinds.has(base.kind)) continue
-      const itemIds = base.join_key !== undefined ? [...base.item_ids, ...[joinedItemOf(events, index, base.join_key)].filter((id): id is string => id !== undefined)] : base.item_ids
-      const match = matches(base, itemIds)
+      let itemIds = base.join_key !== undefined ? [...base.item_ids, ...[joinedItemOf(events, index, base.join_key)].filter((id): id is string => id !== undefined)] : base.item_ids
+      let stepBase: Pick<BaseRecord, 'step' | 'version'> = base
+      if (base.asked) {
+        // An Owner's question names its items by its keys; one the state doesn't know is dropped (D25).
+        itemIds = [...new Set([...base.item_ids, ...base.asked.items.filter((id) => log.state.workItems[id] !== undefined)])]
+        const place = base.asked.place
+        if (place && log.state.workItems[place.item]) stepBase = { step: { stage: place.stage, step: place.step, resolve: true }, version: itemVersionAt(events, index, place.item) }
+      }
+      const match = matches(base, itemIds, stepBase)
       if (!match) continue
       if (kinds.has(base.kind)) matched.push(match)
       else leftOut[base.kind] = (leftOut[base.kind] ?? 0) + 1
@@ -271,7 +285,7 @@ export function queryLog(log: QueryLog, query: LogQuery) {
     as_of: bound.at,
     ...(ids ? { not_records: notRecordsOf(log, [...ids], matched, events) } : {}),
   }
-  if (view === 'counts') return { ...head, ...countsOf(matched, query.count_by!, query.sum, context) }
+  if (view === 'counts') return { ...head, ...countsOf(matched, query.count_by!, query.sum, sumKinds, context) }
 
   const startAt = cursor ? matched.findIndex((match) => (query.newest_first ? order(match, afterOf(cursor)) < 0 : order(match, afterOf(cursor)) > 0)) : 0
   const rest = startAt < 0 ? [] : matched.slice(startAt)
@@ -288,9 +302,59 @@ export function queryLog(log: QueryLog, query: LogQuery) {
   }
 }
 
+/** The workflow version a work item was on at an event: its last start or update at or before it (D25). */
+function itemVersionAt(events: readonly DrillmasterEvent[], index: number, workItemId: string): string | undefined {
+  for (let i = index; i >= 0; i--) {
+    const event = events[i]!
+    if (event.type === 'work_item_updated' && event.work_item_id === workItemId) return toSemver(event.to_version)
+    if (event.type === 'work_item_started' && event.work_item_id === workItemId) return toSemver(event.workflow_version)
+  }
+  return undefined
+}
+
 const afterOf = (cursor: Cursor): Matched => {
   const after = cursor.after as { at: string; id: string }
   return { base: { at: after.at, id: after.id } as BaseRecord, itemIds: [], step: null }
+}
+
+/** The kind-specific filters that narrow the kinds, and, without `kinds`, widen them to their own (D26). */
+const FACET_FILTERS = ['accepted', 'failed', 'rules', 'report_kinds', 'roles', 'after_delivery', 'tools'] as const
+const carries = (name: string, kinds: readonly RecordKind[]) => `\`${name}\` (${kinds.join(', ')})`
+
+/**
+ * The kinds a query reads (D26, D27). With `kinds`, the facet filters and `steps` narrow them, and
+ * a query that no asked kind carries is refused; without `kinds` (and `ids`), the facet filters and
+ * `sum` mean exactly the kinds that carry them, the bulky ones too. `sum` and `count_by` never
+ * narrow: each is refused when no kind left carries it.
+ */
+function kindsOf(query: LogQuery, named: RecordKind[] | undefined) {
+  const facets = FACET_FILTERS.filter((filter) => query[filter] !== undefined)
+  const narrowing: (keyof typeof FILTER_KINDS)[] = [...facets, ...(query.steps !== undefined ? (['steps'] as const) : [])]
+  const described = (names: readonly (keyof typeof FILTER_KINDS)[]) => names.map((name) => carries(name, FILTER_KINDS[name])).join(' and ')
+  let kinds: RecordKind[]
+  let left: RecordKind[]
+  let leftOutKinds: readonly RecordKind[] = []
+  if (named) {
+    kinds = named
+    left = named.filter((kind) => narrowing.every((filter) => (FILTER_KINDS[filter] as readonly RecordKind[]).includes(kind)))
+    if (!left.length) refuse(`No asked kind carries ${described(narrowing)}${narrowing.length > 1 ? ' together' : ''}. Asked: ${named.join(', ')}.`)
+  } else if (query.ids !== undefined) {
+    kinds = left = [...RECORD_KINDS]
+  } else if (facets.length || query.sum !== undefined) {
+    const wanted = [...facets.map((filter) => FILTER_KINDS[filter] as readonly RecordKind[]), ...(query.sum !== undefined ? [SUM_KINDS] : [])]
+    kinds = RECORD_KINDS.filter((kind) => wanted.every((list) => list.includes(kind)))
+    if (!kinds.length) refuse(`No kind carries ${[described(facets), ...(query.sum !== undefined ? [carries('sum', SUM_KINDS)] : [])].filter(Boolean).join(' and ')} together.`)
+    left = kinds.filter((kind) => narrowing.every((filter) => (FILTER_KINDS[filter] as readonly RecordKind[]).includes(kind)))
+  } else {
+    kinds = RECORD_KINDS.filter((kind) => !NAMED_ONLY_KINDS.includes(kind))
+    left = kinds
+    leftOutKinds = NAMED_ONLY_KINDS
+  }
+  const sumKinds = left.filter((kind) => SUM_KINDS.includes(kind))
+  if (query.sum !== undefined && !sumKinds.length) refuse(`No asked kind carries ${carries('sum', SUM_KINDS)}: it adds up their tokens or cost. Asked: ${kinds.join(', ')}.`)
+  const countKinds = query.count_by !== undefined ? COUNT_BY_KINDS[query.count_by] : undefined
+  if (countKinds && !left.some((kind) => countKinds.includes(kind))) refuse(`No asked kind carries ${carries(`count_by: "${query.count_by}"`, countKinds)}. Asked: ${left.join(', ')}.`)
+  return { kinds: new Set(kinds), leftOutKinds, sumKinds }
 }
 
 /** Every kind a list of kinds and groups names. */
@@ -481,7 +545,7 @@ function contextOf(log: QueryLog) {
   }
 
   /** GUID fields named for Agent, in the record's version; a workflow version's edits from the one before. */
-  const named = (base: BaseRecord): Record<string, unknown> => {
+  const named = (base: BaseRecord, full: boolean): Record<string, unknown> => {
     const fields: Record<string, unknown> = { ...base.fields }
     if ('target_stage_guid' in fields) {
       const guid = fields.target_stage_guid as string | null
@@ -504,12 +568,16 @@ function contextOf(log: QueryLog) {
         occurrences: judgement.occurrences.map((occurrence) => ({ step: occurrence.step_guid ? guidLabel(occurrence.step_guid, base.version) : null, events: occurrence.events, why: occurrence.why })),
       }))
     }
-    if (base.kind === 'tool_call') fields.did = whatCallDid(fields.input as string | undefined, projectDir)
+    // Whole here, and cut below like any text (D28); the viewer's page keeps its 110 characters.
+    if (base.kind === 'tool_call') fields.did = whatCallDid(fields.input as string | undefined, projectDir, Infinity)
     if (base.kind === 'workflow_version') {
       const index = versionIndex.get(fields.version as string)
       const doc = index === undefined ? undefined : log.state.versions[index]
       const before = index === undefined || index === 0 ? undefined : log.state.versions[index - 1]
-      fields.edits = doc && before ? workflowEdits(before, doc).map((edit) => ({ what: edit.what, kind: edit.kind, ref: edit.ref, name: edit.name, was: edit.was })) : []
+      const edits = doc && before ? workflowEdits(before, doc).map((edit) => ({ what: edit.what, kind: edit.kind, ref: edit.ref, name: edit.name, was: edit.was })) : []
+      // A count unless `full`: one setup version's edits would fill a first page (D29).
+      if (full) fields.edits = edits
+      else fields.edit_count = edits.length
     }
     if (base.kind === 'retrospective') {
       const ids = fields.work_item_ids as string[]
@@ -522,7 +590,7 @@ function contextOf(log: QueryLog) {
 
   const out = (match: Matched, full: boolean): OutRecord => {
     const { base } = match
-    const fields = named(base)
+    const fields = named(base, full)
     if (!full) for (const key of FULL_ONLY_FIELDS) delete fields[key]
     const cut: Record<string, number> = {}
     const limit = full ? FULL_TEXT_LIMIT : TEXT_LIMIT
@@ -593,16 +661,19 @@ function shrinkToFit(record: OutRecord, room: number): OutRecord {
   return shrunk
 }
 
-function countsOf(matched: readonly Matched[], countBy: CountBy, sum: 'tokens' | 'cost' | undefined, context: ReturnType<typeof contextOf>) {
-  const rows = new Map<string, { count: number; tokens: number; cost: number; unknownCost: number }>()
+function countsOf(matched: readonly Matched[], countBy: CountBy, sum: 'tokens' | 'cost' | undefined, sumKinds: readonly RecordKind[], context: ReturnType<typeof contextOf>) {
+  const rows = new Map<string, { count: number; summed: number; tokens: number; cost: number; unknownCost: number }>()
   let several = false
   for (const match of matched) {
     const values = valuesOf(match, countBy, context)
     if (values.length > 1) several = true
     for (const value of values) {
       let row = rows.get(value)
-      if (!row) rows.set(value, (row = { count: 0, tokens: 0, cost: 0, unknownCost: 0 }))
+      if (!row) rows.set(value, (row = { count: 0, summed: 0, tokens: 0, cost: 0, unknownCost: 0 }))
       row.count++
+      // Only tokens and reviewer calls are summed: a row without one has no sum, not a sum of 0 (D27).
+      if (!sumKinds.includes(match.base.kind)) continue
+      row.summed++
       row.tokens += match.base.facets.tokens ?? 0
       if (match.base.facets.cost === null) row.unknownCost++
       else row.cost += match.base.facets.cost ?? 0
@@ -612,11 +683,12 @@ function countsOf(matched: readonly Matched[], countBy: CountBy, sum: 'tokens' |
   const shown = sorted.slice(0, MAX_COUNT_ROWS).map(([value, row]) => ({
     [countBy]: value,
     count: row.count,
-    ...(sum === 'tokens' ? { tokens: row.tokens } : {}),
-    ...(sum === 'cost' ? { cost: Math.round(row.cost * 1e6) / 1e6, ...(row.unknownCost ? { records_of_unknown_price: row.unknownCost } : {}) } : {}),
+    ...(sum === 'tokens' ? { tokens: row.summed ? row.tokens : null } : {}),
+    ...(sum === 'cost' ? { cost: row.summed ? Math.round(row.cost * 1e6) / 1e6 : null, ...(row.unknownCost ? { records_of_unknown_price: row.unknownCost } : {}) } : {}),
   }))
   return {
     count_by: countBy,
+    ...(sum !== undefined ? { sum_over: [...sumKinds] } : {}),
     rows: shown,
     ...(sorted.length > MAX_COUNT_ROWS ? { more_rows: sorted.length - MAX_COUNT_ROWS } : {}),
     ...(several ? { note: `A record of several ${countBy}s counts once under each, so the rows can add up to more than total.` } : {}),

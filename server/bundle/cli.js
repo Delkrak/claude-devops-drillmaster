@@ -7702,24 +7702,24 @@ var shortened = (text, max = MAX_CALL_TEXT_LENGTH) => text.length > max ? `${tex
 var shownToolName = (tool) => currentToolName(tool.replace(/^mcp__.*?__/, ""));
 var GATE_TOOL_NAME = tracedToolPattern([GATE_TOOL]);
 var FINISHED_CALL_HOOKS = /* @__PURE__ */ new Set(["PostToolUse", "PostToolUseFailure"]);
-function whatCallDid(input, projectDir) {
+function whatCallDid(input, projectDir, max = MAX_CALL_TEXT_LENGTH) {
   if (!input) return "";
   let callArguments;
   try {
     callArguments = JSON.parse(input);
   } catch {
-    return shortened(input);
+    return shortened(input, max);
   }
   const relativeToProject = (text) => [projectDir, projectDir.replace(/\\/g, "/")].reduce((result, dir) => dir ? result.split(`"${dir}"`).join(".").split(dir).join(".") : result, text).replace(/\.[\\/]/g, "");
-  if (typeof callArguments.command === "string") return shortened(relativeToProject(callArguments.command).replace(/^cd \. && /, ""));
+  if (typeof callArguments.command === "string") return shortened(relativeToProject(callArguments.command).replace(/^cd \. && /, ""), max);
   if (typeof callArguments.file_path === "string") return relativeToProject(callArguments.file_path).replace(/\\/g, "/");
-  if (typeof callArguments.kind === "string" && typeof callArguments.text === "string") return shortened(`${callArguments.kind}: ${callArguments.text}`);
+  if (typeof callArguments.kind === "string" && typeof callArguments.text === "string") return shortened(`${callArguments.kind}: ${callArguments.text}`, max);
   if (typeof callArguments.step === "string") return `step ${callArguments.step.replace(/^step\s+/, "")}`;
   if (typeof callArguments.key === "string") return typeof callArguments.title === "string" ? `${callArguments.key}: ${callArguments.title}` : callArguments.key;
   if (typeof callArguments.title === "string") return callArguments.title;
   if (typeof callArguments.work_item_id === "string") return callArguments.work_item_id;
   if (typeof callArguments.issue === "string") return callArguments.issue;
-  return shortened(input);
+  return shortened(input, max);
 }
 
 // src/core/scoreboards.ts
@@ -9848,11 +9848,55 @@ var RECORD_GROUPS = {
 };
 var NAMED_ONLY_KINDS = ["tool_call", "tokens"];
 var DERIVED_KINDS = /* @__PURE__ */ new Set(["owner_words", "agent_question", "complaint", "retrospective"]);
+var STEP_KINDS = [
+  "item_started",
+  "item_updated",
+  "item_stopped",
+  "item_abandoned",
+  "gate_submitted",
+  "gate_verdict",
+  "review_failed",
+  "skip_requested",
+  "skip_decided",
+  "input_set",
+  "labels_reported",
+  "labels_checked",
+  "labels_needed",
+  "report",
+  "owner_words",
+  "agent_question",
+  "agent_message",
+  "tool_call",
+  "owner_question",
+  "tokens",
+  "reviewer_call"
+];
+var SUM_KINDS = ["tokens", "reviewer_call"];
+var FILTER_KINDS = {
+  accepted: ["gate_verdict", "skip_decided", "labels_checked"],
+  failed: ["tool_call", "reviewer_call"],
+  rules: ["gate_submitted", "gate_verdict"],
+  report_kinds: ["report"],
+  roles: ["owner_words"],
+  after_delivery: ["owner_words"],
+  tools: ["tool_call", "complaint"],
+  steps: STEP_KINDS
+};
+var COUNT_BY_KINDS = {
+  rule: FILTER_KINDS.rules,
+  tool: FILTER_KINDS.tools,
+  report_kind: ["report"],
+  review_kind: ["reviewer_call"],
+  step: STEP_KINDS
+};
 var FULL_ONLY_FIELDS = /* @__PURE__ */ new Set(["output", "captures", "input", "ops"]);
 var placeOf = (event) => event.step_guid ? { guid: event.step_guid } : typeof event.stage === "number" && typeof event.step === "number" ? { stage: event.stage, step: event.step } : void 0;
 var positionOf2 = (position) => position.stage === null ? null : `${position.stage}.${position.step}`;
 var artifactsOf = (artifacts) => (artifacts ?? []).map((artifact) => ({ name: artifact.name, path: artifact.path, media_type: artifact.media_type, bytes: artifact.bytes }));
 var feedbackOf = (feedback) => feedback.map((entry) => ({ text: entry.text, refs: entry.refs.map((mention) => mention.ref) }));
+var MAX_RECORDED_INPUT = 2e3;
+var MAX_RECORDED_OUTPUT_LINES = 20;
+var MAX_RECORDED_MESSAGE = 4e3;
 var sessionOf = (event) => event.session_id ?? event.owner_session_id;
 var projections = 0;
 var cache = /* @__PURE__ */ new WeakMap();
@@ -10012,14 +10056,18 @@ function project(event) {
     case "owner_asked":
       return [head("owner_question", { asked: "drillmaster", questions: event.questions })];
     case "owner_commented":
-      return [head("owner_question", { asked: "owner_comment", question: event.question, comment: event.comment })];
+      return [head("owner_question", { asked: "owner_comment", question: event.question, comment: event.comment }, askedOf([event.question]))];
     case "owner_words_judged":
       return [
-        head("owner_question", {
-          asked: "owner_words_judged",
-          judged: event.judged.map((judged) => ({ question: judged.question, last_words: judged.last_words, ...judged.undecided_why ? { undecided_why: judged.undecided_why } : {} })),
-          ...event.error ? { error: event.error } : {}
-        })
+        head(
+          "owner_question",
+          {
+            asked: "owner_words_judged",
+            judged: event.judged.map((judged) => ({ question: judged.question, last_words: judged.last_words, ...judged.undecided_why ? { undecided_why: judged.undecided_why } : {} })),
+            ...event.error ? { error: event.error } : {}
+          },
+          askedOf(event.judged.map((judged) => judged.question))
+        )
       ];
     case "tokens_used":
       return event.parts.map((part, index) => {
@@ -10100,6 +10148,20 @@ function project(event) {
       return [];
   }
 }
+var ITEM_QUESTION_KEY = /^(owner_gate|step_skip|item_abandon) (\S+)(?: (\d+)\.(\d+))?/;
+function askedOf(keys) {
+  const named = keys.flatMap((key) => {
+    const match = ITEM_QUESTION_KEY.exec(key);
+    if (!match) return [];
+    const stage = match[3] === void 0 ? void 0 : Number(match[3]);
+    return [{ item: match[2], ...stage !== void 0 ? { stage, step: Number(match[4]) } : {} }];
+  });
+  if (!named.length) return {};
+  const items = [...new Set(named.map((entry) => entry.item))];
+  const places = [...new Set(named.filter((entry) => entry.stage !== void 0).map((entry) => `${entry.item} ${entry.stage}.${entry.step}`))];
+  const only = items.length === 1 && places.length === 1 && named.every((entry) => entry.stage !== void 0) ? named[0] : void 0;
+  return { asked: { items, ...only ? { place: { item: only.item, stage: only.stage, step: only.step } } : {} } };
+}
 function measuredFields(measured, through) {
   return {
     measures: measured.map((judgement) => ({ measure: judgement.measure, occurrences: judgement.occurrences.map((occurrence) => ({ step_guid: occurrence.step_guid, events: occurrence.events, why: occurrence.why })) })),
@@ -10107,7 +10169,10 @@ function measuredFields(measured, through) {
   };
 }
 function traceRecords(event, head) {
-  if (event.hook === "Stop" && event.agent_message !== void 0) return [head("agent_message", { message: event.agent_message }, { step: placeOf(event) })];
+  if (event.hook === "Stop" && event.agent_message !== void 0) {
+    const cutWhenRecorded = event.agent_message.length === MAX_RECORDED_MESSAGE + 3 && event.agent_message.endsWith("...");
+    return [head("agent_message", { message: event.agent_message, ...cutWhenRecorded ? { message_cut: true } : {} }, { step: placeOf(event) })];
+  }
   if (!FINISHED_CALL_HOOKS.has(event.hook) || !event.tool) return [];
   const failed = event.error === true || event.hook === "PostToolUseFailure";
   const tool = shownToolName(event.tool);
@@ -10115,7 +10180,11 @@ function traceRecords(event, head) {
   if (event.exit_code !== void 0) fields.exit_code = event.exit_code;
   if (event.input !== void 0) fields.input = event.input;
   if (event.output !== void 0) fields.output = event.output;
-  if (event.captures?.length) fields.captures = event.captures.map((capture) => ({ name: capture.name, lines: capture.lines }));
+  if (event.captures?.length) fields.captures = event.captures.map((capture) => ({ name: capture.name, lines: capture.lines, fields: capture.fields }));
+  if (event.input !== void 0 && event.input.length === MAX_RECORDED_INPUT + 3 && event.input.endsWith("...")) fields.input_cut = true;
+  if (event.output !== void 0 && (event.output.startsWith("...") || event.output.split(/\r?\n/).length >= MAX_RECORDED_OUTPUT_LINES)) fields.output_tail = true;
+  if (event.output_may_be_shortened) fields.output_may_be_shortened = true;
+  if (event.capture_found_nothing?.length) fields.capture_found_nothing = event.capture_found_nothing;
   return [head("tool_call", fields, { step: gateCallStep(event) ?? placeOf(event), facets: { tool, failed } })];
 }
 function gateCallStep(event) {
@@ -10343,6 +10412,9 @@ function queryLog(log, query) {
   if (view !== "measures" && query.sort_by !== void 0) refuse('`sort_by` goes with view "measures".');
   if (query.from !== void 0 && Number.isNaN(Date.parse(query.from))) refuse(`\`from\` is no time: give an ISO time, e.g. "2026-11-09T10:00:00Z".`);
   if (query.to !== void 0 && Number.isNaN(Date.parse(query.to))) refuse(`\`to\` is no time: give an ISO time, e.g. "2026-11-09T10:00:00Z".`);
+  if (query.from !== void 0 && query.to !== void 0 && Date.parse(query.from) >= Date.parse(query.to)) refuse("`from` must be before `to`: `from` is exclusive and `to` inclusive, so a window from a time to itself holds nothing.");
+  if (query.item_less === true && query.items !== void 0) refuse("`items` and `item_less: true` exclude each other: `item_less` keeps only records of no work item.");
+  if (query.item_less === true && query.retro_items !== void 0) refuse("`retro_items` and `item_less: true` exclude each other: `retro_items` keeps only records of work items.");
   const cursor = query.next !== void 0 ? decodeCursor(query.next, query) : void 0;
   const bound = cursor?.bound ?? boundOf(log.events);
   const isInBound = inBound(bound);
@@ -10359,8 +10431,7 @@ function queryLog(log, query) {
   const stepMatch = stepMatcherOf(log, query.steps);
   checkRules(log, query.rules);
   const named = query.kinds ? expandKinds(query.kinds) : void 0;
-  const kinds = new Set(named ?? RECORD_KINDS.filter((kind) => query.ids !== void 0 || !NAMED_ONLY_KINDS.includes(kind)));
-  const leftOutKinds = named || query.ids !== void 0 ? [] : NAMED_ONLY_KINDS;
+  const { kinds, leftOutKinds, sumKinds } = kindsOf(query, named);
   const tools = query.tools?.map((tool) => currentToolName(tool.replace(/^mcp__.*?__/, "")));
   if (tools) {
     const called = toolsCalledOf(eventsInBound());
@@ -10369,7 +10440,7 @@ function queryLog(log, query) {
   }
   const wordsOf = query.text?.toLowerCase().split(/\s+/).filter(Boolean);
   const ids = query.ids ? new Set(query.ids) : void 0;
-  const matches = (base, itemIds) => {
+  const matches = (base, itemIds, stepBase = base) => {
     if (ids && !ids.has(base.id) && !ids.has(base.event_id)) return void 0;
     if (!window(base.at)) return void 0;
     if (itemFilter && !itemIds.some((id) => itemFilter.has(id))) return void 0;
@@ -10383,7 +10454,7 @@ function queryLog(log, query) {
     if (query.roles && !(base.facets.role && query.roles.includes(base.facets.role))) return void 0;
     if (query.after_delivery !== void 0 && base.facets.after_delivery !== query.after_delivery) return void 0;
     if (tools && !(base.facets.tool && tools.includes(base.facets.tool))) return void 0;
-    const step = context.stepOf(base);
+    const step = context.stepOf(stepBase);
     if (stepMatch && !stepMatch(step)) return void 0;
     if (wordsOf?.length) {
       const text = textOf(base.fields).toLowerCase();
@@ -10401,8 +10472,14 @@ function queryLog(log, query) {
     if (ids && !ids.has(event.id) && ![...ids].some((id) => id.startsWith(`${event.id}#`))) return;
     for (const base of recordsOfEvent(event)) {
       if (!plainKinds.has(base.kind)) continue;
-      const itemIds = base.join_key !== void 0 ? [...base.item_ids, ...[joinedItemOf(events, index, base.join_key)].filter((id) => id !== void 0)] : base.item_ids;
-      const match = matches(base, itemIds);
+      let itemIds = base.join_key !== void 0 ? [...base.item_ids, ...[joinedItemOf(events, index, base.join_key)].filter((id) => id !== void 0)] : base.item_ids;
+      let stepBase = base;
+      if (base.asked) {
+        itemIds = [.../* @__PURE__ */ new Set([...base.item_ids, ...base.asked.items.filter((id) => log.state.workItems[id] !== void 0)])];
+        const place = base.asked.place;
+        if (place && log.state.workItems[place.item]) stepBase = { step: { stage: place.stage, step: place.step, resolve: true }, version: itemVersionAt(events, index, place.item) };
+      }
+      const match = matches(base, itemIds, stepBase);
       if (!match) continue;
       if (kinds.has(base.kind)) matched.push(match);
       else leftOut[base.kind] = (leftOut[base.kind] ?? 0) + 1;
@@ -10426,7 +10503,7 @@ function queryLog(log, query) {
     as_of: bound.at,
     ...ids ? { not_records: notRecordsOf(log, [...ids], matched, events) } : {}
   };
-  if (view === "counts") return { ...head, ...countsOf2(matched, query.count_by, query.sum, context) };
+  if (view === "counts") return { ...head, ...countsOf2(matched, query.count_by, query.sum, sumKinds, context) };
   const startAt = cursor ? matched.findIndex((match) => query.newest_first ? order(match, afterOf(cursor)) < 0 : order(match, afterOf(cursor)) > 0) : 0;
   const rest = startAt < 0 ? [] : matched.slice(startAt);
   const limit = Math.min(query.limit ?? DEFAULT_LIMIT2, MAX_LIMIT2);
@@ -10441,10 +10518,49 @@ function queryLog(log, query) {
     ...more && last ? { next: encodeCursor({ hash: hashOf(query), bound, after: { at: last.base.at, id: last.base.id } }) } : {}
   };
 }
+function itemVersionAt(events, index, workItemId) {
+  for (let i = index; i >= 0; i--) {
+    const event = events[i];
+    if (event.type === "work_item_updated" && event.work_item_id === workItemId) return toSemver(event.to_version);
+    if (event.type === "work_item_started" && event.work_item_id === workItemId) return toSemver(event.workflow_version);
+  }
+  return void 0;
+}
 var afterOf = (cursor) => {
   const after = cursor.after;
   return { base: { at: after.at, id: after.id }, itemIds: [], step: null };
 };
+var FACET_FILTERS = ["accepted", "failed", "rules", "report_kinds", "roles", "after_delivery", "tools"];
+var carries = (name, kinds) => `\`${name}\` (${kinds.join(", ")})`;
+function kindsOf(query, named) {
+  const facets = FACET_FILTERS.filter((filter) => query[filter] !== void 0);
+  const narrowing = [...facets, ...query.steps !== void 0 ? ["steps"] : []];
+  const described = (names) => names.map((name) => carries(name, FILTER_KINDS[name])).join(" and ");
+  let kinds;
+  let left;
+  let leftOutKinds = [];
+  if (named) {
+    kinds = named;
+    left = named.filter((kind) => narrowing.every((filter) => FILTER_KINDS[filter].includes(kind)));
+    if (!left.length) refuse(`No asked kind carries ${described(narrowing)}${narrowing.length > 1 ? " together" : ""}. Asked: ${named.join(", ")}.`);
+  } else if (query.ids !== void 0) {
+    kinds = left = [...RECORD_KINDS];
+  } else if (facets.length || query.sum !== void 0) {
+    const wanted = [...facets.map((filter) => FILTER_KINDS[filter]), ...query.sum !== void 0 ? [SUM_KINDS] : []];
+    kinds = RECORD_KINDS.filter((kind) => wanted.every((list) => list.includes(kind)));
+    if (!kinds.length) refuse(`No kind carries ${[described(facets), ...query.sum !== void 0 ? [carries("sum", SUM_KINDS)] : []].filter(Boolean).join(" and ")} together.`);
+    left = kinds.filter((kind) => narrowing.every((filter) => FILTER_KINDS[filter].includes(kind)));
+  } else {
+    kinds = RECORD_KINDS.filter((kind) => !NAMED_ONLY_KINDS.includes(kind));
+    left = kinds;
+    leftOutKinds = NAMED_ONLY_KINDS;
+  }
+  const sumKinds = left.filter((kind) => SUM_KINDS.includes(kind));
+  if (query.sum !== void 0 && !sumKinds.length) refuse(`No asked kind carries ${carries("sum", SUM_KINDS)}: it adds up their tokens or cost. Asked: ${kinds.join(", ")}.`);
+  const countKinds = query.count_by !== void 0 ? COUNT_BY_KINDS[query.count_by] : void 0;
+  if (countKinds && !left.some((kind) => countKinds.includes(kind))) refuse(`No asked kind carries ${carries(`count_by: "${query.count_by}"`, countKinds)}. Asked: ${left.join(", ")}.`);
+  return { kinds: new Set(kinds), leftOutKinds, sumKinds };
+}
 function expandKinds(names) {
   return [
     ...new Set(
@@ -10607,7 +10723,7 @@ function contextOf(log) {
     }
     return guid;
   };
-  const named = (base) => {
+  const named = (base, full) => {
     const fields = { ...base.fields };
     if ("target_stage_guid" in fields) {
       const guid = fields.target_stage_guid;
@@ -10630,12 +10746,14 @@ function contextOf(log) {
         occurrences: judgement.occurrences.map((occurrence) => ({ step: occurrence.step_guid ? guidLabel(occurrence.step_guid, base.version) : null, events: occurrence.events, why: occurrence.why }))
       }));
     }
-    if (base.kind === "tool_call") fields.did = whatCallDid(fields.input, projectDir);
+    if (base.kind === "tool_call") fields.did = whatCallDid(fields.input, projectDir, Infinity);
     if (base.kind === "workflow_version") {
       const index = versionIndex.get(fields.version);
       const doc = index === void 0 ? void 0 : log.state.versions[index];
       const before = index === void 0 || index === 0 ? void 0 : log.state.versions[index - 1];
-      fields.edits = doc && before ? workflowEdits(before, doc).map((edit) => ({ what: edit.what, kind: edit.kind, ref: edit.ref, name: edit.name, was: edit.was })) : [];
+      const edits = doc && before ? workflowEdits(before, doc).map((edit) => ({ what: edit.what, kind: edit.kind, ref: edit.ref, name: edit.name, was: edit.was })) : [];
+      if (full) fields.edits = edits;
+      else fields.edit_count = edits.length;
     }
     if (base.kind === "retrospective") {
       const ids = fields.work_item_ids;
@@ -10647,7 +10765,7 @@ function contextOf(log) {
   };
   const out = (match, full) => {
     const { base } = match;
-    const fields = named(base);
+    const fields = named(base, full);
     if (!full) for (const key of FULL_ONLY_FIELDS) delete fields[key];
     const cut = {};
     const limit = full ? FULL_TEXT_LIMIT : TEXT_LIMIT;
@@ -10707,7 +10825,7 @@ function shrinkToFit(record2, room) {
   }
   return shrunk;
 }
-function countsOf2(matched, countBy, sum, context) {
+function countsOf2(matched, countBy, sum, sumKinds, context) {
   const rows = /* @__PURE__ */ new Map();
   let several = false;
   for (const match of matched) {
@@ -10715,8 +10833,10 @@ function countsOf2(matched, countBy, sum, context) {
     if (values.length > 1) several = true;
     for (const value of values) {
       let row = rows.get(value);
-      if (!row) rows.set(value, row = { count: 0, tokens: 0, cost: 0, unknownCost: 0 });
+      if (!row) rows.set(value, row = { count: 0, summed: 0, tokens: 0, cost: 0, unknownCost: 0 });
       row.count++;
+      if (!sumKinds.includes(match.base.kind)) continue;
+      row.summed++;
       row.tokens += match.base.facets.tokens ?? 0;
       if (match.base.facets.cost === null) row.unknownCost++;
       else row.cost += match.base.facets.cost ?? 0;
@@ -10726,11 +10846,12 @@ function countsOf2(matched, countBy, sum, context) {
   const shown = sorted.slice(0, MAX_COUNT_ROWS).map(([value, row]) => ({
     [countBy]: value,
     count: row.count,
-    ...sum === "tokens" ? { tokens: row.tokens } : {},
-    ...sum === "cost" ? { cost: Math.round(row.cost * 1e6) / 1e6, ...row.unknownCost ? { records_of_unknown_price: row.unknownCost } : {} } : {}
+    ...sum === "tokens" ? { tokens: row.summed ? row.tokens : null } : {},
+    ...sum === "cost" ? { cost: row.summed ? Math.round(row.cost * 1e6) / 1e6 : null, ...row.unknownCost ? { records_of_unknown_price: row.unknownCost } : {} } : {}
   }));
   return {
     count_by: countBy,
+    ...sum !== void 0 ? { sum_over: [...sumKinds] } : {},
     rows: shown,
     ...sorted.length > MAX_COUNT_ROWS ? { more_rows: sorted.length - MAX_COUNT_ROWS } : {},
     ...several ? { note: `A record of several ${countBy}s counts once under each, so the rows can add up to more than total.` } : {}
@@ -12877,8 +12998,12 @@ var TOOLS = [
       "Queries everything Drillmaster recorded in the project, as records, in any session, without a token. It changes nothing. Use it for history across work items and steps, and to read the evidence behind a retrospective's summary.",
       `Kinds of record: ${RECORD_KINDS.join(", ")}. Groups: ${Object.entries(RECORD_GROUPS).map(([group, kinds]) => `${group} (${kinds.join(", ")})`).join("; ")}. Left out, every kind but ${NAMED_ONLY_KINDS.join(" and ")}, the bulky ones, which come only when named in \`kinds\` (the answer's \`left_out\` counts them).`,
       "Every record starts with {id, at, kind, items, step?, version?, session?}. Every filter narrows; within a list a record passes when it matches any entry. `retro: X` is the time window retrospective X's summary covers, `retro_items: X` the work items it counts (whatever their time). `items` takes keys or work_item_ids, `steps` \"1.2\" or a step's exact name as each record's own version numbered it, `rules` \"<policy> <id>\", `from` (exclusive) and `to` (inclusive) ISO times, `text` words that must each appear. `ids` reads records by id, or by event id (an occurrence's trace ids find their tool_call).",
+      `Some filters carry only on some kinds: ${Object.entries(FILTER_KINDS).filter(([name]) => name !== "steps").map(([name, kinds]) => `\`${name}\` (${kinds.join(", ")})`).join(", ")}; \`sum\` (${SUM_KINDS.join(", ")}); \`steps\` on every kind but ${RECORD_KINDS.filter((kind) => !FILTER_KINDS.steps.includes(kind)).join(", ")}; \`count_by\` ${Object.entries(COUNT_BY_KINDS).filter(([name]) => name !== "step").map(([name, kinds]) => `"${name}" (${kinds.join(", ")})`).join(", ")}. With \`kinds\`, they narrow to the asked kinds that carry them, and a query no asked kind carries is refused. Without \`kinds\`, these filters and \`sum\` read exactly the kinds that carry them, the bulky ones too.`,
+      "Rules: an accepted verdict passed every rule of its step, which `workflow_get({version})` lists; a verdict names only the rules that failed; a hand-in's self check is Agent's own check per rule.",
+      "Cut when recorded, before any query: a tool call keeps its input's first 2,000 characters (`input_cut`), its output's last 20 lines or 2,000 characters (`output_tail`) or, with a capture, only its captured lines (at most 50 of 300 characters; `capture_found_nothing` names a capture that matched nothing; `output_may_be_shortened` when Claude Code may have shortened what the hook got); Agent's message keeps its first 4,000 characters (`message_cut`).",
+      "Elsewhere: work items' start times in work_item_find, and the time spent per step in work_item_status's `steps`.",
       `Views: "records" (default; oldest first, \`newest_first\` turns it), "counts" with \`count_by\` and \`sum\` (no texts), "measures" (a row per delivered work item: every measure's value and its rejections by step and rule; \`sort_by\` a measure).`,
-      `Answers are at most ${ANSWER_LIMIT} characters: texts are cut to 500 characters (\`full: true\`: 8000, plus tool output and ops) and \`cut\` gives their full length; \`limit\` (default 30, at most ${MAX_LIMIT2}) and \`next\`, the cursor of the answer before, page through. Every answer starts with \`total\` and, for records, \`counts_by_kind\`.`,
+      `Answers are at most ${ANSWER_LIMIT} characters: texts are cut to 500 characters (\`full: true\`: 8000, plus tool input, output, captures and ops, and a workflow version's edits, which are otherwise only \`edit_count\`) and \`cut\` gives their full length; \`limit\` (default 30, at most ${MAX_LIMIT2}) and \`next\`, the cursor of the answer before, page through. Every answer starts with \`total\` and, for records, \`counts_by_kind\`.`,
       "Records show each artifact's name, type and size. `artifact: {item, name}`, alone, reads one artifact's content whole, when the project allows it: `\"read_artifacts\": true` in its committed `.drillmaster`, which Owner decides."
     ].join("\n"),
     inputSchema: {

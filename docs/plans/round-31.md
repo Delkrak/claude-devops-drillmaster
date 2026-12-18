@@ -21,7 +21,7 @@ changed since the version Owner last saw; 🟩 built.
   on the work item's page data for the viewer, and for Agent in `work_item_status`. Tokens per
   step are recorded from 0.27.0 on; older items show their item total only.
 - 🟩 Nothing changes in `server/viewer` (Gemini's), or in how events are stored.
-- 🟥 **Agent's pressure test in the sandbox, folded in** (Owner: "fold gaps and clarifications into
+- 🟩 **Agent's pressure test in the sandbox, folded in** (Owner: "fold gaps and clarifications into
   77"): Drillmaster's questions find their work item; a filter or sum that no asked kind carries
   is refused instead of answering zero; and the answers say what was cut when it was recorded, including the capture that found nothing on
   a green run that Drillmaster's stage review warned of.
@@ -517,7 +517,7 @@ in; still out of this round: counting repeated texts, finer measures than whole 
 with rejections and artifacts (a sandbox script fix of its own), and review warnings in the
 retrospective summary (a change to `retroSummary`, its own issue).
 
-- 🟥 **D25. Owner's questions name their work item.** The 26 `owner_question` records Agent saw
+- 🟩 **D25. Owner's questions name their work item.** The 26 `owner_question` records Agent saw
   are `owner_words_judged` (written at `app.ts` 2201); each `judged[].question` is a question
   key, and the record has `items: []`, so `{items: ["#3"], kinds: ["owner_question"]}` finds none.
   - Its `items` become the work items its keys name. Keys are read by their prefix
@@ -539,7 +539,7 @@ retrospective summary (a change to `retroSummary`, its own issue).
     cache key (`logQuery.ts` 470) takes that version. A record over several items or steps takes
     no step.
   - So `item_less: true` no longer returns these records; that is intended.
-- 🟥 **D26. A filter that no asked kind can carry is refused.** Today it answers zero
+- 🟩 **D26. A filter that no asked kind can carry is refused.** Today it answers zero
   (`logQuery.ts` 222-228). The kinds each filter carries on are kept once, as a `FILTER_KINDS`
   table in `records.ts`, which the refusal, the tool's description (D30) and the tests all read:
   - `accepted`: `gate_verdict`, `skip_decided`, `labels_checked`;
@@ -580,13 +580,13 @@ retrospective summary (a change to `retroSummary`, its own issue).
   - Also refused, before the views branch so `view: "measures"` refuses them too: `items` with
     `item_less: true`; `retro_items` with `item_less: true`; `from` not before `to`. Only
     `item_less: true` counts; `item_less: false` is no filter, as today (`logQuery.ts` 219).
-- 🟥 **D27. `sum` only where there is something to sum.** `sum: "tokens"` or `"cost"` carries on
+- 🟩 **D27. `sum` only where there is something to sum.** `sum: "tokens"` or `"cost"` carries on
   `tokens` and `reviewer_call` records (D6). With `kinds` given and neither in them, it is
   refused, naming the two. With them among other kinds, each row's sum is over those records
   only, and the answer always says `sum_over`: the kinds it summed. A row with no such record
   shows `null`; a row whose records all had a model of unknown price keeps today's `cost: 0` with
   `records_of_unknown_price` (`logQuery.ts` 614-628). The description says both.
-- 🟥 **D28. What was cut when it was recorded says so.** Some texts are cut by the hook before
+- 🟩 **D28. What was cut when it was recorded says so.** Some texts are cut by the hook before
   they are stored, so the query's `cut` (D9) can't show it. Each such record says so, and the
   description lists the limits:
   - tool output: at most its last 20 lines and 2,000 characters (`hooks.ts` 38-39, 99-104). The
@@ -609,13 +609,13 @@ retrospective summary (a change to `retroSummary`, its own issue).
     like any text, at 500 characters by default (`TEXT_LIMIT`, D9): `cut` gives its full length
     when longer, and `full: true` gives it whole. The viewer's page keeps 110. The description
     says so.
-- 🟥 **D29. A version's edits as a count unless `full`.** A `workflow_version` record lists every
+- 🟩 **D29. A version's edits as a count unless `full`.** A `workflow_version` record lists every
   edit (`logQuery.ts` 512), so the first page of a query with no arguments is mostly one setup
   version's 17 edits. Without `full`, `edits` is left out and `edit_count: n` given; with `full`,
   the list as today. (`cut` stays a map of texts to their lengths: no entry there.) The order
   stays oldest first (D6). The retrospective skill's workflow query gets `full: true`, and R2 of
   the R1-R17 test reads `full: true`.
-- 🟥 **D30. The tool's description answers what Agent had to find out by trying:**
+- 🟩 **D30. The tool's description answers what Agent had to find out by trying:**
   - the kinds each filter and `count_by` value carries, read from `FILTER_KINDS` (D26), and that
     `sum` is for tokens and reviewer calls (D27);
   - rules: an accepted verdict passed every rule of its step, which `workflow_get({version})`
@@ -683,7 +683,7 @@ retrospective summary (a change to `retroSummary`, its own issue).
 7. 🟩 Working time and tokens per step (D20 to D24): the fold's positions, `workingTime.ts`,
    `step_guid` on parts and reviewer calls, the page fields, `work_item_status`.
 8. 🟩 The bench measurements (D8), version 0.27.0, bundle, plans index.
-9. 🟥 Tests first for D25 to D29, committed failing; then `records.ts` (D25, `FILTER_KINDS`,
+9. 🟩 Tests first for D25 to D29, committed failing; then `records.ts` (D25, `FILTER_KINDS`,
    D28), `toolCalls.ts` (`whatCallDid`'s optional limit), `logQuery.ts` (D25's join, D26, D27,
    D29), `app.ts` (the description, D30), the retrospective skill (D29); bundle, still 0.27.0.
 
@@ -785,7 +785,7 @@ retrospective summary (a change to `retroSummary`, its own issue).
   each of R1 to R17 with the queries in the table alone, asserting each answer holds the records
   the question needs.
 
-- 🟥 **Agent's pressure test, as tests** (`log-query.test.ts`, `records.test.ts`; D28's long
+- 🟩 **Agent's pressure test, as tests** (`log-query-pressure.test.ts`; D28's long
   output, input and message in a small log of their own, so the fixture's counts stay):
   - D25: the fixture's second Owner gate reading (one key) is found by `items` with its key and by
     `steps` with its step's number and name; an abandon reading by the abandoned item; a reading
