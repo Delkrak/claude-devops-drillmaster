@@ -507,10 +507,10 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
 
 ### Release
 
-- 🟥 **D18. 0.27.0**, a PR against main. If round 30 (0.26.1) lands first, this merges main and
-  stays 0.27.0. No stack: the two touch different code. The bundle is rebuilt and committed. The
-  plans index has no row 30 yet: round 30 is the other session's plan, and that session adds its
-  row, so the two PRs do not touch the same line.
+- 🟩 **D18. 0.27.0**, stacked on round 30's PR #75 (0.26.1): the two touch the same files after all
+  (`app.ts`, the version, the manifests, README, the plans index and the bundle), so the
+  Dispatcher stacked them. #75's branch is merged in, never rebased; the bundle is rebuilt after
+  the merge and committed.
 
 ## Open questions for Owner
 
@@ -563,7 +563,7 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
 6. 🟩 The retrospective skill (D15), README and concept text (D17).
 7. 🟩 Working time and tokens per step (D20 to D24): the fold's positions, `workingTime.ts`,
    `step_guid` on parts and reviewer calls, the page fields, `work_item_status`.
-8. 🟥 The bench measurements (D8), version 0.27.0, bundle, plans index.
+8. 🟩 The bench measurements (D8), version 0.27.0, bundle, plans index.
 
 ## Tests
 
@@ -665,7 +665,8 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
 
 ## Verification
 
-- 🟥 `npm run typecheck`, `npm test`, `npm run bundle`; no viewer tests (the viewer is untouched).
+- 🟩 `npm run typecheck`, `npm test`, `npm run bundle`, and the viewer tests too (the page JSON
+  gained fields; the viewer's source is untouched): all pass on the merge with #75.
 - 🟩 The bench figures of D8 on round 28's 108 MB log, recorded here against their targets.
   `node --expose-gc server/scripts/bench-query.mjs --items 1000 --traces 100` (112,002 events,
   108.2 MB, this Windows machine), median of 7 queries each right after one appended trace, with
