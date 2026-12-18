@@ -659,7 +659,9 @@ own).
     `total` counts.)
   - With `kinds` or `ids`, nothing changes.
   - `count_by: "step"`, like `steps`, does not widen (nearly every kind carries it) and keeps
-    `left_out`.
+    `left_out`. `steps` given with a widening `count_by` doesn't stop it: `{steps: ["1.2"],
+    count_by: "tool"}` reads the kinds that carry `tool`, and `steps` then narrows them as D26
+    says, to tool calls (a complaint has no step).
   - A widened count can still show "no rule": an accepted verdict names no rule (it names only
     the failed ones, D30), and neither does a hand-in of a step without rules.
   - The description's sentence on widening (`app.ts` 740) says that `count_by` alone widens too,
@@ -916,7 +918,8 @@ own).
     others pin what stays.)
   - D32: on `kinds: ["change_staged"]`, a word found only in `ops` names `ops` in `matched_in`
     though the record doesn't show `ops`; a word in a shown field names that one; two words in
-    two fields name both; a retrospective found by a work item id names `work_items`; without
+    two fields name both; a retrospective found by a work item id that is no prefix of another has `work_items` among its
+    `matched_in` (its `summary` names the item too); without
     `text`, no `matched_in`.
   - D33: `by: ["condition"]` gives only skip decisions by condition, at least one; `by:
     ["owner"]` gives the fixture's Owner gate verdicts, Owner-approved skips and the input
@@ -924,7 +927,8 @@ own).
     `by: ["nobody"]` is refused with the four values, in `queryLog` and through `callTool`;
     `{view: "measures", by: ["owner"]}` is refused; a cursor from `by: ["owner"]` is refused
     for `by: ["condition"]`; `{view: "counts", count_by: "by"}` alone counts only verdicts, skip
-    decisions and inputs; `{kinds: ["skip"], count_by: "by"}` counts the requests under "no by".
+    decisions and inputs; `{kinds: ["skip"], count_by: "by"}` counts the requests under "no by"; `{steps: ["1.1"],
+    count_by: "tool"}` counts only tool calls.
     The D26 test that checks `FILTER_KINDS` against the facets over the fixture gets `by`.
 
 ## Verification
