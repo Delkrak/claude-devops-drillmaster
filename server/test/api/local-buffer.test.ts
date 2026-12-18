@@ -243,6 +243,8 @@ describe('the local events.jsonl keeps only what the remote lacks (issue #68)', 
     expect(JSON.stringify(brief.output)).toMatch(/can't read this project's clone of its Drillmaster repository/)
     expect((await broken.hook(w.work, 'PreToolUse', { session_id: 's2', tool_name: 'Bash', tool_use_id: 'tu_x', tool_input: { command: 'ls' } })).stored).toBe(0)
     expect(textOf(await broken.callTool(w.work, 'work_item_start', { key: '#2', title: 't', description: 'd' }))).toMatch(/stores nothing until it can/)
+    // query_logs answers nothing from a partial log either (issue #74).
+    expect(textOf(await broken.callTool(w.work, 'query_logs', {}))).toMatch(/stores nothing until it can/)
     await writeFile(path.join(w.work, 'shot.png'), Buffer.from([1, 2, 3]))
     const handIn = await broken.callTool(w.work, 'work_item_report', { token: item.agent_token, kind: 'assumption', text: 'a', artifacts: ['shot.png'] })
     expect(textOf(handIn)).toMatch(/stores nothing until it can/)

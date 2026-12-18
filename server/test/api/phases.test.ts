@@ -5,7 +5,7 @@ import { folderKey } from '../../src/adapters/projects.js'
 import { FINDINGS, ownerDecides, seedWorkflow, stageAndApply, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
-const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
+const textOf = (result: { content: { text?: string }[] }) => result.content[0]!.text ?? ''
 
 /** WORKFLOW_3, where Owner's review (2.1) is done in a later session and allows a minor update first. */
 const PHASED = (() => {

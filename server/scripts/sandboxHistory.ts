@@ -5,11 +5,14 @@
 // approved in Owner's words and Drillmaster's gates accepted by a scripted reviewer, delivered. Its
 // events are then copied once per item, with their own ids, session, key and times, after the
 // seed's events and before now. The sandbox's server must be stopped.
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { MemoryArtifactStore } from '../src/adapters/artifacts.js'
 import { FolderResolver, folderKey } from '../src/adapters/projects.js'
 import { ScriptedReviewer } from '../src/adapters/reviewers.js'
-import { MemoryStore } from '../src/adapters/stores.js'
+import { inTimeOrder, MemoryStore } from '../src/adapters/stores.js'
 import { Drillmaster } from '../src/app.js'
 import type { DrillmasterEvent } from '../src/core/events.js'
 import { pendingOwnerQuestions, wordsKeyOf } from '../src/core/questions.js'
@@ -97,9 +100,37 @@ async function oneLife(seed: DrillmasterEvent[], traces: number) {
   return (await app.events(dir)).slice(seed.length)
 }
 
-/** Writes `items` delivered work items after the seed's events in the sandbox's events.jsonl. */
+/**
+ * The project's whole log: what its clone of the Drillmaster repository holds, and what the local
+ * events.jsonl buffers that is not pushed yet (issue #68), each event once, in time order.
+ */
+async function wholeLog(file: string) {
+  const parse = (text: string) => text.split('\n').filter(Boolean).map((line) => JSON.parse(line) as DrillmasterEvent)
+  const buffered = parse(await readFile(file, 'utf8').catch(() => ''))
+  const clone = path.join(path.dirname(file), 'repository.git')
+  const git = (...args: string[]) => execFileSync('git', ['--git-dir', clone, ...args], { encoding: 'utf8', maxBuffer: 1 << 30 })
+  const pushed = existsSync(clone)
+    ? git('ls-tree', '-r', '--name-only', 'refs/remotes/origin/main')
+        .split('\n')
+        .filter((name) => name.endsWith('.jsonl'))
+        // A workflow event names its version's file, under the project's folder: the event holds the workflow again.
+        .flatMap((name) =>
+          parse(git('show', `refs/remotes/origin/main:${name}`)).map((event) => {
+            const { workflow_file: workflowFile, ...rest } = event as DrillmasterEvent & { workflow_file?: string }
+            if (!workflowFile) return event
+            const folder = name.slice(0, name.indexOf('/'))
+            return { ...rest, workflow: JSON.parse(git('show', `refs/remotes/origin/main:${folder}/${workflowFile}`)) } as DrillmasterEvent
+          }),
+        )
+    : []
+  const byId = new Map<string, DrillmasterEvent>()
+  for (const event of [...pushed, ...buffered]) byId.set(event.id, event)
+  return { buffered, seed: inTimeOrder([...byId.values()]) }
+}
+
+/** Writes `items` delivered work items after the seed's events, into the sandbox's events.jsonl: unpushed, as a session's are. */
 export async function writeHistory(file: string, items: number, traces = 100) {
-  const seed = (await readFile(file, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line) as DrillmasterEvent)
+  const { buffered, seed } = await wholeLog(file)
   if (seed.some((event) => event.type === 'work_item_started')) throw new Error('The sandbox already has work items: --history writes only after a fresh seed.')
   const life = JSON.stringify(await oneLife(seed, traces))
   const copies: DrillmasterEvent[] = []
@@ -110,8 +141,9 @@ export async function writeHistory(file: string, items: number, traces = 100) {
   }
   // After the seed and before now, in this order: a session that starts next comes after them all.
   const start = Date.parse(seed.at(-1)!.at) + 1
-  const end = Date.now() - 1000
+  // The seed ends moments ago, so the history runs forward at least a millisecond an event, even past now.
+  const end = Math.max(Date.now() - 1000, start + copies.length)
   copies.forEach((event, i) => (event.at = new Date(Math.floor(start + ((end - start) * i) / copies.length)).toISOString()))
-  await writeFile(file, [...seed, ...copies].map((event) => JSON.stringify(event)).join('\n') + '\n')
+  await writeFile(file, [...buffered, ...copies].map((event) => JSON.stringify(event)).join('\n') + '\n')
   return { items, events: seed.length + copies.length }
 }

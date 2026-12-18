@@ -53,7 +53,7 @@ export function marksOf(events: readonly DrillmasterEvent[], workflow: WorkflowD
       }
     }
   }
-  // Late occurrences count only on top of a judgement of the measures.
+  // Only items whose measures were judged show marks.
   const judgedItemIds = new Set(judgedMeasuresOf(events).keys())
   const measures: ShownMeasure[] = shown.map((measure) => ({ name: measure.name, short: measure.short, color: measure.color, definition: measure.definition }))
   return { measures, marks: occurrenceMarks.filter((mark) => judgedItemIds.has(mark.work_item_id)).sort((a, b) => a.at.localeCompare(b.at)) }

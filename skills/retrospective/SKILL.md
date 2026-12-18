@@ -1,6 +1,6 @@
 ---
 name: retrospective
-description: Runs a Drillmaster workflow retrospective that Owner called for. It looks at what has happened since the last retrospective, and it changes nothing. Drillmaster returns a summary built from the log at once (work items, rejections, skips, Owner's words, each workflow version's scoreboard and note, what is staged, complaints about its tools, and Agent's post mortems); Agent analyses it with Owner, proposes changes, and records the analysis and proposals. It ends by offering staging (/drillmaster:stage-workflow-change). Use when Owner asks for a retrospective, a retro, or what has happened since the last one.
+description: Runs a Drillmaster workflow retrospective that Owner called for. It looks at what has happened since the last retrospective, and it changes nothing. Drillmaster returns a summary built from the log at once (work items, rejections, skips, Owner's words, each workflow version's scoreboard and note, what is staged, complaints about its tools, and Agent's post mortems); Agent digs into the records behind it with query_logs, analyses it with Owner, proposes changes, and records the analysis and proposals. It ends by offering staging (/drillmaster:stage-workflow-change). Use when Owner asks for a retrospective, a retro, or what has happened since the last one.
 ---
 
 # Workflow retrospective
@@ -19,7 +19,8 @@ paths, commands and names, and **bold** for what matters. Names, references and 
 
 1. **Run it:** `workflow_retrospective({})`. It returns at once with a summary built from the log:
    - the work items delivered, abandoned, stopped and still open;
-   - gate rejections per step and per rule, and skips per step;
+   - gate rejections per step and per rule (an Owner rejection counts by step only: Owner judges the
+     whole step), and skips per step;
    - Owner's words on work items, and the words Drillmaster left undecided;
    - each workflow version applied since the last retrospective, and the current one, with its
      **scoreboard** (each measure on it against the version before, and the steps where rejections
@@ -29,8 +30,34 @@ paths, commands and names, and **bold** for what matters. Names, references and 
    A retrospective can run at any time, and it leaves a staged change as it is.
 2. **Give Owner the summary in brief:** what stands out, not every line.
 3. **Analyse it with Owner**, as long as Owner wants. Dig into what stands out with
-   `work_item_find` and `work_item_status`: read the work items behind a number before you
-   explain it. Say what you see and why, ask what you need to know, and propose changes to the
+   `query_logs`, `work_item_find` and `work_item_status`: read the records behind a number before
+   you explain it. The summary's `query` gives the two filters to use: `retro` (the time it
+   covers) and `retro_items` (every record of the work items it counts). Where the data is:
+   - what came in, got done, abandoned or stopped: `{retro, kinds: ["item"]}`;
+   - each version applied since: `workflow_get({version})`, and `{view: "measures", versions: [v]}`;
+   - rejections by rule, then their whys: `{retro_items, kinds: ["gate_verdict"], accepted: false,
+     view: "counts", count_by: "rule"}`, then the same in `view: "records"`;
+   - what Agent handed in at a step: `{kinds: ["gate_submitted"], items: [k], steps: ["1.2"]}`;
+   - skips and their whys: `{retro, kinds: ["skip"]}`;
+   - Owner's words: `{retro, kinds: ["owner_words"], roles: ["input"], after_delivery: false,
+     view: "counts", count_by: "item"}`, the words with `view: "records"`, corrections after
+     delivery with `after_delivery: true`, answers with `roles: ["answer"]`, and Drillmaster's own
+     questions with `kinds: ["owner_question"]`;
+   - the judged measures' occurrences: `{retro_items, kinds: ["measures_judged"]}`, then
+     `{ids: [...]}` for the events they name;
+   - your reports: `{retro, kinds: ["report"], report_kinds: ["impediment", "better_way"]}`;
+   - your post mortems in full: `{retro, kinds: ["post_mortem"], full: true}`;
+   - cost: `{view: "measures", retro_items, sort_by: "agent_cost_per_item"}`, and the reviewer's
+     `{retro, kinds: ["reviewer_call"], view: "counts", count_by: "review_kind", sum: "cost"}`;
+   - tools that fail: `{retro, kinds: ["tool_call"], failed: true, view: "counts", count_by:
+     "tool"}`, and `{retro, kinds: ["complaint", "take_up_refused", "labels_needed"]}`;
+   - where time went: `{view: "measures", retro_items}`, then one item's records in time order;
+   - what changed in the workflow and what Owner sent back: `{retro, kinds: ["workflow_version",
+     "staging"], full: true}` (without `full`, a version gives only its `edit_count`);
+   - the last retrospectives: `{kinds: ["retrospective"], newest_first: true, limit: 2}`;
+   - labels Drillmaster disagreed with: `{retro, kinds: ["labels"], accepted: false}`;
+   - stops, take-overs and refused take-ups: `{retro, kinds: ["holding"]}`;
+   - a conversation: `{sessions: [s], kinds: ["owner_words", "agent_message"], from, to}`. Say what you see and why, ask what you need to know, and propose changes to the
    workflow, each naming what it is about (`step 1.2`, `rule pr 1.1`, ...). A proposal that names
    a `tool` is feedback on Drillmaster itself, which the workflow can't change. Stage nothing,
    and call no `workflow_stage` here.

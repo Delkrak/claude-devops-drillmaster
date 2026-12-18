@@ -67,6 +67,11 @@ const LITERAL: [string, string][] = [
   ['workflow_find', 'refs'],
   ['workflow_find', 'text'],
   ['workflow_find', 'version'],
+  // query_logs takes no text Agent writes: its words are search words (issue #74).
+  ['query_logs', 'text'],
+  ['query_logs', 'steps'],
+  ['query_logs', 'rules'],
+  ['query_logs', 'retro'],
 ]
 
 type Schema = { description?: string; properties?: Record<string, Schema>; items?: Schema }

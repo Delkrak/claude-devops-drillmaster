@@ -10,7 +10,7 @@ import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, testPorts } from '../helper
 
 // Issue #46: agents find work items and the parts of the workflow, and read any work item's status.
 
-const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
+const textOf = (result: { content: { text?: string }[] }) => result.content[0]!.text ?? ''
 type Row = { work_item_id: string; key: string | null; state: string; waiting?: string }
 
 /** Stage 1 build (1.1 write it, a self gate), stage 2 review (2.1 Owner approves). */
@@ -234,6 +234,20 @@ describe('the find tools only read', () => {
     const events: readonly DrillmasterEvent[] = await app.events('/projects/find-binds-nothing')
     expect(events.filter((event) => event.type === 'session_bound' && event.session_id === 's_two')).toEqual([])
     expect((await app.state('/projects/find-binds-nothing')).workItems[id]!.sessions).toEqual(['s_one'])
+  })
+
+  it("a query_logs call in a session on a work item is no activity on it (issue #74)", async () => {
+    const { app, json, start } = await project('/projects/find-query-logs')
+    const dir = '/projects/find-query-logs'
+    const item = await start('#1', 'the work', 's1')
+    const lastActivity = async () => ((await json('work_item_find', { keys: ['#1'] })).items as { last_activity: string }[])[0]!.last_activity
+    const before = await lastActivity()
+    for (const hook of ['PreToolUse', 'PostToolUse']) await app.hook(dir, hook, { session_id: 's1', tool_name: 'mcp__plugin_drillmaster_drillmaster__query_logs', tool_use_id: 'tu_q', tool_input: { kinds: ['gate_verdict'] }, tool_response: {} })
+    expect(await lastActivity()).toBe(before)
+    // Work on the item is activity, so the check above can fail.
+    await app.hook(dir, 'PostToolUse', { session_id: 's1', tool_name: 'Bash', tool_use_id: 'tu_b', tool_input: { command: 'ls' }, tool_response: { stdout: '' } })
+    expect(await lastActivity()).not.toBe(before)
+    expect(item.id).toBeTruthy()
   })
 
   it('each find tool description names every argument', () => {
