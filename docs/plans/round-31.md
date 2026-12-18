@@ -1,6 +1,6 @@
 # Round 31: everything Drillmaster records can be queried by Agent, for the retrospective (issue #74)
 
-Legend: 🟥 not built, already in a version of the plan Owner has seen; 🟥 not built, new or
+Legend: 🟥 not built, already in a version of the plan Owner has seen; 🟧 not built, new or
 changed since the version Owner last saw; 🟩 built.
 
 ## Summary: what changes for you
