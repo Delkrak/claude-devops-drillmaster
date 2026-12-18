@@ -5,19 +5,21 @@ import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
 import { ACCEPTED_ARTIFACTS, InvalidArtifact, isArtifactName, MAX_ARTIFACT_BYTES, readArtifactFromWorkFolder } from './adapters/artifacts.js'
-import { defaultFolderOf, projectKey } from './adapters/projects.js'
+import { defaultFolderOf, projectKey, readArtifactsAllowed } from './adapters/projects.js'
 import { RepositoryConflict, RepositoryPublisher, type KeyedEvent } from './adapters/repositoryPublisher.js'
 import { strictlyIncreasing } from './core/eventOrder.js'
 import { gitBlobId, isPublishMoment } from './core/repositoryLayout.js'
 import { compareVersions as compareSemver } from './core/versions.js'
 import { REPORT_KINDS, type DrillmasterEvent, type GateSubmitted, type MeasureJudgement, type ReportedLabel, type NewEvent, type StepSkipRequested } from './core/events.js'
 import { findWorkflowParts, findWorkItems, ITEM_STATES, MAX_LIMIT, WAITING_FOR } from './core/find.js'
+import { ANSWER_LIMIT, COUNT_BY, MAX_LIMIT as MAX_QUERY_LIMIT, OWNER_WORD_ROLES, queryLog, QueryRefused, type LogQuery } from './core/logQuery.js'
+import { NAMED_ONLY_KINDS, RECORD_GROUPS, RECORD_KINDS } from './core/records.js'
 import { FEEDBACK_REFS_HELP, FeedbackInput, resolveFeedback } from './core/feedback.js'
 import { handleHook, HOOK_EVENTS, TRANSCRIPT_READ_HOOKS, type HookPayload } from './core/hooks.js'
 import { nodeTranscriptFiles } from './adapters/transcriptFiles.js'
 import { readSessionTranscripts, sessionsToSweep, type TranscriptReaderHost } from './transcriptReading.js'
 import { itemsWaitingForMeasures } from './core/judgedMeasures.js'
-import { averageMeasure, COUNTED_MEASURES, currentMeasureName, eventsOfWorkItem, lastItemsWithMeasure, measureDeliveredItems } from './core/measures.js'
+import { averageMeasure, COUNTED_MEASURES, currentMeasureName, eventsOfWorkItem, lastItemsWithMeasure, judgedMeasuresOf, measureDeliveredItems, STEP_NOT_RECORDED } from './core/measures.js'
 import {
   buildMeasuresPrompt,
   buildStageReviewPrompt,
@@ -82,8 +84,8 @@ import * as views from './core/views.js'
 import { changesView, workflowEdits } from './core/changesPage.js'
 import { drillmasterPageView } from './core/drillmasterPage.js'
 import { retroSummary } from './core/retroSummary.js'
-import { scoreboardOf } from './core/scoreboards.js'
-import { projectTokens } from './core/tokenViews.js'
+import { scoreboardOf, stepLabel } from './core/scoreboards.js'
+import { itemTokensView, projectTokens } from './core/tokenViews.js'
 import { workItemPageView, workItemsListView } from './core/workItemPage.js'
 import { workflowPageView } from './core/workflowPage.js'
 import * as work from './core/work.js'
@@ -119,8 +121,14 @@ export interface ToolDefinition {
   inputSchema: { type: 'object'; properties: Record<string, unknown>; required?: string[] }
 }
 
+/** A tool's answer: text, and for an artifact read (issue #74) an image or a file's bytes. */
+export type ToolContent =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string; text?: never }
+  | { type: 'resource'; resource: { uri: string; mimeType: string; blob: string }; text?: never }
+
 export interface ToolResult {
-  content: { type: 'text'; text: string }[]
+  content: ToolContent[]
   structuredContent?: Record<string, unknown>
   isError?: boolean
 }
@@ -309,6 +317,38 @@ const WorkItemFindArgs = z
     limit: z.number().int().min(1).max(MAX_LIMIT).optional(),
   })
   .strict()
+const QueryLogsArgs = z
+  .object({
+    kinds: z.array(z.string().min(1)).optional(),
+    ids: z.array(z.string().min(1)).optional(),
+    items: z.array(z.string().min(1)).optional(),
+    item_less: z.boolean().optional(),
+    steps: z.array(z.string().min(1)).optional(),
+    rules: z.array(z.string().min(1)).optional(),
+    versions: z.array(z.string().min(1)).optional(),
+    sessions: z.array(z.string().min(1)).optional(),
+    retro: z.string().min(1).optional(),
+    retro_items: z.string().min(1).optional(),
+    roles: z.array(z.string().min(1)).optional(),
+    after_delivery: z.boolean().optional(),
+    from: z.string().min(1).optional(),
+    to: z.string().min(1).optional(),
+    text: z.string().optional(),
+    accepted: z.boolean().optional(),
+    failed: z.boolean().optional(),
+    report_kinds: z.array(z.string().min(1)).optional(),
+    tools: z.array(z.string().min(1)).optional(),
+    view: z.enum(['records', 'counts', 'measures']).optional(),
+    count_by: z.enum(COUNT_BY).optional(),
+    sum: z.enum(['tokens', 'cost']).optional(),
+    sort_by: z.string().min(1).optional(),
+    newest_first: z.boolean().optional(),
+    limit: z.number().int().min(1).max(MAX_QUERY_LIMIT).optional(),
+    next: z.string().min(1).optional(),
+    full: z.boolean().optional(),
+    artifact: z.object({ item: z.string().min(1), name: z.string().min(1) }).strict().optional(),
+  })
+  .strict()
 const WorkflowFindArgs = z
   .object({ refs: z.array(z.string().min(1)).optional(), text: z.string().optional(), version: z.union([z.string(), z.number().int().nonnegative()]).optional() })
   .strict()
@@ -427,7 +467,7 @@ export const TOOLS: ToolDefinition[] = [
     name: 'workflow_retrospective',
     description: [
       "Owner calls for it: it looks at what has happened since the last retrospective, and you analyse it with Owner and propose changes. It changes nothing.",
-      "- {}: runs it and returns a summary built from the log, at once: the work items delivered, abandoned and stopped, rejections per step and rule, skips, Owner's words on work items, the scoreboards and notes of the workflow versions since the last retrospective and of the current one, what is staged, complaints about Drillmaster's tools, and Agent's post mortems. Dig into single work items with work_item_find and work_item_status.",
+      "- {}: runs it and returns a summary built from the log, at once: the work items delivered, abandoned and stopped, rejections per step and rule, skips, Owner's words on work items, the scoreboards and notes of the workflow versions since the last retrospective and of the current one, what is staged, complaints about Drillmaster's tools, and Agent's post mortems. Its `query` names the filters that read the records behind each line with query_logs: `retro` (its time window) and `retro_items` (the work items it counts). Dig into single work items with work_item_find and work_item_status.",
       "- {retro_id, analysis, proposals}: records your analysis and proposals (a list of {refs, text}, each naming what it is about, e.g. \"step 1.2\") once you have talked them through with Owner; recording again replaces them. {retro_id}: reads a retrospective as recorded.",
       "Changing the workflow is its own flow, apart from the retrospective: /drillmaster:stage-workflow-change stages the changes Owner wants, and /drillmaster:commit-workflow-changes hands them in for Owner's approval. It can run at any time, and leaves a staged change as it is.",
       MARKDOWN_FIELDS,
@@ -685,6 +725,55 @@ export const TOOLS: ToolDefinition[] = [
         waiting: { type: 'array', items: { type: 'string', enum: [...WAITING_FOR] }, description: 'What the work items wait for: owner, drillmaster, agent (a review failed: hand the gate in again), labels, deliver, post_mortem, or none (the agent on it is doing its step).' },
         labels: { type: 'object', additionalProperties: { type: ['boolean', 'null'] }, description: 'Labels by name, each true, false, or null for not reported.' },
         limit: { type: 'integer', minimum: 1, maximum: MAX_LIMIT, description: 'At most this many work items; 30 by default.' },
+      },
+    },
+  },
+  {
+    name: 'query_logs',
+    description: [
+      "Queries everything Drillmaster recorded in the project, as records, in any session, without a token. It changes nothing. Use it for history across work items and steps, and to read the evidence behind a retrospective's summary.",
+      `Kinds of record: ${RECORD_KINDS.join(', ')}. Groups: ${Object.entries(RECORD_GROUPS).map(([group, kinds]) => `${group} (${kinds.join(', ')})`).join('; ')}. Left out, every kind but ${NAMED_ONLY_KINDS.join(' and ')}, the bulky ones, which come only when named in \`kinds\` (the answer's \`left_out\` counts them).`,
+      "Every record starts with {id, at, kind, items, step?, version?, session?}. Every filter narrows; within a list a record passes when it matches any entry. `retro: X` is the time window retrospective X's summary covers, `retro_items: X` the work items it counts (whatever their time). `items` takes keys or work_item_ids, `steps` \"1.2\" or a step's exact name as each record's own version numbered it, `rules` \"<policy> <id>\", `from` (exclusive) and `to` (inclusive) ISO times, `text` words that must each appear. `ids` reads records by id, or by event id (an occurrence's trace ids find their tool_call).",
+      `Views: "records" (default; oldest first, \`newest_first\` turns it), "counts" with \`count_by\` and \`sum\` (no texts), "measures" (a row per delivered work item: every measure's value and its rejections by step and rule; \`sort_by\` a measure).`,
+      `Answers are at most ${ANSWER_LIMIT} characters: texts are cut to 500 characters (\`full: true\`: 8000, plus tool output and ops) and \`cut\` gives their full length; \`limit\` (default 30, at most ${MAX_QUERY_LIMIT}) and \`next\`, the cursor of the answer before, page through. Every answer starts with \`total\` and, for records, \`counts_by_kind\`.`,
+      'Records show each artifact\'s name, type and size. `artifact: {item, name}`, alone, reads one artifact\'s content whole, when the project allows it: `"read_artifacts": true` in its committed `.drillmaster`, which Owner decides.',
+    ].join('\n'),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kinds: { type: 'array', items: { type: 'string' }, description: 'Record kinds or groups, e.g. ["gate_verdict", "skip"].' },
+        ids: { type: 'array', items: { type: 'string' }, description: 'Record ids or event ids.' },
+        items: { type: 'array', items: { type: 'string' }, description: 'Work items by key or work_item_id.' },
+        item_less: { type: 'boolean', description: 'Only records of no work item.' },
+        steps: { type: 'array', items: { type: 'string' }, description: 'Steps, e.g. ["1.2"] or a step\'s exact name.' },
+        rules: { type: 'array', items: { type: 'string' }, description: 'Rules, e.g. ["pr 1.1"].' },
+        versions: { type: 'array', items: { type: 'string' }, description: 'Workflow versions, e.g. ["2.1.0"].' },
+        sessions: { type: 'array', items: { type: 'string' }, description: 'Claude Code session ids.' },
+        retro: { type: 'string', description: 'A retrospective\'s id, retro_...: the time window its summary covers.' },
+        retro_items: { type: 'string', description: 'A retrospective\'s id, retro_...: the work items its summary counts.' },
+        roles: { type: 'array', items: { type: 'string', enum: [...OWNER_WORD_ROLES] }, description: 'Roles of Owner\'s words.' },
+        after_delivery: { type: 'boolean', description: 'Owner\'s words said after the work item was delivered, or before.' },
+        from: { type: 'string', description: 'After this ISO time.' },
+        to: { type: 'string', description: 'Up to and with this ISO time.' },
+        text: { type: 'string', description: 'Words that must each appear in the record\'s texts.' },
+        accepted: { type: 'boolean', description: 'Verdicts, skips and label checks: accepted or not.' },
+        failed: { type: 'boolean', description: 'Tool calls and reviewer calls: failed or not.' },
+        report_kinds: { type: 'array', items: { type: 'string', enum: [...REPORT_KINDS] }, description: 'Kinds of work report.' },
+        tools: { type: 'array', items: { type: 'string' }, description: 'Tools of tool calls and complaints, e.g. ["Bash"].' },
+        view: { type: 'string', enum: ['records', 'counts', 'measures'], description: 'records (default), counts or measures.' },
+        count_by: { type: 'string', enum: [...COUNT_BY], description: 'For view counts: what to count by.' },
+        sum: { type: 'string', enum: ['tokens', 'cost'], description: 'For view counts: the sum per row, of tokens and reviewer_call records.' },
+        sort_by: { type: 'string', description: 'For view measures: a measure, most first; delivered_at by default.' },
+        newest_first: { type: 'boolean', description: 'Newest first.' },
+        limit: { type: 'integer', minimum: 1, maximum: MAX_QUERY_LIMIT, description: 'Records or rows per page; 30 by default.' },
+        next: { type: 'string', description: 'The cursor of the answer before, with the same filters.' },
+        full: { type: 'boolean', description: 'Texts up to 8000 characters, and tool output and ops.' },
+        artifact: {
+          type: 'object',
+          properties: { item: { type: 'string', description: 'The work item, by key or work_item_id.' }, name: { type: 'string', description: 'The artifact\'s name.' } },
+          required: ['item', 'name'],
+          description: 'Reads one artifact\'s content, alone, when the project allows it.',
+        },
       },
     },
   },
@@ -1472,6 +1561,8 @@ export class Drillmaster {
         }
         case 'work_item_find':
           return jsonResult(findWorkItems(await this.events(projectDir), parseToolArgs(WorkItemFindArgs, toolArgs)))
+        case 'query_logs':
+          return await this.queryLogs(projectDir, parseToolArgs(QueryLogsArgs, toolArgs))
         case 'workflow_find': {
           const findArgs = parseToolArgs(WorkflowFindArgs, toolArgs)
           return jsonResult(findWorkflowParts(foldState(await this.events(projectDir)), findArgs))
@@ -2122,7 +2213,8 @@ export class Drillmaster {
       const storedEvent = await this.appendEvent(project, { type: 'retrospective_ran', retro_id: retroId, work_items: reviewedItems.map((item) => item.work_item_id), summary })
       return {
         ...toRetroView(storedEvent as Extract<DrillmasterEvent, { type: 'retrospective_ran' }>),
-        note: `This retrospective changes nothing. Give Owner the summary in brief, then analyse it with Owner: dig into what stands out with work_item_find and work_item_status, say what you see and why, and propose changes to the workflow, each naming what it is about. When the talk is done, record your analysis and the proposals with workflow_retrospective({retro_id: "${retroId}", analysis, proposals}), then ask Owner "Shall I open staging?": a yes loads /drillmaster:stage-workflow-change, and stages no change by itself.`,
+        query: { retro: retroId, retro_items: retroId },
+        note: `This retrospective changes nothing. Give Owner the summary in brief, then analyse it with Owner: dig into what stands out with query_logs (with \`retro: "${retroId}"\` for the records of the time this summary covers, \`retro_items: "${retroId}"\` for every record of the work items it counts), work_item_find and work_item_status, say what you see and why, and propose changes to the workflow, each naming what it is about. When the talk is done, record your analysis and the proposals with workflow_retrospective({retro_id: "${retroId}", analysis, proposals}), then ask Owner "Shall I open staging?": a yes loads /drillmaster:stage-workflow-change, and stages no change by itself.`,
       }
     })
   }
@@ -2640,8 +2732,99 @@ export class Drillmaster {
         traces: workTracesOf(events, item.work_item_id, atStep).map(({ raw: _raw, ...trace }) => trace),
       }
     }
+    Object.assign(status, itemHistoryOf(events, state, item))
     return status
   }
+
+  /**
+   * query_logs (issue #74): records of everything recorded, read from one snapshot of the log in
+   * memory, outside the project lock; or one artifact's content, when the project allows it.
+   */
+  private async queryLogs(projectDir: string, args: z.infer<typeof QueryLogsArgs>): Promise<ToolResult> {
+    const { artifact, ...query } = args
+    if (artifact) {
+      const others = Object.entries(query).filter(([, value]) => value !== undefined).map(([key]) => key)
+      if (others.length) throw new UserError(`\`artifact\` reads one artifact and takes nothing else: call query_logs({artifact: {item, name}}) alone, not with ${others.join(', ')}.`)
+      return this.readArtifactForAgent(projectDir, artifact.item.trim(), artifact.name)
+    }
+    const snapshot = await this.logOf(this.projectOf(projectDir).key).snapshot()
+    try {
+      return jsonResult(queryLog({ events: snapshot.events, state: snapshot.state, toolNames: TOOL_NAMES }, query as LogQuery))
+    } catch (error) {
+      if (error instanceof QueryRefused) throw new UserError(error.message)
+      throw error
+    }
+  }
+
+  /** One artifact's content, whole, as uploaded (issue #74, Owner's Q4): when the committed `.drillmaster` allows it. */
+  private async readArtifactForAgent(projectDir: string, itemRef: string, name: string): Promise<ToolResult> {
+    const project = this.projectOf(projectDir)
+    if (!readArtifactsAllowed(projectDir)) {
+      throw new UserError(
+        'Reading artifacts is off in this project. `"read_artifacts": true` in the project\'s .drillmaster, committed, turns it on: Owner decides it. Records still show each artifact\'s name, type and size.',
+        403,
+      )
+    }
+    const state = await this.state(projectDir)
+    const byId = state.workItems[itemRef]
+    const found = byId ? [byId] : Object.values(state.workItems).filter((item) => item.key !== null && sameKey(item.key, itemRef))
+    if (!found.length) throw new UserError(`There is no work item ${itemRef}. ${FIND_POINTER}`, 404)
+    if (found.length > 1) throw new UserError([`Several work items have key ${itemRef}, so it doesn't tell which artifact to read:`, ...found.map((item) => work.itemLine(item)), 'Name one by its work_item_id instead.'].join('\n'), 409)
+    const item = found[0]!
+    const recorded = item.artifacts.find((candidate) => candidate.name === name)
+    if (!recorded) {
+      const list = item.artifacts.map((candidate) => `${candidate.name} (${candidate.media_type}, ${candidate.bytes} bytes)`)
+      throw new UserError(`Work item ${item.work_item_id} has no artifact ${name}. ${list.length ? `Its artifacts: ${list.join(', ')}.` : 'It has no artifacts.'}`, 404)
+    }
+    const read = await this.artifact(project.key, item.work_item_id, name).catch(() => undefined)
+    if (!read) throw new UserError(`Artifact ${name} of ${item.work_item_id} is on neither this machine nor its clone of the Drillmaster repository yet: the machine that attached it has not pushed it.`, 404)
+    const bytes = Buffer.from(read.bytes)
+    const about = `${name} of ${item.key ?? item.work_item_id}: ${read.mediaType}, ${bytes.length} bytes.`
+    if (RASTER_IMAGES.has(read.mediaType)) return { content: [{ type: 'text', text: about }, { type: 'image', data: bytes.toString('base64'), mimeType: read.mediaType }] }
+    try {
+      return { content: [{ type: 'text', text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }] }
+    } catch {
+      // Not UTF-8 (a Latin-1 log, say): the bytes whole, as a file.
+      return {
+        content: [
+          { type: 'text', text: `${about} It is not UTF-8 text: its bytes follow, whole.` },
+          { type: 'resource', resource: { uri: `drillmaster-artifact://${item.work_item_id}/${encodeURIComponent(name)}`, mimeType: read.mediaType, blob: bytes.toString('base64') } },
+        ],
+      }
+    }
+  }
+}
+
+/** The images an artifact read returns as an image; SVG is text. */
+const RASTER_IMAGES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+
+/** What work_item_status adds of one item's history (issue #74): its tokens, its measures with their occurrences, Agent's post mortem. */
+function itemHistoryOf(events: readonly DrillmasterEvent[], state: ProjectState, item: WorkItemState) {
+  const tokens = itemTokensView(events, item.work_item_id)
+  const shortTotals = (totals: { tokens: number; cost: number | null; lines: { model: string; tokens: number; cost: number | null }[] } | null) =>
+    totals ? { tokens: totals.tokens, cost: totals.cost, lines: totals.lines.map((line) => ({ model: line.model, tokens: line.tokens, cost: line.cost })) } : null
+  const history: Record<string, unknown> = {
+    tokens: { agent: shortTotals(tokens.agent), agent_after_delivery: shortTotals(tokens.agent_after_delivery), drillmaster: shortTotals(tokens.drillmaster), drillmaster_calls: tokens.drillmaster_calls, ...(tokens.partial.length ? { partial: tokens.partial } : {}) },
+  }
+  const row = item.status === 'delivered' ? measureDeliveredItems(events).find((measured) => measured.work_item_id === item.work_item_id) : undefined
+  if (row) {
+    const versionsNewestFirst = [...state.versions].reverse()
+    const workflow = findVersion(state, row.workflow_version) ?? state.workflow!
+    const stepName = (guid: string | null) => (guid === null ? null : stepLabel(versionsNewestFirst, workflow, guid))
+    const judged = judgedMeasuresOf(events).get(item.work_item_id) ?? []
+    history.measures = {
+      version: row.workflow_version,
+      delivered_at: row.delivered_at,
+      values: row.values,
+      rejections_by_step: Object.fromEntries(Object.entries(row.rejections_by_step).map(([guid, count]) => [guid === STEP_NOT_RECORDED ? guid : stepName(guid), count])),
+      rejections_by_rule: row.rejections_by_rule,
+      ...(row.left_out ? { left_out: row.left_out } : {}),
+      occurrences: Object.fromEntries(judged.map((judgement) => [judgement.measure, judgement.occurrences.map((occurrence) => ({ step: stepName(occurrence.step_guid), why: occurrence.why, events: occurrence.events }))])),
+    }
+  }
+  const postMortem = events.findLast((event) => event.type === 'post_mortem_written' && event.work_item_id === item.work_item_id && event.author === 'agent')
+  if (postMortem?.type === 'post_mortem_written') history.post_mortem = { keep: postMortem.keep.map((entry) => ({ refs: entry.refs.map((ref) => ref.ref), text: entry.text })), change: postMortem.change.map((entry) => ({ refs: entry.refs.map((ref) => ref.ref), text: entry.text })) }
+  return history
 }
 
 /**

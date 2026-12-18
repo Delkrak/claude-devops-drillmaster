@@ -70,6 +70,7 @@ describe('REST API', () => {
       'work_item_abandon',
       'work_item_status',
       'work_item_find',
+      'query_logs',
     ])
     const { body } = await call('POST', '/tools/call', { project: PROJECT, name: 'workflow_get', arguments: {} })
     expect(body.structuredContent).toMatchObject({ kind: 'overview', version: '0.0.0', objective: OBJECTIVE, stages: [] })

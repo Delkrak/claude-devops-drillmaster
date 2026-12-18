@@ -8,7 +8,7 @@ import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, tempDir, testPorts, WORKFLO
 
 // The work tools of issue #39: work_item_*, a work item started by its ticket's key.
 
-const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
+const textOf = (result: { content: { text?: string }[] }) => result.content[0]!.text ?? ''
 
 async function project(dir: string, workflow = WORKFLOW_3) {
   const ports = testPorts()

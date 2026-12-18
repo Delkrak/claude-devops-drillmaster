@@ -10,7 +10,7 @@ import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, testPorts } from '../helper
 
 // Issue #46: agents find work items and the parts of the workflow, and read any work item's status.
 
-const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
+const textOf = (result: { content: { text?: string }[] }) => result.content[0]!.text ?? ''
 type Row = { work_item_id: string; key: string | null; state: string; waiting?: string }
 
 /** Stage 1 build (1.1 write it, a self gate), stage 2 review (2.1 Owner approves). */

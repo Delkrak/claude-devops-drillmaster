@@ -11,7 +11,7 @@ import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.
 import { folderKey } from '../../src/adapters/projects.js'
 import { FINDINGS, OBJECTIVE, ownerDecides, seedWorkflow, stageAndApply, testPorts } from '../helpers.js'
 
-const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
+const textOf = (result: { content: { text?: string }[] }) => result.content[0]!.text ?? ''
 const option = (value: string) => ({ value, description: `a ${value}` })
 const step = (n: number, name: string, extra: Record<string, unknown> = {}) => ({ n, name, instruction: `Do: ${name}.`, gate: 'self', rules: [], report: [], ...extra })
 

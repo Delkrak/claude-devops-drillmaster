@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
@@ -36,6 +37,32 @@ function readPlace(file: string): DrillmasterRepositoryPlace | undefined {
   }
 }
 
+function readObject(file: string): Record<string, unknown> {
+  try {
+    const content = JSON.parse(readFileSync(file, 'utf8')) as unknown
+    return content && typeof content === 'object' && !Array.isArray(content) ? (content as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * Whether Agent may read artifacts' content with query_logs (issue #74): `"read_artifacts": true` in
+ * the `.drillmaster` committed in the work folder's repository, read at HEAD in the folder itself
+ * (`./`, so a subfolder reads its own). A change not committed turns nothing on; a folder that is
+ * not in git, has no commit, or has no `.drillmaster` there reads as off. Read on every call: two
+ * worktrees of one project can differ.
+ */
+export function readArtifactsAllowed(projectDir: string): boolean {
+  try {
+    const committed = execFileSync('git', ['show', `HEAD:./${DRILLMASTER_FILE}`], { cwd: projectDir, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', timeout: 10_000, windowsHide: true })
+    const content = JSON.parse(committed) as { read_artifacts?: unknown }
+    return content?.read_artifacts === true
+  } catch {
+    return false
+  }
+}
+
 /**
  * The work repository's `.drillmaster` file, committed with the code, names the Drillmaster
  * repository and the folder in it. Nothing else of Drillmaster lives in the work repository.
@@ -63,7 +90,10 @@ export class DotDrillmasterResolver implements ProjectResolver {
   async link(projectDir: string, repository: DrillmasterRepositoryPlace): Promise<ProjectRef> {
     const problem = this.linkProblem(projectDir)
     if (problem) throw new Error(problem)
-    await writeFile(path.join(projectDir, DRILLMASTER_FILE), JSON.stringify({ drillmaster_repository: repository.url, folder: repository.folder }, null, 2) + '\n')
+    // Keeps the fields the file already has, such as read_artifacts (issue #74).
+    const file = path.join(projectDir, DRILLMASTER_FILE)
+    const kept = readObject(file)
+    await writeFile(file, JSON.stringify({ ...kept, drillmaster_repository: repository.url, folder: repository.folder }, null, 2) + '\n')
     return { key: projectKey(repository), repository }
   }
 }
