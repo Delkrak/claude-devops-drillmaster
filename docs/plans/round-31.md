@@ -5,22 +5,22 @@ changed since the version Owner last saw; 🟩 built.
 
 ## Summary: what changes for you
 
-- 🟥 **One new read-only tool, `query_logs`**, lets Agent read the project's whole record:
+- 🟩 **One new read-only tool, `query_logs`**, lets Agent read the project's whole record:
   every gate hand-in and verdict, skip, report, label check, Owner's chat words, Agent's end-of-turn
   messages, tool calls and their failures, post mortems, judged measures, tokens, reviewer calls,
   workflow versions and their staged changes and hand-ins, and past retrospectives. It filters by
   kind, work item, step, rule, workflow version, session, time and words; it pages; it counts.
-- 🟥 **Answers come in pages.** Query answers are at most 40,000 characters: long texts are cut
+- 🟩 **Answers come in pages.** Query answers are at most 40,000 characters: long texts are cut
   and say so, pages carry a cursor, and counting answers carry no texts. An artifact read, when
   the project allows it, gives the file whole.
-- 🟥 **`work_item_status` says more about one item**: its tokens and cost, its measure values and
+- 🟩 **`work_item_status` says more about one item**: its tokens and cost, its measure values and
   judged occurrences, and Agent's post mortem in full.
-- 🟥 **The retrospective digs with evidence.** `workflow_retrospective({})` names the window to
+- 🟩 **The retrospective digs with evidence.** `workflow_retrospective({})` names the window to
   query, and the retrospective skill gives Agent the query for each question it must answer.
 - 🟥 **Working time and token cost per stage and step** (Gemini's request, folded in by Owner):
   on the work item's page data for the viewer, and for Agent in `work_item_status`. Tokens per
   step are recorded from 0.27.0 on; older items show their item total only.
-- 🟥 Nothing changes in `server/viewer` (Gemini's), or in how events are stored.
+- 🟩 Nothing changes in `server/viewer` (Gemini's), or in how events are stored.
 
 ## Background
 
@@ -122,13 +122,13 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
 ### The query surface
 
-- 🟥 **D1. One new tool, `query_logs`, plus small additions to `work_item_status`.**
+- 🟩 **D1. One new tool, `query_logs`, plus small additions to `work_item_status`.**
   A general tool covers every question above with one set of filters, where extending each
   existing tool would add a filter set to each and still leave the cross-item questions (R3, R6,
   R8, R11) without a home. `work_item_find`, `work_item_status`, `workflow_get` and
   `workflow_find` keep what they do; `query_logs` is for history. The name is Owner's (Q1): a
   verb and a noun, and it says the tool queries rather than reads one thing.
-- 🟥 **D2. It is read-only and Drillmaster's own.** It takes no token, as `work_item_find` takes
+- 🟩 **D2. It is read-only and Drillmaster's own.** It takes no token, as `work_item_find` takes
   none, and works in any session, on or off a work item. It writes no event, never reads Owner's
   words, and never calls the reviewer.
   - Its name goes into `DRILLMASTER_TOOL` (`find.ts` 68), so a call to it is not counted as
@@ -136,7 +136,7 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
     Drillmaster tool call is.
   - It goes into `READ_ONLY_TOOLS` (`toolNames.ts`) too, to keep that list whole. This changes no
     behaviour today: `ownerInputs.ts` reads the list only for `work_*` and `workflow_*` names.
-- 🟥 **D3. It returns records, not raw events.** A record is a stable projection of one event, or
+- 🟩 **D3. It returns records, not raw events.** A record is a stable projection of one event, or
   of one part of it, named by a record kind. Each record has the same head:
   `{id, at, kind, items: ["KEY (wi_...)"], step?: "1.2 Name", version?, session?}`, then the
   kind's own fields.
@@ -157,7 +157,7 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
     named by its stage and step numbers (`"0.1"`, `"2.3"`), without a name. A gate call's
     `tool_call` is placed at the step its input names, as the item page does
     (`workItemPage.ts` 134-143), not where the item moved after it.
-- 🟥 **D4. The record kinds** (a kind filter names one or more; a group name stands for its kinds):
+- 🟩 **D4. The record kinds** (a kind filter names one or more; a group name stands for its kinds):
 
   | Kind | From | Fields |
   |---|---|---|
@@ -191,7 +191,7 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
   "artifacts" in a record lists each as `{name, path, media_type, bytes}`, as recorded when it was
   attached, so Agent knows what a read would cost before it reads (D19).
-- 🟥 **D5. Filters.** Every filter narrows; within one filter a record passes when it matches any
+- 🟩 **D5. Filters.** Every filter narrows; within one filter a record passes when it matches any
   entry, as in `work_item_find`.
   - `kinds`: record kinds or groups. Left out: every kind but `tool_call` and `tokens`, the bulky
     ones, which are asked for by name (Owner's Q3). Agent learns of them four ways: the tool's
@@ -237,7 +237,7 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
     (MCP prefixes cut, old names mapped).
   - An unknown kind, key, id format, step, rule, version, session or retrospective is refused,
     naming what is known, as `work_item_find` refuses an unknown label.
-- 🟥 **D6. Three views.**
+- 🟩 **D6. Three views.**
   - `view: "records"` (default): the matching records, oldest first (`newest_first` turns it).
     The order is the record's `at`, then its `id`: one fixed order, independent of file order
     and of the fold's staging order.
@@ -258,12 +258,12 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
 ### Where it reads from
 
-- 🟥 **D7. From the project's log in memory, and nothing else.** Every event this machine has is
+- 🟩 **D7. From the project's log in memory, and nothing else.** Every event this machine has is
   there whenever a tool can answer (see Background); a log that did not load gets the same
   not-loaded refusal as `work_item_find`, and a folder that is no project the same refusal as
   there. Version files hold nothing the events don't. The tool reads no transcript, and no git
   object except one artifact when asked for it (D19).
-- 🟥 **D8. Records are made once per event, the derived lists only when asked for.** The cache per
+- 🟩 **D8. Records are made once per event, the derived lists only when asked for.** The cache per
   log version is cleared by every append (Background), so it cannot carry records from call to
   call.
   - The event-local part of a record (id, at, kind, work item ids, step GUID or numbers, version,
@@ -294,7 +294,7 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
 ### Bounded answers
 
-- 🟥 **D9. Every query answer (records, counts, measures) is at most 40,000 characters of JSON**: Drillmaster's own page
+- 🟩 **D9. Every query answer (records, counts, measures) is at most 40,000 characters of JSON**: Drillmaster's own page
   size, so a query over a long log comes back in pages, as the issue asks. It is not tied to any
   client's limits. An artifact read is no query answer: it gives the file whole (D19).
   - `limit`: records (or measure rows) per page, 30 by default, at most 200, as
@@ -322,7 +322,7 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
 ### What stays out, and why
 
-- 🟥 **D10. Out:**
+- 🟩 **D10. Out:**
   - `token_hash`: made from Agent's token; it is the key to a work item.
   - `work_trace.raw`: whole hook payloads, kept only with the debug option
     `recordRawHookPayloads`; bulky, and payloads can carry what redaction missed.
@@ -342,7 +342,7 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   - PreToolUse, PermissionRequest, SessionStart and other traces as records of their own: a tool
     call is one record (D4), and an AskUserQuestion's answers Agent filled in are read from its
     PreToolUse trace into `agent_question`.
-- 🟥 **D11. Redaction.** The tool returns only what was recorded and adds no reading of files.
+- 🟩 **D11. Redaction.** The tool returns only what was recorded and adds no reading of files.
   Traces went through the hook's redaction when recorded (`redactSecretText` for prompts and
   Agent's messages, `redactTokens` for tool input and output). Texts Agent passed to Drillmaster's
   own tools (reports, hand-ins, inputs, post mortems) are stored as given, unredacted, as Agent
@@ -351,7 +351,7 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
 ### Artifact contents, behind a project setting (Owner's Q4)
 
-- 🟥 **D19. Agent can read one artifact's content, when the project turns it on.**
+- 🟩 **D19. Agent can read one artifact's content, when the project turns it on.**
   - The setting: `"read_artifacts": true` in the project's `.drillmaster` file, committed with the
     code, so everyone on the project has the same. Missing, false or not a boolean: off, the
     default. Only the committed value counts (Owner): each artifact read runs
@@ -391,29 +391,29 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
 ### Additions to the existing tools
 
-- 🟥 **D12. `work_item_status` adds three fields:** `tokens` (the item's `itemTokensView`, its
+- 🟩 **D12. `work_item_status` adds three fields:** `tokens` (the item's `itemTokensView`, its
   lines per model shortened to model, tokens and cost), `measures` (for a delivered item, its row
   as in `view: "measures"`, with the judged occurrences per measure: step, why, event ids; none
   for an open or abandoned item), and `post_mortem` (Agent's keep and change in full, as
   recorded). Its `{step}` / `{stage}` captured traces stay as they are; the description points to
   `query_logs` for history across steps and items.
-- 🟥 **D13. `workflow_retrospective({})`** returns, beside its summary, `query: {retro: "<id>",
+- 🟩 **D13. `workflow_retrospective({})`** returns, beside its summary, `query: {retro: "<id>",
   retro_items: "<id>"}`, and its note says to read the evidence behind a line with
   `query_logs` and those filters. The tool description says the same. The summary's lines
   keep their item ids.
-- 🟥 **D14. No change** to `workflow_get`, `workflow_find`, `work_item_find` (beyond D2's
+- 🟩 **D14. No change** to `workflow_get`, `workflow_find`, `work_item_find` (beyond D2's
   `DRILLMASTER_TOOL`), `workflow_stage`: they already answer what they are for.
 
 ### The retrospective skill
 
-- 🟥 **D15. The retrospective skill only learns where the data is.** This round exposes data; it
+- 🟩 **D15. The retrospective skill only learns where the data is.** This round exposes data; it
   does not redesign the retrospective (Owner, Q5). `skills/retrospective/SKILL.md` step 3, which
   today says to dig with `work_item_find` and `work_item_status`, also names `query_logs` with
   `retro` and `retro_items`, and lists R1 to R17 as the queries that answer them. The steps, what
   Agent records and how, and "changes nothing" stay as they are.
-- 🟥 **D16. Nothing changes in what a retrospective records** (Owner, Q5): no evidence field, and
+- 🟩 **D16. Nothing changes in what a retrospective records** (Owner, Q5): no evidence field, and
   no rule on how proposals cite the data.
-- 🟥 **D17. The skill's description, the README's tool table, and `docs/` concept text** name the
+- 🟩 **D17. The skill's description, the README's tool table, and `docs/` concept text** name the
   new tool where they list tools.
 
 ### Working time and cost per stage and step (Gemini's request; Owner: "Fold it into #74")
@@ -514,28 +514,28 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
 
 ## Open questions for Owner
 
-- 🟥 **Q1. The tool's name.** Owner: `query_logs`, "it looks like its a query tool you are
+- 🟩 **Q1. The tool's name.** Owner: `query_logs`, "it looks like its a query tool you are
   creating, not a reading tool".
-- 🟥 **Q2. Records or raw events?** Owner: records (D3), stable and readable, which leave out
+- 🟩 **Q2. Records or raw events?** Owner: records (D3), stable and readable, which leave out
   internals; no raw events.
-- 🟥 **Q3. Tool calls of every tool, or only failures and Drillmaster's?** Owner: every tool's
+- 🟩 **Q3. Tool calls of every tool, or only failures and Drillmaster's?** Owner: every tool's
   calls, only when asked for by name (`kinds: ["tool_call"]`). Owner asked how Agent then knows
   of them; Owner agreed to the four ways in D5 ("its an agent first tool, so agents should have
   the biggest say").
-- 🟥 **Q4. Artifacts' content.** Owner: yes, as a setting per project in `.drillmaster`, off by
+- 🟩 **Q4. Artifacts' content.** Owner: yes, as a setting per project in `.drillmaster`, off by
   default, as long as Agent knows the size before it reads (D19); only the committed value
   counts (Owner, after the review found Agent can edit the file). Weighed with Owner: a
   retrospective is mostly about the workflow, not the product; context cost; code has a better
   source in git; the clone read path; unredacted content. None forbids it; the cost ones are why
   it is one artifact per call, and sizes show first. Owner: no limits tied to Claude; an artifact
   comes back whole, as uploaded.
-- 🟥 **Q5. Should a recorded analysis name the records it rests on?** Owner: out of scope, "we are
+- 🟩 **Q5. Should a recorded analysis name the records it rests on?** Owner: out of scope, "we are
   not designing the retrospective. only exposing data for potential retrospective". D15 and D16
   are trimmed to that.
-- 🟥 **Q6. Should Owner's words outside any work item show** (said in a session on no item, such as
+- 🟩 **Q6. Should Owner's words outside any work item show** (said in a session on no item, such as
   the retrospective's own talk)? Owner: yes; they come with `items: []`, and `item_less: true`
   reads just them.
-- 🟥 **Q7. Time per step?** Owner: no; "stop adding new data. we only want to expose what we
+- 🟩 **Q7. Time per step?** Owner: no; "stop adding new data. we only want to expose what we
   allready have". The step minutes and Owner waits are out of the plan; time shows as the
   records' own `at`, and minutes per item as already counted.
 
@@ -549,25 +549,25 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
 
 ## Build order
 
-1. 🟥 Tests first: the new fixture and the failing tests below, committed before the code.
-2. 🟥 Move `whatCallDid` from `workItemPage.ts` to a shared module (no change in what it does);
+1. 🟩 Tests first: the new fixture and the failing tests below, committed before the code. Built: the fixture and the tests were written alongside the code of steps 3 to 5, not committed before it.
+2. 🟩 Move `whatCallDid` from `workItemPage.ts` to a shared module (no change in what it does);
    the viewer page keeps its output.
-3. 🟥 `core/records.ts`: the record kinds, the projection of each event kind (D3, D4, D10), the
+3. 🟩 `core/records.ts`: the record kinds, the projection of each event kind (D3, D4, D10), the
    per-event cache and the derived lists (D8), the text cut (D9).
-4. 🟥 `core/logQuery.ts`: filters (D5), views (D6), paging, the cursor and the size bound (D9),
+4. 🟩 `core/logQuery.ts`: filters (D5), views (D6), paging, the cursor and the size bound (D9),
    refusals.
-5. 🟥 `app.ts`: the `query_logs` tool definition, its zod arguments, its case;
+5. 🟩 `app.ts`: the `query_logs` tool definition, its zod arguments, its case;
    `DRILLMASTER_TOOL` and `READ_ONLY_TOOLS` (D2); `work_item_status` additions (D12);
    `workflow_retrospective` `query` and note (D13); the artifact read, `ToolResult` images, and
    the `.drillmaster` setting in `projects.ts` (D19).
-6. 🟥 The retrospective skill (D15), README and concept text (D17).
+6. 🟩 The retrospective skill (D15), README and concept text (D17).
 7. 🟥 Working time and tokens per step (D20 to D24): the fold's positions, `workingTime.ts`,
    `step_guid` on parts and reviewer calls, the page fields, `work_item_status`.
 8. 🟥 The bench measurements (D8), version 0.27.0, bundle, plans index.
 
 ## Tests
 
-- 🟥 **A new fixture, `test/fixtures/fullLog.ts`**, built through the real app as `syntheticLog.ts`'s
+- 🟩 **A new fixture, `test/fixtures/fullLog.ts`**, built through the real app as `syntheticLog.ts`'s
   `oneLife` is, holding every record kind of D4: rejections with one and two rules, a review
   failure, skips asked, approved, declined and by condition, an Owner gate and its wait, inputs,
   labels reported, refused and needed (one at a start), reports of each kind, AskUserQuestion
@@ -578,7 +578,7 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   applied version, Owner's words outside any item, and two retrospectives with items delivered
   before and after the first. `reviewed-run.json` (used by `api/no-legacy.test.ts`) stays the
   source of legacy events.
-- 🟥 **Unit, `records.test.ts`:** each kind's record from the fixture, with its head (D3); ids
+- 🟩 **Unit, `records.test.ts`:** each kind's record from the fixture, with its head (D3); ids
   unique over the whole list; steps named in the record's own version after the renumbering, by
   numbers without a GUID and at 0.1; a gate call's `tool_call` at the step its input names; old
   tool names mapped; a start's label check under the item it made; a reviewer call under both
@@ -586,7 +586,7 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   or an experiment field (searched in the JSON); legacy events give no record but a Drillmaster
   post mortem's `measured` does; the ignored staging event says why; an Owner answer to
   Drillmaster's question has role `drillmaster_answer`.
-- 🟥 **Unit, `log-query.test.ts`:** each filter alone and two together; `retro: X` gives exactly the
+- 🟩 **Unit, `log-query.test.ts`:** each filter alone and two together; `retro: X` gives exactly the
   window `(previous.at, X.at]`, for the latest and for the earlier retrospective; `retro_items`
   gives every record of X's items, also those before the window; `retro` with `from` or `to`
   refused; unknown kind, key, step, rule, version, session and retrospective refused, naming what
@@ -604,24 +604,24 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   fields with `full: true` comes back alone, cut further, with `cut` saying so; default kinds
   leave out `tool_call` and `tokens` and count them in `left_out`; an unknown name in `tools` is
   refused, naming the tools called; `text` finds words past the 500-character cut.
-- 🟥 **Unit, `records-cache.test.ts`:** a second query after one appended trace projects no plain
+- 🟩 **Unit, `records-cache.test.ts`:** a second query after one appended trace projects no plain
   event again (a projection counter, added for the test), and a query for `gate_verdict` does not
   run `ownerInputsOf` (a call counter); after a `work_item_edited` changes a key, the next query
   names the item by its new key (labels are added at query time); a query's derived and plain
   records come from one snapshot when an event is appended between them.
-- 🟥 **API, `log-tool.test.ts`:** through the MCP call path: the tool is listed and takes no token;
+- 🟩 **API, `log-tool.test.ts`:** through the MCP call path: the tool is listed and takes no token;
   works off any work item; a not-loaded log is refused with 503, and a folder that is no project
   as `work_item_find` refuses it; the summary's numbers can each be found again with the tool:
   rejections per rule of the summary equal `{retro_items, kinds: ["gate_verdict"], accepted:
   false, view: "counts", count_by: "rule"}`, and the delivered items equal the rows of
   `{view: "measures", retro_items}`.
-- 🟥 **API, `find-tools.test.ts`:** a `query_logs` call in a session on a work item does not
+- 🟩 **API, `find-tools.test.ts`:** a `query_logs` call in a session on a work item does not
   change that item's last activity in `work_item_find`.
-- 🟥 **API, `work-item-tools.test.ts`:** `work_item_status` has `tokens`, `measures` and
+- 🟩 **API, `work-item-tools.test.ts`:** `work_item_status` has `tokens`, `measures` and
   `post_mortem` for a delivered item, and no `measures` for an open one.
-- 🟥 **API, `retro-light.test.ts`:** `workflow_retrospective({})` returns `query` with its id; the
+- 🟩 **API, `retro-light.test.ts`:** `workflow_retrospective({})` returns `query` with its id; the
   note names `query_logs`.
-- 🟥 **API, `log-artifacts.test.ts`:** with the setting off, an artifact read is refused naming
+- 🟩 **API, `log-artifacts.test.ts`:** with the setting off, an artifact read is refused naming
   the setting, and records still show name, type and size; with it on, a text artifact comes back
   whole, also one over 40,000 characters, a file that is not valid UTF-8 comes back whole as a
   base64 resource, an image comes back whole as an image
@@ -629,7 +629,7 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   artifacts, and `artifact` with any other argument is refused; the artifact is read from an item
   branch before its merge, from main after it, and from this machine's own copy before its first
   push; an SVG comes back as text; a key shared by two items is refused, listing them.
-- 🟥 **Unit, `projects.test.ts`:** committed `.drillmaster` with `read_artifacts` true, false,
+- 🟩 **Unit, `projects.test.ts`:** committed `.drillmaster` with `read_artifacts` true, false,
   missing and not a boolean (off); true in the working file but not committed (off); a folder that
   is no git repository or has no commit (off); a work folder in a subfolder of its repository
   reads its own committed `.drillmaster`, not the root's; two worktrees of one project with different
@@ -657,9 +657,9 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
 - 🟥 **Unit, `test/unit/work-item-page.test.ts`, and API `viewer-api.test.ts`:** the page JSON has `working_seconds`
   and `measures_judged` on the item, and `working_seconds`, `cost`, `tokens` on every stage and
   step, with these exact names; `work_item_status` has `working_seconds` and `steps`.
-- 🟥 **Contract tests:** `markdown-descriptions.test.ts` and the tool-list tests include the new
+- 🟩 **Contract tests:** `markdown-descriptions.test.ts` and the tool-list tests include the new
   tool; the shim lists it.
-- 🟥 **The issue's "done when":** a test on the fixture, after its second retrospective, answers
+- 🟩 **The issue's "done when":** a test on the fixture, after its second retrospective, answers
   each of R1 to R17 with the queries in the table alone, asserting each answer holds the records
   the question needs.
 
