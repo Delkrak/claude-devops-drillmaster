@@ -536,7 +536,7 @@ retrospective summary (a change to `retroSummary`, its own issue).
     `joinedItemOf` reads the events. Not the event's own version (an item-less event is stamped
     with the project's version, `app.ts` 1002-1004), and not the item's version now (a later
     update may renumber its steps). So `steps` finds it by number or by name. The step label's
-    cache key (`logQuery.ts` 468) takes that version. A record over several items or steps takes
+    cache key (`logQuery.ts` 470) takes that version. A record over several items or steps takes
     no step.
   - So `item_less: true` no longer returns these records; that is intended.
 - 🟧 **D26. A filter that no asked kind can carry is refused.** Today it answers zero
@@ -548,20 +548,22 @@ retrospective summary (a change to `retroSummary`, its own issue).
   - `report_kinds`: `report`; `roles`, `after_delivery`: `owner_words`;
   - `tools`: `tool_call`, `complaint`;
   - `steps`: the kinds whose projection gives a step: `item_started`, `item_updated`,
-    `item_stopped`, `item_abandoned`, `gate_submitted`, `gate_verdict`, the skip kinds, the label
-    kinds, `report`, `owner_words`, `agent_message`, `tool_call`, `tokens`, `reviewer_call`, and
-    `owner_question` (D25); written as the list that carries, checked against `project()`. Not
+    `item_stopped`, `item_abandoned`, `gate_submitted`, `gate_verdict`, `review_failed`, the skip
+    kinds, the label kinds, `input_set`, `report`, `owner_words`, `agent_question`,
+    `agent_message`, `tool_call`, `tokens`, `reviewer_call`, and `owner_question` (D25); written as the list that carries, checked against `project()`. Not
     `item_resumed`, `item_edited`, `item_delivered`, `take_up_refused`, `post_mortem`,
     `measures_judged`, `workflow_version`, the staging kinds, `session`, `retrospective`,
     `complaint`.
   - `count_by` values the same way: `rule` (`gate_submitted`, `gate_verdict`), `tool`
     (`tool_call`, `complaint`), `report_kind` (`report`), `review_kind` (`reviewer_call`), `step`
     (as `steps`).
-  - With `kinds` given (groups expanded): when no asked kind carries every given filter, `sum`
-    and `count_by` together, the query is refused, naming each one's kinds, as
-    `view: "measures"` refuses the filters it doesn't take. So `{kinds: ["gate_verdict",
-    "tool_call"], accepted: false, failed: true}` is refused too. When some kinds carry them all,
-    it narrows to those, as today.
+  - With `kinds` given (groups expanded): when no asked kind carries every given facet filter and
+    `steps` together, the query is refused, naming each one's kinds, as `view: "measures"`
+    refuses the filters it doesn't take. So `{kinds: ["gate_verdict", "tool_call"],
+    accepted: false, failed: true}` is refused too. When some kinds carry them all, it narrows to
+    those, as today. `sum` and `count_by` are only checked, never narrow: each is refused when no
+    asked kind carries it, and otherwise the other kinds stay in the rows (D27's `null` sum, and
+    today's "no rule" or "no tool" rows).
   - Without `kinds` (and without `ids`): the facet filters (`accepted`, `failed`, `rules`,
     `report_kinds`, `roles`, `after_delivery`, `tools`) and `sum` mean exactly the kinds that
     carry all of them, the named-only `tool_call` and `tokens` included; then nothing is in
@@ -830,7 +832,8 @@ retrospective summary (a change to `retroSummary`, its own issue).
   are found, the four filter examples and the gate verdict cost sum are refused with the kinds
   named, `{tools: ["Bash"]}` answers the calls, `{items: ["#3"], kinds: ["owner_question"],
   steps: [...]}` finds the reading by its step, a default page of `{kinds: ["tool_call"]}` shows
-  `capture_found_nothing` on the stand-in test runs, and the retrospective skill's workflow query
+  `capture_found_nothing` and `output_tail` (not `output_may_be_shortened`) on the stand-in test
+  runs, and the retrospective skill's workflow query
   shows the edits.
 - 🟩 A sandbox for Owner: `node server/scripts/sandbox.mjs create <dir> --seed --history 12
   --reviewer claude`. Owner runs `/drillmaster:retrospective` and checks that Agent can read the
