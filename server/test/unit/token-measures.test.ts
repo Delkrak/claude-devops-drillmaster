@@ -7,7 +7,7 @@ import { zeroTokens, type UsageBucket } from '../../src/core/tokens.js'
 import { migrateWorkflow, WorkflowDocument } from '../../src/core/workflow.js'
 
 const bucket = (model: string, counts: Partial<UsageBucket>): UsageBucket => ({ model, speed: 'standard', ...zeroTokens(), replies: 1, ...counts })
-const tokens = (partial: Partial<ItemTokens>): ItemTokens => ({ agent: [], agentAfterClosing: [], drillmaster: [], drillmasterCalls: 0, drillmasterUnknownAttempts: 0, agentRead: true, ...partial })
+const tokens = (partial: Partial<ItemTokens>): ItemTokens => ({ agent: [], agentAfterClosing: [], drillmaster: [], drillmasterCalls: 0, drillmasterUnknownAttempts: 0, agentRead: true, atSteps: new Map(), atLastStep: [], atNoStep: [], stepsUnknown: false, ...partial })
 
 describe('the token measures of a work item (issue #69)', () => {
   it("count every kind of Agent's tokens up to the delivery, and Drillmaster's of every call, with what they cost", () => {

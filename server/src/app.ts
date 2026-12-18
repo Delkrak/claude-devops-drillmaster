@@ -84,7 +84,7 @@ import { drillmasterPageView } from './core/drillmasterPage.js'
 import { retroSummary } from './core/retroSummary.js'
 import { scoreboardOf } from './core/scoreboards.js'
 import { projectTokens } from './core/tokenViews.js'
-import { workItemPageView, workItemsListView } from './core/workItemPage.js'
+import { workItemPageView, workItemsListView, workItemStepsOf } from './core/workItemPage.js'
 import { workflowPageView } from './core/workflowPage.js'
 import * as work from './core/work.js'
 import { MEASURE_COLORS, parseWorkflowZero, toSemver, type WorkflowDocument } from './core/workflow.js'
@@ -1184,9 +1184,10 @@ export class Drillmaster {
   /**
    * One call of Drillmaster's reviewer, and the tokens it used recorded as reviewer_used in its own
    * turn of the lock, right after it settles and before its answer is read, whatever comes of it
-   * (issue #69). Never call it inside the project's lock.
+   * (issue #69). Never call it inside the project's lock. `step_guid`: the step the call judges, null
+   * for a call of no step (round 31); written out either way.
    */
-  private async review(project: ProjectRef, request: ReviewRequest, booking: { work_item_ids: string[]; key?: string }): Promise<ReviewResult> {
+  private async review(project: ProjectRef, request: ReviewRequest, booking: { work_item_ids: string[]; key?: string; step_guid: string | null }): Promise<ReviewResult> {
     let result: ReviewResult | undefined
     let failure: unknown
     try {
@@ -1713,7 +1714,7 @@ export class Drillmaster {
     const workflow = work.workflowOfWorkItem(state, item)
     let verdict: { accepted: boolean; why: string }
     try {
-      const { answer } = await this.review(this.projectOf(projectDir), { kind: SKIP_REVIEW_KIND, prompt: buildSkipPrompt(workflow, item, request, events) }, { work_item_ids: [workItemId] })
+      const { answer } = await this.review(this.projectOf(projectDir), { kind: SKIP_REVIEW_KIND, prompt: buildSkipPrompt(workflow, item, request, events) }, { work_item_ids: [workItemId], step_guid: request.step_guid ?? null })
       verdict = readSkipAnswer(answer)
     } catch (error) {
       verdict = { accepted: false, why: `Drillmaster could not judge the skip (${error instanceof Error ? error.message : String(error)}). Do the step.` }
@@ -1982,7 +1983,7 @@ export class Drillmaster {
     try {
       // Booked in equal shares on the work items it read Owner's words for; one on the staged change only, on none.
       const workItemIds = [...new Set(toRead.flatMap(({ question }) => ('work_item_id' in question ? [question.work_item_id] : [])))]
-      const { answer } = await this.review(this.projectOf(projectDir), { kind: OWNER_WORDS_REVIEW_KIND, prompt: buildOwnerWordsPrompt(toRead) }, { work_item_ids: workItemIds })
+      const { answer } = await this.review(this.projectOf(projectDir), { kind: OWNER_WORDS_REVIEW_KIND, prompt: buildOwnerWordsPrompt(toRead) }, { work_item_ids: workItemIds, step_guid: null })
       decisions = readOwnerWordsAnswer(toRead, answer)
       undecided = readUndecidedReasons(toRead, answer, decisions)
     } catch (failure) {
@@ -2091,7 +2092,7 @@ export class Drillmaster {
     if (workflow.measures.length === 0) judged = { measured: [], ...(judgedThrough ? { judged_through: judgedThrough } : {}) }
     else {
       try {
-        const { answer } = await this.review(this.projectOf(projectDir), { kind: MEASURES_REVIEW_KIND, prompt: buildMeasuresPrompt(item, workflow, events), minTimeoutMs: MEASURES_TIMEOUT_MS }, { work_item_ids: [workItemId] })
+        const { answer } = await this.review(this.projectOf(projectDir), { kind: MEASURES_REVIEW_KIND, prompt: buildMeasuresPrompt(item, workflow, events), minTimeoutMs: MEASURES_TIMEOUT_MS }, { work_item_ids: [workItemId], step_guid: null })
         // Owner's words that gave the key, which the prompt quotes, are occurrences of the work item too.
         const keyCandidates = ownerKeyCandidatesOf(events, workItemId).map((candidate) => candidate.event.id)
         const measured = readMeasuresAnswer(answer, workflow, new Set([...itemEvents.map((event) => event.id), ...keyCandidates]))
@@ -2350,7 +2351,7 @@ export class Drillmaster {
     if (staged.hand_in?.decided === 'approved') throw new UserError(`Owner approved ${handInName(state)}: apply it (workflow_stage apply), as /drillmaster:commit-workflow-changes does. It is not handed in again.`, 409)
     const after = applyStagedChanges(state.workflow, staged.changes)
     // Recorded, on no work item: the workflow's change is no item's work.
-    const { answer } = await this.review(this.projectOf(projectDir), { kind: STAGE_REVIEW_KIND, prompt: buildStageReviewPrompt(state, events, staged, after.workflow, TOOLS), minTimeoutMs: RETROSPECTIVE_TIMEOUT_MS }, { work_item_ids: [] })
+    const { answer } = await this.review(this.projectOf(projectDir), { kind: STAGE_REVIEW_KIND, prompt: buildStageReviewPrompt(state, events, staged, after.workflow, TOOLS), minTimeoutMs: RETROSPECTIVE_TIMEOUT_MS }, { work_item_ids: [], step_guid: null })
       .catch((error: unknown) => {
         throw new UserError(`Drillmaster could not review the staged change: ${error instanceof Error ? error.message : String(error)}`)
       })
@@ -2470,7 +2471,9 @@ export class Drillmaster {
     })
     if (first.kind === 'stored') return first.stored
     const planned = first.planned
-    const checked = await this.checkLabels(this.projectOf(projectDir), { ...planned.check, labels: planned.patch })
+    // A check at a gate or a skip judges that step; a start's, none (round 31).
+    const checkedStep = 'work_item_id' in planned.record ? (planned.at.step_guid ?? null) : null
+    const checked = await this.checkLabels(this.projectOf(projectDir), { ...planned.check, labels: planned.patch }, checkedStep)
     return this.withProjectLock(projectDir, async (projectId, project) => {
       await this.appendEvent(project, {
         type: 'labels_checked',
@@ -2509,10 +2512,10 @@ export class Drillmaster {
   }
 
   /** Drillmaster's check of the labels a call reports: its answer, or why it could not check. */
-  private async checkLabels(project: ProjectRef, check: LabelsToCheck): Promise<LabelsAnswer | { error: string }> {
+  private async checkLabels(project: ProjectRef, check: LabelsToCheck, stepGuid: string | null): Promise<LabelsAnswer | { error: string }> {
     try {
       // A start's check, before its work item exists, names its key: it joins the item that start makes.
-      const booking = check.workItemId ? { work_item_ids: [check.workItemId] } : { work_item_ids: [], ...(check.key !== undefined ? { key: check.key } : {}) }
+      const booking = check.workItemId ? { work_item_ids: [check.workItemId], step_guid: stepGuid } : { work_item_ids: [], ...(check.key !== undefined ? { key: check.key } : {}), step_guid: null }
       const { answer } = await this.review(project, { kind: LABELS_REVIEW_KIND, prompt: buildLabelsPrompt(check) }, booking)
       return readLabelsAnswer(answer)
     } catch (error) {
@@ -2553,7 +2556,7 @@ export class Drillmaster {
 
     let judgement: ReturnType<typeof readGateAnswer> | { error: string }
     try {
-      const { answer } = await this.review(this.projectOf(projectDir), { kind: GATE_REVIEW_KIND, prompt: buildGatePrompt(workflow, item, submission, events) }, { work_item_ids: [item.work_item_id] })
+      const { answer } = await this.review(this.projectOf(projectDir), { kind: GATE_REVIEW_KIND, prompt: buildGatePrompt(workflow, item, submission, events) }, { work_item_ids: [item.work_item_id], step_guid: submission.step_guid ?? null })
       judgement = readGateAnswer(workflow, submission, answer)
     } catch (error) {
       judgement = { error: error instanceof Error ? error.message : String(error) }
@@ -2627,6 +2630,8 @@ export class Drillmaster {
       pending_skip: item.pending_skip,
       last_update: item.last_update,
       session_stages: work.sessionStagesOf(work.workflowOfWorkItem(state, item), item),
+      // Round 31 (D23): its working time, and time, tokens and cost per stage and step.
+      ...workItemStepsOf(events, item.work_item_id),
     }
     const verdicts = events.filter((event) => event.type === 'gate_verdict' && event.work_item_id === item.work_item_id)
     status.last_verdict = verdicts.at(-1) ?? null

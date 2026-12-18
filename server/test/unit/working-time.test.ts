@@ -153,6 +153,9 @@ describe('working time (round 31, D20)', () => {
       delivered(30, 's1'),
     ]
     expect(Object.fromEntries(workingTimeOf(events, WI).bySteps)).toEqual({ [STEP_1_1!]: 15 * MIN, [STEP_1_2!]: 15 * MIN })
+    // A rejection that sends the work back moves the item back.
+    const sentBack = [...init(), started(0, 's1'), verdict(10, [1, 1], [1, 2]), verdict(15, [1, 2], [1, 1], { accepted: false, by: 'drillmaster' }), verdict(18, [1, 1], [1, 2]), delivered(20, 's1')]
+    expect(Object.fromEntries(workingTimeOf(sentBack, WI).bySteps)).toEqual({ [STEP_1_1!]: 13 * MIN, [STEP_1_2!]: 7 * MIN })
   })
 
   it('gives an abandoned item\'s time to the step it stopped at, or past the route to its last passed or skipped step', () => {

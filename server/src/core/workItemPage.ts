@@ -2,8 +2,11 @@ import { conditionInWords, describeLabelsOf, parseCondition } from './conditions
 import type { Artifact, DrillmasterEvent, GateSubmitted, GateVerdict, StepSkipDecided, WorkItemDelivered, WorkReported, WorkTrace } from './events.js'
 import { countsByMeasure, marksOf, type Mark, type ShownMeasure } from './marks.js'
 import { labelRecordsOf } from './review.js'
-import { itemTokensView, projectTokens, type ItemTokensView } from './tokenViews.js'
-import { foldState, labelNameOf, namedLabelsOf, type ProjectState, type WorkItemState } from './state.js'
+import { measureJudgementEventsOf } from './measures.js'
+import { tokensByItem } from './tokenBooking.js'
+import { itemTokensView, projectTokens, stepTokensOf, tokensOfSteps, type ItemTokensView } from './tokenViews.js'
+import { keyOfWorkflowStep, secondsOfStep, workingTimeOf } from './workingTime.js'
+import { foldState, labelNameOf, namedLabelsOf, stepKeyOf, type ProjectState, type WorkItemState } from './state.js'
 import { currentToolName, GATE_TOOL, tracedToolPattern } from './toolNames.js'
 import { firstApplyingPosition, labelValuesOf, workflowOfWorkItem } from './work.js'
 import type { WorkflowDocument, WorkStep } from './workflow.js'
@@ -38,6 +41,22 @@ export interface WorkItemPageStep {
   calls: { at: string; tool: string; did: string; failed: boolean; session: string }[]
   /** What the shown measures counted that this step should have caught. */
   marks: ItemMark[]
+  /** Round 31 (D22): the seconds a session held the item at this step, revisits included. */
+  working_seconds: number
+  /** Every kind of token spent at this step (Agent's replies, Drillmaster's reviews of it), and their list-price cost; null when not known. */
+  cost: number | null
+  tokens: number | null
+}
+
+/** A stage of the work item's route; its time, tokens and cost are its steps' summed (round 31, D22). */
+export interface WorkItemPageStage {
+  n: number
+  guid: string
+  name: string
+  steps: WorkItemPageStep[]
+  working_seconds: number
+  cost: number | null
+  tokens: number | null
 }
 
 /**
@@ -59,7 +78,7 @@ export interface WorkItemPage {
   description: string
   status: 'active' | 'delivered' | 'abandoned'
   workflow_version: string
-  stages: { n: number; guid: string; name: string; steps: WorkItemPageStep[] }[]
+  stages: WorkItemPageStage[]
   /** `artifacts`: an old delivery's (before 0.15); new ones go with reports and hand-ins. */
   delivered: { at: string; summary: string | null; artifacts: Artifact[]; added_steps: { at: string; text: string; why: string }[]; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
   /** A work item Owner had abandoned (issue #44): its route's step marked `here` is where it stopped. */
@@ -83,6 +102,10 @@ export interface WorkItemPage {
   label_records: ItemLabelRecord[]
   /** The tokens Agent and Drillmaster spent on it, read from Claude Code (issue #69). */
   tokens: ItemTokensView
+  /** Round 31 (D22): the seconds a session held it, in all. */
+  working_seconds: number
+  /** Drillmaster judged its measures with a result; a judgement that failed is none (round 31, D22). */
+  measures_judged: boolean
 }
 
 const MAX_CALL_TEXT_LENGTH = 110
@@ -143,12 +166,12 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
   }
   const passedStepGuids = new Set(item.passed_step_guids)
   const skippedStepGuids = new Set(item.skipped_step_guids)
+  const workingTime = workingTimeOf(eventsUntilAt, workItemId, state)
+  const tokensOfItems = tokensByItem(eventsUntilAt)
+  const stepTokens = stepTokensOf(eventsUntilAt, workItemId, workingTime.lastStep, tokensOfItems)
 
-  const stages = workflow.stages.map((stage) => ({
-    n: stage.n,
-    guid: stage.guid,
-    name: stage.name,
-    steps: stage.steps.map((step): WorkItemPageStep => {
+  const stages = workflow.stages.map((stage): WorkItemPageStage => {
+    const steps = stage.steps.map((step): WorkItemPageStep => {
       const stepRef = `${stage.n}.${step.n}`
       // The built-in step 0.1 has no GUID: its events carry its stage and step, and no step_guid.
       const isBuiltIn = step.guid === ''
@@ -197,9 +220,19 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
         },
         calls: calls.map((call) => ({ at: call.at, tool: shownToolName(call.tool ?? ''), did: whatCallDid(call.input, projectDir), failed: call.error === true || call.hook === 'PostToolUseFailure', session: call.session_id })),
         marks: marks.filter((mark) => mark.step_guid === step.guid).map(itemMark),
+        working_seconds: secondsOfStep(workingTime, stage.n, step),
+        ...tokensOfSteps(stepTokens, [keyOfWorkflowStep(stage.n, step)]),
       }
-    }),
-  }))
+    })
+    return {
+      n: stage.n,
+      guid: stage.guid,
+      name: stage.name,
+      steps,
+      working_seconds: steps.reduce((sum, step) => sum + step.working_seconds, 0),
+      ...tokensOfSteps(stepTokens, stage.steps.map((step) => keyOfWorkflowStep(stage.n, step))),
+    }
+  })
   const stepGuidsOnRoute = new Set(stages.flatMap((stage) => stage.steps.map((step) => step.guid)))
 
   const delivery = item.status === 'abandoned' ? undefined : itemEvents.find((event): event is WorkItemDelivered => event.type === 'work_item_delivered')
@@ -239,8 +272,40 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
         ? { type: record.type, ...common, labels: record.labels.map((label) => ({ name: nameOf(label), value: label.value })), accepted: record.accepted, why: record.why, error: record.error ?? null }
         : { type: record.type, ...common, labels: record.labels.map((label) => ({ name: nameOf(label) })), needed_by: { kind: record.needed_by.kind, name: record.needed_by.name } }
     }),
-    tokens: itemTokensView(eventsUntilAt, workItemId),
+    tokens: itemTokensView(eventsUntilAt, workItemId, tokensOfItems),
+    working_seconds: workingTime.seconds,
+    measures_judged: measureJudgementEventsOf(eventsUntilAt).some((event) => event.work_item_id === workItemId),
   }
+}
+
+/** One entry of `workItemStepsOf`: a stage, then each step of it the item went through. */
+export type WorkStepEntry = ({ stage: string } | { step: string }) & { name: string; working_seconds: number; tokens: number | null; cost: number | null }
+
+/**
+ * A work item's working time, and its time, tokens and cost per stage and step, for Agent in
+ * work_item_status (round 31, D23): each step of its workflow version it went through (was at, or
+ * spent time or tokens on), in route order, each after its stage, whose figures are its steps' summed.
+ */
+export function workItemStepsOf(events: readonly DrillmasterEvent[], workItemId: string): { working_seconds: number; steps: WorkStepEntry[] } | undefined {
+  const state = foldState(events)
+  const item = state.workItems[workItemId]
+  if (!item) return undefined
+  const workingTime = workingTimeOf(events, workItemId, state)
+  const stepTokens = stepTokensOf(events, workItemId, workingTime.lastStep)
+  const wasAt = new Set(item.positions.map(stepKeyOf))
+  const steps = workflowOfWorkItem(state, item).stages.flatMap((stage): WorkStepEntry[] => {
+    const throughSteps = stage.steps.filter((step) => {
+      const key = keyOfWorkflowStep(stage.n, step)
+      return wasAt.has(key) || workingTime.bySteps.has(key) || stepTokens.buckets?.has(key)
+    })
+    if (!throughSteps.length) return []
+    const keys = throughSteps.map((step) => keyOfWorkflowStep(stage.n, step))
+    return [
+      { stage: String(stage.n), name: stage.name, working_seconds: keys.reduce((sum, key) => sum + (workingTime.bySteps.get(key) ?? 0), 0), ...tokensOfSteps(stepTokens, keys) },
+      ...throughSteps.map((step) => ({ step: `${stage.n}.${step.n}`, name: step.name, working_seconds: secondsOfStep(workingTime, stage.n, step), ...tokensOfSteps(stepTokens, [keyOfWorkflowStep(stage.n, step)]) })),
+    ]
+  })
+  return { working_seconds: workingTime.seconds, steps }
 }
 
 const stepOf = (at: { stage: number | null; step: number | null }) => (at.stage === null ? null : `${at.stage}.${at.step}`)

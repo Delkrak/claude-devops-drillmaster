@@ -89,6 +89,23 @@ export interface WorkItemState {
   closed_at: string | null
   /** Drillmaster judged the workflow's measures on it, or tried to (issue #66): measures_judged. */
   measures_judged: boolean
+  /**
+   * Where the item was, from when (round 31): its start's step, then each move to another step, at a
+   * passing verdict, an accepted skip, an input that goes back, and an update. Its working time and
+   * its replies' tokens go to the step it was at.
+   */
+  positions: ItemPosition[]
+}
+
+/**
+ * Where a work item was from `at` on: a step by its GUID in the item's workflow version then, or by
+ * its numbers alone for a step without one (the built-in 0.1); `stage` null past its last step.
+ */
+export interface ItemPosition {
+  at: string
+  stage: number | null
+  step: number | null
+  step_guid: string | null
 }
 
 export interface SessionState {
@@ -434,7 +451,9 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         post_mortems: [],
         closed_at: null,
         measures_judged: false,
+        positions: [],
       }
+      moveTo(state, state.workItems[event.work_item_id]!, event.at, event)
       if (event.session_id) takeUp(state, state.workItems[event.work_item_id]!, event.session_id, event.at, true)
       break
     }
@@ -479,6 +498,8 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         if (!event.accepted && event.by === 'owner') item.assumptions = item.assumptions.filter((assumption) => assumption.stage !== event.stage || assumption.step !== event.step)
         const guid = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step)
         if (event.accepted && guid) item.passed_step_guids.push(guid)
+        // A passing verdict moves it on; a rejection that sends the work back moves it back (round 31).
+        moveTo(state, item, event.at, event.next)
         if (event.accepted && guid && event.by === 'owner' && !item.owner_approved_step_guids.includes(guid)) item.owner_approved_step_guids.push(guid)
       }
       break
@@ -546,6 +567,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
           condition_skipped_step_guids: item.condition_skipped_step_guids.filter((guid) => kept.has(guid)),
           last_update: { from_version: event.from_version, to_version: event.to_version },
         })
+        moveTo(state, item, event.at, event.resumes_at)
       }
       break
     }
@@ -568,6 +590,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
           item.stage = event.next.stage
           item.step = event.next.step
           item.gates_done = event.done
+          moveTo(state, item, event.at, event.next)
         }
       }
       break
@@ -592,6 +615,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
           skipped_step_guids: item.skipped_step_guids.filter((guid) => kept.has(guid)),
           condition_skipped_step_guids: item.condition_skipped_step_guids.filter((guid) => kept.has(guid)),
         })
+        moveTo(state, item, event.at, event.goes_back.to)
       }
       break
     }
@@ -732,6 +756,41 @@ function useStagingWords(state: ProjectState, event: ChangeStaged, change: strin
   for (const line of new Set([...(event.words_used ?? []), event.owner_words])) used[line] = [...(state.stagingWordsUsed[line] ?? [])]
   used[event.owner_words]!.push({ change, quote: event.quote ?? '', at: event.quote_at ?? -1 })
   state.stagingWordsUsed = used
+}
+
+/**
+ * The item is at `position` from `at` on (round 31): a step given by numbers only is named by its
+ * GUID in the item's workflow version now. Kept only when it moves to another step.
+ */
+function moveTo(state: ProjectState, item: WorkItemState, at: string, position: { stage: number | null; step: number | null; step_guid?: string }) {
+  const guid = position.stage === null || position.step === null ? null : position.step_guid || stepGuidOfItem(state, item, position.stage, position.step) || null
+  const last = item.positions.at(-1)
+  if (last && last.stage === position.stage && last.step === position.step && last.step_guid === guid) return
+  item.positions.push({ at, stage: position.stage, step: position.step, step_guid: guid })
+}
+
+/** Where the item was at `at`, by its positions (round 31); its first before its start. Undefined for an item with none. */
+export function positionAt(item: Pick<WorkItemState, 'positions'>, at: string): ItemPosition | undefined {
+  const positions = item.positions ?? []
+  return positions.findLast((position) => position.at <= at) ?? positions[0]
+}
+
+/**
+ * The key a step's working time and tokens are kept by (round 31): its GUID, or "stage.step" for a
+ * step without one (the built-in 0.1). Null past the last step.
+ */
+export const stepKeyOf = (position: Pick<ItemPosition, 'stage' | 'step' | 'step_guid'>): string | null =>
+  position.stage === null || position.step === null ? null : (position.step_guid ?? `${position.stage}.${position.step}`)
+
+/**
+ * The item's last step (round 31, Owner's Q10): the last step it was at. For a delivered item, the
+ * step whose passing verdict or skip ended its route; for an abandoned one, the step it stopped at,
+ * or its last passed or skipped step when it was abandoned past the last one. What came on no step,
+ * past the route and after the delivery, counts on it. Null for an item that was never at a step.
+ */
+export function lastStepOf(item: Pick<WorkItemState, 'positions'>): string | null {
+  const last = (item.positions ?? []).findLast((position) => position.stage !== null)
+  return last ? stepKeyOf(last) : null
 }
 
 function stepGuidOfItem(state: ProjectState, item: WorkItemState, stage: number, step: number) {
