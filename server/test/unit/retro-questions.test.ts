@@ -30,7 +30,7 @@ describe("the retrospective's questions, answered with query_logs", () => {
   })
 
   it('R2: each version applied since, and its items’ measures', () => {
-    const version = ask({ retro, kinds: ['workflow_version'] }).records.at(-1)!
+    const version = ask({ retro, kinds: ['workflow_version'], full: true }).records.at(-1)!
     expect(version.version).toBe('2.0.0')
     expect((version.edits as unknown[]).length).toBeGreaterThan(0)
     const rows = ask({ view: 'measures', versions: ['2.0.0'] }).rows!
