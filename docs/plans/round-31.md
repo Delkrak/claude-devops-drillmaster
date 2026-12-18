@@ -421,24 +421,34 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 Gemini built viewer UI that reads these fields, so their names are kept as given. Unlike the rest
 of this round, this adds data: a working time derived from the recorded events, and the step
 tokens were spent on, which is not recorded today. Owner asked for it after "only expose what we
-already have", so this section is the exception Owner made, and it says where it records more.
+already have", so this section is the exception Owner made. It adds: `step_guid` on token parts
+and reviewer calls (recorded), and `working_seconds` per item, stage and step (derived), also in
+`work_item_status` and in `view: "measures"` rows.
 
 - 🟧 **D20. Working time, derived from the recorded events.** An item's clock runs only while a
   session holds it:
-  - It starts at `work_item_started` or `work_item_resumed`, and pauses at `work_item_stopped`
-    (an explicit stop, or `implicit: 'switched'` when the session took up another item),
-    `work_item_delivered` or `work_item_abandoned`. A resume that took the item over from a
-    session that never stopped it ends the old interval at the resume.
-  - An item still open and held counts up to its latest event. An interval that never got a stop
-    (a crash, a closed terminal) ends at the item's last event in that interval (Q9).
-  - Waiting on an Owner gate or an Owner skip counts as working time while the item is held
-    (Gemini; Q8).
-  - Time is given to the step the item is at, by `step_guid`, so it survives renumbering: the
-    position changes at each passing `gate_verdict` and accepted `step_skip_decided` (its
-    `next`), at an `input_set` with `goes_back`, and at `work_item_updated` (`resumes_at`). A step
-    without a GUID (before GUIDs, the built-in 0.1) is counted under its stage and step numbers.
-    Time after the last gate passed and before delivery (`stage: null`) counts in the item's
-    total only (Q10).
+  - A holding opens at `work_item_started` or `work_item_resumed`; a resume by the session that
+    already holds the item opens no second one.
+  - It closes at the first of: `work_item_stopped` (an explicit stop, or `implicit: 'switched'`
+    when the session took up another item), `work_item_delivered`, `work_item_abandoned`, or the
+    holding session's `SessionEnd` trace.
+  - When another take-up comes first (a resume with `took_over_from`, after a crash or a closed
+    terminal with no SessionEnd), the holding closes at the holder session's last own event on
+    the item: its traces and its calls of Drillmaster's tools. Background records never stretch
+    it: `tokens_used`, `reviewer_used`, `measures_judged`, `late_measures_judged` and Owner-words
+    judgements are not the session's own (Q9).
+  - An item still open and held counts up to the holder's last own event on it.
+  - A session that stays open but idle still holds the item, so waiting on an Owner gate or an
+    Owner skip overnight counts as working time (Gemini; Q8). A stop or a switch pauses it.
+  - Time is given to the step the item is at. Its position changes at a passing `gate_verdict`
+    and an accepted `step_skip_decided` (their `next`), at an `input_set` with `goes_back`, and
+    at `work_item_updated` (`resumes_at`); it starts at `work_item_started`'s `stage`/`step`.
+    Events that give numbers only are mapped to the step's GUID in the item's workflow version
+    at that moment (the start's `workflow_version`, changed by each `work_item_updated`), so
+    the time survives renumbering. A step without a GUID (before GUIDs, the built-in 0.1) is
+    counted under its stage and step numbers. A step the item sits on for the moment before its
+    condition skip is recorded gets those seconds.
+  - Past the last step (`done`, `next.stage` null) until delivery: the item's total only (Q10).
   - Rolled up per step (revisits included), per stage (the sum of its steps), and for the item,
     in whole seconds: `working_seconds`. Computed from the events alone, so it holds for every
     item, old ones included.
@@ -448,19 +458,29 @@ already have", so this section is the exception Owner made, and it says where it
     reply was made (the reply's `at` against the item's positions, D20), and each part gets
     `step_guid?: string | null` (null: on the item, at no step, such as before delivery after the
     last gate). The fold keeps each item's positions over time in `WorkItemState` for this, made
-    by the same rules as D20.
+    by the same rules as D20. Subagents' replies are booked by their parent session
+    (`sessionItemAt`), so they split by step too.
   - `reviewer_used` gets `step_guid?` for the reviews of one step: a gate review
     (`GATE_REVIEW_KIND`) and a skip review (`SKIP_REVIEW_KIND`), from the step they judge; and a
     labels check made at a gate or skip, at that step. Owner-words, measures and stage reviews get
     none: they count in the item total only, as do Agent's replies after delivery (`closed`).
-  - No migration: events written before this have no `step_guid`. An item whose tokens include
-    any reply or call recorded before 0.27.0 gets `cost: null` and `tokens: null` on its stages
-    and steps, never guessed; its item total stays as it is.
-  - `tokens` is the sum of every kind of token (`totalsOf`); `cost` the list-price cost as #69
-    defines it, null when any model's price is unknown.
+  - No migration. An item with any `tokens_used` part or `reviewer_used` written by a
+    Drillmaster before 0.27.0 (by the event's `drillmaster_version`) gets `cost: null` and
+    `tokens: null` on all its stages and steps, never guessed; its item total stays as it is. So
+    an item that a second machine still on 0.26 worked on also comes out null, as it should. On
+    0.27 events a missing `step_guid` is an error in the build, and `null` means "no step".
+  - A step's `tokens` and `cost`: Agent's replies at the step plus Drillmaster's reviews of that
+    step (gate, skip, and labels checks at it). The item total is the sum over its steps, plus
+    what is on no step (replies past the last step, a start's labels check, Owner-words and
+    measures reviews; an Owner-words review booked to two items stays unplaced on both), plus
+    Agent's replies after closing. `tokens` is the sum of every kind of token (`totalsOf`);
+    `cost` the list-price cost as #69 defines it, null when any model's price is unknown.
 - 🟧 **D22. The `WorkItemPage` contract, additive** (`server/src/core/workItemPage.ts`, the server
   side of the viewer's page; Gemini's viewer reads these exact names):
-  - The item: `working_seconds: number`, `measures_judged: boolean` (from `WorkItemState`).
+  - The item: `working_seconds: number`, `measures_judged: boolean`: true when Drillmaster judged
+    the item's measures with a result (a `measures_judged` event with `measured`, or an older
+    judgement); a judgement that failed is false (`WorkItemState.measures_judged` is also true
+    for one that was tried and failed, and keeps that meaning).
   - Each stage and each step: `working_seconds: number`, `cost: number | null`,
     `tokens: number | null`.
   - This round does not touch `server/viewer`: the viewer's `types.ts` and the UI that shows these
@@ -609,17 +629,22 @@ already have", so this section is the exception Owner made, and it says where it
   already in the file.
 - 🟧 **Unit, `working-time.test.ts`:** on the fixture's times: a start to delivery with no stop; a
   stop and a resume (the gap left out); a switch to another item (`implicit: 'switched'`) pauses
-  it; a take-over without a stop ends the old interval at the resume; a crash with no stop ends
-  at the item's last event; an Owner gate waiting overnight while held counts; a revisited step
+  it; a SessionEnd closes it; a crash, then a take-over by another session the next day: the gap
+  is not counted, the holding ends at the holder's last own event, and a `tokens_used` or
+  `measures_judged` after it does not stretch it; an Owner gate waiting overnight with the
+  session still open counts; a resume by the holding session opens no second interval; positions
+  from numbers-only events map to GUIDs in the item's version, before and after an update; a revisited step
   (rejection, `goes_back`) sums; a step renumbered by `work_item_updated` keeps its time by GUID;
   time after the last gate passed counts in the item only; stages sum their steps; the item total
   equals the held intervals.
 - 🟧 **Unit, `token-booking.test.ts`:** replies before, at and after a gate verdict split into parts
   of the right steps; a reply after the last gate and before delivery gets `step_guid: null`; a
-  gate review and a skip review record their step, a measures review none; an item with any
-  tokens recorded before 0.27.0 gives `cost: null` and `tokens: null` per stage and step and keeps
-  its item total; per-step tokens sum to the item's tokens before closing.
-- 🟧 **API, `work-item-page.test.ts`** (`viewer-api.test.ts`): the page JSON has `working_seconds`
+  gate review and a skip review record their step, a measures review none; a subagent's replies
+  split by step; an item with any token event written by a Drillmaster before 0.27.0 (also by a
+  second machine) gives `cost: null` and `tokens: null` per stage and step and keeps its item
+  total; the item total equals the sum over steps, plus what is on no step, plus what came
+  after closing; `measures_judged` is false after a failed judgement.
+- 🟧 **Unit, `test/unit/work-item-page.test.ts`, and API `viewer-api.test.ts`:** the page JSON has `working_seconds`
   and `measures_judged` on the item, and `working_seconds`, `cost`, `tokens` on every stage and
   step, with these exact names; `work_item_status` has `working_seconds` and `steps`.
 - 🟧 **Contract tests:** `markdown-descriptions.test.ts` and the tool-list tests include the new
