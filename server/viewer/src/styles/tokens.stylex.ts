@@ -57,6 +57,11 @@ export const colors = stylex.defineVars({
   diffRemovedBg: '#fee2e2',
   diffRemovedTint: '#fef2f2',
   diffRemovedBorder: '#fca5a5',
+  /** Cool slate highlight for changed blocks (never sand). */
+  diffChangedTint: '#f1f5f9',
+  diffChangedBorder: '#cbd5e1',
+  /** Search query match highlight. */
+  searchMarkBg: '#fef08a',
 })
 
 export const space = stylex.defineVars({

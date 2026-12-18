@@ -84,7 +84,17 @@ if (waiting) {
   const addQueuedOrActive = (issueNum, kind, stageN, stepN, activeInStage) => {
     const id = `wi_demo_${issueNum}`
     events.push(
-      mk({ type: 'work_item_started', work_item_id: id, issue: `#${issueNum}`, description: `Demo item #${issueNum} (${kind})`, workflow_version: baseVersion, token_hash: id, stage: 1, step: 1 }),
+      mk({
+        type: 'work_item_started',
+        work_item_id: id,
+        issue: `#${issueNum}`,
+        description: `Demo item #${issueNum} (${kind})`,
+        workflow_version: baseVersion,
+        drillmaster_version: '0.26.0',
+        token_hash: id,
+        stage: 1,
+        step: 1,
+      }),
       mk({ type: 'input_set', work_item_id: id, stage: null, step: null, name: 'kind', value: kind, by: 'agent' }),
     )
     if (stageN > 1) {
@@ -112,7 +122,192 @@ if (waiting) {
   // Stage 5 (hand over): 2 waiting + 0 in progress (hollow hub)
   addQueuedOrActive(n++, 'feature', 5, 1, false)
   addQueuedOrActive(n++, 'bug', 5, 1, false)
+
+  // Seed realistic 0.26.0 token usage + reviewer calls for every demo active/waiting item (#9-#25).
+  const demoStarts = events.filter((event) => event.type === 'work_item_started' && event.work_item_id.startsWith('wi_demo_'))
+  demoStarts.forEach((started, idx) => {
+    const wid = started.work_item_id
+    const tAt = new Date(nowBase + seq++ * 1000).toISOString()
+    const scale = 0.35 + ((idx * 7) % 10) * 0.14
+    const opusReplies = Math.max(1, Math.round(5 * scale))
+    const sonnetReplies = idx % 2 === 0 ? Math.max(1, Math.round(2 * scale)) : 0
+    const usage = [
+      {
+        model: 'claude-opus-5-5',
+        speed: 'standard',
+        replies: opusReplies,
+        input: Math.round(1200 * scale),
+        output: Math.round(5400 * scale),
+        cache_read: Math.round(160_000 * scale),
+        cache_write_5m: Math.round(14_000 * scale),
+        cache_write_1h: 0,
+        web_search_requests: 0,
+      },
+      ...(sonnetReplies > 0
+        ? [
+            {
+              model: 'claude-sonnet-5-5',
+              speed: 'standard',
+              replies: sonnetReplies,
+              input: Math.round(420 * scale),
+              output: Math.round(1800 * scale),
+              cache_read: Math.round(44_000 * scale),
+              cache_write_5m: Math.round(5_200 * scale),
+              cache_write_1h: 0,
+              web_search_requests: 0,
+            },
+          ]
+        : []),
+    ]
+    events.push(
+      mk({
+        type: 'tokens_used',
+        session_id: `demo_sess_${wid}`,
+        transcript: 'session',
+        read: { from: 0, offset: 3000 + idx * 400, inode: 10 + idx, size: 3000 + idx * 400 },
+        work_item_id: wid,
+        parts: [{ work_item_id: wid, closed: false, first_at: started.at, last_at: tAt, usage }],
+      }),
+    )
+    if (idx % 2 === 0) {
+      events.push(
+        mk({
+          type: 'reviewer_used',
+          kind: 'gate',
+          work_item_ids: [wid],
+          usage: [
+            {
+              model: 'claude-sonnet-5-5',
+              speed: 'standard',
+              replies: 1 + (idx % 3),
+              input: Math.round(2400 * scale),
+              output: Math.round(620 * scale),
+              cache_read: Math.round(12_000 * scale),
+              cache_write_5m: Math.round(1_800 * scale),
+              cache_write_1h: 0,
+              web_search_requests: 0,
+            },
+          ],
+          unknown_attempts: 0,
+          failed: false,
+        }),
+      )
+    }
+  })
 }
+
+// Seed realistic 0.26.0 token usage + reviewer calls for every delivered fixture item (#1-#8)
+// so Work Item detail, Measures, and Work Items list all show realistic pricing in dev preview.
+const fixtureStarts = events.filter((event) => event.type === 'work_item_started' && !event.work_item_id.startsWith('wi_demo_'))
+fixtureStarts.forEach((started, idx) => {
+  started.drillmaster_version = '0.26.0'
+  const wid = started.work_item_id
+  const delivered = events.find((event) => event.type === 'work_item_delivered' && event.work_item_id === wid)
+  const closeAt = delivered?.at ?? started.at
+  const afterAt = new Date(Date.parse(closeAt) + 95_000).toISOString()
+  const scale = 0.65 + ((idx * 5 + 2) % 9) * 0.12
+  const parts = [
+    {
+      work_item_id: wid,
+      closed: false,
+      first_at: started.at,
+      last_at: closeAt,
+      usage: [
+        {
+          model: 'claude-opus-5-5',
+          speed: 'standard',
+          replies: Math.max(4, Math.round(9 * scale)),
+          input: Math.round(1900 * scale),
+          output: Math.round(9600 * scale),
+          cache_read: Math.round(265_000 * scale),
+          cache_write_5m: Math.round(24_000 * scale),
+          cache_write_1h: 0,
+          web_search_requests: 0,
+        },
+        {
+          model: 'claude-haiku-5-5',
+          speed: 'standard',
+          replies: Math.max(2, Math.round(3 * scale)),
+          input: Math.round(780 * scale),
+          output: Math.round(1320 * scale),
+          cache_read: Math.round(31_000 * scale),
+          cache_write_5m: Math.round(3_600 * scale),
+          cache_write_1h: 0,
+          web_search_requests: 0,
+        },
+      ],
+    },
+    ...(idx === fixtureStarts.length - 1
+      ? [
+          {
+            work_item_id: wid,
+            closed: true,
+            first_at: afterAt,
+            last_at: afterAt,
+            usage: [
+              { model: 'claude-opus-5-5', speed: 'standard', replies: 1, input: 110, output: 920, cache_read: 42_500, cache_write_5m: 1_800, cache_write_1h: 0, web_search_requests: 0 },
+            ],
+          },
+        ]
+      : []),
+  ]
+  events.push(
+    {
+      id: `demo_tokens_${idx + 1}_agent`,
+      at: closeAt,
+      type: 'tokens_used',
+      session_id: `demo_sess_${idx + 1}`,
+      transcript: 'session',
+      read: { from: 0, offset: 6000 + idx * 700, inode: 100 + idx, size: 6000 + idx * 700 },
+      work_item_id: wid,
+      parts,
+    },
+    {
+      id: `demo_tokens_${idx + 1}_rev_gate`,
+      at: closeAt,
+      type: 'reviewer_used',
+      kind: 'gate',
+      work_item_ids: [wid],
+      usage: [
+        {
+          model: 'claude-sonnet-5-5',
+          speed: 'standard',
+          replies: 2 + (idx % 2),
+          input: Math.round(3900 * scale),
+          output: Math.round(1050 * scale),
+          cache_read: Math.round(22_000 * scale),
+          cache_write_5m: Math.round(2_800 * scale),
+          cache_write_1h: 0,
+          web_search_requests: 0,
+        },
+      ],
+      unknown_attempts: 0,
+      failed: false,
+    },
+    {
+      id: `demo_tokens_${idx + 1}_rev_measures`,
+      at: afterAt,
+      type: 'reviewer_used',
+      kind: 'measures',
+      work_item_ids: [wid],
+      usage: [
+        {
+          model: 'claude-haiku-5-5',
+          speed: 'standard',
+          replies: 1,
+          input: Math.round(2400 * scale),
+          output: Math.round(390 * scale),
+          cache_read: Math.round(7_600 * scale),
+          cache_write_5m: 0,
+          cache_write_1h: 0,
+          web_search_requests: 0,
+        },
+      ],
+      unknown_attempts: 0,
+      failed: false,
+    },
+  )
+})
 
 if (staged) {
   const latestWorkflow = [...events].reverse().find((event) => event.type === 'workflow_changed')?.workflow

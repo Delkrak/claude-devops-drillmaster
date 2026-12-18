@@ -5,6 +5,7 @@
 import * as stylex from '@stylexjs/stylex'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { AfterMeasure, WorkflowPageMeasure } from '../../types'
+import { HighlightText } from '../../ui/HighlightText'
 import { Markdown } from '../../ui/Markdown'
 import { TextDiff } from '../../ui/TextDiff'
 import type { MeasureTone } from '../../ui/workflow/marks'
@@ -69,15 +70,12 @@ const styles = stylex.create({
   },
   rowNew: {
     backgroundColor: colors.diffAddedTint,
-    boxShadow: `inset 3px 0 0 ${colors.diffAdded}`,
   },
   rowChanged: {
-    backgroundColor: colors.surface,
-    boxShadow: `inset 3px 0 0 ${colors.line}`,
+    backgroundColor: colors.diffChangedTint,
   },
   rowRemoved: {
     backgroundColor: colors.diffRemovedTint,
-    boxShadow: `inset 3px 0 0 ${colors.diffRemoved}`,
   },
   pillCol: {
     display: 'flex',
@@ -242,10 +240,12 @@ export function MeasuresCard({
   measures,
   removed = [],
   changesOnly = false,
+  highlight,
 }: {
   measures: readonly (ShownMeasureDef | AfterMeasure)[]
   removed?: readonly WorkflowPageMeasure[]
   changesOnly?: boolean
+  highlight?: string
 }) {
   const live = changesOnly ? measures.filter((m) => Boolean(m.mark)) : measures
   if (live.length === 0 && removed.length === 0) return null
@@ -279,30 +279,27 @@ export function MeasuresCard({
               )}
             >
               <div {...stylex.props(styles.pillCol)}>
-                <span {...stylex.props(styles.pill, styles[tone])}>{measure.short}</span>
-                {!measure.show && (
-                  <span
-                    data-tip="Defined on the workflow, but hidden from Overview cards and stage marks"
-                    tabIndex={0}
-                    {...stylex.props(styles.hiddenTag)}
-                  >
-                    hidden
-                  </span>
-                )}
+                <span {...stylex.props(styles.pill, styles[tone])}>
+                  <HighlightText text={measure.short} query={highlight} />
+                </span>
               </div>
               <div {...stylex.props(styles.body)}>
                 <div {...stylex.props(styles.titleLine)}>
-                  <h3 {...stylex.props(styles.name)}>{measure.name}</h3>
-                  {measure.mark && (
+                  <h3 {...stylex.props(styles.name)}>
+                    <HighlightText text={measure.name} query={highlight} />
+                  </h3>
+                  {!measure.show && (
                     <span
-                      data-testid="measure-mark"
-                      {...stylex.props(
-                        styles.mark,
-                        measure.mark === 'new' && styles.markNew,
-                        measure.mark === 'changed' && styles.markChanged,
-                      )}
+                      data-tip="Defined on the workflow with show: false — kept for historical records, hidden from Overview cards and stage marks"
+                      tabIndex={0}
+                      {...stylex.props(styles.hiddenTag)}
                     >
-                      {measure.mark}
+                      hidden from overview
+                    </span>
+                  )}
+                  {measure.mark === 'new' && (
+                    <span data-testid="measure-mark" {...stylex.props(styles.mark, styles.markNew)}>
+                      new
                     </span>
                   )}
                 </div>
@@ -319,9 +316,9 @@ export function MeasuresCard({
                   </div>
                 )}
                 {defChanged && was ? (
-                  <TextDiff before={was.definition} after={measure.definition} fullWidth testId="measure-diff" />
+                  <TextDiff before={was.definition} after={measure.definition} fullWidth testId="measure-diff" highlight={highlight} />
                 ) : (
-                  <Markdown text={measure.definition} fullWidth />
+                  <Markdown text={measure.definition} fullWidth highlight={highlight} />
                 )}
               </div>
             </li>
@@ -336,17 +333,21 @@ export function MeasuresCard({
               {...stylex.props(styles.row, (live.length > 0 || index > 0) && styles.rowDivider, styles.rowRemoved)}
             >
               <div {...stylex.props(styles.pillCol)}>
-                <span {...stylex.props(styles.pill, styles[tone])}>{measure.short}</span>
+                <span {...stylex.props(styles.pill, styles[tone])}>
+                  <HighlightText text={measure.short} query={highlight} />
+                </span>
               </div>
               <div {...stylex.props(styles.body)}>
                 <div {...stylex.props(styles.titleLine)}>
-                  <h3 {...stylex.props(styles.name, styles.removedText)}>{measure.name}</h3>
+                  <h3 {...stylex.props(styles.name, styles.removedText)}>
+                    <HighlightText text={measure.name} query={highlight} />
+                  </h3>
                   <span data-testid="measure-mark" {...stylex.props(styles.mark, styles.markRemoved)}>
                     removed
                   </span>
                 </div>
                 <div {...stylex.props(styles.removedText)}>
-                  <Markdown text={measure.definition} fullWidth />
+                  <Markdown text={measure.definition} fullWidth highlight={highlight} />
                 </div>
               </div>
             </li>

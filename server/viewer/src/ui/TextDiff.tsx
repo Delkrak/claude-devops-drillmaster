@@ -1,12 +1,11 @@
 // Crisp word-level inline diff for staged workflow changes (instructions, policy rules, measure
-// definitions, and verification notes). Uses high-contrast green additions and red deletions,
-// merges tiny connector islands so edits read as clean phrases, and falls back to clear
-// removed/added blocks when a passage is rewritten almost from scratch.
+// definitions, and verification notes). Uses high-contrast green additions and red deletions
+// consistently everywhere, merging tiny connector islands so edits read as clean phrases.
 
 import * as stylex from '@stylexjs/stylex'
 import { Fragment } from 'react'
-import { colors, font, shape, space } from '../styles/tokens.stylex'
-import { Markdown } from './Markdown'
+import { colors, font } from '../styles/tokens.stylex'
+import { highlightString } from './HighlightText'
 
 const styles = stylex.create({
   prose: {
@@ -48,64 +47,6 @@ const styles = stylex.create({
     paddingBlock: '1px',
     boxDecorationBreak: 'clone',
   },
-  rewriteStack: {
-    display: 'grid',
-    rowGap: space.sm,
-    maxWidth: '65ch',
-  },
-  rewriteStackFull: {
-    maxWidth: 'none',
-  },
-  rewriteBlock: {
-    display: 'grid',
-    gridTemplateColumns: '16px minmax(0, 1fr)',
-    columnGap: space.sm,
-    alignItems: 'baseline',
-    paddingBlock: space.sm,
-    paddingInline: space.md,
-    borderRadius: shape.radiusSm,
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    fontFamily: font.sans,
-    fontSize: font.sizeMd,
-    lineHeight: 1.55,
-    whiteSpace: 'pre-wrap',
-    overflowWrap: 'anywhere',
-  },
-  rewriteRemoved: {
-    backgroundColor: colors.diffRemovedTint,
-    borderColor: colors.diffRemovedBorder,
-    borderLeftWidth: '3px',
-    borderLeftColor: colors.diffRemoved,
-    color: colors.diffRemovedInk,
-  },
-  rewriteAdded: {
-    backgroundColor: colors.diffAddedTint,
-    borderColor: colors.diffAddedBorder,
-    borderLeftWidth: '3px',
-    borderLeftColor: colors.diffAdded,
-    color: colors.diffAddedInk,
-    fontWeight: font.weightMedium,
-  },
-  sign: {
-    fontFamily: font.mono,
-    fontWeight: font.weightHeavy,
-    userSelect: 'none',
-  },
-  signRemoved: {
-    color: colors.diffRemoved,
-  },
-  signAdded: {
-    color: colors.diffAdded,
-  },
-  rewriteBody: {
-    minWidth: 0,
-  },
-  struckBody: {
-    textDecoration: 'line-through',
-    textDecorationColor: colors.diffRemoved,
-    color: colors.diffRemovedInk,
-  },
 })
 
 export interface DiffChunk {
@@ -121,7 +62,6 @@ function tokenize(text: string): string[] {
 function lcsDiff(oldTokens: string[], newTokens: string[]): DiffChunk[] {
   const m = oldTokens.length
   const n = newTokens.length
-  // Trim common prefix & suffix for speed and clean boundaries.
   let start = 0
   while (start < m && start < n && oldTokens[start] === newTokens[start]) start++
   let endOld = m - 1
@@ -144,7 +84,6 @@ function lcsDiff(oldTokens: string[], newTokens: string[]): DiffChunk[] {
   } else if (bn === 0 && am > 0) {
     raw.push({ kind: 'del', text: a.join('') })
   } else if (am > 0 && bn > 0) {
-    // Cap DP table size on very long passages to guarantee instant rendering.
     if (am * bn > 160_000) {
       raw.push({ kind: 'del', text: a.join('') })
       raw.push({ kind: 'ins', text: b.join('') })
@@ -194,7 +133,6 @@ function coalesce(chunks: DiffChunk[]): DiffChunk[] {
       merged.push({ ...chunk })
     }
   }
-  // Normalize adjacent del/ins clusters so deletions consistently appear before insertions.
   const ordered: DiffChunk[] = []
   let idx = 0
   while (idx < merged.length) {
@@ -245,26 +183,32 @@ function smoothIslands(chunks: DiffChunk[]): DiffChunk[] {
   return current
 }
 
-/** Compute clean diff chunks and whether the change is a local edit vs a near-complete rewrite. */
-export function computeTextDiff(before: string, after: string): { chunks: DiffChunk[]; isRewrite: boolean } {
+/**
+ * Compute clean inline diff chunks. When two passages share almost no text (<25% unchanged),
+ * collapse incidental 1-word coincidences into a clean inline deletion followed by inline addition
+ * while keeping the exact same inline visual treatment.
+ */
+export function computeTextDiff(before: string, after: string): DiffChunk[] {
   const chunks = smoothIslands(lcsDiff(tokenize(before), tokenize(after)))
   const eqChars = chunks.filter((c) => c.kind === 'eq').reduce((sum, c) => sum + c.text.trim().length, 0)
   const totalChars = Math.max(before.trim().length, after.trim().length, 1)
-  const isRewrite = totalChars >= 40 && eqChars / totalChars < 0.25
-  return { chunks, isRewrite }
+  if (totalChars >= 32 && eqChars / totalChars < 0.25) {
+    return [
+      { kind: 'del', text: before },
+      { kind: 'eq', text: before.includes('\n') || after.includes('\n') ? '\n\n' : ' ' },
+      { kind: 'ins', text: after },
+    ]
+  }
+  return chunks
 }
 
-/**
- * High-contrast inline word diff between `before` and `after`.
- * - For edits that keep structure/context: renders exact deleted words (red) and added words (green) inline.
- * - For near-total rewrites (<25% shared text): renders a crisp red `−` block above a crisp green `+` block.
- */
+/** High-contrast inline word diff between `before` and `after`. */
 export function TextDiff({
   before,
   after,
   fullWidth = false,
   compact = false,
-  forceInline = false,
+  highlight,
   testId = 'text-diff',
 }: {
   before: string
@@ -272,56 +216,42 @@ export function TextDiff({
   fullWidth?: boolean
   compact?: boolean
   forceInline?: boolean
+  highlight?: string
   testId?: string
 }) {
-  const { chunks, isRewrite } = computeTextDiff(before, after)
-
-  if (isRewrite && !forceInline && !compact) {
-    return (
-      <div {...stylex.props(styles.rewriteStack, fullWidth && styles.rewriteStackFull)} data-testid={testId}>
-        <div {...stylex.props(styles.rewriteBlock, styles.rewriteRemoved)} data-diff="del">
-          <span {...stylex.props(styles.sign, styles.signRemoved)} aria-hidden>
-            −
-          </span>
-          <div {...stylex.props(styles.rewriteBody, styles.struckBody)}>
-            <Markdown text={before} fullWidth={fullWidth} />
-          </div>
-        </div>
-        <div {...stylex.props(styles.rewriteBlock, styles.rewriteAdded)} data-diff="ins">
-          <span {...stylex.props(styles.sign, styles.signAdded)} aria-hidden>
-            +
-          </span>
-          <div {...stylex.props(styles.rewriteBody)}>
-            <Markdown text={after} fullWidth={fullWidth} />
-          </div>
-        </div>
-      </div>
-    )
-  }
+  const chunks = computeTextDiff(before, after)
 
   return (
     <p {...stylex.props(styles.prose, fullWidth && styles.proseFullWidth, compact && styles.proseCompact)} data-testid={testId}>
       {chunks.map((chunk, idx) => {
-        if (chunk.kind === 'eq') return <Fragment key={idx}>{chunk.text}</Fragment>
-        // Keep leading/trailing spaces outside highlight pills so highlights sit neatly on words.
-        const match = chunk.text.match(/^(\s*)([\s\S]*?)(\s*)$/)
-        const lead = match?.[1] ?? ''
-        const core = match?.[2] ?? chunk.text
-        const trail = match?.[3] ?? ''
-        if (!core) return <Fragment key={idx}>{chunk.text}</Fragment>
+        if (chunk.kind === 'eq') return <Fragment key={idx}>{highlightString(chunk.text, highlight)}</Fragment>
+        // Render line by line so blank lines / newlines never get highlighted slivers.
+        const lines = chunk.text.split(/(\n+)/)
         return (
           <Fragment key={idx}>
-            {lead}
-            {chunk.kind === 'del' ? (
-              <del {...stylex.props(styles.del)} data-diff="del">
-                {core}
-              </del>
-            ) : (
-              <ins {...stylex.props(styles.ins)} data-diff="ins">
-                {core}
-              </ins>
-            )}
-            {trail}
+            {lines.map((segment, lineIdx) => {
+              if (!segment || /^\n+$/.test(segment)) return <Fragment key={lineIdx}>{segment}</Fragment>
+              const match = segment.match(/^([ \t]*)([\s\S]*?)([ \t]*)$/)
+              const lead = match?.[1] ?? ''
+              const core = match?.[2] ?? segment
+              const trail = match?.[3] ?? ''
+              if (!core) return <Fragment key={lineIdx}>{segment}</Fragment>
+              return (
+                <Fragment key={lineIdx}>
+                  {lead}
+                  {chunk.kind === 'del' ? (
+                    <del {...stylex.props(styles.del)} data-diff="del">
+                      {highlightString(core, highlight)}
+                    </del>
+                  ) : (
+                    <ins {...stylex.props(styles.ins)} data-diff="ins">
+                      {highlightString(core, highlight)}
+                    </ins>
+                  )}
+                  {trail}
+                </Fragment>
+              )
+            })}
           </Fragment>
         )
       })}

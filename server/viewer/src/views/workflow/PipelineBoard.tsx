@@ -2,6 +2,8 @@ import * as stylex from '@stylexjs/stylex'
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import { stopKindOf, type StopKind } from '../../ui/workflow/marks'
+import { ConditionTags } from '../../ui/LabelTag'
+import { hashCondition } from '../labelWords'
 import { conditionTokensOf } from './StageWalk'
 import { GateStop, TrackRail, trackSpecsOf } from './StepProcess'
 
@@ -42,6 +44,8 @@ export interface PipelineStageItem {
   collapsedLeft?: ReactNode
   collapsedRight?: ReactNode
   onShowStage?: () => void
+  /** Optional quiet sub-line rendered directly underneath the stage name (e.g. stage working time & cost). */
+  sub?: ReactNode
   waitingRow?: {
     count: number
     tip: string
@@ -91,6 +95,12 @@ const styles = stylex.create({
     letterSpacing: '0.09em',
     textTransform: 'uppercase',
   },
+  headLeft: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    gap: space.md,
+  },
   headCenter: {
     justifySelf: 'center',
     textAlign: 'center',
@@ -100,23 +110,38 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'flex-end',
+    gap: space.md,
   },
   toggleAllBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '5px',
+    height: '26px',
     fontFamily: font.sans,
-    fontSize: '11px',
+    fontSize: '11.5px',
     fontWeight: font.weightBold,
-    letterSpacing: '0.02em',
+    letterSpacing: '0.01em',
     textTransform: 'none',
     color: { default: colors.dim, ':hover': colors.line },
-    backgroundColor: { default: colors.surface, ':hover': colors.ground },
+    backgroundColor: { default: colors.ground, ':hover': colors.surface },
     borderWidth: shape.borderWidth,
     borderStyle: 'solid',
     borderColor: { default: colors.rule, ':hover': colors.panelRule },
+    boxShadow: { default: 'none', ':hover': '0 1px 2px rgb(23 26 24 / 0.10)' },
     borderRadius: '12px',
-    paddingBlock: '2px',
-    paddingInline: space.sm,
+    paddingInline: '9px',
     cursor: 'pointer',
     whiteSpace: 'nowrap',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+    outlineOffset: '1px',
+  },
+  toggleAllSvg: {
+    display: 'block',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: '1.6px',
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
   },
   stageGroup: {
     position: 'relative',
@@ -127,7 +152,9 @@ const styles = stylex.create({
   stageGroupCollapsible: {
     cursor: 'pointer',
     userSelect: 'none',
-    backgroundColor: { default: 'transparent', ':hover': colors.surfaceBand },
+    position: 'relative',
+    zIndex: { default: 0, ':hover': 1 },
+    boxShadow: { default: 'none', ':hover': `inset 3px 0 0 0 ${colors.panelRule}` },
   },
   stageRow: {
     display: 'grid',
@@ -151,6 +178,9 @@ const styles = stylex.create({
     gap: space.sm,
     justifySelf: 'start',
     minWidth: 0,
+  },
+  stageColCompact: {
+    paddingBlock: 0,
   },
   stageToggleBtn: {
     display: 'inline-flex',
@@ -183,10 +213,10 @@ const styles = stylex.create({
     height: '20px',
     minWidth: '28px',
     color: colors.dim,
-    backgroundColor: colors.surfaceBand,
+    backgroundColor: colors.surface,
     borderWidth: shape.borderWidth,
     borderStyle: 'solid',
-    borderColor: colors.rule,
+    borderColor: colors.panelRule,
     borderRadius: '4px',
     paddingInline: '5px',
     fontVariantNumeric: 'tabular-nums',
@@ -209,8 +239,8 @@ const styles = stylex.create({
     marginBlock: '-2px',
     marginInline: '-6px',
     borderWidth: 0,
-    backgroundColor: { default: 'transparent', ':hover': colors.surface },
-    boxShadow: { default: 'none', ':hover': `0 0 0 1px ${colors.rule}` },
+    backgroundColor: { default: 'transparent', ':hover': colors.surfaceBand },
+    boxShadow: { default: 'none', ':hover': `0 0 0 1px ${colors.panelRule}` },
     fontFamily: font.sans,
     color: colors.line,
     cursor: 'pointer',
@@ -224,18 +254,42 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: space.sm,
   },
-  stageNameBtnOnWhite: {
-    backgroundColor: { default: 'transparent', ':hover': colors.surfaceBand },
-    boxShadow: { default: 'none', ':hover': `0 0 0 1px ${colors.panelRule}` },
-  },
   stageOpenAnchor: {
     position: 'absolute',
     top: 0,
     left: space.xl,
-    height: '48px',
+    minHeight: '48px',
     zIndex: 2,
     display: 'flex',
-    alignItems: 'center',
+    flexDirection: 'column',
+    justifyContent: 'center',
+  },
+  stageOpenAnchorWithSub: {
+    paddingTop: '12px',
+    justifyContent: 'flex-start',
+  },
+  stageColWrap: {
+    display: 'flex',
+    flexDirection: 'column',
+    justifyContent: 'center',
+    paddingBlock: '10px',
+    minWidth: 0,
+  },
+  stageSub: {
+    paddingLeft: '36px',
+    marginTop: '2px',
+    fontSize: '12px',
+    fontWeight: font.weightMedium,
+    fontVariantNumeric: 'tabular-nums',
+    color: colors.dim,
+    lineHeight: 1.3,
+    whiteSpace: 'nowrap',
+  },
+  stageSubCollapsible: {
+    paddingLeft: '58px',
+  },
+  stepRowSingleWithSub: {
+    minHeight: '60px',
   },
   leftBadges: {
     display: 'flex',
@@ -438,10 +492,10 @@ const styles = stylex.create({
     height: '20px',
     minWidth: '32px',
     color: colors.dim,
-    backgroundColor: colors.surfaceBand,
+    backgroundColor: colors.surface,
     borderWidth: shape.borderWidth,
     borderStyle: 'solid',
-    borderColor: colors.rule,
+    borderColor: colors.panelRule,
     borderRadius: '4px',
     paddingInline: '5px',
     fontVariantNumeric: 'tabular-nums',
@@ -467,8 +521,8 @@ const styles = stylex.create({
     marginBlock: '-2px',
     marginInline: '-6px',
     borderWidth: 0,
-    backgroundColor: { default: 'transparent', ':hover': colors.surface },
-    boxShadow: { default: 'none', ':hover': `0 0 0 1px ${colors.rule}` },
+    backgroundColor: { default: 'transparent', ':hover': colors.surfaceBand },
+    boxShadow: { default: 'none', ':hover': `0 0 0 1px ${colors.panelRule}` },
     fontFamily: font.sans,
     fontSize: '15px',
     fontWeight: font.weightHeavy,
@@ -484,10 +538,6 @@ const styles = stylex.create({
     position: 'relative',
     top: '-1px',
   },
-  stepNameBtnOnWhite: {
-    backgroundColor: { default: 'transparent', ':hover': colors.surfaceBand },
-    boxShadow: { default: 'none', ':hover': `0 0 0 1px ${colors.panelRule}` },
-  },
   stepNameFaded: {
     color: { default: colors.dim, ':hover': colors.line },
     fontWeight: font.weightMedium,
@@ -496,36 +546,6 @@ const styles = stylex.create({
   stepNameAhead: {
     color: { default: colors.dim, ':hover': colors.line },
     fontWeight: font.weightMedium,
-  },
-  condGroup: {
-    display: 'inline-flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: '3px',
-  },
-  stepNoteChip: {
-    fontFamily: font.sans,
-    fontSize: '10.5px',
-    fontWeight: font.weightMedium,
-    color: colors.dim,
-    opacity: 0.78,
-    backgroundColor: colors.ground,
-    borderRadius: '4px',
-    paddingInline: '5px',
-    paddingBlock: '0px',
-    lineHeight: 1.5,
-    whiteSpace: 'nowrap',
-  },
-  stepNoteNegated: {
-    borderWidth: '1px',
-    borderStyle: 'dashed',
-    borderColor: colors.rule,
-  },
-  condJoin: {
-    fontFamily: font.sans,
-    fontSize: '10px',
-    fontWeight: font.weightMedium,
-    color: colors.notReached,
   },
   stepStatusNote: {
     paddingLeft: '42px',
@@ -618,6 +638,8 @@ export function PipelineBoard({
   openStages,
   onToggleStage,
   onToggleAllStages,
+  headerLeft,
+  headerRight,
   testId,
   ariaLabel,
 }: {
@@ -627,6 +649,8 @@ export function PipelineBoard({
   openStages?: ReadonlySet<string>
   onToggleStage?: (guid: string) => void
   onToggleAllStages?: () => void
+  headerLeft?: ReactNode
+  headerRight?: ReactNode
   testId: string
   ariaLabel: string
 }) {
@@ -635,12 +659,26 @@ export function PipelineBoard({
   return (
     <div data-testid={testId} role="group" aria-label={ariaLabel} {...stylex.props(styles.card)}>
       <div {...stylex.props(styles.head)}>
-        <span aria-hidden />
+        <div {...stylex.props(styles.headLeft)}>{headerLeft}</div>
         <span aria-hidden {...stylex.props(styles.headCenter)}>Workflow</span>
         <div {...stylex.props(styles.headRight)}>
+          {headerRight}
           {collapsible && onToggleAllStages && stages.length > 0 && (
             <button type="button" data-testid="toggle-all-stages" onClick={onToggleAllStages} {...stylex.props(styles.toggleAllBtn)}>
-              {allOpen ? 'collapse all' : 'expand all'}
+              <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden {...stylex.props(styles.toggleAllSvg)}>
+                {allOpen ? (
+                  <>
+                    <path d="M4 2.5 L7 5.5 L10 2.5" />
+                    <path d="M4 11.5 L7 8.5 L10 11.5" />
+                  </>
+                ) : (
+                  <>
+                    <path d="M4 5 L7 2 L10 5" />
+                    <path d="M4 9 L7 12 L10 9" />
+                  </>
+                )}
+              </svg>
+              <span>{allOpen ? 'collapse all' : 'expand all'}</span>
             </button>
           )}
         </div>
@@ -651,8 +689,9 @@ export function PipelineBoard({
         const toggle = () => onToggleStage?.(stage.guid)
         const trackSpecs = trackSpecsOf(stage.steps.map((step) => ({ kind: 'step' as const, step })))
 
+        const hasStageSub = isOpen && Boolean(stage.sub)
         const stageHeading = (
-          <div {...stylex.props(styles.stageCol)}>
+          <div {...stylex.props(styles.stageCol, hasStageSub && styles.stageColCompact)}>
             {collapsible && (
               <button
                 type="button"
@@ -679,7 +718,7 @@ export function PipelineBoard({
                   event.stopPropagation()
                   stage.onShowStage!()
                 }}
-                {...stylex.props(styles.stageNameBtn, !collapsible && styles.stageNameBtnOnWhite)}
+                {...stylex.props(styles.stageNameBtn)}
               >
                 <span {...stylex.props(styles.stageNum)}>{String(stage.n).padStart(2, '0')}</span>
                 <span {...stylex.props(styles.stageName)}>{stage.name}</span>
@@ -736,13 +775,13 @@ export function PipelineBoard({
             {stage.steps.map((step, index) => {
               const spec = trackSpecs[index]!
               const kind = stopKindOf(step)
-              const stopTip = step.when ? `${STOP_TIPS[kind]}: ${step.when}` : STOP_TIPS[kind]
+              const stopTip = step.when ? `${STOP_TIPS[kind]}: ${hashCondition(step.when)}` : STOP_TIPS[kind]
               const isMain = spec.mode === 'main' || spec.mode === 'removed'
               const isSiding = spec.mode === 'siding'
               const isForkTop = spec.mode === 'alt-first' || spec.mode === 'alt-mid'
               const isBranch = spec.mode === 'alt-first' || spec.mode === 'alt-mid' || spec.mode === 'alt-last'
               const condTokens = conditionTokensOf(step, isBranch)
-              const condTip = step.when ? `only when ${step.when}` : undefined
+              const condTip = step.when ? `only when ${hashCondition(step.when)}` : undefined
               const isSkipped = step.status === 'skipped'
               const isAhead = step.status === 'ahead'
 
@@ -771,6 +810,7 @@ export function PipelineBoard({
                     styles.stepRow,
                     isSiding && styles.stepRowSiding,
                     spec.mode === 'alt-last' && styles.stepRowAltLast,
+                    hasStageSub && stage.steps.length <= 1 && styles.stepRowSingleWithSub,
                   )}
                 >
                   <div {...stylex.props(styles.leftCell, isMain && styles.leftCellMain, isForkTop && styles.leftCellFork, isSiding && styles.leftCellSiding)}>
@@ -817,7 +857,6 @@ export function PipelineBoard({
                         }}
                         {...stylex.props(
                           styles.stepNameBtn,
-                          !collapsible && styles.stepNameBtnOnWhite,
                           isSkipped && styles.stepNameFaded,
                           isAhead && styles.stepNameAhead,
                         )}
@@ -827,21 +866,7 @@ export function PipelineBoard({
                         </span>
                         <span {...stylex.props(styles.stepNameText)}>{step.name}</span>
                       </button>
-                      {condTokens.length > 0 && (
-                        <span data-testid="step-note" data-tip={condTip} {...stylex.props(styles.condGroup)}>
-                          {condTokens.map((token, idx) =>
-                            token.kind === 'join' ? (
-                              <span key={idx} {...stylex.props(styles.condJoin)}>
-                                {token.label}
-                              </span>
-                            ) : (
-                              <span key={idx} {...stylex.props(styles.stepNoteChip, token.negated && styles.stepNoteNegated)}>
-                                {token.label}
-                              </span>
-                            ),
-                          )}
-                        </span>
-                      )}
+                      {condTokens.length > 0 && <ConditionTags tokens={condTokens} tip={condTip} testId="step-note" />}
                     </div>
                     {step.statusNote && (
                       <span {...stylex.props(styles.stepStatusNote, step.statusNote.tone === 'sand' && styles.stepStatusSand)}>
@@ -862,12 +887,26 @@ export function PipelineBoard({
             data-testid={stage.testId ?? (collapsible ? 'stage-row' : 'route-stage')}
             aria-label={`stage ${stage.n}, ${stage.name}${stage.when ? `, only when ${stage.when}` : ''}`}
             onClick={collapsible ? toggle : undefined}
-            {...stylex.props(styles.stageGroup, collapsible && styles.stageGroupCollapsible)}
+            {...stylex.props(
+              styles.stageGroup,
+              collapsible && styles.stageGroupCollapsible,
+            )}
           >
             {!isOpen ? (
               <div {...stylex.props(styles.stageRow)}>
                 <div {...stylex.props(styles.rowLeft)}>
-                  {stageHeading}
+                  {stage.sub ? (
+                    <div {...stylex.props(styles.stageColWrap)}>
+                      <div {...stylex.props(styles.stageCol, styles.stageColCompact)}>
+                        {stageHeading.props.children}
+                      </div>
+                      <div data-testid="stage-metrics" {...stylex.props(styles.stageSub, collapsible && styles.stageSubCollapsible)}>
+                        {stage.sub}
+                      </div>
+                    </div>
+                  ) : (
+                    stageHeading
+                  )}
                   {stage.collapsedLeft && <div {...stylex.props(styles.leftBadges)}>{stage.collapsedLeft}</div>}
                 </div>
 
@@ -880,8 +919,16 @@ export function PipelineBoard({
               </div>
             ) : (
               <>
-                <div data-testid={!collapsible ? 'route-stage-marker' : undefined} {...stylex.props(styles.stageOpenAnchor)}>
+                <div
+                  data-testid={!collapsible ? 'route-stage-marker' : undefined}
+                  {...stylex.props(styles.stageOpenAnchor, hasStageSub && styles.stageOpenAnchorWithSub)}
+                >
                   {stageHeading}
+                  {stage.sub && (
+                    <div data-testid="stage-metrics" {...stylex.props(styles.stageSub, collapsible && styles.stageSubCollapsible)}>
+                      {stage.sub}
+                    </div>
+                  )}
                 </div>
                 <div data-testid={collapsible ? 'stage-expanded' : undefined}>{stepsList}</div>
               </>

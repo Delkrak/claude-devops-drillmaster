@@ -8,11 +8,14 @@ import { api, usePolled } from '../api'
 import { href } from '../router'
 import { colors, font, shape, space } from '../styles/tokens.stylex'
 import type { WorkflowPage, WorkflowPagePolicy } from '../types'
+import { ActionBar, type ActionBarJumpItem } from '../ui/ActionBar'
+import { HighlightText } from '../ui/HighlightText'
 import { Loading } from '../ui/Loading'
 import { Markdown } from '../ui/Markdown'
 import { Shell } from '../ui/Shell'
 import { ProjectNav, stagedIndicatorOf } from './ProjectNav'
 import { StepHistoryModal } from './workflow/StepHistoryModal'
+import { ToolCapturesCard } from './workflow/ToolCapturesCard'
 
 const anchored = `calc(${shape.headerHeight} + 16px)`
 const hairline = { borderTopWidth: shape.borderWidth, borderTopStyle: 'solid', borderTopColor: colors.rule } as const
@@ -34,115 +37,6 @@ const styles = stylex.create({
     fontFamily: font.sans,
     fontSize: font.sizeSm,
     margin: 0,
-  },
-  indexNav: {
-    display: 'grid',
-    rowGap: space.sm,
-    backgroundColor: colors.surface,
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: colors.rule,
-    borderRadius: shape.radiusLg,
-    boxShadow: shape.shadow,
-    paddingBlock: space.md,
-    paddingInline: space.lg,
-  },
-  indexHeader: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: space.md,
-  },
-  indexHeading: {
-    margin: 0,
-    color: colors.dim,
-    fontSize: '11.5px',
-    fontWeight: font.weightHeavy,
-    letterSpacing: '0.08em',
-    textTransform: 'uppercase',
-  },
-  filterWrap: {
-    marginLeft: 'auto',
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: space.sm,
-  },
-  filterInput: {
-    width: '210px',
-    height: '28px',
-    paddingInline: space.md,
-    borderRadius: '14px',
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: { default: colors.rule, ':hover': colors.panelRule, ':focus-visible': colors.line },
-    outline: 'none',
-    backgroundColor: 'transparent',
-    color: colors.line,
-    fontFamily: font.sans,
-    fontSize: font.sizeXs,
-    fontWeight: font.weightMedium,
-    '::placeholder': { color: colors.dim },
-  },
-  filterStatus: {
-    margin: 0,
-    color: colors.dim,
-    fontSize: font.sizeXs,
-    fontWeight: font.weightBold,
-    fontVariantNumeric: 'tabular-nums',
-  },
-  clearButton: {
-    fontFamily: font.sans,
-    fontSize: font.sizeXs,
-    fontWeight: font.weightBold,
-    color: { default: colors.dim, ':hover': colors.line },
-    backgroundColor: 'transparent',
-    borderWidth: 0,
-    padding: 0,
-    cursor: 'pointer',
-    textDecoration: 'underline',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` },
-  },
-  indexList: {
-    listStyle: 'none',
-    margin: 0,
-    padding: 0,
-    display: 'grid',
-    rowGap: '2px',
-  },
-  indexButton: {
-    display: 'grid',
-    gridTemplateColumns: '28px minmax(0, 1fr) auto',
-    columnGap: space.sm,
-    alignItems: 'baseline',
-    width: '100%',
-    textAlign: 'start',
-    backgroundColor: { default: 'transparent', ':hover': colors.surfaceBand },
-    borderWidth: 0,
-    borderRadius: shape.radiusSm,
-    paddingBlock: space.xs,
-    paddingInline: space.sm,
-    color: colors.line,
-    fontFamily: font.sans,
-    fontSize: font.sizeMd,
-    cursor: 'pointer',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` },
-  },
-  indexNum: {
-    color: colors.dim,
-    fontWeight: font.weightBold,
-    fontVariantNumeric: 'tabular-nums',
-    fontSize: font.sizeSm,
-  },
-  indexName: {
-    fontWeight: font.weightHeavy,
-    color: colors.line,
-  },
-  indexMeta: {
-    color: colors.dim,
-    fontSize: font.sizeXs,
-    fontWeight: font.weightMedium,
-    fontVariantNumeric: 'tabular-nums',
-    whiteSpace: 'nowrap',
   },
   policiesStack: {
     display: 'grid',
@@ -425,11 +319,48 @@ function PoliciesContent({
 }) {
   const [query, setQuery] = useState('')
   const [openRules, setOpenRules] = useState<Set<string>>(() => new Set())
+  const [searchClosedRules, setSearchClosedRules] = useState<Set<string>>(() => new Set())
   const [copiedRef, setCopiedRef] = useState<string | null>(null)
   const [historyTarget, setHistoryTarget] = useState<{ guid: string; label: string; eyebrow: string } | null>(null)
+  const [actionBarEl, setActionBarEl] = useState<HTMLDivElement | null>(null)
+  const [actionBarHeight, setActionBarHeight] = useState(0)
+  const [mobileHeader, setMobileHeader] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 960 : false))
 
   const allPolicies = useMemo(() => derivePolicies(page), [page])
   const needle = query.trim().toLowerCase()
+
+  useEffect(() => {
+    setSearchClosedRules(new Set())
+  }, [needle])
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 960px)')
+    const sync = () => setMobileHeader(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
+
+  useEffect(() => {
+    if (!actionBarEl) {
+      setActionBarHeight(0)
+      return
+    }
+    const update = () => setActionBarHeight(Math.round(actionBarEl.getBoundingClientRect().height))
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(actionBarEl)
+    return () => ro.disconnect()
+  }, [actionBarEl])
+
+  const headerOffset = mobileHeader ? 52 : 0
+  const scrollToBelowBar = (id: string) => {
+    const el = document.getElementById(id)
+    if (!el) return
+    const y = el.getBoundingClientRect().top + window.scrollY - (headerOffset + actionBarHeight + 16)
+    window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' })
+  }
+
   const visiblePolicies = useMemo(() => {
     if (!needle) return allPolicies
     return allPolicies
@@ -448,17 +379,54 @@ function PoliciesContent({
       .filter((p): p is WorkflowPagePolicy => p !== null)
   }, [allPolicies, needle])
 
-  const matchCount = visiblePolicies.reduce((sum, p) => sum + p.rules.length, 0)
+  const autoOpenedRuleRefs = useMemo(() => {
+    const set = new Set<string>()
+    if (!needle) return set
+    for (const p of visiblePolicies) {
+      for (const r of p.rules) {
+        if (
+          !searchClosedRules.has(r.ref) &&
+          (r.verified_by.toLowerCase().includes(needle) || r.steps.some((s) => s.step_name.toLowerCase().includes(needle) || s.ref.includes(needle)))
+        ) {
+          set.add(r.ref)
+        }
+      }
+    }
+    return set
+  }, [visiblePolicies, needle, searchClosedRules])
 
-  const toggleRule = (ref: string) =>
+  const effectiveOpenRules = needle ? new Set<string>([...openRules, ...autoOpenedRuleRefs]) : openRules
+  const allVisibleRuleRefs = visiblePolicies.flatMap((p) => p.rules.map((r) => r.ref))
+  const allRulesOpen = allVisibleRuleRefs.length > 0 && allVisibleRuleRefs.every((ref) => effectiveOpenRules.has(ref))
+  const matchCount = allVisibleRuleRefs.length
+
+  const toggleRule = (ref: string) => {
+    if (needle && autoOpenedRuleRefs.has(ref)) {
+      setSearchClosedRules((prev) => new Set(prev).add(ref))
+      setOpenRules((prev) => {
+        if (!prev.has(ref)) return prev
+        const next = new Set(prev)
+        next.delete(ref)
+        return next
+      })
+      return
+    }
     setOpenRules((prev) => {
       const next = new Set(prev)
       if (next.has(ref)) next.delete(ref)
       else next.add(ref)
       return next
     })
+    if (needle && searchClosedRules.has(ref)) {
+      setSearchClosedRules((prev) => {
+        const next = new Set(prev)
+        next.delete(ref)
+        return next
+      })
+    }
+  }
 
-  const togglePolicyRules = (refs: string[], open: boolean) =>
+  const togglePolicyRules = (refs: string[], open: boolean) => {
     setOpenRules((prev) => {
       const next = new Set(prev)
       for (const ref of refs) {
@@ -467,6 +435,17 @@ function PoliciesContent({
       }
       return next
     })
+    if (needle) {
+      setSearchClosedRules((prev) => {
+        const next = new Set(prev)
+        for (const ref of refs) {
+          if (open) next.delete(ref)
+          else next.add(ref)
+        }
+        return next
+      })
+    }
+  }
 
   const copyPolicyLink = (policyName: string, ref: string) => {
     const url = `${window.location.origin}${window.location.pathname}${href.policies(projectId, at, policyName)}`
@@ -477,76 +456,69 @@ function PoliciesContent({
 
   useEffect(() => {
     if (!selectedPolicy) return
-    scrollTo(policyAnchorId(selectedPolicy))
+    scrollToBelowBar(policyAnchorId(selectedPolicy))
   }, [selectedPolicy])
+
+  const visibleCaptures = useMemo(() => {
+    if (!needle) return page.tool_captures
+    return page.tool_captures.filter(
+      (cap) => cap.name.toLowerCase().includes(needle) || cap.command.toLowerCase().includes(needle) || cap.keep.toLowerCase().includes(needle),
+    )
+  }, [page.tool_captures, needle])
+
+  const jumpItems: ActionBarJumpItem[] = [
+    ...allPolicies.map((p, index) => ({
+      id: policyAnchorId(p.name),
+      number: index + 1,
+      label: p.name,
+      meta: `${p.rules.length} ${p.rules.length === 1 ? 'rule' : 'rules'}`,
+    })),
+    ...(visibleCaptures.length > 0 ? [{ id: 'policies-tool-captures', label: 'Tool captures', meta: `${visibleCaptures.length}` }] : []),
+  ]
 
   return (
     <div {...stylex.props(styles.page)} data-testid="policies-page">
-      <p {...stylex.props(styles.version)}>Workflow {page.workflow_version}</p>
-
       {allPolicies.length > 0 && (
-        <nav {...stylex.props(styles.indexNav)} aria-label="policies" data-testid="policies-list">
-          <div {...stylex.props(styles.indexHeader)}>
-            <h2 {...stylex.props(styles.indexHeading)}>Policies</h2>
-            <div {...stylex.props(styles.filterWrap)}>
-              {needle && (
-                <>
-                  <span {...stylex.props(styles.filterStatus)}>
-                    {matchCount} {matchCount === 1 ? 'rule' : 'rules'}
-                  </span>
-                  <button type="button" onClick={() => setQuery('')} {...stylex.props(styles.clearButton)}>
-                    clear
-                  </button>
-                </>
-              )}
-              <input
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') {
-                    setQuery('')
-                    event.currentTarget.blur()
-                  }
-                }}
-                placeholder="filter policies or rules…"
-                aria-label="Filter policies or rules"
-                data-testid="policies-filter"
-                {...stylex.props(styles.filterInput)}
-              />
-            </div>
-          </div>
-          <ol {...stylex.props(styles.indexList)}>
-            {allPolicies.map((p, index) => (
-              <li key={p.name}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (needle && !visiblePolicies.some((vp) => vp.name === p.name)) setQuery('')
-                    window.requestAnimationFrame(() => scrollTo(policyAnchorId(p.name)))
-                  }}
-                  {...stylex.props(styles.indexButton)}
-                >
-                  <span {...stylex.props(styles.indexNum)}>{index + 1}</span>
-                  <span {...stylex.props(styles.indexName)}>{p.name}</span>
-                  <span {...stylex.props(styles.indexMeta)}>
-                    {p.rules.length} {p.rules.length === 1 ? 'rule' : 'rules'}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ol>
-        </nav>
+        <ActionBar
+          topPx={headerOffset}
+          standalone
+          dockRef={setActionBarEl}
+          ariaLabel="policies controls"
+          testId="policies-controls"
+          goTo={{
+            label: 'Go to',
+            items: jumpItems,
+            onSelect: (id) => {
+              if (needle && !document.getElementById(id)) setQuery('')
+              window.requestAnimationFrame(() => scrollToBelowBar(id))
+            },
+          }}
+          toggleAll={
+            allVisibleRuleRefs.length > 0
+              ? {
+                  label: allRulesOpen ? 'close all rules' : 'open all rules',
+                  onClick: () => togglePolicyRules(allVisibleRuleRefs, !allRulesOpen),
+                  testId: 'toggle-all-rules',
+                }
+              : undefined
+          }
+          filter={{
+            value: query,
+            onChange: setQuery,
+            placeholder: 'filter policies or rules… (Ctrl+F)',
+            ariaLabel: 'Filter policies or rules',
+            status: `${matchCount} ${matchCount === 1 ? 'rule' : 'rules'}`,
+            testId: 'policies-filter',
+          }}
+        />
       )}
 
-      {allPolicies.length === 0 && <p {...stylex.props(styles.version)}>The workflow has no policies yet.</p>}
-      {needle && visiblePolicies.length === 0 && <p {...stylex.props(styles.version)}>No policies or rules match “{query.trim()}”.</p>}
+      {allPolicies.length === 0 && visibleCaptures.length === 0 && <p {...stylex.props(styles.version)}>The workflow has no policies yet.</p>}
+      {needle && visiblePolicies.length === 0 && visibleCaptures.length === 0 && <p {...stylex.props(styles.version)}>No policies, rules, or captures match “{query.trim()}”.</p>}
 
       <div {...stylex.props(styles.policiesStack)}>
         {visiblePolicies.map((p) => {
           const policyIndex = allPolicies.findIndex((candidate) => candidate.name === p.name) + 1
-          const refs = p.rules.map((r) => r.ref)
-          const allOpen = refs.length > 0 && refs.every((ref) => openRules.has(ref))
           return (
             <section
               key={p.name}
@@ -557,21 +529,14 @@ function PoliciesContent({
             >
               <header {...stylex.props(styles.policyTop)}>
                 <span {...stylex.props(styles.policyNumber)}>{policyIndex}</span>
-                <h3 {...stylex.props(styles.policyName)}>{p.name}</h3>
-                {refs.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => togglePolicyRules(refs, !allOpen)}
-                    {...stylex.props(styles.toggleAll)}
-                  >
-                    {allOpen ? 'close all rules' : 'open all rules'}
-                  </button>
-                )}
+                <h3 {...stylex.props(styles.policyName)}>
+                  <HighlightText text={p.name} query={needle} />
+                </h3>
               </header>
 
               <ol aria-label={`${p.name} rules`} {...stylex.props(styles.rulesList)}>
                 {p.rules.map((r, idx) => {
-                  const isOpen = openRules.has(r.ref)
+                  const isOpen = effectiveOpenRules.has(r.ref)
                   const isLast = idx === p.rules.length - 1
                   return (
                     <li
@@ -588,10 +553,12 @@ function PoliciesContent({
                         {...stylex.props(styles.ruleHeader, isLast && !isOpen && styles.ruleItemLastHeader)}
                       >
                         <div {...stylex.props(styles.ruleBadgeCol)}>
-                          <span {...stylex.props(styles.ruleBadge)}>§{r.id}</span>
+                          <span {...stylex.props(styles.ruleBadge)}>
+                            §<HighlightText text={r.id} query={needle} />
+                          </span>
                         </div>
                         <div {...stylex.props(styles.ruleProse)}>
-                          <Markdown text={r.rule} emphasizeFirstSentence fullWidth />
+                          <Markdown text={r.rule} emphasizeFirstSentence fullWidth highlight={needle} />
                         </div>
                         <button
                           type="button"
@@ -631,7 +598,7 @@ function PoliciesContent({
                             </div>
                             {r.verified_by ? (
                               <div data-testid="rule-checked-by">
-                                <Markdown text={r.verified_by} fullWidth />
+                                <Markdown text={r.verified_by} fullWidth highlight={needle} />
                               </div>
                             ) : (
                               <p {...stylex.props(styles.muted)}>No verification method specified.</p>
@@ -644,8 +611,12 @@ function PoliciesContent({
                               <div {...stylex.props(styles.stepsWrap)}>
                                 {r.steps.map((s) => (
                                   <a key={s.ref} href={href.process(projectId, at, s.step_guid)} {...stylex.props(styles.stepLink)}>
-                                    <span {...stylex.props(styles.stepRef)}>{s.ref}</span>
-                                    <span>{s.step_name}</span>
+                                    <span {...stylex.props(styles.stepRef)}>
+                                      <HighlightText text={s.ref} query={needle} />
+                                    </span>
+                                    <span>
+                                      <HighlightText text={s.step_name} query={needle} />
+                                    </span>
                                   </a>
                                 ))}
                               </div>
@@ -662,6 +633,7 @@ function PoliciesContent({
             </section>
           )
         })}
+        <ToolCapturesCard id="policies-tool-captures" captures={visibleCaptures} highlight={needle} />
       </div>
 
       {historyTarget && (

@@ -7,6 +7,7 @@ import type { StepProcess, WorkflowPageStage } from '../../types'
 import { Loading } from '../../ui/Loading'
 import { Markdown } from '../../ui/Markdown'
 import { DeeperButton } from '../../ui/item/route'
+import { hashLabelList } from '../labelWords'
 import { ItemLabels } from '../item/Labels'
 import { Route, type OpenedDepths } from '../item/Route'
 import type { DetailDepth } from '../item/StepDetail'
@@ -215,7 +216,7 @@ export function WorkItemModal({
             {page && Object.keys(page.labels).length > 0 ? (
               <ItemLabels labels={page.labels} records={page.label_records} />
             ) : (
-              page?.kind && <span {...stylex.props(styles.kind)}>{page.kind}</span>
+              page?.kind && <span {...stylex.props(styles.kind)}>{hashLabelList(page.kind)}</span>
             )}
             {page && (
               <span data-testid="item-state" {...stylex.props(styles.state)}>

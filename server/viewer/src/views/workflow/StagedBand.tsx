@@ -5,19 +5,15 @@ import type { StagedBand as Band } from '../../types'
 import { InlineMarkdown, Markdown } from '../../ui/Markdown'
 
 const COMPACT = '@media (max-width: 900px)'
-const TOP_BAR = '@media (max-width: 960px)'
 
 const styles = stylex.create({
   bar: {
-    position: 'sticky',
-    top: { default: space.sm, [TOP_BAR]: `calc(${shape.headerHeight} + 8px)` },
-    zIndex: 6,
     backgroundColor: colors.surface,
     borderWidth: shape.borderWidth,
     borderStyle: 'solid',
     borderColor: colors.rule,
     borderRadius: shape.radiusLg,
-    boxShadow: '0 8px 24px rgba(23, 26, 24, 0.11)',
+    boxShadow: '0 4px 14px rgba(23, 26, 24, 0.08)',
     paddingBlock: space.sm,
     paddingInline: { default: space.lg, [COMPACT]: space.md },
     fontFamily: font.sans,

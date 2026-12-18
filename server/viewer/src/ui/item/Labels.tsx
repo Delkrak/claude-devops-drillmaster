@@ -2,36 +2,17 @@
 
 import * as stylex from '@stylexjs/stylex'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
+import { LabelTag } from '../LabelTag'
 
 const styles = stylex.create({
-  row: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.xs },
+  row: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: space.md },
   heading: {
-    marginInlineEnd: space.xs,
     color: colors.dim,
     fontSize: '11px',
     fontWeight: font.weightHeavy,
     letterSpacing: '0.08em',
     textTransform: 'uppercase',
   },
-  chip: {
-    display: 'inline-flex',
-    alignItems: 'baseline',
-    gap: '5px',
-    paddingBlock: '2px',
-    paddingInline: space.sm,
-    borderRadius: '4px',
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: colors.rule,
-    backgroundColor: colors.surfaceBand,
-    color: colors.line,
-    fontSize: font.sizeXs,
-    fontWeight: font.weightHeavy,
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` },
-  },
-  chipFalse: { backgroundColor: colors.surface },
-  chipMissing: { backgroundColor: 'transparent', borderStyle: 'dashed', color: colors.dim },
-  value: { color: colors.dim, fontWeight: font.weightMedium },
   records: { display: 'grid', rowGap: space.sm, margin: 0, padding: 0, listStyle: 'none' },
   record: {
     display: 'grid',
@@ -63,17 +44,16 @@ export function LabelChips({ labels }: { labels: readonly { name: string; value:
     <div data-testid="item-labels" {...stylex.props(styles.row)}>
       <span {...stylex.props(styles.heading)}>labels</span>
       {labels.map((label) => (
-        <span
+        <LabelTag
           key={label.name}
-          data-testid="item-label"
-          data-value={label.value}
-          data-tip={label.tip}
-          aria-label={label.tip}
-          tabIndex={0}
-          {...stylex.props(styles.chip, label.reportedFalse && styles.chipFalse, label.missing && styles.chipMissing)}
-        >
-          {label.name} <span {...stylex.props(styles.value)}>{label.value}</span>
-        </span>
+          label={label.name.startsWith('#') ? label.name : `#${label.name}`}
+          value={label.value}
+          tip={label.tip}
+          muted={label.reportedFalse}
+          missing={label.missing}
+          testId="item-label"
+          dataValue={label.value}
+        />
       ))}
     </div>
   )

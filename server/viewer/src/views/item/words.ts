@@ -1,10 +1,11 @@
 import type { ItemMark, WorkItemPageStep } from '../../types'
+import { hashCondition } from '../labelWords'
 
 const DECIDER_IN_WORDS: Record<string, string> = { drillmaster: 'Drillmaster', owner: 'you', agent: "Agent's own check" }
 export const whoDecided = (by: string) => DECIDER_IN_WORDS[by] ?? by
 
 export function stepNoteOf(step: WorkItemPageStep) {
-  if (step.status === 'skipped') return step.happened.skip?.by === 'condition' && step.when ? `skipped: only when ${step.when}` : 'skipped'
+  if (step.status === 'skipped') return step.happened.skip?.by === 'condition' && step.when ? `skipped: only when ${hashCondition(step.when)}` : 'skipped'
   if (step.status !== 'here') return null
   if (step.happened.waiting_for === 'drillmaster') return "waiting for Drillmaster's review"
   if (step.happened.waiting_for === 'owner') return 'waiting for you'

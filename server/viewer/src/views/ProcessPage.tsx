@@ -1,11 +1,12 @@
 import * as stylex from '@stylexjs/stylex'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
 import { colors, font, shape, space } from '../styles/tokens.stylex'
+import { ActionBar, type ActionBarJumpItem } from '../ui/ActionBar'
 import { Loading } from '../ui/Loading'
-import { InlineMarkdown } from '../ui/Markdown'
 import { Shell } from '../ui/Shell'
+import { Key, type KeyMark } from '../ui/workflow/Key'
 import { Tip } from '../ui/workflow/Tip'
 import { ProjectNav, stagedIndicatorOf } from './ProjectNav'
 import { AskedBand } from './workflow/AskedBand'
@@ -14,6 +15,7 @@ import { MeasuresCard, type ShownMeasureDef } from './workflow/MeasuresCard'
 import { StagedBand } from './workflow/StagedBand'
 import { StepHistoryModal } from './workflow/StepHistoryModal'
 import { RemovedStages, stageAnchorId, StageSteps, stepAnchorId, stopKindOf, type ShownStep } from './workflow/StepProcess'
+import { ToolCapturesCard } from './workflow/ToolCapturesCard'
 
 const TOP_BAR = '@media (max-width: 960px)'
 
@@ -35,228 +37,31 @@ const styles = stylex.create({
     fontSize: font.sizeSm,
     margin: 0,
   },
-  stagesNav: {
-    display: 'grid',
-    rowGap: space.sm,
-    backgroundColor: colors.surface,
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: colors.rule,
-    borderRadius: shape.radiusLg,
-    boxShadow: shape.shadow,
-    paddingBlock: space.md,
-    paddingInline: space.lg,
-  },
-  stagesHeader: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: space.md,
-  },
-  stagesHeading: {
-    margin: 0,
-    color: colors.dim,
-    fontSize: '11.5px',
-    fontWeight: font.weightHeavy,
-    letterSpacing: '0.08em',
-    textTransform: 'uppercase',
-  },
-  filterWrap: {
-    marginLeft: 'auto',
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: space.sm,
-  },
-  filterInput: {
-    width: '252px',
-    height: '28px',
-    paddingInline: space.md,
-    borderRadius: '14px',
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: { default: colors.rule, ':hover': colors.panelRule, ':focus-visible': colors.line },
-    outline: 'none',
-    backgroundColor: 'transparent',
-    color: colors.line,
-    fontFamily: font.sans,
-    fontSize: font.sizeXs,
-    fontWeight: font.weightMedium,
-    '::placeholder': { color: colors.dim },
-  },
-  filterStatus: {
-    margin: 0,
-    color: colors.dim,
-    fontSize: font.sizeXs,
-    fontWeight: font.weightBold,
-    fontVariantNumeric: 'tabular-nums',
-  },
-  clearButton: {
-    fontFamily: font.sans,
-    fontSize: font.sizeXs,
-    fontWeight: font.weightBold,
-    color: { default: colors.dim, ':hover': colors.line },
-    backgroundColor: 'transparent',
-    borderWidth: 0,
-    borderStyle: 'none',
-    padding: 0,
-    cursor: 'pointer',
-    textDecoration: 'underline',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` },
-  },
-  stagesList: {
-    listStyle: 'none',
-    margin: 0,
-    padding: 0,
-    display: 'grid',
-    rowGap: '2px',
-  },
-  stageItem: {
-    margin: 0,
-  },
-  stageButton: {
-    display: 'grid',
-    gridTemplateColumns: '28px minmax(0, 1fr) auto',
-    columnGap: space.sm,
-    alignItems: 'baseline',
-    width: '100%',
-    textAlign: 'start',
-    backgroundColor: { default: 'transparent', ':hover': colors.surfaceBand },
-    borderWidth: 0,
-    borderStyle: 'none',
-    borderRadius: shape.radiusSm,
-    paddingBlock: space.xs,
-    paddingInline: space.sm,
-    color: colors.line,
-    fontFamily: font.sans,
-    fontSize: font.sizeMd,
-    cursor: 'pointer',
-    outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` },
-  },
-  stageMeta: {
-    color: colors.dim,
-    fontSize: font.sizeXs,
-    fontWeight: font.weightMedium,
-    fontVariantNumeric: 'tabular-nums',
-    whiteSpace: 'nowrap',
-  },
-  stageNumber: {
-    color: colors.dim,
-    fontWeight: font.weightBold,
-    fontVariantNumeric: 'tabular-nums',
-    fontSize: font.sizeSm,
-  },
-  stageSummary: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'baseline',
-    columnGap: space.sm,
-    rowGap: '2px',
-    minWidth: 0,
-  },
-  stageName: {
-    fontWeight: font.weightHeavy,
-    color: colors.line,
-  },
-  stagePurpose: {
-    color: colors.dim,
-    fontWeight: font.weightMedium,
-    fontSize: font.sizeSm,
-    lineHeight: 1.4,
-  },
-  mark: {
-    color: colors.line,
-    fontSize: '11px',
-    fontWeight: font.weightHeavy,
-    letterSpacing: '0.08em',
-    textTransform: 'uppercase',
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: colors.dim,
-    borderRadius: '4px',
-    paddingInline: '5px',
-    paddingBlock: '1px',
-  },
-  markNew: {
-    color: colors.surface,
-    borderColor: colors.diffAdded,
-    backgroundColor: colors.diffAdded,
-  },
-  markChanged: {
-    color: colors.surface,
-    borderColor: colors.line,
-    backgroundColor: colors.line,
-  },
-  stageChangeNote: {
-    color: colors.line,
-    fontSize: '11px',
-    fontWeight: font.weightBold,
-    backgroundColor: colors.surfaceBand,
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: colors.panelRule,
-    borderRadius: '4px',
-    paddingInline: '6px',
-    paddingBlock: '1px',
-    whiteSpace: 'nowrap',
-  },
-  stageRemoved: {
-    display: 'grid',
-    gridTemplateColumns: '28px minmax(0, 1fr)',
-    columnGap: space.sm,
-    alignItems: 'baseline',
-    paddingBlock: space.xs,
-    paddingInline: space.sm,
-    color: colors.dim,
-    fontSize: font.sizeMd,
-    textDecoration: 'line-through',
-    opacity: 0.55,
-  },
   stagesStack: {
     display: 'grid',
     rowGap: '48px',
     alignContent: 'start',
   },
-  key: {
+  stagedDock: {
     position: 'sticky',
-    top: { default: space.md, [TOP_BAR]: `calc(${shape.headerHeight} + ${space.md})` },
-    zIndex: 6,
-    display: 'flex',
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    columnGap: space.lg,
-    rowGap: '7px',
-    paddingBlock: space.md,
-    paddingInline: space.lg,
-    borderRadius: shape.radiusLg,
-    backgroundColor: colors.keyGround,
-    backdropFilter: 'blur(8px)',
-    boxShadow: '0 4px 16px rgb(24 23 21 / 0.08)',
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: colors.panelRule,
-    color: colors.dim,
-    fontFamily: font.sans,
-    fontSize: font.sizeXs,
-    fontWeight: font.weightBold,
+    top: { default: 0, [TOP_BAR]: shape.headerHeight },
+    zIndex: 8,
+    backgroundColor: colors.ground,
+    paddingTop: space.sm,
+    paddingBottom: space.xs,
+    paddingInline: '4px',
+    marginTop: `-${space.sm}`,
+    marginBottom: `-${space.xs}`,
+    marginInline: '-4px',
   },
-  keyBelowStaged: {
-    top: { default: '98px', [TOP_BAR]: `calc(${shape.headerHeight} + 98px)` },
-  },
-  keyEntry: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: space.sm,
-    whiteSpace: 'nowrap',
-  },
-  keySand: {
-    color: colors.sand,
-  },
-  lineFill: { fill: colors.line },
-  lineStroke: { fill: 'none', stroke: colors.line, strokeWidth: '1.6px' },
-  sandStroke: { fill: 'none', stroke: colors.sand, strokeWidth: '1.8px' },
 })
 
-const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+const scrollToBelow = (id: string, topOffsetPx: number) => {
+  const el = document.getElementById(id)
+  if (!el) return
+  const y = el.getBoundingClientRect().top + window.scrollY - topOffsetPx
+  window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' })
+}
 
 /** One stage and its steps, as the process shows them: now, or after the staged change, marked. */
 interface ShownStage {
@@ -271,33 +76,10 @@ interface ShownStage {
   removed?: { ref: string; name: string }[]
 }
 
-type KeySymbol = 'always' | 'if' | 'approve' | 'review'
+const KEY_ORDER: readonly KeyMark[] = ['always', 'if', 'approve', 'review']
 
-const KEY_ORDER: readonly KeySymbol[] = ['always', 'if', 'approve', 'review']
-
-function keyEntryFor(symbol: KeySymbol): { swatch: ReactNode; word: string; sand?: boolean } {
-  switch (symbol) {
-    case 'always':
-      return { swatch: <rect x="4" y="4" width="10" height="10" rx="2.5" {...stylex.props(styles.lineFill)} />, word: 'always' }
-    case 'if':
-      return { swatch: <rect x="4" y="4" width="10" height="10" rx="2.5" {...stylex.props(styles.lineStroke)} />, word: 'if' }
-    case 'approve':
-      return { swatch: <path d="M9 2 L16 9 L9 16 L2 9 Z" {...stylex.props(styles.sandStroke)} />, word: 'Owner approves', sand: true }
-    case 'review':
-      return {
-        swatch: (
-          <>
-            <circle cx="9" cy="9" r="7" {...stylex.props(styles.lineStroke)} />
-            <rect x="6" y="6" width="6" height="6" rx="1" {...stylex.props(styles.lineFill)} />
-          </>
-        ),
-        word: 'Drillmaster reviews',
-      }
-  }
-}
-
-function drawnSymbolsOf(stages: readonly ShownStage[]): KeySymbol[] {
-  const present = new Set<KeySymbol>()
+function drawnSymbolsOf(stages: readonly ShownStage[]): KeyMark[] {
+  const present = new Set<KeyMark>()
   for (const stage of stages) {
     for (const step of stage.steps) {
       const gateKind = stopKindOf(step.gate, step.process.when)
@@ -307,35 +89,58 @@ function drawnSymbolsOf(stages: readonly ShownStage[]): KeySymbol[] {
   return KEY_ORDER.filter((symbol) => present.has(symbol))
 }
 
-function ProcessKey({ symbols, hasStaged }: { symbols: readonly KeySymbol[]; hasStaged: boolean }) {
-  if (symbols.length === 0) return null
-  return (
-    <aside aria-label="key" data-testid="process-key" {...stylex.props(styles.key, hasStaged && styles.keyBelowStaged)}>
-      {symbols.map((symbol) => {
-        const entry = keyEntryFor(symbol)
-        return (
-          <span key={symbol} data-key-symbol={symbol} {...stylex.props(styles.keyEntry, entry.sand && styles.keySand)}>
-            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden>
-              {entry.swatch}
-            </svg>
-            {entry.word}
-          </span>
-        )
-      })}
-    </aside>
-  )
-}
-
-/** The process to read: one centred column with the stages list, each stage, and the key. */
+/** The process to read: one centred column with the stages list, each stage, and the shared floating key. */
 export function ProcessPage({ projectId, at, step = null }: { projectId: string; at: string | null; step?: string | null }) {
   const loaded = usePolled(() => api.workflowPage(projectId, at), `${projectId}@${at ?? 'now'}`, at ? null : undefined, projectId)
   const [chosenView, setChosenView] = useState<'now' | 'after'>('after')
   const [changesOnly, setChangesOnly] = useState(false)
   const [openSteps, setOpenSteps] = useState<Set<string>>(() => (step ? new Set([step]) : new Set()))
+  const [searchClosedSteps, setSearchClosedSteps] = useState<Set<string>>(() => new Set())
   const [query, setQuery] = useState('')
   const [historyTarget, setHistoryTarget] = useState<{ guid: string; label: string } | null>(null)
+  const [stagedDockEl, setStagedDockEl] = useState<HTMLDivElement | null>(null)
+  const [keyDockEl, setKeyDockEl] = useState<HTMLDivElement | null>(null)
+  const [stagedHeight, setStagedHeight] = useState(0)
+  const [keyHeight, setKeyHeight] = useState(0)
+  const [mobileHeader, setMobileHeader] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 960 : false))
   const scrolledStep = useRef<string | null>(null)
   const needle = query.trim().toLowerCase()
+
+  useEffect(() => {
+    setSearchClosedSteps(new Set())
+  }, [needle])
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 960px)')
+    const sync = () => setMobileHeader(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
+
+  useEffect(() => {
+    if (!stagedDockEl) {
+      setStagedHeight(0)
+      return
+    }
+    const update = () => setStagedHeight(Math.round(stagedDockEl.getBoundingClientRect().height))
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(stagedDockEl)
+    return () => ro.disconnect()
+  }, [stagedDockEl])
+
+  useEffect(() => {
+    if (!keyDockEl) {
+      setKeyHeight(0)
+      return
+    }
+    const update = () => setKeyHeight(Math.round(keyDockEl.getBoundingClientRect().height))
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(keyDockEl)
+    return () => ro.disconnect()
+  }, [keyDockEl])
 
   useEffect(() => {
     if (!step) return
@@ -355,24 +160,7 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
     target.scrollIntoView({ behavior: 'auto', block: 'start' })
   }, [step, loaded.status])
 
-  const toggleStep = (guid: string) =>
-    setOpenSteps((current) => {
-      const next = new Set(current)
-      if (next.has(guid)) next.delete(guid)
-      else next.add(guid)
-      return next
-    })
-
-  const toggleStage = (guids: string[], open: boolean) =>
-    setOpenSteps((current) => {
-      const next = new Set(current)
-      for (const guid of guids) {
-        if (open) next.add(guid)
-        else next.delete(guid)
-      }
-      return next
-    })
-
+  const headerOffset = mobileHeader ? 52 : 0
   const version = loaded.status === 'ready' ? loaded.data.workflow_version : undefined
   const staged = loaded.status === 'ready' ? stagedIndicatorOf(loaded.data.staged) : null
   return (
@@ -388,12 +176,25 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
             ? (after.workflow_measures ?? [])
             : (page.workflow_measures ?? page.measures.map((measure) => ({ ...measure, show: true })))
           const rawRemovedMeasures = after?.removed_measures ?? []
+          const stepMatchesBody = (candidate: ShownStep) => {
+            if (!needle) return false
+            if (candidate.process.instruction.toLowerCase().includes(needle)) return true
+            if (candidate.was?.instruction.toLowerCase().includes(needle)) return true
+            if (candidate.process.report.some((item) => item.toLowerCase().includes(needle))) return true
+            if (candidate.was?.report.some((item) => item.toLowerCase().includes(needle))) return true
+            return candidate.process.rules.some(
+              (rule) =>
+                rule.policy.toLowerCase().includes(needle) ||
+                rule.id.toLowerCase().includes(needle) ||
+                rule.rule.toLowerCase().includes(needle) ||
+                rule.verified_by.toLowerCase().includes(needle),
+            )
+          }
           const stepMatches = (candidate: ShownStep) => {
             if (!needle) return true
-            if (candidate.name.toLowerCase().includes(needle) || candidate.process.instruction.toLowerCase().includes(needle)) return true
-            return candidate.process.rules.some(
-              (rule) => rule.policy.toLowerCase().includes(needle) || rule.id.toLowerCase().includes(needle) || rule.rule.toLowerCase().includes(needle),
-            )
+            if (candidate.name.toLowerCase().includes(needle)) return true
+            if (candidate.process.labels.some((label) => label.name.toLowerCase().includes(needle) || `#${label.name}`.toLowerCase().includes(needle))) return true
+            return stepMatchesBody(candidate)
           }
           const measureMatches = (candidate: { name: string; short: string; definition: string }) => {
             if (!needle) return true
@@ -405,6 +206,16 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
           }
           const visibleMeasures = rawMeasures.filter(measureMatches)
           const visibleRemovedMeasures = rawRemovedMeasures.filter(measureMatches)
+          const rawCaptures = after ? after.tool_captures : page.tool_captures
+          const visibleCaptures = onlyChanges
+            ? []
+            : rawCaptures.filter(
+                (cap) =>
+                  !needle ||
+                  cap.name.toLowerCase().includes(needle) ||
+                  cap.command.toLowerCase().includes(needle) ||
+                  cap.keep.toLowerCase().includes(needle),
+              )
           const hasVisibleMeasures =
             (onlyChanges ? visibleMeasures.some((measure) => Boolean(measure.mark)) : visibleMeasures.length > 0) || visibleRemovedMeasures.length > 0
 
@@ -426,114 +237,164 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
                 }))
                 .filter((stage) => stage.steps.length > 0 || (stage.removed?.length ?? 0) > 0)
             : stagesAfterChangesFilter
+
+          const autoOpenedGuids = new Set<string>()
+          if (needle) {
+            for (const stage of visibleStages) {
+              for (const candidate of stage.steps) {
+                if (stepMatchesBody(candidate) && !searchClosedSteps.has(candidate.guid)) {
+                  autoOpenedGuids.add(candidate.guid)
+                }
+              }
+            }
+          }
+          const effectiveOpenSteps = needle ? new Set<string>([...openSteps, ...autoOpenedGuids]) : openSteps
+
+          const toggleStep = (guid: string) => {
+            if (needle && autoOpenedGuids.has(guid)) {
+              setSearchClosedSteps((current) => {
+                const next = new Set(current)
+                next.add(guid)
+                return next
+              })
+              setOpenSteps((current) => {
+                if (!current.has(guid)) return current
+                const next = new Set(current)
+                next.delete(guid)
+                return next
+              })
+              return
+            }
+            setOpenSteps((current) => {
+              const next = new Set(current)
+              if (next.has(guid)) next.delete(guid)
+              else next.add(guid)
+              return next
+            })
+            if (needle && searchClosedSteps.has(guid)) {
+              setSearchClosedSteps((current) => {
+                const next = new Set(current)
+                next.delete(guid)
+                return next
+              })
+            }
+          }
+
+          const toggleStage = (guids: string[], open: boolean) => {
+            setOpenSteps((current) => {
+              const next = new Set(current)
+              for (const guid of guids) {
+                if (open) next.add(guid)
+                else next.delete(guid)
+              }
+              return next
+            })
+            if (needle) {
+              setSearchClosedSteps((current) => {
+                const next = new Set(current)
+                for (const guid of guids) {
+                  if (open) next.delete(guid)
+                  else next.add(guid)
+                }
+                return next
+              })
+            }
+          }
+
           const matchCount = visibleStages.reduce((sum, stage) => sum + stage.steps.length, 0)
+          const matchedMeasuresCount =
+            (onlyChanges ? visibleMeasures.filter((measure) => Boolean(measure.mark)).length : visibleMeasures.length) + visibleRemovedMeasures.length
+          const filterMatchLabel = (() => {
+            const parts: string[] = []
+            if (matchCount > 0) parts.push(`${matchCount} ${matchCount === 1 ? 'step' : 'steps'}`)
+            if (matchedMeasuresCount > 0) parts.push(`${matchedMeasuresCount} ${matchedMeasuresCount === 1 ? 'measure' : 'measures'}`)
+            return parts.length > 0 ? parts.join(' · ') : '0 matches'
+          })()
           const symbols = drawnSymbolsOf(visibleStages)
           const navStages = onlyChanges ? stagesAfterChangesFilter : stages
-          const showKeyFormat = !onlyChanges || Boolean(after && after.key_pattern !== page.key_pattern)
+          const showKeyFormat = Boolean(after && after.key_pattern !== page.key_pattern)
+          const allVisibleStepGuids = visibleStages.flatMap((stage) => stage.steps.map((candidate) => candidate.guid))
+          const allStepsOpen = allVisibleStepGuids.length > 0 && allVisibleStepGuids.every((guid) => effectiveOpenSteps.has(guid))
+          const hasStaged = Boolean(page.staged)
+          const keyTopPx = headerOffset + (hasStaged ? stagedHeight : 0)
+          const readingLineTop = keyTopPx + keyHeight
           const stageCounts = (stage: ShownStage) => {
             const ruleCount = stage.steps.reduce((sum, candidate) => sum + candidate.process.rules.length, 0)
             const stepsPart = `${stage.steps.length} ${stage.steps.length === 1 ? 'step' : 'steps'}`
             return ruleCount > 0 ? `${stepsPart} · ${ruleCount} ${ruleCount === 1 ? 'rule' : 'rules'}` : stepsPart
           }
+          const jumpItems: ActionBarJumpItem[] = [
+            ...(hasVisibleMeasures ? [{ id: 'process-measures-section', label: 'Measures', meta: `${visibleMeasures.length}` }] : []),
+            ...navStages.map((stage): ActionBarJumpItem => {
+              const innerChanges = stage.steps.filter((candidate) => Boolean(candidate.mark)).length + (stage.removed?.length ?? 0)
+              return {
+                id: stageAnchorId(stage.n),
+                number: stage.n,
+                label: stage.name,
+                badge: stage.mark ?? (innerChanges > 0 ? `${innerChanges} ${innerChanges === 1 ? 'change' : 'changes'}` : undefined),
+                badgeTone: stage.mark === 'new' ? 'new' : stage.mark === 'changed' ? 'changed' : innerChanges > 0 ? 'note' : undefined,
+                meta: stageCounts(stage),
+              }
+            }),
+            ...(visibleCaptures.length > 0 ? [{ id: 'process-tool-captures', label: 'Tool captures', meta: `${visibleCaptures.length}` }] : []),
+          ]
           return (
             <div {...stylex.props(styles.page)} data-testid="process-body">
               {page.asked && <AskedBand band={page.asked} />}
-              {page.staged ? (
-                <StagedBand
-                  band={page.staged}
-                  showing={showing}
-                  show={setChosenView}
-                  changesOnly={onlyChanges}
-                  onToggleChangesOnly={() => setChangesOnly((was) => !was)}
-                />
-              ) : (
-                <p {...stylex.props(styles.version)}>Workflow {page.workflow_version}</p>
+              {page.staged && (
+                <div ref={setStagedDockEl} {...stylex.props(styles.stagedDock)}>
+                  <StagedBand
+                    band={page.staged}
+                    showing={showing}
+                    show={setChosenView}
+                    changesOnly={onlyChanges}
+                    onToggleChangesOnly={() => setChangesOnly((was) => !was)}
+                  />
+                </div>
               )}
               {showKeyFormat && (after ? <KeyFormat pattern={after.key_pattern} before={page.key_pattern} /> : <KeyFormat pattern={page.key_pattern} />)}
-              {(navStages.length > 0 || removedStages.length > 0) && (
-                <nav {...stylex.props(styles.stagesNav)} aria-label="stages" data-testid="stages-list">
-                  <div {...stylex.props(styles.stagesHeader)}>
-                    <h2 {...stylex.props(styles.stagesHeading)}>Stages</h2>
-                    <div {...stylex.props(styles.filterWrap)}>
-                      {needle && (
-                        <>
-                          <span {...stylex.props(styles.filterStatus)}>
-                            {matchCount} {matchCount === 1 ? 'step' : 'steps'}
-                          </span>
-                          <button type="button" onClick={() => setQuery('')} {...stylex.props(styles.clearButton)}>
-                            clear
-                          </button>
-                        </>
-                      )}
-                      <input
-                        type="search"
-                        value={query}
-                        onChange={(event) => setQuery(event.currentTarget.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Escape') {
-                            setQuery('')
-                            event.currentTarget.blur()
-                          }
-                        }}
-                        placeholder="filter steps, policies, or measures…"
-                        aria-label="filter process"
-                        data-testid="process-filter"
-                        {...stylex.props(styles.filterInput)}
-                      />
-                    </div>
-                  </div>
-                  <ol {...stylex.props(styles.stagesList)}>
-                    {navStages.map((stage) => {
-                      const innerChanges = stage.steps.filter((candidate) => Boolean(candidate.mark)).length + (stage.removed?.length ?? 0)
-                      return (
-                        <li key={stage.guid} {...stylex.props(styles.stageItem)}>
-                          <button type="button" onClick={() => scrollTo(stageAnchorId(stage.n))} {...stylex.props(styles.stageButton)}>
-                            <span {...stylex.props(styles.stageNumber)}>{stage.n}</span>
-                            <span {...stylex.props(styles.stageSummary)}>
-                              <span {...stylex.props(styles.stageName)}>{stage.name}</span>
-                              {stage.mark && (
-                                <span
-                                  {...stylex.props(
-                                    styles.mark,
-                                    stage.mark === 'new' && styles.markNew,
-                                    stage.mark === 'changed' && styles.markChanged,
-                                  )}
-                                >
-                                  {stage.mark}
-                                </span>
-                              )}
-                              {!stage.mark && innerChanges > 0 && (
-                                <span {...stylex.props(styles.stageChangeNote)}>
-                                  {innerChanges} {innerChanges === 1 ? 'change' : 'changes'}
-                                </span>
-                              )}
-                              {stage.purpose && (
-                                <span {...stylex.props(styles.stagePurpose)}>
-                                  <InlineMarkdown text={stage.purpose} />
-                                </span>
-                              )}
-                            </span>
-                            <span {...stylex.props(styles.stageMeta)}>{stageCounts(stage)}</span>
-                          </button>
-                        </li>
-                      )
-                    })}
-                    {removedStages.map((stage) => (
-                      <li key={`removed-${stage.n}`} {...stylex.props(styles.stageRemoved)}>
-                        <span>{stage.n}</span>
-                        <span>{stage.name}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </nav>
+              {(stages.length > 0 || rawMeasures.length > 0) && (
+                <ActionBar
+                  topPx={keyTopPx}
+                  standalone={!hasStaged}
+                  dockRef={setKeyDockEl}
+                  ariaLabel="process controls"
+                  testId="process-controls"
+                  goTo={{
+                    label: 'Go to',
+                    items: jumpItems,
+                    onSelect: (id) => {
+                      if (needle && !document.getElementById(id)) setQuery('')
+                      window.requestAnimationFrame(() => scrollToBelow(id, readingLineTop + 16))
+                    },
+                  }}
+                  toggleAll={
+                    allVisibleStepGuids.length > 0
+                      ? {
+                          label: allStepsOpen ? 'close all steps' : 'open all steps',
+                          onClick: () => toggleStage(allVisibleStepGuids, !allStepsOpen),
+                          testId: 'toggle-all-steps',
+                        }
+                      : undefined
+                  }
+                  filter={{
+                    value: query,
+                    onChange: setQuery,
+                    placeholder: 'filter process… (Ctrl+F)',
+                    ariaLabel: 'filter process',
+                    status: filterMatchLabel,
+                    testId: 'process-filter',
+                  }}
+                />
               )}
-              <ProcessKey symbols={symbols} hasStaged={Boolean(page.staged)} />
-              <MeasuresCard measures={visibleMeasures} removed={visibleRemovedMeasures} changesOnly={onlyChanges} />
+              <div id="process-measures-section">
+                <MeasuresCard measures={visibleMeasures} removed={visibleRemovedMeasures} changesOnly={onlyChanges} highlight={needle} />
+              </div>
               {stages.length === 0 && removedStages.length === 0 && <p {...stylex.props(styles.version)}>The workflow has no stages yet.</p>}
               {onlyChanges && !needle && visibleStages.length === 0 && removedStages.length === 0 && !hasVisibleMeasures && (
                 <p {...stylex.props(styles.version)}>No stage, step, or measure changes in the staged edit.</p>
               )}
-              {needle && visibleStages.length === 0 && !hasVisibleMeasures && (
+              {needle && visibleStages.length === 0 && !hasVisibleMeasures && visibleCaptures.length === 0 && (
                 <p {...stylex.props(styles.version)}>No steps, rules, or measures match “{query.trim()}”.</p>
               )}
               <div {...stylex.props(styles.stagesStack)}>
@@ -543,16 +404,21 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
                     stage={stage}
                     steps={stage.steps}
                     removed={stage.removed}
-                    openSteps={openSteps}
+                    openSteps={effectiveOpenSteps}
                     onToggleStep={toggleStep}
                     onToggleStage={toggleStage}
                     stepHref={(guid) => href.process(projectId, at, guid)}
                     onOpenHistory={(guid, label) => setHistoryTarget({ guid, label })}
-                    hasStaged={Boolean(page.staged)}
+                    hasStaged={hasStaged}
+                    showStageToggle={false}
+                    highlight={needle}
+                    readingLineTop={readingLineTop}
                   />
                 ))}
                 {!needle && <RemovedStages stages={removedStages} />}
+                <ToolCapturesCard id="process-tool-captures" captures={visibleCaptures} highlight={needle} />
               </div>
+              {symbols.length > 0 && <Key placement="sticky-bottom" marks={symbols} testId="process-key" />}
             </div>
           )
         }}

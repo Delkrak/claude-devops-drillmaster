@@ -35,11 +35,19 @@ const styles = stylex.create({
     right: 'auto',
     bottom: space.md,
     marginBottom: 0,
-    zIndex: 4,
+    marginInline: 'auto',
+    justifySelf: 'center',
+    width: 'fit-content',
+    maxWidth: '100%',
+    zIndex: 7,
     flexDirection: 'row',
     flexWrap: 'wrap',
+    justifyContent: 'center',
     columnGap: space.lg,
-    boxShadow: '0 4px 16px rgb(24 23 21 / 0.10)',
+    rowGap: '6px',
+    paddingBlock: '8px',
+    paddingInline: space.lg,
+    boxShadow: '0 6px 22px rgb(24 23 21 / 0.12)',
     borderColor: colors.panelRule,
     backdropFilter: 'blur(8px)',
   },
@@ -69,9 +77,23 @@ const styles = stylex.create({
 
 type KeyTone = 'sand' | MeasureTone
 
-function KeyEntry({ swatch, word, tone, tip, swatchWidth = 18 }: { swatch: ReactNode; word: string; tone?: KeyTone; tip?: string; swatchWidth?: number }) {
+function KeyEntry({
+  swatch,
+  word,
+  tone,
+  tip,
+  swatchWidth = 18,
+  symbol,
+}: {
+  swatch: ReactNode
+  word: string
+  tone?: KeyTone
+  tip?: string
+  swatchWidth?: number
+  symbol?: KeyMark
+}) {
   return (
-    <span data-tip={tip} {...stylex.props(styles.entry, tone && styles[tone])}>
+    <span data-tip={tip} data-key-symbol={symbol} {...stylex.props(styles.entry, tone && styles[tone])}>
       <svg width={swatchWidth} height="18" viewBox={`0 0 ${swatchWidth} 18`} aria-hidden>
         {swatch}
       </svg>
@@ -132,15 +154,17 @@ export function Key({
   marks = WORKFLOW_MARKS,
   measures = [],
   placement = 'dock',
+  testId = 'key',
 }: {
   marks?: readonly KeyMark[]
   measures?: readonly KeyMeasure[]
   placement?: 'dock' | 'sticky-bottom'
+  testId?: string
 }) {
   const shownMarks = (Object.keys(KEY_ENTRIES) as KeyMark[]).filter((mark) => marks.includes(mark))
-  const entryOf = (mark: KeyMark) => <KeyEntry key={mark} {...KEY_ENTRIES[mark]} />
+  const entryOf = (mark: KeyMark) => <KeyEntry key={mark} symbol={mark} {...KEY_ENTRIES[mark]} />
   return (
-    <aside aria-label="key" data-testid="key" {...stylex.props(styles.key, placement === 'sticky-bottom' && styles.keyStickyBottom)}>
+    <aside aria-label="key" data-testid={testId} {...stylex.props(styles.key, placement === 'sticky-bottom' && styles.keyStickyBottom)}>
       {shownMarks.filter((mark) => MARKS_BEFORE_MEASURES.has(mark)).map(entryOf)}
       {measures.map((measure) => (
         <KeyEntry

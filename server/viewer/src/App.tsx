@@ -4,6 +4,7 @@ import { ChangesPage } from './views/ChangesPage'
 import { ComplaintsPage } from './views/ComplaintsPage'
 import { PoliciesPage } from './views/PoliciesPage'
 import { ProcessPage } from './views/ProcessPage'
+import { SettingsPage } from './views/SettingsPage'
 import { WorkflowPage } from './views/WorkflowPage'
 import { WorkItemPage } from './views/WorkItemPage'
 import { WorkItemsPage } from './views/WorkItemsPage'
@@ -23,6 +24,8 @@ export function App() {
       return <ChangesPage projectId={route.projectId} at={route.at} />
     case 'complaints':
       return <ComplaintsPage projectId={route.projectId} at={route.at} />
+    case 'settings':
+      return <SettingsPage projectId={route.projectId} at={route.at} />
     case 'workItems':
       return <WorkItemsPage projectId={route.projectId} at={route.at} />
     case 'workItem':
