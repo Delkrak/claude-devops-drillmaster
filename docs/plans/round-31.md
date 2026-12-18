@@ -399,16 +399,13 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
 ### The retrospective skill
 
-- 🟧 **D15. `skills/retrospective/SKILL.md` step 3 becomes "Read the evidence"**: before Agent
-  explains a number of the summary or proposes a change, it reads the records behind it with
-  `query_logs`, `retro` for what happened in the window and `retro_items` for the counted
-  items' numbers, starting with `view: "counts"`, then the records. The skill lists R1 to R17 as
-  a short checklist, each with its query, and says: every proposal says in its text which items
-  (keys) and records it rests on, and when the evidence is thin (few items). It keeps "changes
-  nothing" and "stage nothing here".
-- 🟧 **D16. No new field for evidence.** A proposal's `refs` name workflow parts and tools only
-  (`resolveFeedback` refuses an item key); the items and record ids go in the proposal's text.
-  See Q5.
+- 🟧 **D15. The retrospective skill only learns where the data is.** This round exposes data; it
+  does not redesign the retrospective (Owner, Q5). `skills/retrospective/SKILL.md` step 3, which
+  today says to dig with `work_item_find` and `work_item_status`, also names `query_logs` with
+  `retro` and `retro_items`, and lists R1 to R17 as the queries that answer them. The steps, what
+  Agent records and how, and "changes nothing" stay as they are.
+- 🟧 **D16. Nothing changes in what a retrospective records** (Owner, Q5): no evidence field, and
+  no rule on how proposals cite the data.
 - 🟧 **D17. The skill's description, the README's tool table, and `docs/` concept text** name the
   new tool where they list tools.
 
@@ -434,9 +431,9 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   retrospective is mostly about the workflow, not the product; context cost; code has a better
   source in git; the clone read path; unredacted content. None forbids it; the cost ones are why
   it is one artifact per call, and sizes show first.
-- 🟧 **Q5. Should a recorded analysis name the records it rests on** (a new `evidence` field of
-  ids per proposal, shown on the viewer)? Recommendation: not now; it needs the viewer, which
-  Gemini is reworking. The skill asks Agent to name items and record ids in the text.
+- 🟧 **Q5. Should a recorded analysis name the records it rests on?** Owner: out of scope, "we are
+  not designing the retrospective. only exposing data for potential retrospective". D15 and D16
+  are trimmed to that.
 - 🟧 **Q6. Should Owner's words outside any work item show** (said in a session on no item, such as
   the retrospective's own talk)? Recommendation: yes; they are Owner's feedback on the workflow,
   and `item_less: true` reads just them.
@@ -539,5 +536,5 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 - 🟧 `npm run typecheck`, `npm test`, `npm run bundle`; no viewer tests (the viewer is untouched).
 - 🟧 The bench figures of D8 on round 28's 108 MB log, recorded here against their targets.
 - 🟧 A sandbox for Owner: `node server/scripts/sandbox.mjs create <dir> --seed --history 12
-  --reviewer claude`. Owner runs `/drillmaster:retrospective` and checks that Agent reads the
-  records behind the summary's numbers and names them in its proposals.
+  --reviewer claude`. Owner runs `/drillmaster:retrospective` and checks that Agent can read the
+  records behind the summary's numbers with `query_logs`.
