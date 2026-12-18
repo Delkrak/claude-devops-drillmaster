@@ -236,6 +236,20 @@ describe('the find tools only read', () => {
     expect((await app.state('/projects/find-binds-nothing')).workItems[id]!.sessions).toEqual(['s_one'])
   })
 
+  it("a query_logs call in a session on a work item is no activity on it (issue #74)", async () => {
+    const { app, json, start } = await project('/projects/find-query-logs')
+    const dir = '/projects/find-query-logs'
+    const item = await start('#1', 'the work', 's1')
+    const lastActivity = async () => ((await json('work_item_find', { keys: ['#1'] })).items as { last_activity: string }[])[0]!.last_activity
+    const before = await lastActivity()
+    for (const hook of ['PreToolUse', 'PostToolUse']) await app.hook(dir, hook, { session_id: 's1', tool_name: 'mcp__plugin_drillmaster_drillmaster__query_logs', tool_use_id: 'tu_q', tool_input: { kinds: ['gate_verdict'] }, tool_response: {} })
+    expect(await lastActivity()).toBe(before)
+    // Work on the item is activity, so the check above can fail.
+    await app.hook(dir, 'PostToolUse', { session_id: 's1', tool_name: 'Bash', tool_use_id: 'tu_b', tool_input: { command: 'ls' }, tool_response: { stdout: '' } })
+    expect(await lastActivity()).not.toBe(before)
+    expect(item.id).toBeTruthy()
+  })
+
   it('each find tool description names every argument', () => {
     for (const name of ['work_item_find', 'workflow_find', 'work_item_status']) {
       const tool = TOOLS.find((candidate) => candidate.name === name)!

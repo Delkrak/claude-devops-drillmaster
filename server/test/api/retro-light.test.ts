@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Drillmaster } from '../../src/app.js'
+import { Drillmaster, TOOLS } from '../../src/app.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { feedbackOnDrillmaster } from '../../src/core/feedback.js'
 import { componentHistory } from '../../src/core/history.js'
@@ -148,5 +148,16 @@ describe("a retrospective's summary on a long log (issue #66)", () => {
     const retro = await app.callTool(DIR, 'workflow_retrospective', {})
     expect(retro.isError).toBeUndefined()
     expect((retro.structuredContent as { summary: string }).summary).toMatch(/^# What happened/)
+  })
+})
+
+describe('the retrospective names its query (issue #74)', () => {
+  it('workflow_retrospective({}) returns query with its id, and its note and description name query_logs', async () => {
+    const { app } = await project()
+    const retro = await app.callTool(DIR, 'workflow_retrospective', {})
+    const value = retro.structuredContent as { retro_id: string; query: { retro: string; retro_items: string }; note: string }
+    expect(value.query).toEqual({ retro: value.retro_id, retro_items: value.retro_id })
+    expect(value.note).toMatch(/query_logs \(with `retro: "retro_\w+"`/)
+    expect(TOOLS.find((tool) => tool.name === 'workflow_retrospective')!.description).toMatch(/query_logs/)
   })
 })

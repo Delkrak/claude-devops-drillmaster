@@ -194,3 +194,23 @@ describe("the hook's work item pattern, against every refusal (issue #39)", () =
     expect(results.filter(({ result }) => WORK_ITEM_ID_PATTERN.test(JSON.stringify(result.content))).map(({ call, result }) => `${call}: ${result.content[0]!.text}`)).toEqual([])
   })
 })
+
+describe('work_item_status says more about one item (issue #74)', () => {
+  it('has tokens, measures and post_mortem for a delivered item, and no measures for an open one', async () => {
+    const dir = '/projects/status-history'
+    const { tool, start } = await project(dir, { ...WORKFLOW_3, stages: WORKFLOW_3.stages.filter((stage) => stage.n === 1) })
+    const { token, workItemId } = await start({ key: '#1', title: 'one' })
+    const open = (await tool('work_item_status', { work_item_id: workItemId })).structuredContent as Record<string, any>
+    expect(open.tokens).toMatchObject({ drillmaster_calls: expect.any(Number) })
+    expect(open).not.toHaveProperty('measures')
+    expect(open).not.toHaveProperty('post_mortem')
+    await tool('work_item_gate', { token, step: '1.1', text: 'green', self_check_report: [{ rule: 'test 1.1', accepted: true, evidence: 'all green' }] })
+    await tool('work_item_gate', { token, step: '1.2', text: 'pr text', self_check_report: [{ rule: 'pr 1.1', accepted: true, evidence: 'it says what' }] })
+    const postMortem = { keep: [{ refs: ['step 1.1'], text: 'the tests caught it' }], change: [{ refs: [], text: 'say the PR text sooner' }] }
+    expect((await tool('work_item_deliver', { token, post_mortem: postMortem })).isError).toBeUndefined()
+    const delivered = (await tool('work_item_status', { work_item_id: workItemId })).structuredContent as Record<string, any>
+    expect(delivered.measures).toMatchObject({ version: WORKFLOW_3.version, values: expect.objectContaining({ gate_rejections_per_item: 0 }), occurrences: expect.any(Object) })
+    expect(delivered.post_mortem).toEqual({ keep: [{ refs: ['step 1.1'], text: 'the tests caught it' }], change: [{ refs: [], text: 'say the PR text sooner' }] })
+    expect(delivered.tokens).toHaveProperty('drillmaster')
+  })
+})
