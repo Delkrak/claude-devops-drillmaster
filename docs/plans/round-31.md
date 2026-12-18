@@ -105,7 +105,7 @@ summary's per-item numbers (rejections, measures) use the item scope.
 | R9 | What did Agent's post mortems say, in full? | post mortems | `{retro, kinds: ["post_mortem"], full: true}` |
 | R10 | What did the work cost, which items cost most, and what did the reviewer cost and fail? | per-item tokens, reviewer calls | `{view: "measures", retro_items, sort_by: "agent_cost_per_item"}`; `{retro, kinds: ["reviewer_call"], view: "counts", count_by: "review_kind", sum: "cost"}`; `{kinds: ["reviewer_call"], failed: true}` |
 | R11 | Which tools fail or get refused, and how often (Drillmaster's own and others)? | tool calls with failure, refusals, complaints | `{retro, kinds: ["tool_call"], failed: true, view: "counts", count_by: "tool"}`; `{retro, kinds: ["complaint", "take_up_refused", "labels_needed"]}` |
-| R12 | Where did the time go: which steps took long, where did work wait for Owner? | step durations, Owner-gate waits | `{view: "measures", retro_items}`: minutes per step and Owner waits per item; then one item's records in time order |
+| R12 | Where did the time go: which steps took long, where did work wait for Owner? | the item's records with their times, minutes per item | `{view: "measures", retro_items}` for minutes per item (already counted); then one item's records in time order, whose `at` show where time went |
 | R13 | What changed in the workflow since, why, what Drillmaster's review said, and what Owner sent back? | versions, staging history | `{retro, kinds: ["workflow_version", "staging"]}` |
 | R14 | What did the last retrospectives conclude and propose, and was it staged? | retrospectives, versions | `{kinds: ["retrospective"], newest_first: true, limit: 2}` |
 | R15 | Do label reports agree with Drillmaster, and where do calls wait for labels? | label checks and refusals | `{retro, kinds: ["labels"], accepted: false}` |
@@ -246,17 +246,8 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   - `view: "measures"`: one row per delivered work item whose delivery counts (from
     `measureDeliveredItems`; a delivery after an abandon counts in no measure and is no row): its
     version, delivered at, every measure's value (counted, token and judged), rejections by step
-    (named with `stepLabel` in the version it was delivered on) and by rule, and two time figures:
-    - minutes per step: a pass through a step starts at the event that put the item there (the
-      start, the verdict or skip of the step before, a `goes_back`, a `work_item_updated`) and
-      ends at its passing verdict or its skip. A rejected and handed-in-again gate stays in the
-      same pass. At an Owner gate the pass sums its working segments only: from reaching the
-      step to the first hand-in, then from each rejection to the next hand-in; Owner's waits are
-      counted apart. Time between a
-      `work_item_stopped` and the next take-up is left out. Passes through the same step sum.
-    - Owner-gate waits: for each Owner gate, from its hand-in to Owner's words the verdict rests
-      on (the trace `gate_verdict.owner_words` names), or to the verdict when it names none; a
-      rejected Owner gate gives one wait per hand-in.
+    (named with `stepLabel` in the version it was delivered on) and by rule: what
+    `measureDeliveredItems` already computes, nothing new.
     Filters `items`, `versions`, `retro_items`, `retro`, `from`, `to` apply (`retro`, `from`, `to`
     on the delivery time); `sort_by` a measure, most first (`delivered_at` by default); `limit`
     and `next` (D9). Abandoned items are no rows: they count in no measure.
@@ -437,10 +428,9 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 - 🟧 **Q6. Should Owner's words outside any work item show** (said in a session on no item, such as
   the retrospective's own talk)? Owner: yes; they come with `items: []`, and `item_less: true`
   reads just them.
-- 🟧 **Q7. Time per step in `view: "measures"`** (D6): a step's time runs from the item reaching it
-  to its hand-in (Owner gate) or passing verdict, without stopped time, and Owner's waits are
-  counted apart. Is that the time Owner wants, or plain wall time between gates?
-  Recommendation: as planned, so a step's time is not inflated by Owner's wait or a parked item.
+- 🟧 **Q7. Time per step?** Owner: no; "stop adding new data. we only want to expose what we
+  allready have". The step minutes and Owner waits are out of the plan; time shows as the
+  records' own `at`, and minutes per item as already counted.
 
 ## Build order
 
@@ -487,10 +477,7 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   legacy id in `not_records`; `counts` with `count_by: "rule"` counts a two-rule verdict under
   both; `sum: "cost"` equals the sum of the records' costs; `measures` rows equal
   `measureDeliveredItems` (no row for a delivery after an abandon), sort, page by their own
-  cursor, and give step minutes and Owner waits that match the fixture's times, with a stop in
-  the middle of a step (left out) and a rejected Owner gate (two waits, one pass whose minutes are the sum of its two working
-  segments); paging walks
-  every record once with no repeat and no gap, also when events are appended between pages,
+  cursor; paging walks every record once with no repeat and no gap, also when events are appended between pages,
   one of them at the same millisecond as the bound (they stay out, `total` stays); `items: [k]`
   finds the prompt that started k, and a reviewer call booked to k and another item; `retro`
   with a pre-0.24 retrospective refused, which still bounds the next window; `roles: ["input"],
