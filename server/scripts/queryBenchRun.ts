@@ -63,6 +63,7 @@ try {
     ['{retro, kinds: ["owner_words"]}', { retro: retro.retro_id, kinds: ['owner_words'] }, 2000],
     ['{retro, kinds: ["tool_call"], view: "counts", count_by: "tool"}', { retro: retro.retro_id, kinds: ['tool_call'], view: 'counts', count_by: 'tool' }, undefined],
     ['{view: "measures", retro_items}', { view: 'measures', retro_items: retro.retro_id }, undefined],
+    ['{view: "measures", retro_items, sort_by: "working_seconds"}', { view: 'measures', retro_items: retro.retro_id, sort_by: 'working_seconds' }, undefined],
   ] as const) {
     const result = await afterATrace(args)
     row(label, `${result.median.toFixed(0)} ms`)

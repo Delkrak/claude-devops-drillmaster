@@ -17,7 +17,7 @@ changed since the version Owner last saw; 🟩 built.
   judged occurrences, and Agent's post mortem in full.
 - 🟩 **The retrospective digs with evidence.** `workflow_retrospective({})` names the window to
   query, and the retrospective skill gives Agent the query for each question it must answer.
-- 🟥 **Working time and token cost per stage and step** (Gemini's request, folded in by Owner):
+- 🟩 **Working time and token cost per stage and step** (Gemini's request, folded in by Owner):
   on the work item's page data for the viewer, and for Agent in `work_item_status`. Tokens per
   step are recorded from 0.27.0 on; older items show their item total only.
 - 🟩 Nothing changes in `server/viewer` (Gemini's), or in how events are stored.
@@ -425,7 +425,7 @@ already have", so this section is the exception Owner made. It adds: `step_guid`
 and reviewer calls (recorded), and `working_seconds` per item, stage and step (derived), also in
 `work_item_status` and in `view: "measures"` rows.
 
-- 🟥 **D20. Working time, derived from the recorded events.** An item's clock runs only while a
+- 🟩 **D20. Working time, derived from the recorded events.** An item's clock runs only while a
   session holds it:
   - A holding opens at `work_item_started` or `work_item_resumed`; a resume by the session that
     already holds the item opens no second one. The holder is the take-up's `session_id`, else
@@ -457,7 +457,7 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   - Rolled up per step (revisits included), per stage (the sum of its steps), and for the item,
     in whole seconds: `working_seconds`. Computed from the events alone, so it holds for every
     item, old ones included.
-- 🟥 **D21. Tokens per step: recorded from now on.** Today a `tokens_used` part is one item's
+- 🟩 **D21. Tokens per step: recorded from now on.** Today a `tokens_used` part is one item's
   replies over a read, so the step they were spent on is lost.
   - `partsOfReplies` (`tokenBooking.ts`) splits parts by the step the item was at when each
     reply was made (the reply's `at` against the item's positions, D20), and each part gets
@@ -485,7 +485,7 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
     `itemTokensView.agent` leave out (#69, Owner's Q1 there): a page's sum over steps can exceed
     the measure's value. Both are right; neither is changed to match the other. `tokens` is the sum of every kind of token (`totalsOf`);
     `cost` the list-price cost as #69 defines it, null when any model's price is unknown.
-- 🟥 **D22. The `WorkItemPage` contract, additive** (`server/src/core/workItemPage.ts`, the server
+- 🟩 **D22. The `WorkItemPage` contract, additive** (`server/src/core/workItemPage.ts`, the server
   side of the viewer's page; Gemini's viewer reads these exact names):
   - The item: `working_seconds: number`, `measures_judged: boolean`: true when Drillmaster judged
     the item's measures with a result (a `measures_judged` event with `measured`, or an older
@@ -495,11 +495,11 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
     `tokens: number | null`.
   - This round does not touch `server/viewer`: the viewer's `types.ts` and the UI that shows these
     fields come with Gemini's work. If this lands first, today's viewer ignores the new fields.
-- 🟥 **D23. Queryable for Agent too.** `work_item_status` adds `working_seconds` and `steps`: one
+- 🟩 **D23. Queryable for Agent too.** `work_item_status` adds `working_seconds` and `steps`: one
   entry per step the item went through, `{step, working_seconds, tokens, cost}`, and the same per
   stage; `query_logs` `tokens` and `reviewer_call` records carry the step (D3) when recorded, and
   `view: "measures"` rows add `working_seconds`. `steps` filters `tokens` records by it.
-- 🟥 **D24. Files touched by this section:** `core/events.ts` (`step_guid` on parts and
+- 🟩 **D24. Files touched by this section:** `core/events.ts` (`step_guid` on parts and
   `reviewer_used`), `core/state.ts` (positions over time), `core/tokenBooking.ts`
   (`partsOfReplies`, `tokensByItem` by step), `core/tokenViews.ts`, a new `core/workingTime.ts`,
   `core/workItemPage.ts`, `app.ts` (the `review` booking with the step at the gate, skip and
@@ -539,11 +539,11 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   allready have". The step minutes and Owner waits are out of the plan; time shows as the
   records' own `at`, and minutes per item as already counted.
 
-- 🟥 **Q8. Does a gate left waiting overnight count as working time?** Owner: yes, while a session
+- 🟩 **Q8. Does a gate left waiting overnight count as working time?** Owner: yes, while a session
   holds the item; a stop, a switch or closing the session pauses it.
-- 🟥 **Q9. Where does the clock end after a crash with no stop?** Owner: at the holding session's
+- 🟩 **Q9. Where does the clock end after a crash with no stop?** Owner: at the holding session's
   SessionEnd when there is one, else at its last own event on the item, not at the next take-up.
-- 🟥 **Q10. Where do replies and time go that are on no step?** Owner: on the item's last step,
+- 🟩 **Q10. Where do replies and time go that are on no step?** Owner: on the item's last step,
   both past the last step before delivery and after delivery. Before the item's start nothing
   counts, as #69 decided.
 
@@ -561,7 +561,7 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
    `workflow_retrospective` `query` and note (D13); the artifact read, `ToolResult` images, and
    the `.drillmaster` setting in `projects.ts` (D19).
 6. 🟩 The retrospective skill (D15), README and concept text (D17).
-7. 🟥 Working time and tokens per step (D20 to D24): the fold's positions, `workingTime.ts`,
+7. 🟩 Working time and tokens per step (D20 to D24): the fold's positions, `workingTime.ts`,
    `step_guid` on parts and reviewer calls, the page fields, `work_item_status`.
 8. 🟥 The bench measurements (D8), version 0.27.0, bundle, plans index.
 
@@ -635,7 +635,7 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   reads its own committed `.drillmaster`, not the root's; two worktrees of one project with different
   committed values each answer by their own; setup's `link` keeps a `read_artifacts` field
   already in the file.
-- 🟥 **Unit, `working-time.test.ts`:** on the fixture's times: a start to delivery with no stop; a
+- 🟩 **Unit, `working-time.test.ts`:** on the fixture's times: a start to delivery with no stop; a
   stop and a resume (the gap left out); a switch to another item (`implicit: 'switched'`) pauses
   it; a SessionEnd closes it; a crash, then a take-over by another session the next day: the gap
   is not counted, the holding ends at the holder's last own event, and a `tokens_used` or
@@ -646,7 +646,7 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   time after the last gate passed counts on the last step, and on the step it stopped at for an
   abandoned item; stages sum their steps; the item total
   equals the held intervals.
-- 🟥 **Unit, `token-booking.test.ts`:** replies before, at and after a gate verdict split into parts
+- 🟩 **Unit, `token-booking.test.ts`:** replies before, at and after a gate verdict split into parts
   of the right steps; a reply after the last gate and before delivery gets `step_guid: null` and
   counts on the last step, as do replies after delivery and the measures review; a start's labels
   check and an Owner-words review stay on no step; a gate review and a skip review record their
@@ -654,7 +654,7 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   split by step; an item with any token event written by a Drillmaster before 0.27.0 (also by a
   second machine) gives `cost: null` and `tokens: null` per stage and step and keeps its item
   total; the item total equals the sum over steps plus what stays on no step; `measures_judged` is false after a failed judgement.
-- 🟥 **Unit, `test/unit/work-item-page.test.ts`, and API `viewer-api.test.ts`:** the page JSON has `working_seconds`
+- 🟩 **Unit, `test/unit/work-item-page.test.ts`, and API `viewer-api.test.ts`:** the page JSON has `working_seconds`
   and `measures_judged` on the item, and `working_seconds`, `cost`, `tokens` on every stage and
   step, with these exact names; `work_item_status` has `working_seconds` and `steps`.
 - 🟩 **Contract tests:** `markdown-descriptions.test.ts` and the tool-list tests include the new
@@ -668,11 +668,13 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
 - 🟥 `npm run typecheck`, `npm test`, `npm run bundle`; no viewer tests (the viewer is untouched).
 - 🟩 The bench figures of D8 on round 28's 108 MB log, recorded here against their targets.
   `node --expose-gc server/scripts/bench-query.mjs --items 1000 --traces 100` (112,002 events,
-  108.2 MB, this Windows machine), median of 7 queries each right after one appended trace:
-  `{retro, kinds: ["gate_verdict"]}` 25 ms (target 500 ms); `{retro, kinds: ["owner_words"]}`
-  70 ms (target 2 s); `{retro, kinds: ["tool_call"], view: "counts", count_by: "tool"}` over
-  49,000 calls 53 ms; `{view: "measures", retro_items}` 41 ms. The heap grows by at most 87 MB
-  over the loaded log (target 100 MB). The first query after the load takes 44 ms.
+  108.2 MB, this Windows machine), median of 7 queries each right after one appended trace, with
+  D20 to D24 merged in: `{retro, kinds: ["gate_verdict"]}` 64 ms (target 500 ms);
+  `{retro, kinds: ["owner_words"]}` 201 ms (target 2 s); `{retro, kinds: ["tool_call"], view:
+  "counts", count_by: "tool"}` over 49,000 calls 114 ms; `{view: "measures", retro_items}` 137 ms,
+  and 155 ms sorted by `working_seconds` (each item's working time reads only its own events, indexed
+  once per log). The heap grows by at most 95 MB over the loaded log (target 100 MB), most of it the
+  appended traces' snapshot rather than the query. The first query after the load takes 110 ms.
 - 🟥 A sandbox for Owner: `node server/scripts/sandbox.mjs create <dir> --seed --history 12
   --reviewer claude`. Owner runs `/drillmaster:retrospective` and checks that Agent can read the
   records behind the summary's numbers with `query_logs`.

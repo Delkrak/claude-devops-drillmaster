@@ -106,8 +106,42 @@ export function workingTimeOf(events: readonly DrillmasterEvent[], workItemId: s
   return { seconds, bySteps, holdings, lastStep }
 }
 
-/** A work item's working time in whole seconds: for readers that need only the item's (round 31). */
-export const workingSecondsOf = (events: readonly DrillmasterEvent[], workItemId: string, state?: ProjectState) => workingTimeOf(events, workItemId, state).seconds
+/**
+ * The events a holding reads, per work item: those naming the item and every SessionEnd trace, in log
+ * order. Made in one pass per events array, so many items' working times don't each scan the log.
+ */
+const timeEventsCache = new WeakMap<readonly DrillmasterEvent[], Map<string, DrillmasterEvent[]>>()
+function timeEventsOf(events: readonly DrillmasterEvent[], workItemId: string): readonly DrillmasterEvent[] {
+  let byItem = timeEventsCache.get(events)
+  if (!byItem) {
+    const own = new Map<string, number[]>()
+    const sessionEnds: number[] = []
+    events.forEach((event, index) => {
+      if (event.type === 'work_trace' && event.hook === 'SessionEnd') sessionEnds.push(index)
+      else if ('work_item_id' in event && typeof event.work_item_id === 'string') {
+        if (!own.has(event.work_item_id)) own.set(event.work_item_id, [])
+        own.get(event.work_item_id)!.push(index)
+      }
+    })
+    byItem = new Map()
+    for (const [id, indexes] of own) {
+      const merged: DrillmasterEvent[] = []
+      let i = 0
+      let j = 0
+      while (i < indexes.length || j < sessionEnds.length) {
+        if (j >= sessionEnds.length || (i < indexes.length && indexes[i]! < sessionEnds[j]!)) merged.push(events[indexes[i++]!]!)
+        else merged.push(events[sessionEnds[j++]!]!)
+      }
+      byItem.set(id, merged)
+    }
+    timeEventsCache.set(events, byItem)
+  }
+  return byItem.get(workItemId) ?? []
+}
+
+/** A work item's working time in whole seconds, for readers that need many items' (round 31): from its own events only. */
+export const workingSecondsOf = (events: readonly DrillmasterEvent[], workItemId: string, state?: ProjectState) =>
+  workingTimeOf(timeEventsOf(events, workItemId), workItemId, state ?? foldState(events)).seconds
 
 /** A workflow step's key for its time and tokens (`stepKeyOf`): its GUID, or its numbers when it has none (the built-in 0.1). */
 export const keyOfWorkflowStep = (stage: number, step: { n: number; guid: string }) => step.guid || `${stage}.${step.n}`
