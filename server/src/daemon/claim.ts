@@ -169,6 +169,18 @@ class Claim {
     }
   }
 
+  /** Removes the files of a claim of `pid` beside daemon.json, once that process is gone (never daemon.json). */
+  async removeOwnFilesOf(pid: number) {
+    if (await this.ports.isProcess(pid)) return
+    const dir = path.dirname(this.infoFile)
+    const kinds = ['tmp', 'stale', 'probe', 'probe-link'] as const
+    const names = new Set(await this.ports.list(dir))
+    for (const kind of kinds) {
+      const file = ownFile(this.infoFile, pid, kind)
+      if (names.has(path.basename(file))) await this.remove(file).catch(() => {})
+    }
+  }
+
   /** What the daemon.json there now is: gone, a server that answers, or dead (with what was read, to take it over). */
   async judge(): Promise<{ kind: 'gone' } | { kind: 'alive' } | { kind: 'dead'; file: FileRead }> {
     let judged: FileRead | undefined
@@ -281,6 +293,14 @@ export function claimInfoFile(infoFile: string, ownInfo: DaemonInfo, ports: Clai
  * Removes daemon.json while it names `pid`: read first, so a file that isn't that server's is never
  * moved; then moved away and removed only while it is the same file. `removerPid` names the move.
  */
+/**
+ * Removes what a claim of `pid`, ended from outside, left beside daemon.json (its .tmp, .stale and
+ * probes), once the process is gone: what its claim would have removed itself.
+ */
+export function removeOwnFilesOf(infoFile: string, pid: number, ports: ClaimPorts, options: ClaimOptions = CLAIM_OPTIONS) {
+  return new Claim(infoFile, process.pid, ports, options).removeOwnFilesOf(pid)
+}
+
 export async function removeInfoFileOf(infoFile: string, pid: number, ports: ClaimPorts, removerPid: number, options: ClaimOptions = CLAIM_OPTIONS) {
   const claim = new Claim(infoFile, removerPid, ports, options)
   const file = await claim.retrying(() => ports.read(infoFile))

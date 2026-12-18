@@ -23633,6 +23633,18 @@ var Claim = class {
       });
     }
   }
+  /** Removes the files of a claim of `pid` beside daemon.json, once that process is gone (never daemon.json). */
+  async removeOwnFilesOf(pid) {
+    if (await this.ports.isProcess(pid)) return;
+    const dir = path3.dirname(this.infoFile);
+    const kinds = ["tmp", "stale", "probe", "probe-link"];
+    const names = new Set(await this.ports.list(dir));
+    for (const kind of kinds) {
+      const file2 = ownFile(this.infoFile, pid, kind);
+      if (names.has(path3.basename(file2))) await this.remove(file2).catch(() => {
+      });
+    }
+  }
   /** What the daemon.json there now is: gone, a server that answers, or dead (with what was read, to take it over). */
   async judge() {
     let judged;
@@ -23723,6 +23735,9 @@ var Claim = class {
 };
 function claimInfoFile(infoFile, ownInfo, ports, options = CLAIM_OPTIONS) {
   return new Claim(infoFile, ownInfo.pid, ports, options).claim(ownInfo);
+}
+function removeOwnFilesOf(infoFile, pid, ports, options = CLAIM_OPTIONS) {
+  return new Claim(infoFile, process.pid, ports, options).removeOwnFilesOf(pid);
 }
 async function removeInfoFileOf(infoFile, pid, ports, removerPid, options = CLAIM_OPTIONS) {
   const claim2 = new Claim(infoFile, removerPid, ports, options);
@@ -24314,6 +24329,7 @@ var CannotServeProject = class extends Error {
 };
 var START_POLL_MS = 150;
 var START_TIMEOUT_MS = 15e3;
+var OWN_SERVER_EXIT_WAIT_MS = 5e3;
 var STOP_TIMEOUT_MS = 1e4;
 var STOP_REQUEST_MS = 2e3;
 var UPGRADE_EXIT_WAIT_MS = 6e4;
@@ -24384,13 +24400,18 @@ async function findOrStartProjectServer(project, env = process.env, startCommand
   server.on("error", (error62) => ended = error62.message);
   server.on("exit", (code, signal) => ended = `it exited (${signal ?? `code ${code}`})`);
   server.unref();
-  const stopOwnServer = () => {
-    if (server.pid === void 0 || server.exitCode !== null || server.signalCode !== null) return;
+  const exit = new Promise((resolve) => server.once("exit", () => resolve()));
+  const stopOwnServer = async () => {
+    const pid = server.pid;
+    if (pid === void 0 || server.exitCode !== null || server.signalCode !== null) return;
     try {
-      process.kill(server.pid);
+      process.kill(pid);
     } catch (error62) {
       if (error62.code !== "ESRCH") throw error62;
     }
+    const exited = await Promise.race([exit.then(() => true), new Promise((resolve) => setTimeout(() => resolve(false), OWN_SERVER_EXIT_WAIT_MS).unref())]);
+    if (exited) await removeOwnFilesOf(projectServerInfoFile(project.key, env), pid, nodeClaimPorts(project.key)).catch(() => {
+    });
   };
   let deadline = Date.now() + START_TIMEOUT_MS;
   let endedAt;
@@ -24398,7 +24419,7 @@ async function findOrStartProjectServer(project, env = process.env, startCommand
     await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
     const started = await runningProjectServerOf(project.key, env);
     if (started) {
-      if (started.pid !== server.pid) stopOwnServer();
+      if (started.pid !== server.pid) await stopOwnServer();
       return started.url;
     }
     if (ended && endedAt === void 0) {
@@ -24407,7 +24428,7 @@ async function findOrStartProjectServer(project, env = process.env, startCommand
     }
   }
   if (ended) throw new CannotServeProject(`Drillmaster ${VERSION} could not start as the server of this project (${[command, ...args].join(" ")}): ${ended}.`);
-  stopOwnServer();
+  await stopOwnServer();
   throw new CannotServeProject(`Drillmaster ${VERSION} did not start as the server of this project within ${START_TIMEOUT_MS / 1e3}s (${[command, ...args].join(" ")}).`);
 }
 var processRuns = (pid) => {

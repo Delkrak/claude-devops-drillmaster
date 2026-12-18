@@ -243,6 +243,30 @@ describe("the server of a project, at the project's pinned version", () => {
     }
   }, 60_000)
 
+  it('removes what its own server, ended mid-claim when another answered, left beside daemon.json', async () => {
+    await pin(VERSION)
+    // The server that answers: announced only once this start's own server has begun its claim.
+    const other = await standInServer(VERSION)
+    const otherInfo = await readFile(projectServerInfoFile(key, env), 'utf8')
+    await rm(projectServerInfoFile(key, env))
+    let ownPid: number | undefined
+    // This start's own server: writes its claim's .tmp, as a claim does first, then the other is announced.
+    const midClaim: StartCommand = () => ({
+      command: process.execPath,
+      args: ['-e', `const fs = require('fs'); fs.writeFileSync(${JSON.stringify(projectServerInfoFile(key, env))} + '.' + process.pid + '.tmp', '{}'); fs.writeFileSync(${JSON.stringify(projectServerInfoFile(key, env))}, ${JSON.stringify(otherInfo)}); setInterval(() => {}, 1000)`],
+    })
+    try {
+      expect(await findOrStartProjectServer({ key, place }, env, midClaim)).toBe(other.url)
+      ownPid = (await infoFilesNow()).map((name) => Number(/^daemon\.json\.(\d+)\.tmp$/.exec(name)?.[1])).find(Boolean)
+      expect(await infoFilesNow()).toEqual(['daemon.json'])
+    } finally {
+      other.standIn.kill()
+      await other.exited
+      await rm(projectServerInfoFile(key, env), { force: true })
+      if (ownPid) await removeLeftoversOf(ownPid)
+    }
+  }, 60_000)
+
   it("starts this build's server over the daemon.json of a server that died, and takes the file over", async () => {
     await pin(VERSION)
     await writeFile(projectServerInfoFile(key, env), JSON.stringify({ port: 1, pid: 999_999, url: 'http://127.0.0.1:1', version: '0.4.0' }))
