@@ -1259,11 +1259,13 @@ export class Drillmaster {
       throw new UserError(`Drillmaster moves the pin only when Owner's latest message is the command ${UPGRADE_SKILL}${said}. Nothing moved. Ask Owner to type it (again, if Owner just did: a message can be missed).`, 403)
     }
     return this.inRepositoryChain(project, async () => {
-      const from = (await publisher.readPin()) ?? null
-      // Never back, never below the repository's layout: the publisher's own rule for every pin.
-      await publisher.checkPin(VERSION).catch((error: unknown) => {
-        throw new UserError(`${error instanceof Error ? error.message : String(error)} Nothing moved. Update the plugin as the Drillmaster README says ("Upgrading").`, 409)
-      })
+      // Never back, never below the repository's layout: the publisher's own rule for every pin. From
+      // the pin a fetch that worked shows, never from the clone as last fetched (round 30, D5e).
+      const from =
+        (await publisher.checkPin(VERSION).catch((error: unknown) => {
+          if (error instanceof RepositoryConflict) throw new UserError(`${error.message} Nothing moved. Update the plugin as the Drillmaster README says ("Upgrading").`, 409)
+          throw new UserError(`${error instanceof Error ? error.message : String(error)} Nothing moved.`, 503)
+        })) ?? null
       if (from !== VERSION) await publisher.pushPin(VERSION)
       this.pinByProject.set(project.key, VERSION)
       let published = true

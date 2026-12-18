@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { Drillmaster } from '../app.js'
@@ -25,8 +26,18 @@ export async function runDaemon(projectKeyOfServer: string, env: NodeJS.ProcessE
   // stopping server, or one another has replaced, never rewrites the buffer the new one writes.
   let holdsClaim = false
   const app = new Drillmaster(portsFromEnv(env), { recordRawHookPayloads: env.DRILLMASTER_RECORD === '1', repositories: repositoryOptionsFromEnv(env), mayTrim: () => holdsClaim })
-  const server = await listen(app, Number(env.DRILLMASTER_PORT ?? 0), projectKeyOfServer)
-  const ownInfo: DaemonInfo = { port: server.port, pid: process.pid, url: server.url, version: VERSION }
+  // A stop request must carry this token, which only daemon.json shows (owner-only): no web page or
+  // other user's process can stop the server. One that comes before the stop is set up (the claim not
+  // won yet) is kept, and runs once it is.
+  const stopToken = randomBytes(32).toString('hex')
+  let stopServer: ((ownFileToRemove: boolean) => Promise<void>) | undefined
+  let stopAsked = false
+  const requestStop = () => {
+    if (stopServer) void stopServer(true)
+    else stopAsked = true
+  }
+  const server = await listen(app, Number(env.DRILLMASTER_PORT ?? 0), projectKeyOfServer, { token: stopToken, request: requestStop })
+  const ownInfo: DaemonInfo = { port: server.port, pid: process.pid, url: server.url, version: VERSION, stopToken }
   const ports = nodeClaimPorts(projectKeyOfServer)
 
   const outcome = await claimInfoFile(infoFile, ownInfo, ports).catch((error: unknown) => ({ failed: error instanceof Error ? error.message : String(error) }))
@@ -36,17 +47,23 @@ export async function runDaemon(projectKeyOfServer: string, env: NodeJS.ProcessE
     return
   }
   holdsClaim = true
-  // Only the server that won syncs the project's clone.
-  app.syncRepositoriesEvery(REPOSITORY_SYNC_INTERVAL_MS)
+  // Test-only: holds the server between its claim and its stop being set up, where a stop is kept.
+  if (env.DRILLMASTER_TEST_HOLD_AFTER_CLAIM_MS) await new Promise((resolve) => setTimeout(resolve, Number(env.DRILLMASTER_TEST_HOLD_AFTER_CLAIM_MS)))
+  // Only the server that won syncs the project's clone. The interval is shorter in tests only.
+  const stopSyncing = app.syncRepositoriesEvery(Number(env.DRILLMASTER_SYNC_INTERVAL_MS) || REPOSITORY_SYNC_INTERVAL_MS)
   console.error(`Drillmaster ${VERSION} serves project ${projectKeyOfServer} at ${server.url}.`)
 
-  // One stop, however it comes: a signal, or daemon.json naming another server.
+  // One stop, however it comes: a request, a signal, or daemon.json naming another server. No sync
+  // starts once it began; requests in flight finish and schedule their work; idle() then waits for
+  // all background work, including what running work schedules itself (a publish of an event it
+  // appended), and git commands end inside it: the server exits only after that.
   let stopping = false
   let stopWatching = () => {}
-  const stopServer = async (ownFileToRemove: boolean) => {
+  stopServer = async (ownFileToRemove: boolean) => {
     if (stopping) return
     stopping = true
     holdsClaim = false
+    stopSyncing()
     stopWatching()
     await server.close()
     await app.idle()
@@ -57,6 +74,7 @@ export async function runDaemon(projectKeyOfServer: string, env: NodeJS.ProcessE
     console.error(`${infoFile} names another Drillmaster server for this project; this one stops.`)
     void stopServer(false)
   })
-  process.on('SIGINT', () => void stopServer(true))
-  process.on('SIGTERM', () => void stopServer(true))
+  process.on('SIGINT', () => void stopServer?.(true))
+  process.on('SIGTERM', () => void stopServer?.(true))
+  if (stopAsked) void stopServer(true)
 }

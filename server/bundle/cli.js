@@ -218,7 +218,7 @@ import {
   workflowOfWorkItem,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-UOMD2YNG.js";
+} from "./chunk-QE5K2NTL.js";
 import {
   VERSION,
   __commonJS,
@@ -7459,6 +7459,7 @@ var require_dist = __commonJS({
 import { parseArgs } from "node:util";
 
 // src/daemon/main.ts
+import { randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import path4 from "node:path";
 
@@ -13340,10 +13341,10 @@ var Drillmaster = class {
       throw new UserError(`Drillmaster moves the pin only when Owner's latest message is the command ${UPGRADE_SKILL}${said}. Nothing moved. Ask Owner to type it (again, if Owner just did: a message can be missed).`, 403);
     }
     return this.inRepositoryChain(project2, async () => {
-      const from = await publisher.readPin() ?? null;
-      await publisher.checkPin(VERSION).catch((error) => {
-        throw new UserError(`${error instanceof Error ? error.message : String(error)} Nothing moved. Update the plugin as the Drillmaster README says ("Upgrading").`, 409);
-      });
+      const from = await publisher.checkPin(VERSION).catch((error) => {
+        if (error instanceof RepositoryConflict) throw new UserError(`${error.message} Nothing moved. Update the plugin as the Drillmaster README says ("Upgrading").`, 409);
+        throw new UserError(`${error instanceof Error ? error.message : String(error)} Nothing moved.`, 503);
+      }) ?? null;
       if (from !== VERSION) await publisher.pushPin(VERSION);
       this.pinByProject.set(project2.key, VERSION);
       let published = true;
@@ -14956,6 +14957,7 @@ var MAX_OWNER_WORDS_READINGS = 3;
 var workResult = (markdown, answer) => ({ content: [{ type: "text", text: markdown }], structuredContent: answer });
 
 // src/daemon/http.ts
+import { timingSafeEqual } from "node:crypto";
 import http from "node:http";
 
 // src/daemon/static.ts
@@ -15001,6 +15003,7 @@ async function serveViewer(response, pathname) {
 
 // src/daemon/http.ts
 var MAX_BODY_BYTES = 5 * 1024 * 1024;
+var MAX_STOP_BODY_BYTES = 1024;
 var HOOK_ROUTE = /^POST \/hooks\/([A-Za-z]+)$/;
 var VIEWER_API_ROUTE = /^GET \/api\/projects\/([\w-]+)(?:\/items\/([\w-]+))?$/;
 var HISTORY_ROUTE = /^GET \/api\/projects\/([\w-]+)\/history\/([\w-]+)$/;
@@ -15012,12 +15015,12 @@ var STREAM_HEARTBEAT_MS = 25e3;
 var STORED_PUSH_EVERY_MS = 500;
 var WORK_ITEMS_ROUTE = /^GET \/api\/projects\/([\w-]+)\/work-items(?:\/([\w-]+))?$/;
 var ARTIFACT_ROUTE = /^GET \/api\/projects\/([\w-]+)\/items\/([\w-]+)\/artifacts\/([\w.-]+)$/;
-async function readJsonBody(request) {
+async function readJsonBody(request, maxBytes = MAX_BODY_BYTES) {
   const chunks = [];
   let bodyBytes = 0;
   for await (const chunk of request) {
     bodyBytes += chunk.length;
-    if (bodyBytes > MAX_BODY_BYTES) throw new UserError("Request body too large", 413);
+    if (bodyBytes > maxBytes) throw new UserError("Request body too large", 413);
     chunks.push(chunk);
   }
   const bodyText = Buffer.concat(chunks).toString("utf8");
@@ -15081,7 +15084,13 @@ function openStream(app, projectId, request, response, streams) {
   response.on("finish", close);
   response.on("error", close);
 }
-function createRequestHandler(app, servedProject, streams = /* @__PURE__ */ new Set()) {
+var isToken = (given, token) => {
+  if (typeof given !== "string") return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(token);
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+function createRequestHandler(app, servedProject, streams = /* @__PURE__ */ new Set(), stop) {
   const refuseOtherProject = (projectId) => {
     if (servedProject && projectId !== servedProject) throw new UserError(`This server serves project ${servedProject}, not ${projectId}.`, 404);
   };
@@ -15145,6 +15154,13 @@ function createRequestHandler(app, servedProject, streams = /* @__PURE__ */ new 
         refuseOtherProject(projectId);
         return sendJson(response, 200, workItemId ? await app.workItemView(projectId, workItemId) : await app.projectView(projectId));
       }
+      if (url.pathname === "/stop" && stop) {
+        if (request.method !== "POST") return sendJson(response, 405, { error: "Only POST /stop stops the server." });
+        const body = await readJsonBody(request, MAX_STOP_BODY_BYTES);
+        if (!isToken(body.token, stop.token)) return sendJson(response, 403, { error: "A stop needs the token of the server's daemon.json." });
+        response.on("finish", () => stop.request());
+        return sendJson(response, 202, { stopping: true });
+      }
       if (request.method === "GET" && isViewerPath(url.pathname)) {
         return serveViewer(response, url.pathname.startsWith("/assets/") ? url.pathname : "/index.html");
       }
@@ -15189,9 +15205,9 @@ function createRequestHandler(app, servedProject, streams = /* @__PURE__ */ new 
     }
   };
 }
-async function listen(app, port = 0, servedProject) {
+async function listen(app, port = 0, servedProject, stop) {
   const streams = /* @__PURE__ */ new Set();
-  const server = http.createServer(createRequestHandler(app, servedProject, streams));
+  const server = http.createServer(createRequestHandler(app, servedProject, streams, stop));
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => resolve());
@@ -15219,8 +15235,15 @@ async function runDaemon(projectKeyOfServer, env = process.env) {
   }
   let holdsClaim = false;
   const app = new Drillmaster(portsFromEnv(env), { recordRawHookPayloads: env.DRILLMASTER_RECORD === "1", repositories: repositoryOptionsFromEnv(env), mayTrim: () => holdsClaim });
-  const server = await listen(app, Number(env.DRILLMASTER_PORT ?? 0), projectKeyOfServer);
-  const ownInfo = { port: server.port, pid: process.pid, url: server.url, version: VERSION };
+  const stopToken = randomBytes(32).toString("hex");
+  let stopServer;
+  let stopAsked = false;
+  const requestStop = () => {
+    if (stopServer) void stopServer(true);
+    else stopAsked = true;
+  };
+  const server = await listen(app, Number(env.DRILLMASTER_PORT ?? 0), projectKeyOfServer, { token: stopToken, request: requestStop });
+  const ownInfo = { port: server.port, pid: process.pid, url: server.url, version: VERSION, stopToken };
   const ports = nodeClaimPorts(projectKeyOfServer);
   const outcome = await claimInfoFile(infoFile, ownInfo, ports).catch((error) => ({ failed: error instanceof Error ? error.message : String(error) }));
   if (outcome !== "won") {
@@ -15229,15 +15252,17 @@ async function runDaemon(projectKeyOfServer, env = process.env) {
     return;
   }
   holdsClaim = true;
-  app.syncRepositoriesEvery(REPOSITORY_SYNC_INTERVAL_MS);
+  if (env.DRILLMASTER_TEST_HOLD_AFTER_CLAIM_MS) await new Promise((resolve) => setTimeout(resolve, Number(env.DRILLMASTER_TEST_HOLD_AFTER_CLAIM_MS)));
+  const stopSyncing = app.syncRepositoriesEvery(Number(env.DRILLMASTER_SYNC_INTERVAL_MS) || REPOSITORY_SYNC_INTERVAL_MS);
   console.error(`Drillmaster ${VERSION} serves project ${projectKeyOfServer} at ${server.url}.`);
   let stopping = false;
   let stopWatching = () => {
   };
-  const stopServer = async (ownFileToRemove) => {
+  stopServer = async (ownFileToRemove) => {
     if (stopping) return;
     stopping = true;
     holdsClaim = false;
+    stopSyncing();
     stopWatching();
     await server.close();
     await app.idle();
@@ -15249,8 +15274,9 @@ async function runDaemon(projectKeyOfServer, env = process.env) {
     console.error(`${infoFile} names another Drillmaster server for this project; this one stops.`);
     void stopServer(false);
   });
-  process.on("SIGINT", () => void stopServer(true));
-  process.on("SIGTERM", () => void stopServer(true));
+  process.on("SIGINT", () => void stopServer?.(true));
+  process.on("SIGTERM", () => void stopServer?.(true));
+  if (stopAsked) void stopServer(true);
 }
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/zod-compat.js
@@ -18646,7 +18672,7 @@ async function upgradeInSession(projectDir, env, serverUrlOf) {
   if (!project2) return { text: NOT_A_PROJECT, isError: true };
   let pin;
   try {
-    pin = await pinnedVersion(project2.key, project2.place, env);
+    pin = await pinnedVersion(project2.key, project2.place, env, { strict: true });
   } catch (error) {
     return { text: `Drillmaster could not read the pin in ${project2.place.url}: ${error instanceof Error ? error.message : String(error)}. Nothing moved.`, isError: true };
   }
@@ -18671,6 +18697,7 @@ async function upgradeInSession(projectDir, env, serverUrlOf) {
 
 // src/viewer.ts
 import { spawn } from "node:child_process";
+import os from "node:os";
 var VIEWER_OPEN_TOOL = {
   name: "viewer_open",
   description: "Opens this project's read-only Drillmaster viewer in Owner's default browser, unless system_browser is false, and gives its address. Starts the project's server first when it isn't running. Pass system_browser: false when you open the address in a browser inside Claude yourself. Show Owner the address as a link.",
@@ -18715,7 +18742,7 @@ function serverChange(before, serverUrl) {
 }
 function openInBrowser(url) {
   const [opener, openerArgs] = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
-  const browser = spawn(opener, openerArgs, { detached: true, stdio: "ignore", windowsHide: true });
+  const browser = spawn(opener, openerArgs, { cwd: os.tmpdir(), detached: true, stdio: "ignore", windowsHide: true });
   browser.on("error", () => {
   });
   browser.unref();

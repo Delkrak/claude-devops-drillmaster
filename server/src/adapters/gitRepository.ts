@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { gitBlobId } from '../core/repositoryLayout.js'
@@ -9,7 +9,13 @@ const GIT_TIMEOUT_MS = 60_000
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 /** A fetch that met a ref another git process held is tried once more after this. */
 const FETCH_RETRY_MS = 500
-const REF_LOCKED = /cannot lock ref|Unable to create '[^']*\.lock': File exists/
+/** git's message for a lock file that exists; the path runs to the last `.lock'`, so one with an apostrophe matches. */
+const LOCK_FILE_EXISTS = /Unable to create '(.+\.lock)': File exists/
+const REF_LOCKED = new RegExp(`cannot lock ref|${LOCK_FILE_EXISTS.source}`)
+/** Before every command: git's own housekeeping runs inside the command, never left running past it. */
+const NO_DETACHED_HOUSEKEEPING = ['-c', 'gc.autoDetach=false', '-c', 'maintenance.autoDetach=false']
+/** The pin read at a session's start: no housekeeping, which takes locks, in a process Claude Code may end at once. */
+const NO_HOUSEKEEPING = ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0']
 const PUSH_ATTEMPTS = 3
 const MAIN = 'main'
 const MISSING_REF = '0'.repeat(40)
@@ -56,16 +62,26 @@ export interface GitRepositoryOptions {
   timeoutMs?: number
   /** Called once when a fetch met a locked ref, before it is tried again (a test seam). */
   beforeFetchRetry?: () => void | Promise<void>
+  /** Called between the lock-free fetch of main and its read of `FETCH_HEAD` (a test seam). */
+  afterLocklessFetch?: () => void | Promise<void>
 }
 
 /**
- * Starts git. On Windows detached, so that it is not in the server's job object: a server ended
- * there (a stop, an upgrade) is ended at once, and without this its git would end with it, possibly
- * inside a ref update, leaving a `.lock` that fails every later fetch in the clone. Only on Windows:
- * elsewhere a killed parent never ended its children, and a detached git would have no terminal, so
- * ssh could no longer ask Owner for a passphrase, nor Ctrl-C stop an upgrade's git.
+ * Starts git, attached: never detached, as on Windows libuv starts a detached child suspended and
+ * resumes it a moment later, and a parent ended in between leaves it suspended for good, holding its
+ * folder (round 30). A stop no longer ends the server inside a git command: it finishes its work and
+ * its git commands first. git's messages are the English ones (`LC_ALL=C`), which the fetch retry and
+ * the lock word read.
  */
-const startGit = (args: string[], options: { cwd?: string; env: NodeJS.ProcessEnv }) => spawn('git', args, { ...options, detached: process.platform === 'win32', windowsHide: true })
+const startGit = (args: string[], options: { cwd?: string; env: NodeJS.ProcessEnv }) =>
+  spawn('git', [...NO_DETACHED_HOUSEKEEPING, ...args], { ...options, env: { ...options.env, LC_ALL: 'C', LANGUAGE: 'C' }, windowsHide: true })
+
+/** git's error, with a word on a lock file it met: one left by a git that was ended stays until removed. */
+function gitErrorOf(command: string, message: string) {
+  const lock = LOCK_FILE_EXISTS.exec(message)?.[1]
+  const word = lock ? ` ${path.normalize(lock)} is a lock file. If no Drillmaster server and no git runs for this project, it is left from a git that was ended (a crash, Task Manager, a shutdown): delete it, and the next command works.` : ''
+  return new GitError(`${command}: ${message}${word}`)
+}
 
 interface GitRun {
   args: string[]
@@ -108,7 +124,7 @@ export class GitRepository {
         settled = true
         clearTimeout(timer)
         const out = { ok, stdout: Buffer.concat(stdout).toString('utf8'), stderr: Buffer.concat(stderr).toString('utf8') }
-        if (!ok && !allowFailure) reject(new GitError(`${command}: ${(out.stderr || why || '').trim()}`))
+        if (!ok && !allowFailure) reject(gitErrorOf(command, (out.stderr || why || '').trim()))
         else resolve(out)
       }
       const end = (why: string) => {
@@ -133,6 +149,24 @@ export class GitRepository {
       child.stdin.on('error', () => {})
       child.stdin.end(input)
     })
+  }
+
+  /**
+   * Fetches main without writing any ref, so it takes no lock: only into `FETCH_HEAD`, and with no
+   * housekeeping. For the pin read at a session's start, in a process Claude Code may end at once.
+   * Returns main's commit as that file names it, or undefined when it names none (another fetch in
+   * the clone overwrote it meanwhile, or it is torn).
+   */
+  async fetchMainWithoutLock(): Promise<string | undefined> {
+    await this.git({ args: [...NO_HOUSEKEEPING, 'fetch', '--quiet', '--no-prune', '--no-tags', '--refmap=', 'origin', `refs/heads/${MAIN}`] })
+    await this.options.afterLocklessFetch?.()
+    const fetchHead = await readFile(path.join(this.cloneDir, 'FETCH_HEAD'), 'utf8').catch(() => '')
+    const commit = fetchHead
+      .split('\n')
+      .find((line) => line.includes(`\tbranch '${MAIN}' of `))
+      ?.split('\t')[0]
+    if (!commit || !/^[0-9a-f]{40,64}$/.test(commit)) return undefined
+    return (await this.tip(commit)) ?? undefined
   }
 
   /** Clones beside the clone's place and moves it there, so processes that clone at once don't break each other. */
@@ -383,7 +417,7 @@ export class GitRepository {
       child.on('close', (code) => {
         clearTimeout(timer)
         if (failed) return reject(failed)
-        if (code !== 0 || reader.blobs.length !== ids.length) return reject(new GitError(`git cat-file --batch: ${Buffer.concat(errors).toString('utf8').trim() || `exit ${code}, ${reader.blobs.length} of ${ids.length} objects read`}`))
+        if (code !== 0 || reader.blobs.length !== ids.length) return reject(gitErrorOf('git cat-file --batch', `${Buffer.concat(errors).toString('utf8').trim() || `exit ${code}, ${reader.blobs.length} of ${ids.length} objects read`}`))
         resolve(reader.blobs)
       })
       child.stdin.end(ids.join('\n') + '\n')

@@ -5,6 +5,7 @@ import {
   UPGRADE_SKILL,
   cannotServeReason,
   findOrStartProjectServer,
+  nodeArgsFrom,
   ownBuildServes,
   ownCliCommand,
   pinStanding,
@@ -13,7 +14,7 @@ import {
   serverCommandFor,
   stopProjectServer,
   upgradeProject
-} from "./chunk-UOMD2YNG.js";
+} from "./chunk-QE5K2NTL.js";
 import "./chunk-APN5I2XD.js";
 export {
   CannotServeProject,
@@ -21,6 +22,7 @@ export {
   UPGRADE_SKILL,
   cannotServeReason,
   findOrStartProjectServer,
+  nodeArgsFrom,
   ownBuildServes,
   ownCliCommand,
   pinStanding,
