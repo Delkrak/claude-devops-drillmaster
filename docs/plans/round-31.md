@@ -23,7 +23,8 @@ changed since the version Owner last saw; 🟩 built.
 - 🟩 Nothing changes in `server/viewer` (Gemini's), or in how events are stored.
 - 🟧 **Agent's pressure test in the sandbox, folded in** (Owner: "fold gaps and clarifications into
   77"): Drillmaster's questions find their work item; a filter or sum that no asked kind carries
-  is refused instead of answering zero; and the answers say what was cut when it was recorded.
+  is refused instead of answering zero; and the answers say what was cut when it was recorded, including the capture that found nothing on
+  a green run that Drillmaster's stage review warned of.
 
 ## Background
 
@@ -516,58 +517,87 @@ in; still out of this round: counting repeated texts, finer measures than whole 
 with rejections and artifacts (a sandbox script fix of its own), and review warnings in the
 retrospective summary (a change to `retroSummary`, its own issue).
 
-- 🟧 **D25. Drillmaster's questions name their work item.** An `owner_question` record (D4) has
-  `items: []` today (`records.ts` 291-301), so `{items: ["#3"], kinds: ["owner_question"]}` finds
-  none, though the question keys name the item. Its `items` become the work items its question
-  keys name: the key forms `owner_gate <wi> <stage>.<step>`, `step_skip <wi> ...` and
-  `item_abandon <wi> <move>` (`questionKeyOf`, `state.ts` 10) carry the id as their second word.
-  For `owner_asked` that is every key in `questions`; for `owner_words_judged` every
-  `judged[].question`; for `owner_commented` its `question`. Staging, proposal and retro-plan
-  keys name no item. An id is kept only when the state knows the item. A record whose keys name
-  one item and one step takes that step too (`owner_gate` and `step_skip` keys), so `steps`
-  finds it; a record over several items or steps takes no step. Nothing new is stored: the keys
-  are in the events already.
+- 🟧 **D25. Owner's questions name their work item.** The 26 `owner_question` records Agent saw
+  are `owner_words_judged` (written at `app.ts` 2201); each `judged[].question` is a question
+  key, and the record has `items: []`, so `{items: ["#3"], kinds: ["owner_question"]}` finds none.
+  - Its `items` become the work items its keys name. Keys are read by their prefix
+    (`questionKeyOf`, `state.ts` 10-24): `owner_gate <wi> <stage>.<step>`, `step_skip <wi>
+    <stage>.<step>` and `item_abandon <wi> <move>` name the item; staging, proposal and retro-plan
+    keys name none. `owner_commented` keeps the `work_item_id` its event already has
+    (`events.ts` 756-762, `records.ts` 185) and reads its `question` key the same way.
+    `owner_asked` (legacy, before 0.7; nothing writes it now) holds question texts, not keys, and
+    names no item.
+  - The ids are read at projection (event-local, so the per-event cache of D8 stays); an id the
+    state doesn't know is dropped at query time, as a `join_key` is joined there
+    (`logQuery.ts` 258).
+  - A record whose keys name exactly one item and one step takes that step, resolved in that
+    item's own workflow version from the query's state, not in the event's version: an item-less
+    event is stamped with the project's version (`app.ts` 1002-1004). So `steps` finds it by
+    number or by name. A record over several items or steps takes no step.
+  - So `item_less: true` no longer returns these records; that is intended.
 - 🟧 **D26. A filter that no asked kind can carry is refused.** Today it answers zero
-  (`logQuery.ts` 223-227). Each filter carries on these kinds, from the records' facets:
+  (`logQuery.ts` 222-228). The kinds each filter carries on are kept once, as a `FILTER_KINDS`
+  table in `records.ts`, which the refusal, the tool's description (D30) and the tests all read:
   - `accepted`: `gate_verdict`, `skip_decided`, `labels_checked`;
   - `failed`: `tool_call`, `reviewer_call`;
   - `rules`: `gate_submitted`, `gate_verdict`;
   - `report_kinds`: `report`; `roles`, `after_delivery`: `owner_words`;
-  - `tools`: `tool_call`, `complaint`.
-  When `kinds` is given (groups expanded), and none of its kinds carries a given filter, the query
-  is refused, naming the filter and the kinds it carries, as `view: "measures"` refuses the
-  filters it doesn't take. When some do, the filter narrows to those, as today. Without `kinds`
-  the filter narrows to the kinds that carry it, as today (but see D28 for `tools`).
-  Also refused: `items` with `item_less: true`; `from` not before `to`; `retro_items` with
-  `item_less: true`.
+  - `tools`: `tool_call`, `complaint`;
+  - `steps`: every kind whose records can have a step (not `workflow_version`, the staging kinds,
+    `session`, `retrospective`, `complaint`);
+  - `count_by` values the same way: `rule` (`gate_submitted`, `gate_verdict`), `tool`
+    (`tool_call`, `complaint`), `report_kind` (`report`), `review_kind` (`reviewer_call`), `step`
+    (as `steps`).
+  - With `kinds` given (groups expanded): when none of the kinds carries a given filter or
+    `count_by`, the query is refused, naming it and the kinds it carries, as `view: "measures"`
+    refuses the filters it doesn't take. When some do, it narrows to those, as today.
+  - Without `kinds` (and without `ids`): a kind-specific filter or `sum` means exactly the kinds
+    that carry it, the named-only `tool_call` and `tokens` included. So `{tools: ["Bash"]}`
+    answers Bash's calls and complaints, `{failed: true}` the failed tool calls and reviewer calls,
+    and `{view: "counts", sum: "tokens"}` sums tokens and reviewer calls, with nothing of theirs
+    in `left_out`. With several such filters, the kinds that carry all of them. (This replaces a
+    special case for `tools` alone.)
+  - Also refused, before the views branch so `view: "measures"` refuses them too: `items` with
+    `item_less: true`; `retro_items` with `item_less: true`; `from` not before `to`. Only
+    `item_less: true` counts; `item_less: false` is no filter, as today (`logQuery.ts` 219).
 - 🟧 **D27. `sum` only where there is something to sum.** `sum: "tokens"` or `"cost"` carries on
-  `tokens` and `reviewer_call` records (D6). When the query's kinds (given, or left out: every
-  kind but the named-only ones) hold neither, it is refused, naming the two kinds. When they hold
-  one or both among others, each row's sum is over those records only, and the answer says
-  `sum_over: ["reviewer_call"]` (the kinds it summed). A row with no such record shows `null`, not
-  `0`: no record to sum is not a cost of nothing.
-- 🟧 **D28. `tools` without `kinds` takes `tool_call` in.** `tool_call` is named-only (D5, Q3), so
-  `{tools: ["Bash"]}` answers only complaints today and puts the 601 matches in `left_out`. A
-  query with `tools` and no `kinds` (and no `ids`) means `tool_call` and `complaint`. With
-  `kinds` given, nothing changes.
-- 🟧 **D29. What was cut when it was recorded says so.** The hook keeps a tool call's output as at
-  most its last 20 lines and 2,000 characters (`hooks.ts` 38, 99-104). A `tool_call` record's
-  output is therefore a tail; the trace does not say whether more lines were there. The record
-  says `output_tail: true` when its output has 20 lines or begins with the hook's `...` mark,
-  that is, when it may have been longer; the tool's description says that tool output is kept as
-  its last 20 lines. `did` (D3, computed at query time with `shortened`, 110 characters) is cut in
-  `cut` like any text when it was shortened, with its full length, and `full: true` gives it
-  whole.
-- 🟧 **D30. A version's edits as a count unless `full`.** A `workflow_version` record lists every
+  `tokens` and `reviewer_call` records (D6). With `kinds` given and neither in them, it is
+  refused, naming the two. With them among other kinds, each row's sum is over those records
+  only, and the answer always says `sum_over`: the kinds it summed. A row with no such record
+  shows `null`; a row whose records all had a model of unknown price keeps today's `cost: 0` with
+  `records_of_unknown_price` (`logQuery.ts` 614-628). The description says both.
+- 🟧 **D28. What was cut when it was recorded says so.** Some texts are cut by the hook before
+  they are stored, so the query's `cut` (D9) can't show it. Each such record says so, and the
+  description lists the limits:
+  - tool output: at most its last 20 lines and 2,000 characters (`hooks.ts` 38-39, 99-104). The
+    trace already records `output_may_be_shortened` and `capture_found_nothing` (`events.ts`
+    515-517, `hooks.ts` 197-198), which `traceRecords` drops today (`records.ts` 390-401): the
+    `tool_call` record shows both, and its captures in full (with their `fields`). A capture that
+    found nothing is the case the stage review warned of: the pipeline kept nothing on a green
+    run, so the 20-line tail was kept instead (`hooks.ts` 199-202). The record adds
+    `output_tail: true` when its output has 20 lines or begins with the hook's `...` mark: it may
+    have been longer. Captures keep at most 50 entries of 300 characters (`toolCapture.ts` 6-7).
+  - a tool call's input: cut at 2,000 characters with a trailing `...` (`hooks.ts` 37, 69-73):
+    `input_cut: true` when it ends so at that length.
+  - Agent's message: cut at 4,000 characters with `...` (`hooks.ts` 206, 254-256):
+    `message_cut: true` likewise.
+  - `did` is made at query time by `whatCallDid`, shortened to 110 characters with an ellipsis
+    (`toolCalls.ts` 8-9). It takes an optional limit, so `query_logs` makes it whole and cuts it
+    like any text: `cut` gives its full length when shortened, and `full: true` gives it whole.
+    The viewer's page keeps 110.
+- 🟧 **D29. A version's edits as a count unless `full`.** A `workflow_version` record lists every
   edit (`logQuery.ts` 512), so the first page of a query with no arguments is mostly one setup
-  version's 17 edits. Without `full`, `edits` becomes `edit_count: n` and the record's `cut` names
-  `edits`; with `full`, the list as today. The order stays oldest first (D6): a query names what
-  it wants, and `newest_first` exists.
-- 🟧 **D31. The tool's description answers what Agent had to find out by trying:**
-  - which kinds each filter carries (D26), and that `sum` is for tokens and reviewer calls;
-  - which rules a gate checked and passed: a verdict records only the rule that failed, and the
-    rules checked are in the hand-in's self check, `{kinds: ["gate_submitted"], rules: [...]}`;
-  - tool output is its last 20 lines (D29);
+  version's 17 edits. Without `full`, `edits` is left out and `edit_count: n` given; with `full`,
+  the list as today. (`cut` stays a map of texts to their lengths: no entry there.) The order
+  stays oldest first (D6). The retrospective skill's workflow query gets `full: true`, and R2 of
+  the R1-R17 test reads `full: true`.
+- 🟧 **D30. The tool's description answers what Agent had to find out by trying:**
+  - the kinds each filter and `count_by` value carries, read from `FILTER_KINDS` (D26), and that
+    `sum` is for tokens and reviewer calls (D27);
+  - rules: an accepted verdict passed every rule of its step, which `workflow_get({version})`
+    lists; a verdict names only the rules that failed; a hand-in's self check is Agent's own
+    check per rule, not the reviewer's;
+  - the limits cut when recorded (D28);
   - start times are in `work_item_find`, and time per step in `work_item_status.steps`.
 
 ### Release
@@ -629,8 +659,9 @@ retrospective summary (a change to `retroSummary`, its own issue).
 7. 🟩 Working time and tokens per step (D20 to D24): the fold's positions, `workingTime.ts`,
    `step_guid` on parts and reviewer calls, the page fields, `work_item_status`.
 8. 🟩 The bench measurements (D8), version 0.27.0, bundle, plans index.
-9. 🟧 Tests first for D25 to D30, committed failing; then `records.ts` (D25, D29),
-   `logQuery.ts` (D26 to D28, D30), the description (D31); bundle, still 0.27.0.
+9. 🟧 Tests first for D25 to D29, committed failing; then `records.ts` (D25, `FILTER_KINDS`,
+   D28), `toolCalls.ts` (`whatCallDid`'s optional limit), `logQuery.ts` (D25's join, D26, D27,
+   D29), `app.ts` (the description, D30), the retrospective skill (D29); bundle, still 0.27.0.
 
 ## Tests
 
@@ -730,25 +761,31 @@ retrospective summary (a change to `retroSummary`, its own issue).
   each of R1 to R17 with the queries in the table alone, asserting each answer holds the records
   the question needs.
 
-- 🟧 **Agent's pressure test, as tests** (`log-query.test.ts`, `records.test.ts`, on the fixture):
-  - D25: the fixture's Owner gate question on the gated item is found by `items` with its key and
-    by `steps` with its step; an abandon question by the abandoned item; a staging question names
-    no item; a key of an unknown item names none.
-  - D26: each of Agent's examples is refused, naming the filter's kinds: `gate_submitted` with
-    `failed`, `session` with `accepted`, `items` with `item_less`, `from` after `to`, and `from`
-    equal to `to`; `kinds: ["skip"]` with `accepted` is not refused (the group holds
-    `skip_decided`) and answers decisions only; without `kinds`, `accepted: false` answers the
-    rejected verdicts, declined skips and refused label checks, as today.
+- 🟧 **Agent's pressure test, as tests** (`log-query.test.ts`, `records.test.ts`; D28's long
+  output, input and message in a small log of their own, so the fixture's counts stay):
+  - D25: the fixture's second Owner gate reading (one key) is found by `items` with its key and by
+    `steps` with its step's number and name; an abandon reading by the abandoned item; a reading
+    over two items names both and no step; a staging key names no item; a key of an unknown
+    item names none; `owner_asked` names none; on an item left on version 1.0.0 after 2.0.0 is
+    applied, the step is named in 1.0.0; `item_less: true` no longer lists these readings.
+  - D26: refused, naming the kinds: `gate_submitted` with `failed`, `session` with `accepted`,
+    `workflow_version` with `steps`, `tool_call` with `count_by: "rule"`, `items` with
+    `item_less: true`, `from` after `to` and equal to it (in records and in measures); not
+    refused: `kinds: ["skip"]` with `accepted` (answers decisions only). Without `kinds`:
+    `{tools: ["Bash"]}` answers the Bash calls; `{failed: true}` the failed tool calls and
+    reviewer calls; `{view: "counts", sum: "tokens", count_by: "kind"}` rows for `tokens` and
+    `reviewer_call`; none of them leaves those in `left_out`. `FILTER_KINDS` agrees with the
+    facets each kind's records carry, checked over the fixture.
   - D27: `sum: "cost"` with `kinds: ["gate_verdict"]` is refused; with `["gate_verdict",
-    "reviewer_call"]`, `sum_over` names `reviewer_call` and a row with no reviewer call shows
-    `null`.
-  - D28: `{tools: ["Bash"]}` answers the Bash tool calls with no `left_out` for them; with `kinds:
-    ["complaint"]` it answers complaints only, as today.
-  - D29: a traced output of 25 lines shows its last 20 and `output_tail: true`; one of 3 lines
-    has no `output_tail`; a `did` over 110 characters is in `cut` and whole with `full`.
-  - D30: the fixture's 2.0.0 version shows `edit_count` and `cut.edits` without `full`, and the
-    edits with it.
-  - The R1-R17 test still passes; the description test names each filter's kinds (D31).
+    "reviewer_call"]`, `sum_over: ["reviewer_call"]` and a row with no reviewer call shows `null`.
+  - D28: an output of 25 lines shows its last 20 and `output_tail: true`; 3 lines, none; a trace
+    with `capture_found_nothing` and `output_may_be_shortened` shows both; an input of 2,003
+    characters ending in `...` shows `input_cut`; a message of 4,003 `message_cut`; a `did` over
+    110 characters is in `cut` and whole with `full`; the viewer's page still shows 110.
+  - D29: the fixture's 2.0.0 version shows `edit_count` without `full` and the edits with it; R2
+    reads `full: true`.
+  - The R1-R17 test passes; the description test names each filter's kinds (D30,
+    `log-tool.test.ts` 23-29).
 
 ## Verification
 
@@ -763,10 +800,11 @@ retrospective summary (a change to `retroSummary`, its own issue).
   and 155 ms sorted by `working_seconds` (each item's working time reads only its own events, indexed
   once per log). The heap grows by at most 95 MB over the loaded log (target 100 MB), most of it the
   appended traces' snapshot rather than the query. The first query after the load takes 110 ms.
-- 🟧 After D25 to D31: `npm run typecheck`, `npm test`, the viewer tests and `npm run bundle`
+- 🟧 After D25 to D30: `npm run typecheck`, `npm test`, the viewer tests and `npm run bundle`
   again, and Agent's queries from the pressure test rerun in the sandbox: the questions on #3
   are found, the four filter examples and the gate verdict cost sum are refused with the kinds
-  named, and `{tools: ["Bash"]}` answers the calls.
+  named, `{tools: ["Bash"]}` answers the calls, and the retrospective skill's workflow query
+  shows the edits.
 - 🟩 A sandbox for Owner: `node server/scripts/sandbox.mjs create <dir> --seed --history 12
   --reviewer claude`. Owner runs `/drillmaster:retrospective` and checks that Agent can read the
   records behind the summary's numbers with `query_logs`.
