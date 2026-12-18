@@ -10,8 +10,9 @@ changed since the version Owner last saw; 🟩 built.
   messages, tool calls and their failures, post mortems, judged measures, tokens, reviewer calls,
   workflow versions and their staged changes and hand-ins, and past retrospectives. It filters by
   kind, work item, step, rule, workflow version, session, time and words; it pages; it counts.
-- 🟧 **Answers stay small.** Every answer is at most about 40,000 characters (about 10,000 tokens):
-  long texts are cut and say so, pages carry a cursor, and counting answers carry no texts.
+- 🟧 **Answers come in pages.** Query answers are at most 40,000 characters: long texts are cut
+  and say so, pages carry a cursor, and counting answers carry no texts. An artifact read, when
+  the project allows it, gives the file whole.
 - 🟧 **`work_item_status` says more about one item**: its tokens and cost, its measure values and
   judged occurrences, and Agent's post mortem in full.
 - 🟧 **The retrospective digs with evidence.** `workflow_retrospective({})` names the window to
@@ -290,9 +291,9 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
 ### Bounded answers
 
-- 🟧 **D9. Every records answer is at most 40,000 characters of JSON**: Drillmaster's own page
+- 🟧 **D9. Every query answer (records, counts, measures) is at most 40,000 characters of JSON**: Drillmaster's own page
   size, so a query over a long log comes back in pages, as the issue asks. It is not tied to any
-  client's limits. An artifact read is not a records answer: it gives the file whole (D19).
+  client's limits. An artifact read is no query answer: it gives the file whole (D19).
   - `limit`: records (or measure rows) per page, 30 by default, at most 200, as
     `work_item_find`.
   - Each text field is cut to 500 characters, and the record says `"cut": {field: full length}`.
@@ -374,7 +375,8 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
     cut, no paging, no size limit of its own beyond the 5 MB every artifact already has at upload
     (`MAX_ARTIFACT_BYTES`). Agent knows the size from the record before it asks.
   - Text (the text and source types of `artifacts.ts`, SVG included): a text content block with
-    the file's text.
+    the file's text, decoded as UTF-8. A file that is not valid UTF-8 (a Latin-1 log, say) comes
+    back whole as an embedded resource with its bytes in base64 (`blob`) and its media type.
   - Images (PNG, JPEG, GIF, WebP): returned as an MCP image content block
     (`{type: "image", data, mimeType}`) beside a short text block naming it and its size.
     `ToolResult` (`app.ts`) widens to allow it; the shim already passes results through as they
@@ -516,7 +518,8 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   note names `query_logs`.
 - 🟧 **API, `log-artifacts.test.ts`:** with the setting off, an artifact read is refused naming
   the setting, and records still show name, type and size; with it on, a text artifact comes back
-  whole, byte for byte, also one over 40,000 characters, an image comes back whole as an image
+  whole, also one over 40,000 characters, a file that is not valid UTF-8 comes back whole as a
+  base64 resource, an image comes back whole as an image
   block with its media type, also one near 5 MB, an unknown name is refused listing the item's
   artifacts, and `artifact` with any other argument is refused; the artifact is read from an item
   branch before its merge, from main after it, and from this machine's own copy before its first
