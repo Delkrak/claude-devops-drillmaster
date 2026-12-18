@@ -376,7 +376,10 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
     (`MAX_ARTIFACT_BYTES`). Agent knows the size from the record before it asks.
   - Text (the text and source types of `artifacts.ts`, SVG included): a text content block with
     the file's text, decoded as UTF-8. A file that is not valid UTF-8 (a Latin-1 log, say) comes
-    back whole as an embedded resource with its bytes in base64 (`blob`) and its media type.
+    back whole as an embedded resource, `{type: "resource", resource: {uri:
+    "drillmaster-artifact://<item>/<name>", mimeType, blob}}`, its bytes in base64. Validity is
+    checked with `new TextDecoder('utf-8', {fatal: true})` (`Buffer.toString` never fails), and
+    `ToolResult` widens for this block as for the image block.
   - Images (PNG, JPEG, GIF, WebP): returned as an MCP image content block
     (`{type: "image", data, mimeType}`) beside a short text block naming it and its size.
     `ToolResult` (`app.ts`) widens to allow it; the shim already passes results through as they
