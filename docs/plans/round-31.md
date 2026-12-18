@@ -185,7 +185,7 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   `tool_call` records come from PostToolUse traces only (a PreToolUse trace repeats the call); a
   call whose PostToolUse never came (a crash) does not show. See Q3.
 
-  "artifacts" in a record lists each as `{name, media_type, bytes}`, as recorded when it was
+  "artifacts" in a record lists each as `{name, path, media_type, bytes}`, as recorded when it was
   attached, so Agent knows what a read would cost before it reads (D19).
 - 🟧 **D5. Filters.** Every filter narrows; within one filter a record passes when it matches any
   entry, as in `work_item_find`.
@@ -358,17 +358,21 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   - Off: refused, saying that `"read_artifacts": true` in `.drillmaster` turns it on and that
     Owner decides it; the tool's description says the same, and that records always show each
     artifact's name, type and size.
-  - An unknown item or name is refused, naming the item's artifacts with their sizes.
-  - The bytes come from the clone, as the viewer reads them (`RepositoryPublisher.readArtifact`:
-    main, then the remote's, then the item's branch). One this machine has not fetched yet says
-    so; no fetch is made.
+  - An unknown item or name is refused, naming the item's artifacts with their sizes; a key that
+    several items share is refused as `work_item_status` refuses it, listing them.
+  - The bytes are read as the viewer reads them (`App.artifact`, `App.artifactBytes`): the name
+    is checked against the item's recorded artifacts, then this machine's own copy is read
+    (one attached but not pushed yet lives only there), else the clone (`RepositoryPublisher.
+    readArtifact`: main, the remote's, the item's branch). One this machine has neither of says
+    so; no fetch is made. The type is the recorded `media_type`.
   - Text (the text and source types of `artifacts.ts`, SVG included): its characters from
     `offset` (0 by default), at most 40,000, with `total_chars` and the `offset` of the next part.
   - Images (PNG, JPEG, GIF, WebP): returned as an MCP image content block
     (`{type: "image", data, mimeType}`) beside a short text block naming it and its size.
     `ToolResult` (`app.ts`) widens to allow it; the shim already passes results through as they
-    are. Artifacts are at most 5 MB (`MAX_ARTIFACT_BYTES`); the build checks in Claude Code what
-    image size it takes, and an image too big for it is refused with its size, never cut.
+    are. An image is returned only up to 3.75 MB, so its base64 stays under the 5 MB the Claude
+    API takes per image (artifacts go up to 5 MB, `MAX_ARTIFACT_BYTES`); a bigger one is refused
+    with its size, never cut. SVG (`image/svg+xml`) is returned as text.
   - The tool's description says an image costs Agent at most about 1,600 tokens of context, and
     text about one token per four characters, so Agent can weigh a read by the size the record
     gave.
@@ -509,7 +513,9 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   `offset` to its end with `total_chars`, an image comes back as an image block with its media
   type, an image too big is refused with its size, an unknown name is refused listing the item's
   artifacts, and `artifact` with any other argument is refused; the artifact is read from an item
-  branch before its merge and from main after it.
+  branch before its merge, from main after it, and from this machine's own copy before its first
+  push; a 3.75 MB image comes back and a larger one is refused with its size; an SVG comes back
+  as text; a key shared by two items is refused, listing them.
 - 🟧 **Unit, `projects.test.ts`:** `.drillmaster` with `read_artifacts` true, false, missing and
   not a boolean (off); setup's `link` keeps a `read_artifacts` field already in the file.
 - 🟧 **Contract tests:** `markdown-descriptions.test.ts` and the tool-list tests include the new
