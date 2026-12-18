@@ -753,8 +753,9 @@ then), and grouping by more than one field.
   Owner's words hold such text too.
 - 🟧 **D36. Days in date order.** `count_by: "day"` rows are ordered by count like the others
   (`countsOf`, `logQuery.ts` 682). They are ordered by day instead, oldest first, or newest first
-  with `newest_first`. Past `MAX_COUNT_ROWS` (200) the newest days are kept and `more_rows`
-  counts the older ones.
+  with `newest_first`. Past `MAX_COUNT_ROWS` (200) the last 200 days in date order are kept (not
+  the first 200), `newest_first` reverses those same 200, and `more_rows` counts the older days
+  left out.
 - 🟧 **D37. Empty filters refused.** `kinds: []` answers "No asked kind carries . Asked: .", and
   a blank `text` matches everything (`logQuery.ts` 238). An empty list in any list filter
   (`kinds`, `ids`, `items`, `steps`, `rules`, `versions`, `sessions`, `roles`, `report_kinds`,
@@ -784,8 +785,12 @@ then), and grouping by more than one field.
   - A running call counts whole, however long: a gap inside the span from a `PreToolUse` trace to
     the `PostToolUse` or `PostToolUseFailure` trace of the same `tool_use_id` and session counts,
     since both are recorded for every call (Owner: "wouldn't this require call time"; it needs
-    nothing new). Not an `AskUserQuestion` call: it waits on Owner, and a wait counts like any
-    gap. A span without its end counts nothing beyond the gap rule.
+    nothing new). Not an `AskUserQuestion` or `ExitPlanMode` call: they wait on Owner, and a wait
+    counts like any gap. A span without its end counts nothing beyond the gap rule. A call's span
+    is cut at the holding's start and end: only the part inside the holding counts.
+  - Accepted: a call that waits for Owner's permission before it runs counts whole, since the
+    hook runs before the permission prompt and nothing recorded tells that wait from the run.
+    Such waits are usually short; telling them apart would need a new hook.
   - Owner's waits count like any gap: a gate or a question left waiting over 30 minutes counts
     zero.
   - This changes `working_seconds` wherever it shows: the page data, `work_item_status`, the
@@ -1051,14 +1056,17 @@ then), and grouping by more than one field.
     verdict that names a rule; the fixture's description ("rejections with one and two rules")
     and `full-log-fixture.test.ts` 44 are reworded.
   - D36 (hand-made events over three days): the days come oldest first, and newest first with
-    `newest_first`.
+    `newest_first`; over 201 hand-made days, the oldest is the one left out (`more_rows: 1`).
   - D37: `kinds: []`, `items: []` and `text: "  "` are each refused naming the filter, and
     `{view: "measures", items: []}` too.
   - D38: `{kinds: ["tokens", "reviewer_call"], view: "counts", count_by: "kind", sum: "tokens",
-    to: <the fixture's first event>}` has the note, its rows `null`.
+    to: <the fixture's first event>}` has the note and no rows; `{kinds: ["gate_verdict",
+    "reviewer_call"], view: "counts", count_by: "kind", sum: "tokens"}` over a window with
+    verdicts and no reviewer call has the note and a `null` row.
   - D40 (`working-time.test.ts`): activity 10, 20 and 50 minutes apart counts 30 minutes, the
     50-minute gap none, its step seconds adding up; a 30-minute gap counts; a 40-minute Bash call
-    (PreToolUse to PostToolUse) counts whole; a 40-minute AskUserQuestion counts zero. The
+    (PreToolUse to PostToolUse) counts whole; a 40-minute AskUserQuestion or ExitPlanMode counts
+    zero; a call starting before the holding counts only from the holding's start. The
     existing "counts an Owner gate waiting overnight" (102-117) changes from 710 minutes to 21
     (step 1.1 12, step 1.2 9); the page and viewer-api sums (`work-item-page.test.ts` 122 and
     130, `viewer-api.test.ts` 66) still add up.
