@@ -21,6 +21,9 @@ changed since the version Owner last saw; 🟩 built.
   on the work item's page data for the viewer, and for Agent in `work_item_status`. Tokens per
   step are recorded from 0.27.0 on; older items show their item total only.
 - 🟩 Nothing changes in `server/viewer` (Gemini's), or in how events are stored.
+- 🟧 **Agent's pressure test in the sandbox, folded in** (Owner: "fold gaps and clarifications into
+  77"): Drillmaster's questions find their work item; a filter or sum that no asked kind carries
+  is refused instead of answering zero; and the answers say what was cut when it was recorded.
 
 ## Background
 
@@ -505,6 +508,68 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   `core/workItemPage.ts`, `app.ts` (the `review` booking with the step at the gate, skip and
   labels call sites; `work_item_status`). Nothing in `server/viewer`.
 
+### Agent's pressure test in the sandbox (Owner: fold the gaps and clarifications into #77)
+
+Agent ran about 50 read-only calls against the sandbox and reported where valid-looking queries
+answer empty or zero without saying why. Each finding was checked in the code. These are folded
+in; still out of this round: counting repeated texts, finer measures than whole seconds, a seed
+with rejections and artifacts (a sandbox script fix of its own), and review warnings in the
+retrospective summary (a change to `retroSummary`, its own issue).
+
+- 🟧 **D25. Drillmaster's questions name their work item.** An `owner_question` record (D4) has
+  `items: []` today (`records.ts` 291-301), so `{items: ["#3"], kinds: ["owner_question"]}` finds
+  none, though the question keys name the item. Its `items` become the work items its question
+  keys name: the key forms `owner_gate <wi> <stage>.<step>`, `step_skip <wi> ...` and
+  `item_abandon <wi> <move>` (`questionKeyOf`, `state.ts` 10) carry the id as their second word.
+  For `owner_asked` that is every key in `questions`; for `owner_words_judged` every
+  `judged[].question`; for `owner_commented` its `question`. Staging, proposal and retro-plan
+  keys name no item. An id is kept only when the state knows the item. A record whose keys name
+  one item and one step takes that step too (`owner_gate` and `step_skip` keys), so `steps`
+  finds it; a record over several items or steps takes no step. Nothing new is stored: the keys
+  are in the events already.
+- 🟧 **D26. A filter that no asked kind can carry is refused.** Today it answers zero
+  (`logQuery.ts` 223-227). Each filter carries on these kinds, from the records' facets:
+  - `accepted`: `gate_verdict`, `skip_decided`, `labels_checked`;
+  - `failed`: `tool_call`, `reviewer_call`;
+  - `rules`: `gate_submitted`, `gate_verdict`;
+  - `report_kinds`: `report`; `roles`, `after_delivery`: `owner_words`;
+  - `tools`: `tool_call`, `complaint`.
+  When `kinds` is given (groups expanded), and none of its kinds carries a given filter, the query
+  is refused, naming the filter and the kinds it carries, as `view: "measures"` refuses the
+  filters it doesn't take. When some do, the filter narrows to those, as today. Without `kinds`
+  the filter narrows to the kinds that carry it, as today (but see D28 for `tools`).
+  Also refused: `items` with `item_less: true`; `from` not before `to`; `retro_items` with
+  `item_less: true`.
+- 🟧 **D27. `sum` only where there is something to sum.** `sum: "tokens"` or `"cost"` carries on
+  `tokens` and `reviewer_call` records (D6). When the query's kinds (given, or left out: every
+  kind but the named-only ones) hold neither, it is refused, naming the two kinds. When they hold
+  one or both among others, each row's sum is over those records only, and the answer says
+  `sum_over: ["reviewer_call"]` (the kinds it summed). A row with no such record shows `null`, not
+  `0`: no record to sum is not a cost of nothing.
+- 🟧 **D28. `tools` without `kinds` takes `tool_call` in.** `tool_call` is named-only (D5, Q3), so
+  `{tools: ["Bash"]}` answers only complaints today and puts the 601 matches in `left_out`. A
+  query with `tools` and no `kinds` (and no `ids`) means `tool_call` and `complaint`. With
+  `kinds` given, nothing changes.
+- 🟧 **D29. What was cut when it was recorded says so.** The hook keeps a tool call's output as at
+  most its last 20 lines and 2,000 characters (`hooks.ts` 38, 99-104). A `tool_call` record's
+  output is therefore a tail; the trace does not say whether more lines were there. The record
+  says `output_tail: true` when its output has 20 lines or begins with the hook's `...` mark,
+  that is, when it may have been longer; the tool's description says that tool output is kept as
+  its last 20 lines. `did` (D3, computed at query time with `shortened`, 110 characters) is cut in
+  `cut` like any text when it was shortened, with its full length, and `full: true` gives it
+  whole.
+- 🟧 **D30. A version's edits as a count unless `full`.** A `workflow_version` record lists every
+  edit (`logQuery.ts` 512), so the first page of a query with no arguments is mostly one setup
+  version's 17 edits. Without `full`, `edits` becomes `edit_count: n` and the record's `cut` names
+  `edits`; with `full`, the list as today. The order stays oldest first (D6): a query names what
+  it wants, and `newest_first` exists.
+- 🟧 **D31. The tool's description answers what Agent had to find out by trying:**
+  - which kinds each filter carries (D26), and that `sum` is for tokens and reviewer calls;
+  - which rules a gate checked and passed: a verdict records only the rule that failed, and the
+    rules checked are in the hand-in's self check, `{kinds: ["gate_submitted"], rules: [...]}`;
+  - tool output is its last 20 lines (D29);
+  - start times are in `work_item_find`, and time per step in `work_item_status.steps`.
+
 ### Release
 
 - 🟩 **D18. 0.27.0**, stacked on round 30's PR #75 (0.26.1): the two touch the same files after all
@@ -564,6 +629,8 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
 7. 🟩 Working time and tokens per step (D20 to D24): the fold's positions, `workingTime.ts`,
    `step_guid` on parts and reviewer calls, the page fields, `work_item_status`.
 8. 🟩 The bench measurements (D8), version 0.27.0, bundle, plans index.
+9. 🟧 Tests first for D25 to D30, committed failing; then `records.ts` (D25, D29),
+   `logQuery.ts` (D26 to D28, D30), the description (D31); bundle, still 0.27.0.
 
 ## Tests
 
@@ -663,6 +730,26 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   each of R1 to R17 with the queries in the table alone, asserting each answer holds the records
   the question needs.
 
+- 🟧 **Agent's pressure test, as tests** (`log-query.test.ts`, `records.test.ts`, on the fixture):
+  - D25: the fixture's Owner gate question on the gated item is found by `items` with its key and
+    by `steps` with its step; an abandon question by the abandoned item; a staging question names
+    no item; a key of an unknown item names none.
+  - D26: each of Agent's examples is refused, naming the filter's kinds: `gate_submitted` with
+    `failed`, `session` with `accepted`, `items` with `item_less`, `from` after `to`, and `from`
+    equal to `to`; `kinds: ["skip"]` with `accepted` is not refused (the group holds
+    `skip_decided`) and answers decisions only; without `kinds`, `accepted: false` answers the
+    rejected verdicts, declined skips and refused label checks, as today.
+  - D27: `sum: "cost"` with `kinds: ["gate_verdict"]` is refused; with `["gate_verdict",
+    "reviewer_call"]`, `sum_over` names `reviewer_call` and a row with no reviewer call shows
+    `null`.
+  - D28: `{tools: ["Bash"]}` answers the Bash tool calls with no `left_out` for them; with `kinds:
+    ["complaint"]` it answers complaints only, as today.
+  - D29: a traced output of 25 lines shows its last 20 and `output_tail: true`; one of 3 lines
+    has no `output_tail`; a `did` over 110 characters is in `cut` and whole with `full`.
+  - D30: the fixture's 2.0.0 version shows `edit_count` and `cut.edits` without `full`, and the
+    edits with it.
+  - The R1-R17 test still passes; the description test names each filter's kinds (D31).
+
 ## Verification
 
 - 🟩 `npm run typecheck`, `npm test`, `npm run bundle`, and the viewer tests too (the page JSON
@@ -676,6 +763,10 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   and 155 ms sorted by `working_seconds` (each item's working time reads only its own events, indexed
   once per log). The heap grows by at most 95 MB over the loaded log (target 100 MB), most of it the
   appended traces' snapshot rather than the query. The first query after the load takes 110 ms.
-- 🟥 A sandbox for Owner: `node server/scripts/sandbox.mjs create <dir> --seed --history 12
+- 🟧 After D25 to D31: `npm run typecheck`, `npm test`, the viewer tests and `npm run bundle`
+  again, and Agent's queries from the pressure test rerun in the sandbox: the questions on #3
+  are found, the four filter examples and the gate verdict cost sum are refused with the kinds
+  named, and `{tools: ["Bash"]}` answers the calls.
+- 🟩 A sandbox for Owner: `node server/scripts/sandbox.mjs create <dir> --seed --history 12
   --reviewer claude`. Owner runs `/drillmaster:retrospective` and checks that Agent can read the
   records behind the summary's numbers with `query_logs`.
