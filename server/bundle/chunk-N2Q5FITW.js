@@ -10,7 +10,7 @@ import {
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-PQ2OSKTQ.js";
+} from "./chunk-APN5I2XD.js";
 
 // src/projectServer.ts
 import { spawn as spawn3 } from "node:child_process";
@@ -271,7 +271,7 @@ function currentToolName(name) {
 var namesOfTool = (tool) => [.../* @__PURE__ */ new Set([tool, ...Object.entries(OLD_TOOL_NAMES).flatMap(([old, now]) => now === tool ? [old] : [])])];
 var tracedToolPattern = (tools) => new RegExp(`(?:^|__)(${[...new Set(tools.flatMap(namesOfTool))].join("|")})$`);
 var TAKE_UP_TOOLS = ["work_item_start", "work_item_resume"];
-var READ_ONLY_TOOLS = ["workflow_get", "workflow_find", "work_item_status", "work_item_find"];
+var READ_ONLY_TOOLS = ["workflow_get", "workflow_find", "work_item_status", "work_item_find", "query_logs"];
 var GATE_TOOL = "work_item_gate";
 
 // src/core/refs.ts
@@ -21071,8 +21071,10 @@ function applyEvent(state, event) {
         owner_gates_for_drillmaster: [],
         post_mortems: [],
         closed_at: null,
-        measures_judged: false
+        measures_judged: false,
+        positions: []
       };
+      moveTo(state, state.workItems[event.work_item_id], event.at, event);
       if (event.session_id) takeUp(state, state.workItems[event.work_item_id], event.session_id, event.at, true);
       break;
     }
@@ -21116,6 +21118,7 @@ function applyEvent(state, event) {
         if (!event.accepted && event.by === "owner") item.assumptions = item.assumptions.filter((assumption) => assumption.stage !== event.stage || assumption.step !== event.step);
         const guid3 = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step);
         if (event.accepted && guid3) item.passed_step_guids.push(guid3);
+        moveTo(state, item, event.at, event.next);
         if (event.accepted && guid3 && event.by === "owner" && !item.owner_approved_step_guids.includes(guid3)) item.owner_approved_step_guids.push(guid3);
       }
       break;
@@ -21182,6 +21185,7 @@ function applyEvent(state, event) {
           condition_skipped_step_guids: item.condition_skipped_step_guids.filter((guid3) => kept.has(guid3)),
           last_update: { from_version: event.from_version, to_version: event.to_version }
         });
+        moveTo(state, item, event.at, event.resumes_at);
       }
       break;
     }
@@ -21203,6 +21207,7 @@ function applyEvent(state, event) {
           item.stage = event.next.stage;
           item.step = event.next.step;
           item.gates_done = event.done;
+          moveTo(state, item, event.at, event.next);
         }
       }
       break;
@@ -21226,6 +21231,7 @@ function applyEvent(state, event) {
           skipped_step_guids: item.skipped_step_guids.filter((guid3) => kept.has(guid3)),
           condition_skipped_step_guids: item.condition_skipped_step_guids.filter((guid3) => kept.has(guid3))
         });
+        moveTo(state, item, event.at, event.goes_back.to);
       }
       break;
     }
@@ -21346,6 +21352,21 @@ function useStagingWords(state, event, change) {
   for (const line of /* @__PURE__ */ new Set([...event.words_used ?? [], event.owner_words])) used[line] = [...state.stagingWordsUsed[line] ?? []];
   used[event.owner_words].push({ change, quote: event.quote ?? "", at: event.quote_at ?? -1 });
   state.stagingWordsUsed = used;
+}
+function moveTo(state, item, at, position) {
+  const guid3 = position.stage === null || position.step === null ? null : position.step_guid || stepGuidOfItem(state, item, position.stage, position.step) || null;
+  const last = item.positions.at(-1);
+  if (last && last.stage === position.stage && last.step === position.step && last.step_guid === guid3) return;
+  item.positions.push({ at, stage: position.stage, step: position.step, step_guid: guid3 });
+}
+function positionAt(item, at) {
+  const positions = item.positions ?? [];
+  return positions.findLast((position) => position.at <= at) ?? positions[0];
+}
+var stepKeyOf = (position) => position.stage === null || position.step === null ? null : position.step_guid ?? `${position.stage}.${position.step}`;
+function lastStepOf(item) {
+  const last = (item.positions ?? []).findLast((position) => position.stage !== null);
+  return last ? stepKeyOf(last) : null;
 }
 function stepGuidOfItem(state, item, stage, step) {
   const workflow = findVersion(state, item.workflow_version);
@@ -22398,11 +22419,14 @@ function partsOfReplies(state, sessionId, replies) {
   for (const reply of replies) {
     const workItemId = sessionItemAt(state, sessionId, reply.at);
     if (!workItemId) continue;
-    const closedAt = state.workItems[workItemId]?.closed_at ?? null;
+    const item = state.workItems[workItemId];
+    const closedAt = item?.closed_at ?? null;
     const closed = closedAt !== null && reply.at >= closedAt;
-    const part = parts.find((each) => each.work_item_id === workItemId && each.closed === closed);
+    const position = item ? positionAt(item, reply.at) : void 0;
+    const stepGuid = position && position.stage !== null ? position.step_guid : null;
+    const part = parts.find((each) => each.work_item_id === workItemId && each.closed === closed && each.step_guid === stepGuid);
     if (!part) {
-      parts.push({ work_item_id: workItemId, closed, first_at: reply.at, last_at: reply.at, usage: [bucketOfReply(reply)] });
+      parts.push({ work_item_id: workItemId, closed, first_at: reply.at, last_at: reply.at, step_guid: stepGuid, usage: [bucketOfReply(reply)] });
       continue;
     }
     if (reply.at < part.first_at) part.first_at = reply.at;
@@ -22411,7 +22435,19 @@ function partsOfReplies(state, sessionId, replies) {
   }
   return parts;
 }
-var emptyItemTokens = () => ({ agent: [], agentAfterClosing: [], drillmaster: [], drillmasterCalls: 0, drillmasterUnknownAttempts: 0, agentRead: false });
+var emptyItemTokens = () => ({ agent: [], agentAfterClosing: [], drillmaster: [], drillmasterCalls: 0, drillmasterUnknownAttempts: 0, agentRead: false, atSteps: /* @__PURE__ */ new Map(), atLastStep: [], atNoStep: [], stepsUnknown: false });
+var isNoStepReview = (kind) => kind === OWNER_WORDS_REVIEW_KIND;
+function placeTokens(tokens, placement, usage) {
+  if (placement === "none") tokens.atNoStep = addBuckets(tokens.atNoStep, usage);
+  else if (placement === "last") tokens.atLastStep = addBuckets(tokens.atLastStep, usage);
+  else tokens.atSteps.set(placement.step, addBuckets(tokens.atSteps.get(placement.step) ?? [], usage));
+}
+var placementOfPart = (part) => !part.closed && typeof part.step_guid === "string" ? { step: part.step_guid } : "last";
+function placementOfReview(event, joinedStart) {
+  if (typeof event.step_guid === "string") return { step: event.step_guid };
+  if (joinedStart || isNoStepReview(event.kind)) return "none";
+  return "last";
+}
 function tokensByItem(events) {
   const byItem = /* @__PURE__ */ new Map();
   const of = (workItemId) => {
@@ -22426,6 +22462,8 @@ function tokensByItem(events) {
         tokens.agentRead = true;
         if (part.closed) tokens.agentAfterClosing = addBuckets(tokens.agentAfterClosing, part.usage);
         else tokens.agent = addBuckets(tokens.agent, part.usage);
+        if (!("step_guid" in part)) tokens.stepsUnknown = true;
+        placeTokens(tokens, placementOfPart(part), part.usage);
       }
       return;
     }
@@ -22434,11 +22472,15 @@ function tokensByItem(events) {
     const itemIds = joined ? [joined] : event.work_item_ids;
     if (itemIds.length === 0) return;
     const share = 1 / itemIds.length;
+    const placement = itemIds.length > 1 ? "none" : placementOfReview(event, joined !== void 0);
     for (const workItemId of itemIds) {
       const tokens = of(workItemId);
-      tokens.drillmaster = addBuckets(tokens.drillmaster, share === 1 ? event.usage : scaleBuckets(event.usage, share));
+      const usage = share === 1 ? event.usage : scaleBuckets(event.usage, share);
+      tokens.drillmaster = addBuckets(tokens.drillmaster, usage);
       tokens.drillmasterCalls++;
       tokens.drillmasterUnknownAttempts += event.unknown_attempts;
+      if (!("step_guid" in event)) tokens.stepsUnknown = true;
+      placeTokens(tokens, placement, usage);
     }
   });
   return byItem;
@@ -24423,6 +24465,8 @@ export {
   applyEvent,
   withTrace,
   isStagingEvent,
+  stepKeyOf,
+  lastStepOf,
   transcriptKey,
   heldItemOf,
   findWorkItemByTokenHash,
@@ -24498,6 +24542,7 @@ export {
   extractFirstJsonObject,
   LABELS_REVIEW_KIND,
   labelRecordsOf,
+  itemJoiningStartRecord,
   startRecordsOf,
   buildLabelsPrompt,
   readLabelsAnswer,
