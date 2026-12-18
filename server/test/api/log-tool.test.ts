@@ -20,11 +20,17 @@ const call = async (args: Record<string, unknown>) => {
 }
 
 describe('query_logs, the tool', () => {
+  it('refuses an unknown `by` with the four values, through the tool (D33)', async () => {
+    const result = await log.app.callTool(log.dir, 'query_logs', { by: ['nobody'] })
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toMatch(/agent, drillmaster, owner, condition/)
+  })
+
   it('is listed, takes no token, and names every argument in its description', () => {
     const tool = TOOLS.find((candidate) => candidate.name === 'query_logs')!
     expect(tool).toBeDefined()
     expect(Object.keys(tool.inputSchema.properties)).not.toContain('token')
-    for (const argument of Object.keys(tool.inputSchema.properties).filter((name) => !['ids', 'items', 'versions', 'sessions', 'roles', 'after_delivery', 'accepted', 'failed', 'report_kinds', 'tools', 'view', 'count_by', 'sum', 'sort_by', 'newest_first', 'limit', 'item_less'].includes(name))) {
+    for (const argument of Object.keys(tool.inputSchema.properties).filter((name) => !['ids', 'items', 'versions', 'sessions', 'roles', 'after_delivery', 'accepted', 'failed', 'report_kinds', 'tools', 'view', 'count_by', 'sum', 'sort_by', 'newest_first', 'limit', 'item_less', 'by'].includes(name))) {
       expect(tool.description, argument).toContain(`\`${argument}`)
     }
   })
