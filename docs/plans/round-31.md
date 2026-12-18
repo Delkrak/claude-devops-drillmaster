@@ -550,7 +550,8 @@ retrospective summary (a change to `retroSummary`, its own issue).
   - `steps`: the kinds whose projection gives a step: `item_started`, `item_updated`,
     `item_stopped`, `item_abandoned`, `gate_submitted`, `gate_verdict`, `review_failed`, the skip
     kinds, the label kinds, `input_set`, `report`, `owner_words`, `agent_question`,
-    `agent_message`, `tool_call`, `tokens`, `reviewer_call`, and `owner_question` (D25); written as the list that carries, checked against `project()`. Not
+    `agent_message`, `tool_call`, `tokens`, `reviewer_call`, and `owner_question` (D25);
+    written as the list that carries, checked against `project()`. Not
     `item_resumed`, `item_edited`, `item_delivered`, `take_up_refused`, `post_mortem`,
     `measures_judged`, `workflow_version`, the staging kinds, `session`, `retrospective`,
     `complaint`.
@@ -562,8 +563,9 @@ retrospective summary (a change to `retroSummary`, its own issue).
     refuses the filters it doesn't take. So `{kinds: ["gate_verdict", "tool_call"],
     accepted: false, failed: true}` is refused too. When some kinds carry them all, it narrows to
     those, as today. `sum` and `count_by` are only checked, never narrow: each is refused when no
-    asked kind carries it, and otherwise the other kinds stay in the rows (D27's `null` sum, and
-    today's "no rule" or "no tool" rows).
+    kind left after that narrowing carries it (so `{kinds: ["gate_verdict", "tool_call"],
+    failed: true, count_by: "rule"}` is refused), and otherwise the other kinds stay in the rows
+    (D27's `null` sum, and today's "no rule" or "no tool" rows).
   - Without `kinds` (and without `ids`): the facet filters (`accepted`, `failed`, `rules`,
     `report_kinds`, `roles`, `after_delivery`, `tools`) and `sum` mean exactly the kinds that
     carry all of them, the named-only `tool_call` and `tokens` included; then nothing is in
