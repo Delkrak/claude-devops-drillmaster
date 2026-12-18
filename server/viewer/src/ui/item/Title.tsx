@@ -28,11 +28,13 @@ const styles = stylex.create({
     borderTopWidth: shape.borderWidth,
     borderTopStyle: 'solid',
     borderTopColor: colors.rule,
-    maxWidth: '68ch',
     color: colors.line,
     fontFamily: font.sans,
     fontSize: '14.5px',
     lineHeight: 1.6,
+  },
+  descriptionInner: {
+    maxWidth: '68ch',
   },
   strong: { color: colors.line },
 })
@@ -87,7 +89,9 @@ export function ItemTitle({
       {notes}
       {description && (
         <div {...stylex.props(styles.description)}>
-          <Markdown text={description} />
+          <div {...stylex.props(styles.descriptionInner)}>
+            <Markdown text={description} />
+          </div>
         </div>
       )}
     </header>

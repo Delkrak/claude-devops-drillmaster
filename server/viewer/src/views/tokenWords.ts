@@ -1,4 +1,4 @@
-import type { TokenLine, TokenTotals } from '../types'
+import type { TokenLine, TokenTotals } from '../types.js'
 
 /** A token count in words: "812 tokens", "12.3k tokens", "1.2M tokens" (issue #69). */
 export const tokensInWords = (tokens: number) =>
@@ -18,11 +18,20 @@ const KIND_WORDS: [keyof TokenLine['kinds'], string][] = [
   ['web_search_requests', 'web searches'],
 ]
 
+/** Model name with fast / long-prompt modifiers when active. */
+export function modelNameInWords(line: TokenLine) {
+  return `${line.model}${line.speed === 'fast' ? ' (fast)' : ''}${line.tier === 'long' ? ' (long prompts)' : ''}`
+}
+
+/** Replies and token counts by kind, without model name or cost. */
+export function lineBreakdownInWords(line: TokenLine) {
+  const kinds = KIND_WORDS.filter(([kind]) => line.kinds[kind] > 0).map(([kind, words]) => `${words} ${line.kinds[kind].toLocaleString('en-US')}`)
+  return `${line.replies} ${line.replies === 1 ? 'reply' : 'replies'}, ${kinds.join(', ') || 'no tokens'}`
+}
+
 /** One model's line: its tokens by kind, so its cost can be checked. */
 export function lineInWords(line: TokenLine) {
-  const model = `${line.model}${line.speed === 'fast' ? ' (fast)' : ''}${line.tier === 'long' ? ' (long prompts)' : ''}`
-  const kinds = KIND_WORDS.filter(([kind]) => line.kinds[kind] > 0).map(([kind, words]) => `${words} ${line.kinds[kind].toLocaleString('en-US')}`)
-  return `${model}: ${line.replies} ${line.replies === 1 ? 'reply' : 'replies'}, ${kinds.join(', ') || 'no tokens'} · ${costInWords(line.cost)}`
+  return `${modelNameInWords(line)}: ${lineBreakdownInWords(line)} · ${costInWords(line.cost)}`
 }
 
 /** A measure's value in words: cost to four decimals, the rest to two. */

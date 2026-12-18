@@ -3,12 +3,14 @@ import { useState, type MouseEvent } from 'react'
 import { api } from '../../api'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { ItemMark, StepProcess, WorkflowPageStage, WorkItemPage, WorkItemPageStep } from '../../types'
+import { BreakdownToggle, StageMetricSub, StepMetricCols, type BreakdownMode } from '../../ui/workflow/BreakdownControls'
 import type { MeasurePill } from '../../ui/workflow/marks'
 import { measureTip, shortOfMeasure, toneOfMeasure } from '../measures'
 import { PipelineBoard, type PipelineStageItem } from '../workflow/PipelineBoard'
 import { StageModal } from '../workflow/StageModal'
 import { StepModal } from '../workflow/StepModal'
 import { AbandonedDetail, DeliveryDetail, NoStepMarksDetail, type DetailDepth } from './StepDetail'
+import { itemMetricsOf } from './stepMetrics'
 import { stepNoteOf } from './words'
 
 export type OpenedDepths = ReadonlyMap<string, DetailDepth>
@@ -145,6 +147,7 @@ export interface RouteProps {
 export function Route({ projectId, page, opened, onOpen, processHref, stepHref, stepProcesses, workflowStages }: RouteProps) {
   const [modalStep, setModalStep] = useState<{ stage: { n: number; name: string }; step: WorkItemPageStep } | null>(null)
   const [modalStage, setModalStage] = useState<WorkflowPageStage | null>(null)
+  const [metricsMode, setMetricsMode] = useState<BreakdownMode>('stages')
 
   const deliveryOpen = opened.has(DELIVERY_KEY)
   const noStepOpen = opened.has(NO_STEP_KEY)
@@ -153,9 +156,14 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
   const abandoned = page.abandoned
   const ended = delivered !== null || abandoned !== null
   const artifactUrl = projectId ? (name: string) => api.artifactUrl(projectId, page.work_item_id, name) : undefined
+  const metrics = itemMetricsOf(page)
+  const hasAnyStepMetrics = [...metrics.byStep.values()].some((m) => m.workingSeconds != null || m.cost != null)
+  const hasAnyCost = [...metrics.byStep.values()].some((m) => m.cost != null)
 
   const stages: PipelineStageItem[] = page.stages.map((stage) => {
     const workflowStage = workflowStages?.get(stage.guid)
+    const stageMetric = metrics.byStage.get(stage.guid)
+    const showStageSub = metricsMode === 'stages' && Boolean(stageMetric && (stageMetric.workingSeconds != null || stageMetric.cost != null))
     return {
     guid: stage.guid,
     n: stage.n,
@@ -163,6 +171,14 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
     testId: 'route-stage',
     allAhead: stage.steps.length > 0 && stage.steps.every((step) => step.status === 'ahead'),
     onShowStage: workflowStage ? () => setModalStage(workflowStage) : undefined,
+    sub: showStageSub && stageMetric ? (
+      <StageMetricSub
+        workingSeconds={stageMetric.workingSeconds}
+        cost={stageMetric.cost}
+        timeEstimated={stageMetric.timeEstimated}
+        costEstimated={stageMetric.costEstimated}
+      />
+    ) : undefined,
     steps: stage.steps.map((step) => {
       const stepPills = pillsOfMarks(page, step.marks, '; this step should have caught it')
       const passedCount = step.happened.verdicts.filter((verdict) => verdict.by === 'drillmaster' && verdict.accepted).length
@@ -170,6 +186,7 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
       const note = stepNoteOf(step)
       const isSkipped = step.status === 'skipped'
       const isHere = step.status === 'here'
+      const stepMetric = metrics.byStep.get(step.guid)
 
       return {
         guid: step.guid,
@@ -179,12 +196,22 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
         if: step.if,
         when: step.when,
         alternative: step.alternative,
+        labels: page.labels,
         status: step.status,
         testId: 'route-step',
         statusNote: isHere && note ? { text: note, tone: 'sand' } : isSkipped && note ? { text: 'skipped', tone: 'dim' } : null,
         onClick: () => setModalStep({ stage: { n: stage.n, name: stage.name }, step }),
         leftBadges: (
           <>
+            {metricsMode === 'steps' && stepMetric && (
+              <StepMetricCols
+                workingSeconds={stepMetric.workingSeconds}
+                cost={stepMetric.cost}
+                timeEstimated={stepMetric.timeEstimated}
+                costEstimated={stepMetric.costEstimated}
+                reserveCostCol={hasAnyCost}
+              />
+            )}
             {stepPills.length > 0 && (
               <span {...stylex.props(styles.measuresGroup)}>
                 {stepPills.map((pill) => (
@@ -234,6 +261,7 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
         testId="work-item-route"
         ariaLabel={`route of ${page.issue}`}
         collapsible={false}
+        headerLeft={hasAnyStepMetrics ? <BreakdownToggle mode={metricsMode} onChange={setMetricsMode} testId="route-metrics-toggle" /> : undefined}
         stages={stages}
         delivery={{
           reached: delivered !== null,

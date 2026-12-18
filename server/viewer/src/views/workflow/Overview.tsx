@@ -1,8 +1,10 @@
 import * as stylex from '@stylexjs/stylex'
-import type { MouseEvent } from 'react'
+import { useState, type MouseEvent } from 'react'
 import { colors, font } from '../../styles/tokens.stylex'
 import type { WorkflowPage, WorkflowPageStage, WorkflowPageStep } from '../../types'
+import { BreakdownToggle, StageMetricSub, StepMetricCols, type BreakdownMode } from '../../ui/workflow/BreakdownControls'
 import type { MeasurePill } from '../../ui/workflow/marks'
+import type { OverviewMetrics } from '../item/stepMetrics'
 import { describeItems, IN_THIS_STAGE, NO_STEP_COVERS, pillsOf, stageAnchorId, type OpenItems } from './describe'
 import { PipelineBoard, type PipelineStageItem } from './PipelineBoard'
 
@@ -173,6 +175,7 @@ export function Overview({
   openDelivered,
   onOpenStep,
   onShowStage,
+  metrics,
 }: {
   page: WorkflowPage
   openStages: ReadonlySet<string>
@@ -182,8 +185,12 @@ export function Overview({
   openDelivered: () => void
   onOpenStep?: (stage: WorkflowPageStage, step: WorkflowPageStep) => void
   onShowStage?: (stage: WorkflowPageStage) => void
+  metrics?: OverviewMetrics
 }) {
+  const [metricsMode, setMetricsMode] = useState<BreakdownMode>('off')
   const uncoveredPills = pillsOf(page.measures, page.no_step, NO_STEP_COVERS, openItems)
+  const hasAnyMetrics = Boolean(metrics && ([...metrics.byStage.values()].some((m) => m.workingSeconds != null || m.cost != null) || [...metrics.byStep.values()].some((m) => m.workingSeconds != null || m.cost != null)))
+  const hasAnyCost = Boolean(metrics && [...metrics.byStep.values()].some((m) => m.cost != null))
 
   const stages: PipelineStageItem[] = page.stages.map((stage) => {
     const stagePills = pillsOf(page.measures, stage.marks, IN_THIS_STAGE, openItems)
@@ -192,6 +199,8 @@ export function Overview({
     const activeItems = stage.here_now.filter((item) => !waitingIds.has(item.work_item_id))
     const active = activeItems.length > 0
     const hasWaiting = waiting.length > 0
+    const stageMetric = metrics?.byStage.get(stage.guid)
+    const showStageSub = metricsMode === 'stages' && Boolean(stageMetric && (stageMetric.workingSeconds != null || stageMetric.cost != null))
 
     return {
       guid: stage.guid,
@@ -201,6 +210,17 @@ export function Overview({
       when: stage.when,
       hubActive: active,
       onShowStage: onShowStage ? () => onShowStage(stage) : undefined,
+      sub:
+        showStageSub && stageMetric ? (
+          <StageMetricSub
+            workingSeconds={stageMetric.workingSeconds}
+            cost={stageMetric.cost}
+            timeEstimated={stageMetric.timeEstimated}
+            costEstimated={stageMetric.costEstimated}
+            timeTip={stageMetric.timeEstimated ? 'Estimated avg stage time per work item' : 'Avg stage working time per work item'}
+            costTip={stageMetric.costEstimated ? 'Estimated avg stage cost per work item' : 'Avg stage cost per work item'}
+          />
+        ) : undefined,
       collapsedLeft:
         hasWaiting || active ? (
           <>
@@ -267,6 +287,7 @@ export function Overview({
         const stepWaitingIds = new Set((step.waiting_here ?? []).map((item) => item.work_item_id))
         const stepActive = step.here_now.filter((item) => !stepWaitingIds.has(item.work_item_id))
         const stepPills = pillsOf(page.measures, step.marks ?? [], 'at this step', openItems)
+        const stepMetric = metrics?.byStep.get(step.guid)
         return {
           guid: step.guid,
           n: step.n,
@@ -275,9 +296,21 @@ export function Overview({
           if: step.if,
           when: step.when,
           alternative: step.alternative,
+          labels: step.process.labels,
           onClick: onOpenStep ? () => onOpenStep(stage, step) : undefined,
           leftBadges: (
             <>
+              {metricsMode === 'steps' && stepMetric && (
+                <StepMetricCols
+                  workingSeconds={stepMetric.workingSeconds}
+                  cost={stepMetric.cost}
+                  timeEstimated={stepMetric.timeEstimated}
+                  costEstimated={stepMetric.costEstimated}
+                  reserveCostCol={hasAnyCost}
+                  timeTip={stepMetric.timeEstimated ? 'Estimated avg step time per work item' : 'Avg step working time per work item'}
+                  costTip={stepMetric.costEstimated ? 'Estimated avg step cost per work item' : 'Avg step cost per work item'}
+                />
+              )}
               {stepPills.length > 0 && (
                 <span {...stylex.props(styles.stepMeasuresGroup)}>
                   {stepPills.map((pill) => (
@@ -352,6 +385,7 @@ export function Overview({
       openStages={openStages}
       onToggleStage={onToggleStage}
       onToggleAllStages={onToggleAllStages}
+      headerLeft={hasAnyMetrics ? <BreakdownToggle mode={metricsMode} onChange={setMetricsMode} allowOff testId="overview-metrics-toggle" /> : undefined}
       delivery={{
         reached: true,
         testId: uncoveredPills.length > 0 ? 'no-step-row' : undefined,

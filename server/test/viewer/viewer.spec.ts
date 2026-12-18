@@ -54,8 +54,8 @@ test('explains a symbol when the pointer rests on it and shows only on-screen sy
   await page.getByTestId('stage-row').nth(1).click()
   const spec = walkStepRow(page, 'write the spec')
   await spec.getByTestId('stop').hover()
-  // The recorded run's old condition kind == 'feature' reads as its label.
-  await expect(page.getByTestId('tip')).toHaveText('Owner approves it: feature')
+  // The recorded run's old condition kind == 'feature' reads as its label, tagged.
+  await expect(page.getByTestId('tip')).toHaveText('Owner approves it: #feature')
   await expect(page.getByTestId('key')).toContainText('Owner approves')
   await page.getByTestId('stage-row').nth(3).click()
   await expect(page.getByTestId('key')).toContainText('Drillmaster reviews')
@@ -111,10 +111,10 @@ test('names a past moment and its workflow, with the way back to now; live names
 test('says conditions as compact chips with the full sentence on hover', async ({ page }) => {
   await page.goto(`${RUN_VIEWER}/`)
   await page.getByTestId('toggle-all-stages').click()
-  await expect(walkStepRow(page, 'find the cause').getByTestId('step-note')).toHaveText('bug')
+  await expect(walkStepRow(page, 'find the cause').getByTestId('step-note')).toHaveText('#bug')
   const docsNote = walkStepRow(page, 'document it for users').getByTestId('step-note')
-  await expect(docsNote).toHaveText('featureoruser visible')
-  await expect(docsNote).toHaveAttribute('data-tip', 'only when feature or user visible')
+  await expect(docsNote).toHaveText('#featureor#user_visible')
+  await expect(docsNote).toHaveAttribute('data-tip', 'only when #feature or #user_visible')
 })
 
 const workItemId = async (page: Page, issue: string) => {
@@ -130,15 +130,20 @@ test('opens a work item on its route: lit where it went, faded where it skipped,
   await page.goto(`${RUN_VIEWER}/#/p/${project}/items/${id}`)
   await expect(page.getByTestId('item-state')).toHaveText(DELIVERED_2)
   await expect(routeStepRow(page, '2.2 write the spec').getByTestId('stop')).toHaveAttribute('data-reached', 'skipped')
-  await expect(routeStepRow(page, '2.2 write the spec').getByTestId('step-note')).toHaveText('feature')
+  await expect(routeStepRow(page, '2.2 write the spec').getByTestId('step-note')).toHaveText('#feature')
   await expect(routeStepRow(page, '2.2 write the spec')).toContainText('skipped')
   await expect(routeStepRow(page, '4.4 have the change reviewed').getByTestId('reviews-passed')).toBeVisible()
   await expect(routeStepRow(page, '3.1 reproduce the bug with a failing test').getByTestId('measure-pill')).toHaveText('PF 1')
   await expect(page.getByTestId('route-end').getByTestId('no-step')).toHaveText('PC 1')
   await expect(page.getByTestId('key')).not.toContainText('sent back')
-  // A recorded run from before Drillmaster counted tokens (issue #69): the page says why it has none.
+  // Measures card shows canonical working time and opens the cost/tokens breakdown modal on click.
+  await expect(page.getByTestId('item-measures')).toBeVisible()
+  await expect(page.getByTestId('item-measure-minutes')).toContainText(/\d+[smh]/)
+  // A recorded run from before Drillmaster counted tokens (issue #69): the modal says why it has none.
+  await page.getByTestId('item-measure-cost').click()
   await expect(page.getByTestId('item-tokens-agent')).toHaveText('Agent: no transcript read')
   await expect(page.getByTestId('item-tokens-partial')).toHaveText('partial: started before Drillmaster 0.26.0')
+  await page.keyboard.press('Escape')
 })
 
 test('drills into a step in the unified step modal: what happened, then the evidence, then every tool call', async ({ page }) => {
@@ -168,7 +173,7 @@ test('shows a work item in flight at a past moment: where it is, and what it doe
   await expect(page.getByTestId('item-state')).toHaveText('in progress at have the change reviewed')
   await expect(page.getByTestId('moment')).toHaveText('20 Nov, 19:10 UTC · workflow 2.1.0')
   await expect(page.getByTestId('here')).toHaveAttribute('data-tip', '#5 is here now')
-  await expect(routeStepRow(page, '4.3 show the bug is fixed').getByTestId('step-note')).toHaveText('bug')
+  await expect(routeStepRow(page, '4.3 show the bug is fixed').getByTestId('step-note')).toHaveText('#bug')
   await expect(routeStepRow(page, '4.3 show the bug is fixed')).toContainText('skipped')
   await routeStep(page, '4.4 have the change reviewed').click()
   await expect(page.getByTestId('step-popup')).toContainText('Agent is working on this step')
@@ -278,24 +283,21 @@ const openProcess = async (page: Page) => {
 test('the menu names every page and marks the one shown', async ({ page }) => {
   await page.goto('/')
   const menu = page.getByRole('navigation', { name: 'pages' })
-  await expect(menu.getByRole('link')).toHaveText(['overview', 'process', 'policies', 'work items', 'changes', 'complaints'])
+  await expect(menu.getByRole('link')).toHaveText(['overview', 'process', 'policies', 'work items', 'changes', 'complaints', 'settings'])
   await expect(menu.getByRole('link', { name: 'overview' })).toHaveAttribute('aria-current', 'page')
 })
 
-test('the process page lists only stages with their purpose in Stages, and clicking one scrolls to it', async ({ page }) => {
+test('the process action bar Go to menu lists stages and clicking one scrolls to it', async ({ page }) => {
   await openProcess(page)
-  const list = page.getByTestId('stages-list')
-  await expect(list).toContainText('Stages')
-  await expect(list.getByRole('button')).toHaveCount(2)
-  await expect(list).toContainText('build')
-  await expect(list).toContainText('the change works and says what it does')
-  await expect(list).toContainText('review')
-  await expect(list).toContainText('Owner accepts the change')
-  // No steps in the Stages contents list.
-  await expect(list).not.toContainText('run the tests')
-  await expect(list).not.toContainText('describe the PR')
-  await expect(list).not.toContainText('Owner approves')
-  await list.getByRole('button', { name: /review/ }).click()
+  await page.getByTestId('action-bar-goto').click()
+  const menu = page.getByTestId('action-bar-goto-menu')
+  await expect(menu).toBeVisible()
+  // The measures, then each stage.
+  await expect(menu.getByRole('menuitem')).toHaveCount(3)
+  await expect(menu.getByRole('menuitem').first()).toContainText('Measures')
+  await expect(menu).toContainText('build')
+  await expect(menu).toContainText('review')
+  await menu.getByRole('menuitem', { name: /review/ }).click()
   await expect(page.getByRole('region', { name: 'stage 2, review' })).toBeInViewport()
 })
 
@@ -308,26 +310,26 @@ test('a closed step shows its plain-text caption and the policies that apply, an
   await expect(runTests.getByTestId('step-caption')).toHaveText('Write a test for the change, then run npm test until it is green.')
   await expect(runTests.getByTestId('step-applies')).toHaveText('test, 5 rules')
   await expect(runTests.locator('[data-fact=label]')).toHaveCount(0)
-  // A step whose condition reads labels says which, and what each means.
+  // A step whose condition reads labels explains them on its condition chip tooltip without a duplicate reads pill.
   const ownerApproves = page.getByTestId('step-line').filter({ hasText: 'Owner approves' })
-  await expect(ownerApproves.locator('[data-fact=label]')).toHaveText('reads large, docs')
-  await expect(ownerApproves.locator('[data-fact=label]')).toHaveAttribute(
+  await expect(ownerApproves.locator('[data-fact=label]')).toHaveCount(0)
+  await expect(ownerApproves.getByTestId('step-note')).toHaveAttribute(
     'data-tip',
-    'Whether it applies reads the labels large (The change touches several files.) and docs (Users see the change, so it needs user docs.)',
+    /Whether it applies reads the labels #large \(The change touches several files\.\) and #docs \(Users see the change, so it needs user docs\.\)/,
   )
 
   const describePr = page.getByTestId('step-line').filter({ hasText: 'describe the PR' })
   await expect(describePr.getByTestId('step-caption')).toHaveText('Write the PR description: what changed and why.')
   await expect(describePr.getByTestId('step-applies')).toHaveText('pr, 4 rules')
   await expect(describePr.getByRole('img', { name: 'Drillmaster reviews it' })).toBeVisible()
-  await expect(describePr.getByTestId('step-fact')).toHaveAttribute('data-tip', 'Reports PR text')
 
-  // Open via keyboard Enter, verify markdown blocks and clause numbers.
+  // Open via keyboard Enter, verify markdown blocks, reports section, and clause numbers.
   await describePr.getByRole('button').first().focus()
   await page.keyboard.press('Enter')
   await expect(describePr.getByRole('button').first()).toHaveAttribute('aria-expanded', 'true')
   const processBlock = describePr.getByTestId('step-process')
   await expect(processBlock).toContainText('Instruction')
+  await expect(describePr.getByTestId('step-reports')).toHaveText('ReportsPR text')
   await expect(processBlock.locator('ul li')).toHaveCount(3)
   await expect(processBlock.locator('code')).toHaveText('Closes #n')
 
@@ -347,15 +349,16 @@ test('a closed step shows its plain-text caption and the policies that apply, an
   await expect(runTests.getByTestId('rule').first().getByTestId('rule-number')).toHaveText('§1.1')
 })
 
-test('open all steps opens every step of that stage only, and closes them again', async ({ page }) => {
+test('open all steps in the action bar opens every step and closes them again', async ({ page }) => {
   await openProcess(page)
   const build = page.getByRole('region', { name: 'stage 1, build' })
   const review = page.getByRole('region', { name: 'stage 2, review' })
-  await build.getByRole('button', { name: 'open all steps' }).click()
+  await page.getByRole('button', { name: 'open all steps' }).click()
   await expect(build.getByTestId('step-process')).toHaveCount(2)
-  await expect(review.getByTestId('step-process')).toHaveCount(0)
-  await build.getByRole('button', { name: 'close all steps' }).click()
+  await expect(review.getByTestId('step-process')).toHaveCount(1)
+  await page.getByRole('button', { name: 'close all steps' }).click()
   await expect(build.getByTestId('step-process')).toHaveCount(0)
+  await expect(review.getByTestId('step-process')).toHaveCount(0)
 })
 
 test('the pinned reading line names the open step once its head has scrolled out', async ({ page }) => {
@@ -461,24 +464,24 @@ test('the process page shows a staged change as one line, marks closed steps, sh
 
     const step = (name: string) => page.getByTestId('step-line').filter({ hasText: name })
     await expect(step('lint').getByTestId('step-mark')).toHaveText(['new'])
-    await expect(step('lint').getByTestId('step-applies')).toHaveText('no policy')
-    // A step that changed and moved carries both marks as two marks.
-    await expect(step('run the tests').getByTestId('step-mark')).toHaveText(['changed', 'moved from 1.1'])
-    // Old text ("Was") does NOT show while closed.
-    await expect(step('run the tests')).not.toContainText('Write a test for the change')
-    // Opening reveals the new text and "Was" with the old text.
-    await step('run the tests').getByRole('button').click()
+    await expect(step('lint').getByTestId('step-applies')).toHaveCount(0)
+    // A step that changed and moved shows its struck-through old ref (1.1) and inline diff even while closed.
+    await expect(step('run the tests')).toContainText('1.2')
+    await expect(step('run the tests')).toContainText('1.1')
+    await expect(step('run the tests')).toContainText('Run npm test twice.')
+    await expect(step('run the tests')).toContainText('Write a test for the change')
+    // Opening reveals the full step process with the inline diff.
+    await step('run the tests').getByRole('button').first().click()
     await expect(step('run the tests').getByTestId('step-process')).toContainText('Run npm test twice.')
-    await expect(step('run the tests').getByTestId('step-process')).toContainText('Was')
     await expect(step('run the tests').getByTestId('step-process')).toContainText('Write a test for the change')
     // Opening a step with no policy omits the empty policies block.
     await step('lint').getByRole('button').click()
     await expect(step('lint').getByTestId('step-policies')).toHaveCount(0)
 
-    // A removed step keeps its place with "was 1.2" (not a live number) and does not open.
+    // A removed step keeps its place with struck-through ref 1.2 and does not open.
     const removed = page.getByTestId('step-removed')
     await expect(removed).toHaveCount(1)
-    await expect(removed).toContainText('was 1.2')
+    await expect(removed).toContainText('1.2')
     await expect(removed).toContainText('describe the PR')
     await expect(removed.getByRole('button')).toHaveCount(0)
 
@@ -655,7 +658,7 @@ test('lists work items by key and title, with the labels each reported true, and
   const row = page.getByTestId('item-row').filter({ hasText: 'JSON export' })
   await expect(row.getByTestId('item-row-key')).toHaveText('#2')
   await expect(row.getByTestId('item-row-title')).toHaveText('JSON export')
-  await expect(row.getByTestId('item-row-labels')).toHaveText('small, docs')
+  await expect(row.getByTestId('item-row-labels')).toHaveText('#small#docs')
   await page.getByLabel('filter work items').fill('json')
   await expect(page.getByTestId('item-row')).toHaveCount(1)
   await page.getByLabel('filter work items').fill(id)
@@ -670,16 +673,16 @@ test("shows a work item's key and title, every label as reported or not, and Dri
   await expect(page.getByTestId('item-key')).toHaveText('#1')
   await expect(page.getByTestId('item-title')).toHaveText('CSV export')
   const labels = page.getByTestId('item-label')
-  await expect(labels).toHaveText(['small true', 'large false', 'docs true', 'breaking not reported'])
+  await expect(labels).toHaveText(['#smalltrue', '#largefalse', '#docstrue', '#breakingnot reported'])
   await expect(labels.last()).toHaveAttribute('data-value', 'not reported')
-  await expect(labels.last()).toHaveAttribute('data-tip', 'breaking: not reported. The change breaks something users rely on.')
+  await expect(labels.last()).toHaveAttribute('data-tip', '#breaking: not reported. The change breaks something users rely on.')
   const records = page.getByTestId('label-record')
   await expect(records).toHaveCount(0)
   await page.getByRole('button', { name: 'label checks · 4 ›' }).click()
   await expect(records.getByTestId('label-record-head')).toHaveText(['Drillmaster disagreed · at 1.1', 'Drillmaster agreed · at 1.1', 'refused: label not reported · at 1.2', 'Drillmaster agreed · at 1.2'])
-  await expect(records.first()).toContainText('small true, large false')
+  await expect(records.first()).toContainText('#small true, #large false')
   await expect(records.first()).toContainText('The change touches src/csv.js and its test: two files.')
-  await expect(records.nth(2)).toContainText('docs')
+  await expect(records.nth(2)).toContainText('#docs')
   await expect(records.nth(2)).toContainText('Step "Owner approves" needs it to tell whether it applies.')
 })
 
@@ -715,26 +718,34 @@ test('shows the files Agent handed in with a step, and with a report', async ({ 
 test("shows a work item's tokens: Agent's by model and kind, Drillmaster's calls, and the reply after the delivery apart (issue #69)", async ({ page }) => {
   const { project, id } = await demoItem(page, '#1')
   await page.goto(`/#/p/${project}/items/${id}`)
+  await page.getByTestId('item-measure-cost').click()
   await expect(page.getByTestId('item-tokens-agent')).toContainText('Agent: 44.4k tokens · $0.0375')
   await expect(page.getByTestId('item-tokens-agent-line')).toHaveText('claude-opus-5-5: 1 reply, input 12, output 840, cache read 41,000, cache write 5m 2,500 · $0.0375')
   await expect(page.getByTestId('item-tokens-after')).toContainText('Agent after the delivery, in no measure: 43.1k tokens')
   // The demo's reviewer is scripted: its calls cost nothing.
   await expect(page.getByTestId('item-tokens-drillmaster')).toContainText(/Drillmaster: 0 tokens · \$0\.0000 · \d+ reviewer calls/)
   await expect(page.getByTestId('item-tokens-partial')).toHaveCount(0)
+  await page.keyboard.press('Escape')
   await page.getByTestId('open-timeline-btn').click()
   await expect(page.getByText('estimated from the text')).toBeVisible()
 })
 
-test("names the project's key format on the Workflow page: its own pattern, else the built-in formats", async ({ page }) => {
+test("names the project's key format on the Settings page: its own pattern, else the built-in formats", async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByTestId('key-format')).toHaveText('work item keys match #[1-9]\\d*')
+  await page.getByRole('navigation', { name: 'pages' }).getByRole('link', { name: 'settings' }).click()
+  const keyFormat = page.getByTestId('key-format')
+  await expect(keyFormat.locator('code')).toHaveText('#[1-9]\\d*')
+  await expect(keyFormat).toContainText('New work item keys must match this custom pattern.')
+  await expect(keyFormat.getByTestId('key-format-mark')).toHaveCount(0)
   await page.goto(`${RUN_VIEWER}/`)
-  await expect(page.getByTestId('key-format')).toHaveText('work item keys: a tracker key such as KEE-12, or a GitHub issue: #12 or owner/repo#12')
+  await page.getByRole('navigation', { name: 'pages' }).getByRole('link', { name: 'settings' }).click()
+  await expect(keyFormat).toContainText('Built-in formats')
+  await expect(keyFormat).toContainText('Accepts a tracker key such as KEE-12, or a GitHub issue: #12 or owner/repo#12.')
 })
 
-test('the process page names the key pattern, and marks it when a staged change changes it', async ({ page, request }) => {
+test('the process page marks the key pattern when a staged change changes it', async ({ page, request }) => {
   await openProcess(page)
-  await expect(page.getByTestId('key-format')).toHaveText('work item keys match #[1-9]\\d*')
+  await expect(page.getByTestId('key-format')).toHaveCount(0)
   const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
   const yes = () => request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
   await yes()
@@ -744,7 +755,7 @@ test('the process page names the key pattern, and marks it when a staged change 
     await expect(keyFormat).toHaveText('work item keys match DEMO-[1-9]\\d* changed')
     await expect(keyFormat.getByTestId('key-format-mark')).toHaveAttribute('data-tip', 'was #[1-9]\\d*')
     await page.getByTestId('staged-band').getByRole('button', { name: 'now' }).click()
-    await expect(keyFormat).toHaveText('work item keys match #[1-9]\\d*')
+    await expect(keyFormat).toHaveCount(0)
   } finally {
     await yes()
     await stage({ action: 'remove', n: 1 })

@@ -34,7 +34,7 @@ const styles = stylex.create({
   },
   kpiGrid: {
     display: 'grid',
-    gridTemplateColumns: { default: 'repeat(auto-fit, minmax(220px, 1fr))', [NARROW_KPI]: '1fr' },
+    gridTemplateColumns: { default: 'repeat(auto-fit, minmax(175px, 1fr))', [NARROW_KPI]: '1fr' },
     gap: space.md,
   },
   kpiCard: {

@@ -2,7 +2,9 @@ import * as stylex from '@stylexjs/stylex'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { ShownMeasure, WorkflowPageStage, WorkflowPageStep } from '../../types'
+import { ConditionTags, type ConditionToken } from '../../ui/LabelTag'
 import { stopKindOf, type MeasurePill, type StopKind } from '../../ui/workflow/marks'
+import { hashCondition, hashLabel } from '../labelWords'
 import { describeItems, pillsOf, type OpenItems } from './describe'
 import { GateStop, TrackRail, trackSpecsOf } from './StepProcess'
 
@@ -15,33 +17,37 @@ const STOP_TIPS: Record<StopKind, string> = {
   review: 'Drillmaster reviews it',
 }
 
-export type ConditionToken = { kind: 'pill'; label: string; negated?: boolean } | { kind: 'join'; label: string }
+export type { ConditionToken }
 
-/** Format a step's `if` condition into compact pill tokens (`bug`, `≠ bug`, `feature`, `user visible`). */
+/** Format a step's `if` condition into compact pill tokens (`#bug`, `≠ #bug`, `#feature`, `#user_visible`). */
 export function conditionTokensOf(
   step: { alternative?: { input: string; value: string } | null; if?: string | null; when?: string | null },
   isBranch: boolean,
 ): ConditionToken[] {
-  if (isBranch && step.alternative) return [{ kind: 'pill', label: step.alternative.value }]
-  const raw = step.if?.trim()
-  if (!raw) return step.when ? [{ kind: 'pill', label: step.when }] : []
+  if (isBranch && step.alternative) {
+    const val = step.alternative.value.trim()
+    const neg = /^not\s+([A-Za-z0-9_-]+)$/.exec(val)
+    if (neg) return [{ kind: 'pill', label: `≠ ${hashLabel(neg[1]!)}`, negated: true }]
+    return [{ kind: 'pill', label: hashCondition(val) }]
+  }
+  const raw = step.if?.trim() || step.when?.trim()
+  if (!raw) return []
 
   const formatAtom = (atom: string): ConditionToken[] => {
     const clean = atom.trim().replace(/^\(+|\)+$/g, '').trim()
     const cmp = /^([A-Za-z0-9_]+)\s*(==|!=)\s*['"]([^'"]+)['"]$/.exec(clean)
     if (cmp) {
       const [, input, op, value] = cmp
-      const niceInput = input!.replace(/_/g, ' ')
       if (value === 'yes' || value === 'true') {
         const negated = op === '!='
-        return [{ kind: 'pill', label: negated ? `≠ ${niceInput}` : niceInput, negated }]
+        return [{ kind: 'pill', label: negated ? `≠ ${hashLabel(input!)}` : hashLabel(input!), negated }]
       }
       if (value === 'no' || value === 'false') {
         const negated = op === '=='
-        return [{ kind: 'pill', label: negated ? `≠ ${niceInput}` : niceInput, negated }]
+        return [{ kind: 'pill', label: negated ? `≠ ${hashLabel(input!)}` : hashLabel(input!), negated }]
       }
       const negated = op === '!='
-      return [{ kind: 'pill', label: negated ? `≠ ${value!}` : value!, negated }]
+      return [{ kind: 'pill', label: negated ? `≠ ${hashLabel(value!)}` : hashLabel(value!), negated }]
     }
     const inMatch = /^([A-Za-z0-9_]+)\s+(not\s+)?in\s*\[([^\]]+)\]$/.exec(clean)
     if (inMatch) {
@@ -51,14 +57,16 @@ export function conditionTokensOf(
         .map((v) => v.trim().replace(/^['"]|['"]$/g, ''))
         .filter(Boolean)
       return vals.flatMap((v, idx): ConditionToken[] =>
-        idx === 0 ? [{ kind: 'pill', label: negated ? `≠ ${v}` : v, negated }] : [{ kind: 'join', label: 'or' }, { kind: 'pill', label: negated ? `≠ ${v}` : v, negated }],
+        idx === 0
+          ? [{ kind: 'pill', label: negated ? `≠ ${hashLabel(v)}` : hashLabel(v), negated }]
+          : [{ kind: 'join', label: 'or' }, { kind: 'pill', label: negated ? `≠ ${hashLabel(v)}` : hashLabel(v), negated }],
       )
     }
-    const notMatch = /^not\s+([A-Za-z0-9_]+)$/.exec(clean)
+    const notMatch = /^not\s+([A-Za-z0-9_-]+)$/.exec(clean)
     if (notMatch) {
-      return [{ kind: 'pill', label: `≠ ${notMatch[1]!.replace(/_/g, ' ')}`, negated: true }]
+      return [{ kind: 'pill', label: `≠ ${hashLabel(notMatch[1]!)}`, negated: true }]
     }
-    return [{ kind: 'pill', label: clean.replace(/_/g, ' ') }]
+    return [{ kind: 'pill', label: hashCondition(clean) }]
   }
 
   const orParts = raw.split(/\s*(?:\|\||\bor\b)\s*/)
@@ -229,36 +237,6 @@ const styles = stylex.create({
     fontWeight: font.weightHeavy,
     color: colors.line,
     lineHeight: 1.3,
-  },
-  condGroup: {
-    display: 'inline-flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: '3px',
-  },
-  stepNoteChip: {
-    fontFamily: font.sans,
-    fontSize: '10.5px',
-    fontWeight: font.weightMedium,
-    color: colors.dim,
-    opacity: 0.78,
-    backgroundColor: colors.ground,
-    borderRadius: '4px',
-    paddingInline: '5px',
-    paddingBlock: '0px',
-    lineHeight: 1.5,
-    whiteSpace: 'nowrap',
-  },
-  stepNoteNegated: {
-    borderWidth: '1px',
-    borderStyle: 'dashed',
-    borderColor: colors.rule,
-  },
-  condJoin: {
-    fontFamily: font.sans,
-    fontSize: '10px',
-    fontWeight: font.weightMedium,
-    color: colors.notReached,
   },
   stopButton: {
     display: 'inline-flex',
@@ -460,7 +438,7 @@ export function StageStepsRows({
       {stage.steps.map((step, index) => {
         const spec = trackSpecs[index]!
         const kind = stopKindOf(step)
-        const stopTip = step.when ? `${STOP_TIPS[kind]}: ${step.when}` : STOP_TIPS[kind]
+        const stopTip = step.when ? `${STOP_TIPS[kind]}: ${hashCondition(step.when, step.process.labels)}` : STOP_TIPS[kind]
         const waitingIds = new Set((step.waiting_here ?? []).map((item) => item.work_item_id))
         const active = step.here_now.filter((item) => !waitingIds.has(item.work_item_id))
         const isMain = spec.mode === 'main' || spec.mode === 'removed'
@@ -468,7 +446,7 @@ export function StageStepsRows({
         const isForkTop = spec.mode === 'alt-first' || spec.mode === 'alt-mid'
         const isBranch = spec.mode === 'alt-first' || spec.mode === 'alt-mid' || spec.mode === 'alt-last'
         const condTokens = conditionTokensOf(step, isBranch)
-        const condTip = step.when ? `only when ${step.when}` : undefined
+        const condTip = step.when ? `only when ${hashCondition(step.when, step.process.labels)}` : undefined
         const stepPills = pillsOf(measures, step.marks ?? [], 'at this step', openItems)
         const openStep = onOpenStep ? () => onOpenStep(step) : undefined
 
@@ -572,21 +550,7 @@ export function StageStepsRows({
               <div {...stylex.props(styles.stepContent)}>
                 <div {...stylex.props(styles.stepTitleLine)}>
                   <span {...stylex.props(styles.stepName)}>{step.name}</span>
-                  {condTokens.length > 0 && (
-                    <span data-testid="step-note" data-tip={condTip} {...stylex.props(styles.condGroup)}>
-                      {condTokens.map((token, idx) =>
-                        token.kind === 'join' ? (
-                          <span key={idx} {...stylex.props(styles.condJoin)}>
-                            {token.label}
-                          </span>
-                        ) : (
-                          <span key={idx} {...stylex.props(styles.stepNoteChip, token.negated && styles.stepNoteNegated)}>
-                            {token.label}
-                          </span>
-                        ),
-                      )}
-                    </span>
-                  )}
+                  {condTokens.length > 0 && <ConditionTags tokens={condTokens} tip={condTip} testId="step-note" />}
                 </div>
               </div>
             </div>

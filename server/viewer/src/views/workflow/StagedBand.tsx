@@ -5,19 +5,15 @@ import type { StagedBand as Band } from '../../types'
 import { InlineMarkdown, Markdown } from '../../ui/Markdown'
 
 const COMPACT = '@media (max-width: 900px)'
-const TOP_BAR = '@media (max-width: 960px)'
 
 const styles = stylex.create({
   bar: {
-    position: 'sticky',
-    top: { default: space.sm, [TOP_BAR]: `calc(${shape.headerHeight} + 8px)` },
-    zIndex: 6,
     backgroundColor: colors.surface,
     borderWidth: shape.borderWidth,
     borderStyle: 'solid',
     borderColor: colors.rule,
     borderRadius: shape.radiusLg,
-    boxShadow: '0 8px 24px rgba(23, 26, 24, 0.11)',
+    boxShadow: '0 4px 14px rgba(23, 26, 24, 0.08)',
     paddingBlock: space.sm,
     paddingInline: { default: space.lg, [COMPACT]: space.md },
     fontFamily: font.sans,
@@ -71,10 +67,35 @@ const styles = stylex.create({
   },
   controls: {
     display: 'flex',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: space.sm,
     marginLeft: 'auto',
     flexShrink: 0,
+  },
+  toggleButton: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    fontFamily: font.sans,
+    fontSize: font.sizeXs,
+    fontWeight: font.weightBold,
+    color: { default: colors.dim, ':hover': colors.line },
+    backgroundColor: 'transparent',
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: { default: colors.panelRule, ':hover': colors.dim },
+    borderRadius: shape.radiusSm,
+    paddingBlock: space.xs,
+    paddingInline: space.sm,
+    whiteSpace: 'nowrap',
+    cursor: 'pointer',
+    outline: { default: 'none', ':focus-visible': `2px solid ${colors.line}` },
+    outlineOffset: '2px',
+  },
+  toggleButtonOn: {
+    color: { default: colors.surface, ':hover': colors.surface },
+    backgroundColor: colors.line,
+    borderColor: colors.line,
   },
   disclosureButton: {
     display: 'inline-flex',
@@ -208,7 +229,19 @@ function approvalLine(band: Band) {
 }
 
 /** The staged change at the top of the process page: one line with "the changes" disclosure and now / after switch. */
-export function StagedBand({ band, showing, show }: { band: Band; showing: 'now' | 'after'; show: (view: 'now' | 'after') => void }) {
+export function StagedBand({
+  band,
+  showing,
+  show,
+  changesOnly = false,
+  onToggleChangesOnly,
+}: {
+  band: Band
+  showing: 'now' | 'after'
+  show: (view: 'now' | 'after') => void
+  changesOnly?: boolean
+  onToggleChangesOnly?: () => void
+}) {
   const [open, setOpen] = useState(false)
   const approval = approvalLine(band)
   const waitsForOwner = approval.tone === 'sand'
@@ -246,6 +279,24 @@ export function StagedBand({ band, showing, show }: { band: Band; showing: 'now'
               </button>
             ))}
           </div>
+          {onToggleChangesOnly && (
+            <button
+              type="button"
+              aria-pressed={showing === 'after' && changesOnly}
+              onClick={() => {
+                if (showing !== 'after') {
+                  show('after')
+                  if (!changesOnly) onToggleChangesOnly()
+                } else {
+                  onToggleChangesOnly()
+                }
+              }}
+              data-testid="staged-changes-only"
+              {...stylex.props(styles.toggleButton, showing === 'after' && changesOnly && styles.toggleButtonOn)}
+            >
+              changes only
+            </button>
+          )}
         </div>
       </div>
 

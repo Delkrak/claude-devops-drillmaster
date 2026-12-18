@@ -11,7 +11,7 @@ import { Key, type KeyMark } from '../ui/workflow/Key'
 import { stopKindOf } from '../ui/workflow/marks'
 import { Tip } from '../ui/workflow/Tip'
 import { ItemLabels } from './item/Labels'
-import { ItemTokens } from './item/Tokens'
+import { ItemMeasuresCard } from './item/ItemMeasuresCard'
 import { Route, type OpenedDepths } from './item/Route'
 import type { DetailDepth } from './item/StepDetail'
 import { WorkItemTimelineModal } from './item/TimelineModal'
@@ -153,15 +153,11 @@ export function WorkItemPage({ projectId, workItemId, at }: { projectId: string;
                 </DeeperButton>
               }
               labels={<ItemLabels labels={loadedPage.labels} records={loadedPage.label_records} />}
-              notes={
-                <>
-                  <ItemHolding holding={loadedPage.holding} />
-                  <ItemTokens tokens={loadedPage.tokens} />
-                </>
-              }
+              notes={<ItemHolding holding={loadedPage.holding} />}
               description={loadedPage.description}
             />
             {timelineOpen && <WorkItemTimelineModal projectId={projectId} page={loadedPage} at={at} onClose={() => setTimelineOpen(false)} />}
+            <ItemMeasuresCard page={loadedPage} />
             <Route
               projectId={projectId}
               page={loadedPage}

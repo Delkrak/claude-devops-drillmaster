@@ -9,9 +9,9 @@ import { stopKindOf } from '../ui/workflow/marks'
 import { Picker, type PickerItem } from '../ui/workflow/Picker'
 import { Tip } from '../ui/workflow/Tip'
 import { keyMeasuresOf } from './measures'
+import { formatCompactCost, formatDuration, overviewMetricsOf } from './item/stepMetrics'
 import { ProjectNav, stagedIndicatorOf } from './ProjectNav'
 import { type OpenItems } from './workflow/describe'
-import { KeyFormat } from './workflow/KeyFormat'
 import { MeasureTrends } from './workflow/MeasureTrends'
 import { Overview } from './workflow/Overview'
 import { StageModal } from './workflow/StageModal'
@@ -25,6 +25,7 @@ type OpenStepState = { stage: WorkflowPageStage; step: WorkflowPageStep }
 export function WorkflowPage({ projectId, at }: { projectId: string; at: string | null }) {
   const loaded = usePolled(() => api.workflowPage(projectId, at), `${projectId}@${at ?? 'now'}`, at ? null : undefined, projectId)
   const loadedProject = usePolled(() => api.project(projectId), `${projectId}:project`, at ? null : undefined, projectId)
+  const loadedItems = usePolled(() => api.workItems(projectId, at), `${projectId}:items@${at ?? 'now'}`, at ? null : undefined, projectId)
   const [picker, setPicker] = useState<PickerState | null>(null)
   const [openStages, setOpenStages] = useState<Set<string>>(() => new Set())
   const [openStageModal, setOpenStageModal] = useState<WorkflowPageStage | null>(null)
@@ -61,6 +62,7 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
   const version = loaded.status === 'ready' ? loaded.data.workflow_version : undefined
   const staged = loaded.status === 'ready' ? stagedIndicatorOf(loaded.data.staged) : null
   const projectData = loadedProject.status === 'ready' ? loadedProject.data : null
+  const workItemsData = loadedItems.status === 'ready' ? loadedItems.data : null
   const stepProcesses = useMemo(() => {
     const map = new Map<string, StepProcess>()
     if (loaded.status === 'ready') {
@@ -86,21 +88,41 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
           const inProgressCount = Math.max(0, activeCount - waitingCount)
           const fmt = (value: number | null) => (value === null ? '—' : String(Math.round(value * 100) / 100))
           const definitions = new Map(page.measures.map((measure) => [measure.name, measure.definition]))
-          const kpis: KpiStat[] = !at && projectData
-            ? projectData.measures.map((measure) => {
-                const measured = measure.per_item.filter((item) => item.value !== null).length
-                const improved = measure.last_5 !== null && measure.all !== null && measure.last_5 < measure.all
-                const label = measure.name.replace(/_/g, ' ')
-                return {
-                  label,
-                  value: fmt(measure.last_5 ?? measure.all),
-                  unit: measure.last_5 !== null ? 'last 5' : undefined,
-                  note: measured === 0 ? 'no measured items yet' : undefined,
-                  tip: definitions.get(measure.name),
-                  helped: improved,
-                }
-              })
-            : []
+          const overviewMetrics = overviewMetricsOf(page, workItemsData?.tokens ?? null)
+          const kpis: KpiStat[] = [
+            ...(!at && projectData
+              ? projectData.measures.map((measure) => {
+                  const measured = measure.per_item.filter((item) => item.value !== null).length
+                  const improved = measure.last_5 !== null && measure.all !== null && measure.last_5 < measure.all
+                  const label = measure.name.replace(/_/g, ' ')
+                  return {
+                    label,
+                    value: fmt(measure.last_5 ?? measure.all),
+                    unit: measure.last_5 !== null ? 'last 5' : undefined,
+                    note: measured === 0 ? 'no measured items yet' : undefined,
+                    tip: definitions.get(measure.name),
+                    helped: improved,
+                  }
+                })
+              : []),
+            ...(overviewMetrics.avgCostPerItem !== null
+              ? [
+                  {
+                    label: 'cost per item',
+                    value: formatCompactCost(overviewMetrics.avgCostPerItem) ?? '—',
+                    unit: `${overviewMetrics.itemCount} items`,
+                    note: overviewMetrics.totalCost !== null ? `${formatCompactCost(overviewMetrics.totalCost)} total` : undefined,
+                    tip: 'Average Agent + Drillmaster token cost per work item',
+                  },
+                ]
+              : []),
+            {
+              label: 'time per item',
+              value: overviewMetrics.avgTimePerItem !== null ? formatDuration(overviewMetrics.avgTimePerItem) : '—',
+              note: overviewMetrics.avgTimePerItem !== null ? 'avg active work' : 'active work per item',
+              tip: 'Average active working time per work item',
+            },
+          ]
           const visibleSteps = page.stages.filter((stage) => openStages.has(stage.guid)).flatMap((stage) => stage.steps)
           const visibleMarks: KeyMark[] = []
           if (visibleSteps.some((step) => stopKindOf(step) === 'always')) visibleMarks.push('always')
@@ -116,7 +138,7 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
           const toggleAllStages = () => setOpenStages(allOpen ? new Set() : new Set(page.stages.map((stage) => stage.guid)))
           return (
             <PipelineColumn>
-              <FirstScreen testId="first-screen" objective={projectData?.summary.objective} keyFormat={<KeyFormat pattern={page.key_pattern} />} kpis={kpis}>
+              <FirstScreen testId="first-screen" objective={projectData?.summary.objective} kpis={kpis}>
                 <Overview
                   page={page}
                   openStages={openStages}
@@ -126,6 +148,7 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
                   openDelivered={openDelivered}
                   onOpenStep={(stage, step) => setOpenStep({ stage, step })}
                   onShowStage={(stage) => setOpenStageModal(stage)}
+                  metrics={overviewMetrics}
                 />
                 <Key
                   placement="sticky-bottom"

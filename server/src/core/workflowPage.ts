@@ -65,6 +65,19 @@ export interface AfterStep extends Omit<WorkflowPageStep, 'here_now' | 'waiting_
   was: (StepProcess & { name: string }) | null
 }
 
+export interface WorkflowPageMeasure {
+  name: string
+  short: string
+  color: string
+  definition: string
+  show: boolean
+}
+
+export interface AfterMeasure extends WorkflowPageMeasure {
+  mark: 'new' | 'changed' | null
+  was: WorkflowPageMeasure | null
+}
+
 export interface AfterStage {
   n: number
   guid: string
@@ -73,6 +86,8 @@ export interface AfterStage {
   if: string | null
   when: string | null
   mark: 'new' | 'changed' | null
+  /** A changed stage's own fields as they are now. */
+  was: { name: string; purpose: string; when: string | null } | null
   steps: AfterStep[]
   /** The steps the staged change takes out of this stage, as they are now. */
   removed: { ref: string; name: string }[]
@@ -154,6 +169,8 @@ export interface WorkflowPage {
   /** Open work items at the built-in step 0.1 "do the work", which a workflow with no stages yet gives them. */
   at_built_in_step: WorkItemRef[]
   measures: ShownMeasure[]
+  /** Every measure the workflow defines (shown and hidden), for the Process page. */
+  workflow_measures: WorkflowPageMeasure[]
   /** The shown measures that happened where no step covers them. */
   no_step: MarkCount[]
   tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[]
@@ -164,7 +181,16 @@ export interface WorkflowPage {
   /** Agent's question that waits for Owner, also when nothing is staged. */
   asked: AskedBand | null
   /** The workflow after the staged change, marked; null when nothing is staged or it doesn't apply. */
-  after: { workflow_version: string; stages: AfterStage[]; policies: WorkflowPagePolicy[]; removed_stages: RemovedStage[]; tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[]; key_pattern: string | null } | null
+  after: {
+    workflow_version: string
+    stages: AfterStage[]
+    policies: WorkflowPagePolicy[]
+    workflow_measures: AfterMeasure[]
+    removed_measures: WorkflowPageMeasure[]
+    removed_stages: RemovedStage[]
+    tool_captures: Pick<ToolCapture, 'name' | 'command' | 'keep'>[]
+    key_pattern: string | null
+  } | null
 }
 
 function processOf(workflow: WorkflowDocument, stage: WorkStage, step: WorkStep): StepProcess {
@@ -184,6 +210,9 @@ function processOf(workflow: WorkflowDocument, stage: WorkStage, step: WorkStep)
 }
 
 const capturesOf = (workflow: WorkflowDocument) => workflow.tool_captures.map(({ name, command, keep }) => ({ name, command, keep }))
+
+const workflowMeasuresOf = (workflow: WorkflowDocument): WorkflowPageMeasure[] =>
+  workflow.measures.map(({ name, short, color, definition, show }) => ({ name, short, color, definition, show }))
 
 function policiesOf(workflow: WorkflowDocument): WorkflowPagePolicy[] {
   const stepsByRuleRef = new Map<string, WorkflowPagePolicyRule['steps']>()
@@ -218,13 +247,27 @@ function stepsOf(workflow: WorkflowDocument) {
   return workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ stage, step, ref: `${stage.n}.${step.n}` })))
 }
 
-/** The workflow after the staged change, each stage and step marked against the workflow it is staged on. */
+/** The workflow after the staged change, each stage, step and measure marked against the workflow it is staged on. */
 function afterView(base: WorkflowDocument, after: WorkflowDocument): NonNullable<WorkflowPage['after']> {
   const before = stepsOf(base)
   const afterSteps = new Set(stepsOf(after).map(({ step }) => step.guid))
+  const baseMeasures = workflowMeasuresOf(base)
+  const afterMeasures = workflowMeasuresOf(after)
+  const afterMeasureNames = new Set(afterMeasures.map((measure) => measure.name))
   return {
     workflow_version: after.version,
     policies: policiesOf(after),
+    workflow_measures: afterMeasures.map((measure): AfterMeasure => {
+      const earlier = baseMeasures.find((candidate) => candidate.name === measure.name)
+      if (!earlier) return { ...measure, mark: 'new', was: null }
+      const changed =
+        earlier.short !== measure.short ||
+        earlier.color !== measure.color ||
+        earlier.definition !== measure.definition ||
+        earlier.show !== measure.show
+      return { ...measure, mark: changed ? 'changed' : null, was: changed ? earlier : null }
+    }),
+    removed_measures: baseMeasures.filter((measure) => !afterMeasureNames.has(measure.name)),
     tool_captures: capturesOf(after),
     key_pattern: after.key_pattern ?? null,
     removed_stages: base.stages
@@ -232,6 +275,7 @@ function afterView(base: WorkflowDocument, after: WorkflowDocument): NonNullable
       .map((stage) => ({ n: stage.n, name: stage.name, steps: stage.steps.map((step) => ({ ref: `${stage.n}.${step.n}`, name: step.name })) })),
     stages: after.stages.map((stage) => {
       const earlierStage = base.stages.find((candidate) => candidate.guid === stage.guid)
+      const stageMark = !earlierStage ? 'new' : earlierStage.name !== stage.name || earlierStage.purpose !== stage.purpose || earlierStage.if !== stage.if ? 'changed' : null
       return {
         n: stage.n,
         guid: stage.guid,
@@ -239,7 +283,8 @@ function afterView(base: WorkflowDocument, after: WorkflowDocument): NonNullable
         purpose: stage.purpose,
         if: stage.if ?? null,
         when: conditionTextInWords(stage.if),
-        mark: !earlierStage ? 'new' : earlierStage.name !== stage.name || earlierStage.purpose !== stage.purpose || earlierStage.if !== stage.if ? 'changed' : null,
+        mark: stageMark,
+        was: stageMark === 'changed' && earlierStage ? { name: earlierStage.name, purpose: earlierStage.purpose, when: conditionTextInWords(earlierStage.if) } : null,
         removed: earlierStage ? earlierStage.steps.filter((step) => !afterSteps.has(step.guid)).map((step) => ({ ref: `${earlierStage.n}.${step.n}`, name: step.name })) : [],
         steps: stage.steps.map((step): AfterStep => {
           const earlier = before.find((candidate) => candidate.step.guid === step.guid)
@@ -456,6 +501,7 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
     waiting_to_deliver: waitingToDeliver,
     at_built_in_step: atBuiltInStep,
     measures,
+    workflow_measures: workflowMeasuresOf(workflow),
     no_step: inKeyOrder(noStep),
     tool_captures: capturesOf(workflow),
     key_pattern: workflow.key_pattern ?? null,

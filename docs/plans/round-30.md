@@ -586,7 +586,7 @@ holds writes, and how to move it", gets no `systemMessage`.
 5. 🟩 D4, `npm run typecheck`, `npm test`, `npm run bundle`; this plan's row in
    `docs/plans/README.md` follows the status.
 6. 🟩 Verification, then the PR against main (#75, merged), with a test guide and a sandbox.
-7. 🟩 The tests verification found holding only on a quiet machine, in a follow-up PR (0.27.1):
+7. 🟩 The tests verification found holding only on a quiet machine, in a follow-up PR (0.28.1):
    see "What verification found" below.
 
 ## Tests
@@ -817,5 +817,5 @@ This replaces the earlier verification items (5 and 5 runs, the console-window c
   under 16 loops on the follow-up: 4 runs, 0 to 15 failed, every failing test one that main also
   fails under load or one with the same timing pressure on main (its sandbox creation, its
   daemon.json take-over within the start's 15 s).
-- 🟩 The follow-up with main merged in (0.27.1): the project-server test file 5 times in a row and
+- 🟩 The follow-up with main merged in (0.28.1): the project-server test file 5 times in a row and
   the full suite twice after the pid fix, every run passing (36 and 1213, 1 and 6 skipped).
