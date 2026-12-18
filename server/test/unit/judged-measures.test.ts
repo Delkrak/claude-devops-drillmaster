@@ -154,7 +154,9 @@ describe('the delivered work items waiting for their measures', () => {
     expect(measureDeliveredItems(events)[0]!.values['policy friction']).toBe(1)
     expect(measureDeliveredItems(events)[0]!.values['process friction'] ?? 0).toBe(0)
     expect(marksOf(events, workflow).marks.map((mark) => mark.why)).not.toContain('again, later')
-    expect(JSON.stringify(scoreboardOf(events, workflow.version))).toBe(JSON.stringify(scoreboardOf([init(), ...delivered], workflow.version)))
+    // The same board, but for its time: the late event is the log's newest.
+    const board = (log: DrillmasterEvent[]) => JSON.stringify({ ...scoreboardOf(log, workflow.version)!, at: undefined })
+    expect(board(events)).toBe(board([init(), ...delivered]))
   })
 })
 

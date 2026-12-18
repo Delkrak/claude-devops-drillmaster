@@ -41,7 +41,7 @@ export interface WorkItemPageStep {
   calls: { at: string; tool: string; did: string; failed: boolean; session: string }[]
   /** What the shown measures counted that this step should have caught. */
   marks: ItemMark[]
-  /** Round 31 (D22): the seconds a session held the item at this step, revisits included. */
+  /** Round 31 (D22, D40): the seconds a session worked on the item at this step, revisits included; gaps over 30 minutes left out. */
   working_seconds: number
   /** Every kind of token spent at this step (Agent's replies, Drillmaster's reviews of it), and their list-price cost; null when not known. */
   cost: number | null

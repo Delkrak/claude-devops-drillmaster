@@ -103,6 +103,7 @@ export const FILTER_KINDS = {
   roles: ['owner_words'],
   after_delivery: ['owner_words'],
   tools: ['tool_call', 'complaint'],
+  by: ['gate_verdict', 'skip_decided', 'input_set'],
   steps: STEP_KINDS,
 } as const satisfies Record<string, readonly RecordKind[]>
 
@@ -112,6 +113,7 @@ export const COUNT_BY_KINDS: Readonly<Record<string, readonly RecordKind[]>> = {
   tool: FILTER_KINDS.tools,
   report_kind: ['report'],
   review_kind: ['reviewer_call'],
+  by: FILTER_KINDS.by,
   step: STEP_KINDS,
 }
 
@@ -158,6 +160,8 @@ export interface Facets {
   review_kind?: string
   role?: string
   after_delivery?: boolean
+  /** Who decided (D33): a verdict's, a skip decision's or an input's `by`. */
+  by?: string
   /** Tokens and cost, for sums. */
   tokens?: number
   cost?: number | null
@@ -288,11 +292,13 @@ function project(event: DrillmasterEvent): BaseRecord[] {
       ]
     case 'gate_verdict': {
       const rules = event.rule ? event.rule.split(', ') : []
+      // Owner judges the whole step: an Owner verdict names its step's rules, none of them failed (D34).
+      const owners = event.by === 'owner'
       return [
         head(
           'gate_verdict',
-          { accepted: event.accepted, by: event.by, ...(event.via ? { via: event.via } : {}), rules, why: event.why, next: positionOf(event.next), done: event.done },
-          { step: placeOf(event), facets: { rules, accepted: event.accepted } },
+          { accepted: event.accepted, by: event.by, ...(event.via ? { via: event.via } : {}), ...(owners ? { step_rules: rules } : { rules }), why: event.why, next: positionOf(event.next), done: event.done },
+          { step: placeOf(event), facets: { ...(owners ? {} : { rules }), accepted: event.accepted, by: event.by } },
         ),
       ]
     }
@@ -302,14 +308,14 @@ function project(event: DrillmasterEvent): BaseRecord[] {
       return [head('skip_requested', { decided_by: event.decided_by, why: event.why }, { step: placeOf(event) })]
     case 'step_skip_decided':
       return [
-        head('skip_decided', { accepted: event.accepted, by: event.by, ...(event.via ? { via: event.via } : {}), why: event.why, next: positionOf(event.next), done: event.done }, { step: placeOf(event), facets: { accepted: event.accepted } }),
+        head('skip_decided', { accepted: event.accepted, by: event.by, ...(event.via ? { via: event.via } : {}), why: event.why, next: positionOf(event.next), done: event.done }, { step: placeOf(event), facets: { accepted: event.accepted, by: event.by } }),
       ]
     case 'input_set':
       return [
         head(
           'input_set',
           { name: event.name, value: event.value, explanation: event.explanation ?? '', by: event.by, goes_back: event.goes_back ? { to: positionOf(event.goes_back.to), kept_step_guids: event.goes_back.kept } : null },
-          { step: placeOf(event) },
+          { step: placeOf(event), facets: { by: event.by } },
         ),
       ]
     case 'labels_reported':

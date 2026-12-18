@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { workflowEdits } from './changesPage.js'
 import { REPORT_KINDS, type DrillmasterEvent } from './events.js'
 import { sameKey } from './issueKey.js'
-import { measureDeliveredItems, STEP_NOT_RECORDED, type ItemMeasures } from './measures.js'
+import { FIRST_VERSION_COUNTING_TOKENS, measureDeliveredItems, STEP_NOT_RECORDED, type ItemMeasures } from './measures.js'
 import type { OwnerInputRole } from './ownerInputs.js'
 import {
   DERIVED_KINDS,
@@ -42,8 +42,10 @@ export const DEFAULT_LIMIT = 30
 export const MAX_LIMIT = 200
 export const MAX_COUNT_ROWS = 200
 
-export const COUNT_BY = ['kind', 'item', 'step', 'rule', 'version', 'session', 'tool', 'day', 'report_kind', 'review_kind'] as const
+export const COUNT_BY = ['kind', 'item', 'step', 'rule', 'version', 'session', 'tool', 'day', 'report_kind', 'review_kind', 'by'] as const
 export type CountBy = (typeof COUNT_BY)[number]
+/** Who can have decided (D33): a verdict's, a skip decision's or an input's `by`. */
+export const DECIDERS = ['agent', 'drillmaster', 'owner', 'condition'] as const
 export const OWNER_WORD_ROLES = ['start', 'resume', 'retrospective', 'decision', 'stop', 'input', 'answer', 'drillmaster_answer'] as const satisfies readonly (OwnerInputRole | 'answer' | 'drillmaster_answer')[]
 
 export interface LogQuery {
@@ -66,6 +68,7 @@ export interface LogQuery {
   failed?: boolean
   report_kinds?: string[]
   tools?: string[]
+  by?: string[]
   view?: 'records' | 'counts' | 'measures'
   count_by?: CountBy
   sum?: 'tokens' | 'cost'
@@ -106,7 +109,7 @@ interface Cursor {
   after: { at: string; id: string } | { value: number | string | null; id: string }
 }
 
-const FILTER_KEYS = ['kinds', 'ids', 'items', 'item_less', 'steps', 'rules', 'versions', 'sessions', 'retro', 'retro_items', 'roles', 'after_delivery', 'from', 'to', 'text', 'accepted', 'failed', 'report_kinds', 'tools', 'view', 'count_by', 'sum', 'sort_by', 'newest_first'] as const
+const FILTER_KEYS = ['kinds', 'ids', 'items', 'item_less', 'steps', 'rules', 'versions', 'sessions', 'retro', 'retro_items', 'roles', 'after_delivery', 'from', 'to', 'text', 'accepted', 'failed', 'report_kinds', 'tools', 'by', 'view', 'count_by', 'sum', 'sort_by', 'newest_first'] as const
 
 const hashOf = (query: LogQuery) => createHash('sha256').update(JSON.stringify(FILTER_KEYS.map((key) => [key, query[key] ?? null]))).digest('base64url').slice(0, 16)
 
@@ -171,7 +174,12 @@ interface Matched {
   base: BaseRecord
   itemIds: string[]
   step: string | null
+  /** With `text`: the fields the words were found in, by the names the record shows (D32). */
+  matchedIn?: string[]
 }
+
+/** Fields `named` shows under another name (D32). */
+const SHOWN_NAMES: Readonly<Record<string, string>> = { target_stage_guid: 'target_stage', kept_step_guids: 'kept_steps', go_through_step_guids: 'go_through_steps', work_item_ids: 'work_items' }
 
 /** Runs a query on one snapshot of the log. Refusals throw QueryRefused, with words for Agent. */
 export function queryLog(log: QueryLog, query: LogQuery) {
@@ -186,6 +194,11 @@ export function queryLog(log: QueryLog, query: LogQuery) {
   if (query.from !== undefined && query.to !== undefined && Date.parse(query.from) >= Date.parse(query.to)) refuse('`from` must be before `to`: `from` is exclusive and `to` inclusive, so a window from a time to itself holds nothing.')
   if (query.item_less === true && query.items !== undefined) refuse('`items` and `item_less: true` exclude each other: `item_less` keeps only records of no work item.')
   if (query.item_less === true && query.retro_items !== undefined) refuse('`retro_items` and `item_less: true` exclude each other: `retro_items` keeps only records of work items.')
+
+  // An empty list or a text of no words filters nothing anyone meant (D37), in every view.
+  for (const key of LIST_FILTERS) if (Array.isArray(query[key]) && (query[key] as unknown[]).length === 0) refuse(`\`${key}\` is an empty list: give at least one entry, or leave \`${key}\` out.`)
+  if (query.text !== undefined && !query.text.trim()) refuse('`text` has no words: give words to find, or leave `text` out.')
+  for (const value of query.by ?? []) if (!(DECIDERS as readonly string[]).includes(value)) refuse(`There is no decider "${value}". \`by\` takes: ${DECIDERS.join(', ')}.`)
 
   const cursor = query.next !== undefined ? decodeCursor(query.next, query) : undefined
   const bound = cursor?.bound ?? boundOf(log.events)
@@ -233,11 +246,19 @@ export function queryLog(log: QueryLog, query: LogQuery) {
     if (query.roles && !(base.facets.role && query.roles.includes(base.facets.role))) return undefined
     if (query.after_delivery !== undefined && base.facets.after_delivery !== query.after_delivery) return undefined
     if (tools && !(base.facets.tool && tools.includes(base.facets.tool))) return undefined
+    if (query.by && !(base.facets.by && query.by.includes(base.facets.by))) return undefined
     const step = context.stepOf(stepBase)
     if (stepMatch && !stepMatch(step)) return undefined
     if (wordsOf?.length) {
       const text = textOf(base.fields).toLowerCase()
       if (!wordsOf.every((word) => text.includes(word))) return undefined
+      const matchedIn = Object.entries(base.fields)
+        .filter(([, value]) => {
+          const fieldText = textOf(value).toLowerCase()
+          return wordsOf.some((word) => fieldText.includes(word))
+        })
+        .map(([key]) => SHOWN_NAMES[key] ?? key)
+      return { base, itemIds, step, matchedIn }
     }
     return { base, itemIds, step }
   }
@@ -285,7 +306,7 @@ export function queryLog(log: QueryLog, query: LogQuery) {
     as_of: bound.at,
     ...(ids ? { not_records: notRecordsOf(log, [...ids], matched, events) } : {}),
   }
-  if (view === 'counts') return { ...head, ...countsOf(matched, query.count_by!, query.sum, sumKinds, context) }
+  if (view === 'counts') return { ...head, ...countsOf(matched, query.count_by!, query.sum, sumKinds, context, query.newest_first === true) }
 
   const startAt = cursor ? matched.findIndex((match) => (query.newest_first ? order(match, afterOf(cursor)) < 0 : order(match, afterOf(cursor)) > 0)) : 0
   const rest = startAt < 0 ? [] : matched.slice(startAt)
@@ -318,7 +339,8 @@ const afterOf = (cursor: Cursor): Matched => {
 }
 
 /** The kind-specific filters that narrow the kinds, and, without `kinds`, widen them to their own (D26). */
-const FACET_FILTERS = ['accepted', 'failed', 'rules', 'report_kinds', 'roles', 'after_delivery', 'tools'] as const
+const FACET_FILTERS = ['accepted', 'failed', 'rules', 'report_kinds', 'roles', 'after_delivery', 'tools', 'by'] as const
+const LIST_FILTERS = ['kinds', 'ids', 'items', 'steps', 'rules', 'versions', 'sessions', 'roles', 'report_kinds', 'tools', 'by'] as const
 const carries = (name: string, kinds: readonly RecordKind[]) => `\`${name}\` (${kinds.join(', ')})`
 
 /**
@@ -340,6 +362,11 @@ function kindsOf(query: LogQuery, named: RecordKind[] | undefined) {
     if (!left.length) refuse(`No asked kind carries ${described(narrowing)}${narrowing.length > 1 ? ' together' : ''}. Asked: ${named.join(', ')}.`)
   } else if (query.ids !== undefined) {
     kinds = left = [...RECORD_KINDS]
+  } else if (query.count_by !== undefined && query.count_by !== 'step' && COUNT_BY_KINDS[query.count_by] && !facets.length && query.sum === undefined) {
+    // count_by alone counts the kinds that carry its field, the bulky ones too (D31).
+    kinds = [...COUNT_BY_KINDS[query.count_by]!]
+    left = kinds.filter((kind) => narrowing.every((filter) => (FILTER_KINDS[filter] as readonly RecordKind[]).includes(kind)))
+    if (!left.length) refuse(`No kind carries ${carries(`count_by: "${query.count_by}"`, kinds)} and ${described(narrowing)} together.`)
   } else if (facets.length || query.sum !== undefined) {
     const wanted = [...facets.map((filter) => FILTER_KINDS[filter] as readonly RecordKind[]), ...(query.sum !== undefined ? [SUM_KINDS] : [])]
     kinds = RECORD_KINDS.filter((kind) => wanted.every((list) => list.includes(kind)))
@@ -605,6 +632,7 @@ function contextOf(log: QueryLog) {
       ...(base.session !== undefined ? { session: base.session } : {}),
       ...cutFields,
       ...(Object.keys(cut).length ? { cut } : {}),
+      ...(match.matchedIn ? { matched_in: match.matchedIn } : {}),
     }
   }
   return { itemLabel, stepOf, out, versionDocs, newestFirst }
@@ -661,7 +689,7 @@ function shrinkToFit(record: OutRecord, room: number): OutRecord {
   return shrunk
 }
 
-function countsOf(matched: readonly Matched[], countBy: CountBy, sum: 'tokens' | 'cost' | undefined, sumKinds: readonly RecordKind[], context: ReturnType<typeof contextOf>) {
+function countsOf(matched: readonly Matched[], countBy: CountBy, sum: 'tokens' | 'cost' | undefined, sumKinds: readonly RecordKind[], context: ReturnType<typeof contextOf>, newestFirst: boolean) {
   const rows = new Map<string, { count: number; summed: number; tokens: number; cost: number; unknownCost: number }>()
   let several = false
   for (const match of matched) {
@@ -679,8 +707,17 @@ function countsOf(matched: readonly Matched[], countBy: CountBy, sum: 'tokens' |
       else row.cost += match.base.facets.cost ?? 0
     }
   }
-  const sorted = [...rows.entries()].sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]))
-  const shown = sorted.slice(0, MAX_COUNT_ROWS).map(([value, row]) => ({
+  // Days in date order, the newest kept past the cap (D36); every other field by count.
+  const byDay = countBy === 'day'
+  const sorted = byDay ? [...rows.entries()].sort((a, b) => a[0].localeCompare(b[0])) : [...rows.entries()].sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]))
+  const kept = byDay ? sorted.slice(-MAX_COUNT_ROWS) : sorted.slice(0, MAX_COUNT_ROWS)
+  if (byDay && newestFirst) kept.reverse()
+  const summedNone = sum !== undefined && ![...rows.values()].some((row) => row.summed > 0)
+  const notes = [
+    ...(several ? [`A record of several ${countBy}s counts once under each, so the rows can add up to more than total.`] : []),
+    ...(summedNone ? [`Nothing here had ${sum} to sum. Tokens and costs are recorded from Drillmaster ${FIRST_VERSION_COUNTING_TOKENS} on, and per step from 0.27.0, and a session's transcript may not have been read.`] : []),
+  ]
+  const shown = kept.map(([value, row]) => ({
     [countBy]: value,
     count: row.count,
     ...(sum === 'tokens' ? { tokens: row.summed ? row.tokens : null } : {}),
@@ -691,7 +728,7 @@ function countsOf(matched: readonly Matched[], countBy: CountBy, sum: 'tokens' |
     ...(sum !== undefined ? { sum_over: [...sumKinds] } : {}),
     rows: shown,
     ...(sorted.length > MAX_COUNT_ROWS ? { more_rows: sorted.length - MAX_COUNT_ROWS } : {}),
-    ...(several ? { note: `A record of several ${countBy}s counts once under each, so the rows can add up to more than total.` } : {}),
+    ...(notes.length ? { note: notes.join(' ') } : {}),
   }
 }
 
@@ -718,6 +755,8 @@ function valuesOf(match: Matched, countBy: CountBy, context: ReturnType<typeof c
       return [base.facets.report_kind ?? 'no report']
     case 'review_kind':
       return [base.facets.review_kind ?? 'no review']
+    case 'by':
+      return [base.facets.by ?? 'no by']
   }
 }
 

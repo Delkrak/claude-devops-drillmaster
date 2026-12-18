@@ -97,7 +97,8 @@ export function componentHistory(events: readonly DrillmasterEvent[], guid: stri
     if (kind === 'label' && reported.length && event.type === 'labels_reported') {
       return [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id, text: `reported: ${labelsInWords(reported, event.work_item_id)}` }]
     }
-    if (kind === 'rule' && event.type === 'gate_verdict' && event.rule && [...names].some((name) => event.rule!.split(', ').includes(name))) {
+    // An Owner verdict names its step's rules without citing any of them (D34).
+    if (kind === 'rule' && event.type === 'gate_verdict' && event.by !== 'owner' && event.rule && [...names].some((name) => event.rule!.split(', ').includes(name))) {
       return [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id, text: `${event.accepted ? 'accepted' : 'rejected'} by ${event.by}, citing it: ${event.why}` }]
     }
     return []

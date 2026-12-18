@@ -13,6 +13,9 @@ import { foldState, lastStepOf, stepKeyOf, type ProjectState } from './state.js'
  *   terminal), it ends at the holding session's last own event on the item, as an open item's does.
  * - A session's own events on the item are its traces and its Drillmaster calls, never the records
  *   made in the background (tokens, reviewer calls, measures judgements, Owner's words judged).
+ * - Within a holding only activity counts (D40): between its start, its end and the holding session's
+ *   own events, a gap of over 30 minutes counts zero, unless a call (PreToolUse to PostToolUse, not
+ *   one that waits on Owner) runs through it. Owner's waits count like any gap.
  */
 
 export interface Holding {
@@ -23,7 +26,7 @@ export interface Holding {
 }
 
 export interface WorkingTime {
-  /** The item's working time, in whole seconds: the sum of its holdings. */
+  /** The item's working time, in whole seconds: its holdings' counted spans, gaps over 30 minutes left out (D40). */
   seconds: number
   /** Whole seconds by step key (`stepKeyOf`): the step GUID, or "stage.step" for a step without one. */
   bySteps: ReadonlyMap<string, number>
@@ -78,6 +81,59 @@ export function holdingsOf(events: readonly DrillmasterEvent[], workItemId: stri
   return holdings
 }
 
+/** The longest gap between two times of activity that counts (round 31 D40): a longer one counts zero. */
+export const MAX_COUNTED_GAP_SECONDS = 30 * 60
+/** Calls that wait on Owner rather than run: their time is a wait, counted like any gap (D40). */
+const WAITING_TOOLS: ReadonlySet<string> = new Set(['AskUserQuestion', 'ExitPlanMode'])
+
+interface Activity {
+  /** Each session's own events on the item, in whole seconds. */
+  times: Map<string | null, number[]>
+  /** Each session's running calls, from PreToolUse to its PostToolUse, in whole seconds. */
+  calls: Map<string | null, [number, number][]>
+}
+
+/** What a work item's sessions did on it: the times of their own events, and their running calls. */
+function activityOf(events: readonly DrillmasterEvent[], workItemId: string): Activity {
+  const times = new Map<string | null, number[]>()
+  const calls = new Map<string | null, [number, number][]>()
+  const started = new Map<string, number>()
+  for (const event of events) {
+    if (!isOwnEventOfItem(event, workItemId)) continue
+    const session = 'session_id' in event && typeof event.session_id === 'string' ? event.session_id : null
+    if (!times.has(session)) times.set(session, [])
+    times.get(session)!.push(secondsAt(event.at))
+    if (event.type !== 'work_trace' || !event.tool_use_id || WAITING_TOOLS.has(event.tool ?? '')) continue
+    const key = `${session} ${event.tool_use_id}`
+    if (event.hook === 'PreToolUse') started.set(key, secondsAt(event.at))
+    else if ((event.hook === 'PostToolUse' || event.hook === 'PostToolUseFailure') && started.has(key)) {
+      if (!calls.has(session)) calls.set(session, [])
+      calls.get(session)!.push([started.get(key)!, secondsAt(event.at)])
+      started.delete(key)
+    }
+  }
+  return { times, calls }
+}
+
+/**
+ * The spans of a holding that count, in whole seconds (D40): between its start, its end and the
+ * holding session's own events, a gap of at most 30 minutes counts, a longer one counts zero unless
+ * it lies inside a running call. A holding with no session takes any session's events.
+ */
+function countedSpansOf(holding: Holding, activity: Activity): [number, number][] {
+  const from = secondsAt(holding.from)
+  const to = secondsAt(holding.to)
+  const ofSession = <T>(map: Map<string | null, T[]>) => (holding.session === null ? [...map.values()].flat() : (map.get(holding.session) ?? []))
+  const points = [...new Set([from, to, ...ofSession(activity.times).filter((time) => time > from && time < to)])].sort((a, b) => a - b)
+  const calls = ofSession(activity.calls).map(([start, end]) => [Math.max(start, from), Math.min(end, to)] as const)
+  const spans: [number, number][] = []
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1]!, points[i]!]
+    if (b - a <= MAX_COUNTED_GAP_SECONDS || calls.some(([start, end]) => start <= a && b <= end)) spans.push([a, b])
+  }
+  return spans
+}
+
 /** A time in whole seconds: every interval is cut at whole seconds, so the steps' seconds add up to the item's. */
 const secondsAt = (at: string) => Math.floor(Date.parse(at) / 1000)
 
@@ -89,9 +145,8 @@ export function workingTimeOf(events: readonly DrillmasterEvent[], workItemId: s
   const lastStep = item ? lastStepOf(item) : null
   const bySteps = new Map<string, number>()
   let seconds = 0
-  for (const holding of holdings) {
-    const from = secondsAt(holding.from)
-    const to = secondsAt(holding.to)
+  const activity = item ? activityOf(events, workItemId) : undefined
+  for (const [from, to] of holdings.flatMap((holding) => countedSpansOf(holding, activity!))) {
     seconds += to - from
     // The item's positions over the holding: each from its own time, the first from the holding's start.
     positions.forEach((position, index) => {

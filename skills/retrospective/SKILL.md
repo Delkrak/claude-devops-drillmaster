@@ -19,7 +19,8 @@ paths, commands and names, and **bold** for what matters. Names, references and 
 
 1. **Run it:** `workflow_retrospective({})`. It returns at once with a summary built from the log:
    - the work items delivered, abandoned, stopped and still open;
-   - gate rejections per step and per rule, and skips per step;
+   - gate rejections per step and per rule (an Owner rejection counts by step only: Owner judges the
+     whole step), and skips per step;
    - Owner's words on work items, and the words Drillmaster left undecided;
    - each workflow version applied since the last retrospective, and the current one, with its
      **scoreboard** (each measure on it against the version before, and the steps where rejections

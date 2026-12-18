@@ -22532,21 +22532,11 @@ var writtenBeforeMeasuresWereJudged = (drillmasterVersion) => drillmasterVersion
 var isTokenRecord = (event) => event.type === "tokens_used" || event.type === "reviewer_used" || event.type === "session_transcript";
 var eventsOfWorkItem = (events, workItemId) => events.filter((event) => "work_item_id" in event && event.work_item_id === workItemId && !isTokenRecord(event));
 var measureJudgementEventsOf = (events) => events.filter(
-  (event) => event.type === "post_mortem_written" && event.author === "drillmaster" && event.measured !== void 0 || event.type === "late_measures_judged" || event.type === "measures_judged" && event.measured !== void 0
+  (event) => event.type === "post_mortem_written" && event.author === "drillmaster" && event.measured !== void 0 || event.type === "measures_judged" && event.measured !== void 0
 );
 function judgedMeasuresOf(events) {
   const judgementsByItemId = /* @__PURE__ */ new Map();
-  for (const event of measureJudgementEventsOf(events)) {
-    if (event.type !== "late_measures_judged") {
-      judgementsByItemId.set(event.work_item_id, event.measured);
-      continue;
-    }
-    const judgements = judgementsByItemId.get(event.work_item_id);
-    if (!judgements) continue;
-    const merged = judgements.map((judgement) => ({ ...judgement, occurrences: [...judgement.occurrences, ...event.measured.find((late) => late.measure === judgement.measure)?.occurrences ?? []] }));
-    const newlyJudged = event.measured.filter((late) => !judgements.some((judgement) => judgement.measure === late.measure));
-    judgementsByItemId.set(event.work_item_id, [...merged, ...newlyJudged]);
-  }
+  for (const event of measureJudgementEventsOf(events)) judgementsByItemId.set(event.work_item_id, event.measured);
   return judgementsByItemId;
 }
 function measureDeliveredItems(events) {
@@ -22596,7 +22586,7 @@ function measureDeliveredItems(events) {
         if (event.accepted && event.step_guid) item.passedSteps.push(event.step_guid);
         if (!event.accepted) item.counts.gate_rejections_per_item++;
         if (!event.accepted) item.rejectionsByStep[event.step_guid ?? STEP_NOT_RECORDED] = (item.rejectionsByStep[event.step_guid ?? STEP_NOT_RECORDED] ?? 0) + 1;
-        if (!event.accepted && event.rule) for (const rule of event.rule.split(", ")) item.rejectionsByRule[rule] = (item.rejectionsByRule[rule] ?? 0) + 1;
+        if (!event.accepted && event.rule && event.by !== "owner") for (const rule of event.rule.split(", ")) item.rejectionsByRule[rule] = (item.rejectionsByRule[rule] ?? 0) + 1;
         break;
       case "work_item_delivered":
         if (!deliveryCounts(closings, event)) break;
@@ -24721,6 +24711,7 @@ export {
   partsOfReplies,
   tokensByItem,
   COUNTED_MEASURES,
+  FIRST_VERSION_COUNTING_TOKENS,
   COUNTED_MEASURE_NAMES,
   isCountedMeasure,
   currentMeasureName,

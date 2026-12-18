@@ -53,7 +53,8 @@ const stopped = (minutes: number, session?: string, implicit?: 'switched') =>
 
 describe('working time (round 31, D20)', () => {
   it('runs from the start to the delivery with no stop, step by step, and the last step takes the time past the route', () => {
-    const events = [...init(), started(0, 's1'), verdict(10, [1, 1], [1, 2]), verdict(20, [1, 2], [2, 1]), verdict(30, [2, 1], [null, null]), delivered(40, 's1')]
+    // Each gate call is traced in the session that made it: its activity (D40).
+    const events = [...init(), started(0, 's1'), trace(10, 's1'), verdict(10, [1, 1], [1, 2]), trace(20, 's1'), verdict(20, [1, 2], [2, 1]), trace(30, 's1'), verdict(30, [2, 1], [null, null]), delivered(40, 's1')]
     const time = workingTimeOf(events, WI)
     expect(time.seconds).toBe(40 * MIN)
     expect(Object.fromEntries(time.bySteps)).toEqual({ [STEP_1_1!]: 10 * MIN, [STEP_1_2!]: 10 * MIN, [STEP_2_1]: 20 * MIN })
@@ -133,8 +134,10 @@ describe('working time (round 31, D20)', () => {
       ...init(),
       event(-5, { type: 'workflow_changed', workflow: WORKFLOW_3_1, reason: 'lint' }),
       started(0, 's1'),
+      trace(10, 's1'),
       verdict(10, [1, 1], [1, 2]),
       event(20, { type: 'work_item_updated', work_item_id: WI, from_version: '3.0.0', to_version: '3.1.0', kept: [STEP_1_1], resumes_at: { stage: 1, step: 3 }, done: false }),
+      trace(30, 's1'),
       verdict(30, [1, 3], [2, 1]),
       verdict(35, [2, 1], [null, null]),
       delivered(40, 's1'),
@@ -168,7 +171,9 @@ describe('working time (round 31, D20)', () => {
       [
         ...init(),
         started(0, 's1'),
+        trace(10, 's1'),
         verdict(10, [1, 1], [1, 2]),
+        trace(20, 's1'),
         verdict(20, [1, 2], [2, 1]),
         event(30, { type: 'step_skip_decided', work_item_id: WI, stage: 2, step: 1, step_guid: STEP_2_1, accepted: true, by: 'owner', why: 'w', next: { stage: null, step: null }, done: true }),
         abandoned(50, [null, null]),

@@ -7,6 +7,7 @@ import {
   COUNTED_MEASURES,
   COUNTED_MEASURE_NAMES,
   DELIVER_LINE,
+  FIRST_VERSION_COUNTING_TOKENS,
   GATE_REVIEW_KIND,
   GATE_TOOL,
   GateKind,
@@ -218,7 +219,7 @@ import {
   workflowOfWorkItem,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-A6VNHWLI.js";
+} from "./chunk-2R3V3Q73.js";
 import {
   VERSION,
   __commonJS,
@@ -7641,6 +7642,41 @@ function holdingsOf(events, workItemId) {
   if (open2) close(open2.lastOwn);
   return holdings;
 }
+var MAX_COUNTED_GAP_SECONDS = 30 * 60;
+var WAITING_TOOLS = /* @__PURE__ */ new Set(["AskUserQuestion", "ExitPlanMode"]);
+function activityOf(events, workItemId) {
+  const times = /* @__PURE__ */ new Map();
+  const calls = /* @__PURE__ */ new Map();
+  const started = /* @__PURE__ */ new Map();
+  for (const event of events) {
+    if (!isOwnEventOfItem(event, workItemId)) continue;
+    const session = "session_id" in event && typeof event.session_id === "string" ? event.session_id : null;
+    if (!times.has(session)) times.set(session, []);
+    times.get(session).push(secondsAt(event.at));
+    if (event.type !== "work_trace" || !event.tool_use_id || WAITING_TOOLS.has(event.tool ?? "")) continue;
+    const key = `${session} ${event.tool_use_id}`;
+    if (event.hook === "PreToolUse") started.set(key, secondsAt(event.at));
+    else if ((event.hook === "PostToolUse" || event.hook === "PostToolUseFailure") && started.has(key)) {
+      if (!calls.has(session)) calls.set(session, []);
+      calls.get(session).push([started.get(key), secondsAt(event.at)]);
+      started.delete(key);
+    }
+  }
+  return { times, calls };
+}
+function countedSpansOf(holding, activity) {
+  const from = secondsAt(holding.from);
+  const to = secondsAt(holding.to);
+  const ofSession = (map) => holding.session === null ? [...map.values()].flat() : map.get(holding.session) ?? [];
+  const points = [.../* @__PURE__ */ new Set([from, to, ...ofSession(activity.times).filter((time) => time > from && time < to)])].sort((a, b) => a - b);
+  const calls = ofSession(activity.calls).map(([start, end]) => [Math.max(start, from), Math.min(end, to)]);
+  const spans = [];
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1], points[i]];
+    if (b - a <= MAX_COUNTED_GAP_SECONDS || calls.some(([start, end]) => start <= a && b <= end)) spans.push([a, b]);
+  }
+  return spans;
+}
 var secondsAt = (at) => Math.floor(Date.parse(at) / 1e3);
 function workingTimeOf(events, workItemId, state = foldState(events)) {
   const item = state.workItems[workItemId];
@@ -7649,9 +7685,8 @@ function workingTimeOf(events, workItemId, state = foldState(events)) {
   const lastStep = item ? lastStepOf(item) : null;
   const bySteps = /* @__PURE__ */ new Map();
   let seconds = 0;
-  for (const holding of holdings) {
-    const from = secondsAt(holding.from);
-    const to = secondsAt(holding.to);
+  const activity = item ? activityOf(events, workItemId) : void 0;
+  for (const [from, to] of holdings.flatMap((holding) => countedSpansOf(holding, activity))) {
     seconds += to - from;
     positions.forEach((position, index) => {
       const start = Math.max(from, index === 0 ? -Infinity : secondsAt(position.at));
@@ -7933,7 +7968,7 @@ var RETROSPECTIVE_TOOL = tracedToolPattern(["workflow_setup", "workflow_retrospe
 var READ_ONLY_TOOL = tracedToolPattern(READ_ONLY_TOOLS);
 var isActingDrillmasterTool = (tool) => /(?:^|__)(work_\w+|workflow_\w+)$/.test(tool) && !READ_ONLY_TOOL.test(tool);
 var STOP_TOOL = tracedToolPattern(["work_item_stop"]);
-var WORK_CHANGING_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell)$/;
+var WORK_CHANGING_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit)$/;
 function ownerInputsOf(events) {
   const decisionWords = new Set(events.flatMap((event) => "owner_words" in event && typeof event.owner_words === "string" ? [event.owner_words] : []));
   const inputs = [];
@@ -9498,7 +9533,7 @@ var MAX_LIMIT = 200;
 var STALE_OWNER_NOTE = 'waiting "owner" is as Drillmaster last knew it: Owner may have answered in chat since; work_item_status reads it.';
 var DRILLMASTER_TOOL = /(?:^|__)(workflow_\w+|work_\w+|query_logs|viewer_open|drillmaster_upgrade)$/;
 var DECISIONS = /* @__PURE__ */ new Set(["gate_verdict", "step_skip_decided", "work_item_updated", "work_item_delivered", "work_item_abandoned"]);
-function activityOf(events) {
+function activityOf2(events) {
   const last = /* @__PURE__ */ new Map();
   const deliveredAt = /* @__PURE__ */ new Map();
   for (const event of events) {
@@ -9633,7 +9668,7 @@ function findWorkItems(events, query) {
   );
   const query_ = words(query.text);
   const states = query.states ?? (query.keys ? ITEM_STATES : void 0);
-  const activity = activityOf(events);
+  const activity = activityOf2(events);
   const passesAllButStates = (candidate) => {
     const { item, row, place } = candidate;
     if (query_.length) {
@@ -9880,6 +9915,7 @@ var FILTER_KINDS = {
   roles: ["owner_words"],
   after_delivery: ["owner_words"],
   tools: ["tool_call", "complaint"],
+  by: ["gate_verdict", "skip_decided", "input_set"],
   steps: STEP_KINDS
 };
 var COUNT_BY_KINDS = {
@@ -9887,6 +9923,7 @@ var COUNT_BY_KINDS = {
   tool: FILTER_KINDS.tools,
   report_kind: ["report"],
   review_kind: ["reviewer_call"],
+  by: FILTER_KINDS.by,
   step: STEP_KINDS
 };
 var FULL_ONLY_FIELDS = /* @__PURE__ */ new Set(["output", "captures", "input", "ops"]);
@@ -9996,11 +10033,12 @@ function project(event) {
       ];
     case "gate_verdict": {
       const rules = event.rule ? event.rule.split(", ") : [];
+      const owners = event.by === "owner";
       return [
         head(
           "gate_verdict",
-          { accepted: event.accepted, by: event.by, ...event.via ? { via: event.via } : {}, rules, why: event.why, next: positionOf2(event.next), done: event.done },
-          { step: placeOf(event), facets: { rules, accepted: event.accepted } }
+          { accepted: event.accepted, by: event.by, ...event.via ? { via: event.via } : {}, ...owners ? { step_rules: rules } : { rules }, why: event.why, next: positionOf2(event.next), done: event.done },
+          { step: placeOf(event), facets: { ...owners ? {} : { rules }, accepted: event.accepted, by: event.by } }
         )
       ];
     }
@@ -10010,14 +10048,14 @@ function project(event) {
       return [head("skip_requested", { decided_by: event.decided_by, why: event.why }, { step: placeOf(event) })];
     case "step_skip_decided":
       return [
-        head("skip_decided", { accepted: event.accepted, by: event.by, ...event.via ? { via: event.via } : {}, why: event.why, next: positionOf2(event.next), done: event.done }, { step: placeOf(event), facets: { accepted: event.accepted } })
+        head("skip_decided", { accepted: event.accepted, by: event.by, ...event.via ? { via: event.via } : {}, why: event.why, next: positionOf2(event.next), done: event.done }, { step: placeOf(event), facets: { accepted: event.accepted, by: event.by } })
       ];
     case "input_set":
       return [
         head(
           "input_set",
           { name: event.name, value: event.value, explanation: event.explanation ?? "", by: event.by, goes_back: event.goes_back ? { to: positionOf2(event.goes_back.to), kept_step_guids: event.goes_back.kept } : null },
-          { step: placeOf(event) }
+          { step: placeOf(event), facets: { by: event.by } }
         )
       ];
     case "labels_reported":
@@ -10360,14 +10398,15 @@ var FULL_TEXT_LIMIT = 8e3;
 var DEFAULT_LIMIT2 = 30;
 var MAX_LIMIT2 = 200;
 var MAX_COUNT_ROWS = 200;
-var COUNT_BY = ["kind", "item", "step", "rule", "version", "session", "tool", "day", "report_kind", "review_kind"];
+var COUNT_BY = ["kind", "item", "step", "rule", "version", "session", "tool", "day", "report_kind", "review_kind", "by"];
+var DECIDERS = ["agent", "drillmaster", "owner", "condition"];
 var OWNER_WORD_ROLES = ["start", "resume", "retrospective", "decision", "stop", "input", "answer", "drillmaster_answer"];
 var QueryRefused = class extends Error {
 };
 var refuse = (message) => {
   throw new QueryRefused(message);
 };
-var FILTER_KEYS = ["kinds", "ids", "items", "item_less", "steps", "rules", "versions", "sessions", "retro", "retro_items", "roles", "after_delivery", "from", "to", "text", "accepted", "failed", "report_kinds", "tools", "view", "count_by", "sum", "sort_by", "newest_first"];
+var FILTER_KEYS = ["kinds", "ids", "items", "item_less", "steps", "rules", "versions", "sessions", "retro", "retro_items", "roles", "after_delivery", "from", "to", "text", "accepted", "failed", "report_kinds", "tools", "by", "view", "count_by", "sum", "sort_by", "newest_first"];
 var hashOf = (query) => createHash("sha256").update(JSON.stringify(FILTER_KEYS.map((key) => [key, query[key] ?? null]))).digest("base64url").slice(0, 16);
 var encodeCursor = (cursor) => Buffer.from(JSON.stringify(cursor)).toString("base64url");
 function decodeCursor(next, query) {
@@ -10404,6 +10443,7 @@ function derivedOf(log, kind, bound, eventsInBound) {
   }
   return records;
 }
+var SHOWN_NAMES = { target_stage_guid: "target_stage", kept_step_guids: "kept_steps", go_through_step_guids: "go_through_steps", work_item_ids: "work_items" };
 function queryLog(log, query) {
   const view = query.view ?? "records";
   if (query.retro !== void 0 && (query.from !== void 0 || query.to !== void 0)) refuse("`retro` is a time window of its own: leave out `from` and `to` with it, or use them without `retro`.");
@@ -10415,6 +10455,9 @@ function queryLog(log, query) {
   if (query.from !== void 0 && query.to !== void 0 && Date.parse(query.from) >= Date.parse(query.to)) refuse("`from` must be before `to`: `from` is exclusive and `to` inclusive, so a window from a time to itself holds nothing.");
   if (query.item_less === true && query.items !== void 0) refuse("`items` and `item_less: true` exclude each other: `item_less` keeps only records of no work item.");
   if (query.item_less === true && query.retro_items !== void 0) refuse("`retro_items` and `item_less: true` exclude each other: `retro_items` keeps only records of work items.");
+  for (const key of LIST_FILTERS) if (Array.isArray(query[key]) && query[key].length === 0) refuse(`\`${key}\` is an empty list: give at least one entry, or leave \`${key}\` out.`);
+  if (query.text !== void 0 && !query.text.trim()) refuse("`text` has no words: give words to find, or leave `text` out.");
+  for (const value of query.by ?? []) if (!DECIDERS.includes(value)) refuse(`There is no decider "${value}". \`by\` takes: ${DECIDERS.join(", ")}.`);
   const cursor = query.next !== void 0 ? decodeCursor(query.next, query) : void 0;
   const bound = cursor?.bound ?? boundOf(log.events);
   const isInBound = inBound(bound);
@@ -10454,11 +10497,17 @@ function queryLog(log, query) {
     if (query.roles && !(base.facets.role && query.roles.includes(base.facets.role))) return void 0;
     if (query.after_delivery !== void 0 && base.facets.after_delivery !== query.after_delivery) return void 0;
     if (tools && !(base.facets.tool && tools.includes(base.facets.tool))) return void 0;
+    if (query.by && !(base.facets.by && query.by.includes(base.facets.by))) return void 0;
     const step = context.stepOf(stepBase);
     if (stepMatch && !stepMatch(step)) return void 0;
     if (wordsOf?.length) {
       const text = textOf(base.fields).toLowerCase();
       if (!wordsOf.every((word) => text.includes(word))) return void 0;
+      const matchedIn = Object.entries(base.fields).filter(([, value]) => {
+        const fieldText = textOf(value).toLowerCase();
+        return wordsOf.some((word) => fieldText.includes(word));
+      }).map(([key]) => SHOWN_NAMES[key] ?? key);
+      return { base, itemIds, step, matchedIn };
     }
     return { base, itemIds, step };
   };
@@ -10503,7 +10552,7 @@ function queryLog(log, query) {
     as_of: bound.at,
     ...ids ? { not_records: notRecordsOf(log, [...ids], matched, events) } : {}
   };
-  if (view === "counts") return { ...head, ...countsOf2(matched, query.count_by, query.sum, sumKinds, context) };
+  if (view === "counts") return { ...head, ...countsOf2(matched, query.count_by, query.sum, sumKinds, context, query.newest_first === true) };
   const startAt = cursor ? matched.findIndex((match) => query.newest_first ? order(match, afterOf(cursor)) < 0 : order(match, afterOf(cursor)) > 0) : 0;
   const rest = startAt < 0 ? [] : matched.slice(startAt);
   const limit = Math.min(query.limit ?? DEFAULT_LIMIT2, MAX_LIMIT2);
@@ -10530,7 +10579,8 @@ var afterOf = (cursor) => {
   const after = cursor.after;
   return { base: { at: after.at, id: after.id }, itemIds: [], step: null };
 };
-var FACET_FILTERS = ["accepted", "failed", "rules", "report_kinds", "roles", "after_delivery", "tools"];
+var FACET_FILTERS = ["accepted", "failed", "rules", "report_kinds", "roles", "after_delivery", "tools", "by"];
+var LIST_FILTERS = ["kinds", "ids", "items", "steps", "rules", "versions", "sessions", "roles", "report_kinds", "tools", "by"];
 var carries = (name, kinds) => `\`${name}\` (${kinds.join(", ")})`;
 function kindsOf(query, named) {
   const facets = FACET_FILTERS.filter((filter) => query[filter] !== void 0);
@@ -10545,6 +10595,10 @@ function kindsOf(query, named) {
     if (!left.length) refuse(`No asked kind carries ${described(narrowing)}${narrowing.length > 1 ? " together" : ""}. Asked: ${named.join(", ")}.`);
   } else if (query.ids !== void 0) {
     kinds = left = [...RECORD_KINDS];
+  } else if (query.count_by !== void 0 && query.count_by !== "step" && COUNT_BY_KINDS[query.count_by] && !facets.length && query.sum === void 0) {
+    kinds = [...COUNT_BY_KINDS[query.count_by]];
+    left = kinds.filter((kind) => narrowing.every((filter) => FILTER_KINDS[filter].includes(kind)));
+    if (!left.length) refuse(`No kind carries ${carries(`count_by: "${query.count_by}"`, kinds)} and ${described(narrowing)} together.`);
   } else if (facets.length || query.sum !== void 0) {
     const wanted = [...facets.map((filter) => FILTER_KINDS[filter]), ...query.sum !== void 0 ? [SUM_KINDS] : []];
     kinds = RECORD_KINDS.filter((kind) => wanted.every((list) => list.includes(kind)));
@@ -10779,7 +10833,8 @@ function contextOf(log) {
       ...base.version !== void 0 ? { version: base.version } : {},
       ...base.session !== void 0 ? { session: base.session } : {},
       ...cutFields,
-      ...Object.keys(cut).length ? { cut } : {}
+      ...Object.keys(cut).length ? { cut } : {},
+      ...match.matchedIn ? { matched_in: match.matchedIn } : {}
     };
   };
   return { itemLabel, stepOf: stepOf3, out, versionDocs, newestFirst: newestFirst2 };
@@ -10825,7 +10880,7 @@ function shrinkToFit(record2, room) {
   }
   return shrunk;
 }
-function countsOf2(matched, countBy, sum, sumKinds, context) {
+function countsOf2(matched, countBy, sum, sumKinds, context, newestFirst2) {
   const rows = /* @__PURE__ */ new Map();
   let several = false;
   for (const match of matched) {
@@ -10842,8 +10897,16 @@ function countsOf2(matched, countBy, sum, sumKinds, context) {
       else row.cost += match.base.facets.cost ?? 0;
     }
   }
-  const sorted = [...rows.entries()].sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]));
-  const shown = sorted.slice(0, MAX_COUNT_ROWS).map(([value, row]) => ({
+  const byDay = countBy === "day";
+  const sorted = byDay ? [...rows.entries()].sort((a, b) => a[0].localeCompare(b[0])) : [...rows.entries()].sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]));
+  const kept = byDay ? sorted.slice(-MAX_COUNT_ROWS) : sorted.slice(0, MAX_COUNT_ROWS);
+  if (byDay && newestFirst2) kept.reverse();
+  const summedNone = sum !== void 0 && ![...rows.values()].some((row) => row.summed > 0);
+  const notes = [
+    ...several ? [`A record of several ${countBy}s counts once under each, so the rows can add up to more than total.`] : [],
+    ...summedNone ? [`Nothing here had ${sum} to sum. Tokens and costs are recorded from Drillmaster ${FIRST_VERSION_COUNTING_TOKENS} on, and per step from 0.27.0, and a session's transcript may not have been read.`] : []
+  ];
+  const shown = kept.map(([value, row]) => ({
     [countBy]: value,
     count: row.count,
     ...sum === "tokens" ? { tokens: row.summed ? row.tokens : null } : {},
@@ -10854,7 +10917,7 @@ function countsOf2(matched, countBy, sum, sumKinds, context) {
     ...sum !== void 0 ? { sum_over: [...sumKinds] } : {},
     rows: shown,
     ...sorted.length > MAX_COUNT_ROWS ? { more_rows: sorted.length - MAX_COUNT_ROWS } : {},
-    ...several ? { note: `A record of several ${countBy}s counts once under each, so the rows can add up to more than total.` } : {}
+    ...notes.length ? { note: notes.join(" ") } : {}
   };
 }
 function valuesOf(match, countBy, context) {
@@ -10880,6 +10943,8 @@ function valuesOf(match, countBy, context) {
       return [base.facets.report_kind ?? "no report"];
     case "review_kind":
       return [base.facets.review_kind ?? "no review"];
+    case "by":
+      return [base.facets.by ?? "no by"];
   }
 }
 function measuresView(log, query, context, window, itemFilter, bound, cursor, eventsInBound) {
@@ -11795,7 +11860,7 @@ function componentHistory(events, guid) {
     if (kind === "label" && reported.length && event.type === "labels_reported") {
       return [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id, text: `reported: ${labelsInWords(reported, event.work_item_id)}` }];
     }
-    if (kind === "rule" && event.type === "gate_verdict" && event.rule && [...names].some((name) => event.rule.split(", ").includes(name))) {
+    if (kind === "rule" && event.type === "gate_verdict" && event.by !== "owner" && event.rule && [...names].some((name) => event.rule.split(", ").includes(name))) {
       return [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id, text: `${event.accepted ? "accepted" : "rejected"} by ${event.by}, citing it: ${event.why}` }];
     }
     return [];
@@ -12617,6 +12682,7 @@ var QueryLogsArgs = external_exports.object({
   failed: external_exports.boolean().optional(),
   report_kinds: external_exports.array(external_exports.string().min(1)).optional(),
   tools: external_exports.array(external_exports.string().min(1)).optional(),
+  by: external_exports.array(external_exports.string().min(1)).optional(),
   view: external_exports.enum(["records", "counts", "measures"]).optional(),
   count_by: external_exports.enum(COUNT_BY).optional(),
   sum: external_exports.enum(["tokens", "cost"]).optional(),
@@ -12998,11 +13064,12 @@ var TOOLS = [
       "Queries everything Drillmaster recorded in the project, as records, in any session, without a token. It changes nothing. Use it for history across work items and steps, and to read the evidence behind a retrospective's summary.",
       `Kinds of record: ${RECORD_KINDS.join(", ")}. Groups: ${Object.entries(RECORD_GROUPS).map(([group, kinds]) => `${group} (${kinds.join(", ")})`).join("; ")}. Left out, every kind but ${NAMED_ONLY_KINDS.join(" and ")}, the bulky ones, which come only when named in \`kinds\` (the answer's \`left_out\` counts them).`,
       "Every record starts with {id, at, kind, items, step?, version?, session?}. Every filter narrows; within a list a record passes when it matches any entry. `retro: X` is the time window retrospective X's summary covers, `retro_items: X` the work items it counts (whatever their time). `items` takes keys or work_item_ids, `steps` \"1.2\" or a step's exact name as each record's own version numbered it, `rules` \"<policy> <id>\", `from` (exclusive) and `to` (inclusive) ISO times, `text` words that must each appear. `ids` reads records by id, or by event id (an occurrence's trace ids find their tool_call).",
-      `Some filters carry only on some kinds: ${Object.entries(FILTER_KINDS).filter(([name]) => name !== "steps").map(([name, kinds]) => `\`${name}\` (${kinds.join(", ")})`).join(", ")}; \`sum\` (${SUM_KINDS.join(", ")}); \`steps\` on every kind but ${RECORD_KINDS.filter((kind) => !FILTER_KINDS.steps.includes(kind)).join(", ")}; \`count_by\` ${Object.entries(COUNT_BY_KINDS).filter(([name]) => name !== "step").map(([name, kinds]) => `"${name}" (${kinds.join(", ")})`).join(", ")}. With \`kinds\`, they narrow to the asked kinds that carry them, and a query no asked kind carries is refused. Without \`kinds\`, these filters and \`sum\` read exactly the kinds that carry them, the bulky ones too.`,
-      "Rules: an accepted verdict passed every rule of its step, which `workflow_get({version})` lists; a verdict names only the rules that failed; a hand-in's self check is Agent's own check per rule.",
+      `Some filters carry only on some kinds: ${Object.entries(FILTER_KINDS).filter(([name]) => name !== "steps").map(([name, kinds]) => `\`${name}\` (${kinds.join(", ")})`).join(", ")}; \`sum\` (${SUM_KINDS.join(", ")}); \`steps\` on every kind but ${RECORD_KINDS.filter((kind) => !FILTER_KINDS.steps.includes(kind)).join(", ")}; \`count_by\` ${Object.entries(COUNT_BY_KINDS).filter(([name]) => name !== "step").map(([name, kinds]) => `"${name}" (${kinds.join(", ")})`).join(", ")}. With \`kinds\`, they narrow to the asked kinds that carry them, and a query no asked kind carries is refused. Without \`kinds\`, these filters and \`sum\` read exactly the kinds that carry them, the bulky ones too, and so does \`count_by\` alone (but "step"). \`by\` is who decided: ${DECIDERS.join(", ")}. With \`text\`, each record's \`matched_in\` names the fields the words were found in, those shown only with \`full\` too; a word may lie past a field's cut. An empty list or a text of no words is refused.`,
+      "Rules: an accepted verdict passed every rule of its step, which `workflow_get({version})` lists; Agent's or Drillmaster's verdict names the rule it cites, and `rules` and `count_by: \"rule\"` find those; an Owner verdict judges the whole step and lists its rules as `step_rules`, so it counts under \"no rule\", and the measures' `rejections_by_rule` leaves Owner's rejections out (they count by step); a hand-in's self check is Agent's own check per rule.",
+      "Owner's words are the prompts as recorded, so they also hold text Claude Code put into them (task notifications, messages from other sessions, system reminders). `changed_work_after` means a Write, Edit, MultiEdit or NotebookEdit call followed them. Tokens and costs are recorded from Drillmaster 0.26.0, per step from 0.27.0. Working time counts only activity: a gap of over 30 minutes between a session's events counts zero, unless a call runs through it; Owner's waits count the same. Old judgements of measures after delivery (before 0.24) count in no measure.",
       "Cut when recorded, before any query: a tool call keeps its input's first 2,000 characters (`input_cut`), its output's last 20 lines or 2,000 characters (`output_tail`) or, with a capture, only its captured lines (at most 50 of 300 characters; `capture_found_nothing` names a capture that matched nothing; `output_may_be_shortened` when Claude Code may have shortened what the hook got); Agent's message keeps its first 4,000 characters (`message_cut`).",
       "Elsewhere: work items' start times in work_item_find, and the time spent per step in work_item_status's `steps`.",
-      `Views: "records" (default; oldest first, \`newest_first\` turns it), "counts" with \`count_by\` and \`sum\` (no texts), "measures" (a row per delivered work item: every measure's value and its rejections by step and rule; \`sort_by\` a measure).`,
+      `Views: "records" (default; oldest first, \`newest_first\` turns it), "counts" with \`count_by\` and \`sum\` (no texts), "measures" (a row per delivered work item: every measure's value and its rejections by step and rule; \`sort_by\` a measure; rejections on work not delivered are in the records and counts views).`,
       `Answers are at most ${ANSWER_LIMIT} characters: texts are cut to 500 characters (\`full: true\`: 8000, plus tool input, output, captures and ops, and a workflow version's edits, which are otherwise only \`edit_count\`) and \`cut\` gives their full length; \`limit\` (default 30, at most ${MAX_LIMIT2}) and \`next\`, the cursor of the answer before, page through. Every answer starts with \`total\` and, for records, \`counts_by_kind\`.`,
       "Records show each artifact's name, type and size. `artifact: {item, name}`, alone, reads one artifact's content whole, when the project allows it: `\"read_artifacts\": true` in its committed `.drillmaster`, which Owner decides."
     ].join("\n"),
@@ -13028,6 +13095,7 @@ var TOOLS = [
         failed: { type: "boolean", description: "Tool calls and reviewer calls: failed or not." },
         report_kinds: { type: "array", items: { type: "string", enum: [...REPORT_KINDS] }, description: "Kinds of work report." },
         tools: { type: "array", items: { type: "string" }, description: 'Tools of tool calls and complaints, e.g. ["Bash"].' },
+        by: { type: "array", items: { type: "string", enum: [...DECIDERS] }, description: 'Who decided a verdict, a skip or an input, e.g. ["owner"].' },
         view: { type: "string", enum: ["records", "counts", "measures"], description: "records (default), counts or measures." },
         count_by: { type: "string", enum: [...COUNT_BY], description: "For view counts: what to count by." },
         sum: { type: "string", enum: ["tokens", "cost"], description: "For view counts: the sum per row, of tokens and reviewer_call records." },
