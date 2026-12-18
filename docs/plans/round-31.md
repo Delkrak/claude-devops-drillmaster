@@ -351,7 +351,8 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   - The setting: `"read_artifacts": true` in the project's `.drillmaster` file, committed with the
     code, so everyone on the project has the same. Missing, false or not a boolean: off, the
     default. Only the committed value counts (Owner): each artifact read runs
-    `git show HEAD:.drillmaster` in the call's own work folder, so an edit not committed turns
+    `git show HEAD:./.drillmaster` in the call's own work folder (`./`: relative to that folder,
+    which can be a subfolder of its repository), so an edit not committed turns
     nothing on, and a turn-on shows in git history. It is no guard (Agent can commit), and the
     refusal says Owner decides it. Not a git folder, no commit, or no `.drillmaster` at HEAD: off.
     It is read per call from the call's folder, never from a cache by project key: two worktrees
@@ -374,7 +375,7 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   - Images (PNG, JPEG, GIF, WebP): returned as an MCP image content block
     (`{type: "image", data, mimeType}`) beside a short text block naming it and its size.
     `ToolResult` (`app.ts`) widens to allow it; the shim already passes results through as they
-    are. An image is returned only up to 3.75 MB, so its base64 stays under the 5 MB the Claude
+    are. An image is returned only up to 3,750,000 bytes, so its base64 stays under the 5 MB the Claude
     API takes per image (artifacts go up to 5 MB, `MAX_ARTIFACT_BYTES`); a bigger one is refused
     with its size, never cut. SVG (`image/svg+xml`) is returned as text.
   - The tool's description says an image costs Agent at most about 1,600 tokens of context, and
@@ -519,11 +520,12 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   type, an image too big is refused with its size, an unknown name is refused listing the item's
   artifacts, and `artifact` with any other argument is refused; the artifact is read from an item
   branch before its merge, from main after it, and from this machine's own copy before its first
-  push; a 3.75 MB image comes back and a larger one is refused with its size; an SVG comes back
+  push; a 3,750,000-byte image comes back and a larger one is refused with its size; an SVG comes back
   as text; a key shared by two items is refused, listing them.
 - 🟧 **Unit, `projects.test.ts`:** committed `.drillmaster` with `read_artifacts` true, false,
   missing and not a boolean (off); true in the working file but not committed (off); a folder that
-  is no git repository or has no commit (off); two worktrees of one project with different
+  is no git repository or has no commit (off); a work folder in a subfolder of its repository
+  reads its own committed `.drillmaster`, not the root's; two worktrees of one project with different
   committed values each answer by their own; setup's `link` keeps a `read_artifacts` field
   already in the file.
 - 🟧 **Contract tests:** `markdown-descriptions.test.ts` and the tool-list tests include the new
