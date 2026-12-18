@@ -65,7 +65,7 @@ const STALE_OWNER_NOTE =
   'waiting "owner" is as Drillmaster last knew it: Owner may have answered in chat since; work_item_status reads it.'
 
 /** A Drillmaster tool's own call, in a trace: not work on the item. Under any name it went by, with or without its MCP prefix. */
-const DRILLMASTER_TOOL = /(?:^|__)(workflow_\w+|work_\w+|viewer_open|drillmaster_upgrade)$/
+const DRILLMASTER_TOOL = /(?:^|__)(workflow_\w+|work_\w+|query_logs|viewer_open|drillmaster_upgrade)$/
 
 /** The decisions on a work item, which count as activity with its moves. Drillmaster's background records don't. */
 const DECISIONS: ReadonlySet<DrillmasterEvent['type']> = new Set(['gate_verdict', 'step_skip_decided', 'work_item_updated', 'work_item_delivered', 'work_item_abandoned'])

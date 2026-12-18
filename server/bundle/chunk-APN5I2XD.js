@@ -39,6 +39,7 @@ import os from "node:os";
 import path3 from "node:path";
 
 // src/adapters/projects.ts
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -57,6 +58,23 @@ function readPlace(file) {
     return typeof content.drillmaster_repository === "string" && typeof content.folder === "string" && content.folder.trim() ? { url: content.drillmaster_repository, folder: content.folder } : void 0;
   } catch {
     return void 0;
+  }
+}
+function readObject(file) {
+  try {
+    const content = JSON.parse(readFileSync(file, "utf8"));
+    return content && typeof content === "object" && !Array.isArray(content) ? content : {};
+  } catch {
+    return {};
+  }
+}
+function readArtifactsAllowed(projectDir) {
+  try {
+    const committed = execFileSync("git", ["show", `HEAD:./${DRILLMASTER_FILE}`], { cwd: projectDir, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8", timeout: 1e4, windowsHide: true });
+    const content = JSON.parse(committed);
+    return content?.read_artifacts === true;
+  } catch {
+    return false;
   }
 }
 var DotDrillmasterResolver = class {
@@ -80,7 +98,9 @@ var DotDrillmasterResolver = class {
   async link(projectDir, repository) {
     const problem = this.linkProblem(projectDir);
     if (problem) throw new Error(problem);
-    await writeFile(path.join(projectDir, DRILLMASTER_FILE), JSON.stringify({ drillmaster_repository: repository.url, folder: repository.folder }, null, 2) + "\n");
+    const file = path.join(projectDir, DRILLMASTER_FILE);
+    const kept = readObject(file);
+    await writeFile(file, JSON.stringify({ ...kept, drillmaster_repository: repository.url, folder: repository.folder }, null, 2) + "\n");
     return { key: projectKey(repository), repository };
   }
 };
@@ -108,16 +128,16 @@ async function requestJson(url, method, route, body) {
 }
 
 // src/version.ts
-var VERSION = "0.26.1";
+var VERSION = "0.27.0";
 
 // src/oldPlugin.ts
-import { execFileSync } from "node:child_process";
+import { execFileSync as execFileSync2 } from "node:child_process";
 import { readFileSync as readFileSync2, realpathSync } from "node:fs";
 import path2 from "node:path";
 var OLD_PLUGIN_NAME = "devops-drillmaster";
 var DEFAULT_IO = {
   readFile: (file) => readFileSync2(file, "utf8"),
-  runGit: (args) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5e3, windowsHide: true })
+  runGit: (args) => execFileSync2("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5e3, windowsHide: true })
 };
 var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function enabledPluginsIn(file, io) {
@@ -232,6 +252,7 @@ export {
   __toESM,
   projectKey,
   defaultFolderOf,
+  readArtifactsAllowed,
   DotDrillmasterResolver,
   drillmasterServerAt,
   requestJson,

@@ -38,7 +38,8 @@ scoreboard of how work went on it.
   looking, for now; deciding in the viewer comes later, once the process works.
 - Owner asks Agent in plain words ("resume the login one", "what waits for me"); Agent finds the
   work items and the parts of the workflow with its own tools, `work_item_find` and
-  `workflow_find`, and reads any work item with `work_item_status` by its key.
+  `workflow_find`, reads any work item with `work_item_status` by its key, and queries everything
+  Drillmaster recorded with `query_logs`.
 - Solving a problem from the viewer means one of three things:
   - finding the cause: the step, rule or moment where it went wrong, and why;
   - changing the workflow (staged, then committed by Owner's approval of the version it makes),

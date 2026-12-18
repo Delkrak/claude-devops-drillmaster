@@ -14,7 +14,7 @@ import { OBJECTIVE, tempDir, withoutClaudeConfig } from '../helpers.js'
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dirname, '../../..')
 const PLUGIN_TOOLS = ['workflow_get', 'workflow_find', 'workflow_setup', 'workflow_retrospective', 'workflow_stage', 'work_item_start', 'work_item_resume', 'work_item_update', 'work_item_skip', 'work_item_report', 'work_item_gate', 'work_item_deliver', 'work_item_stop',
-      'work_item_abandon', 'work_item_status', 'work_item_find', 'viewer_open', 'drillmaster_upgrade']
+      'work_item_abandon', 'work_item_status', 'work_item_find', 'query_logs', 'viewer_open', 'drillmaster_upgrade']
 
 let installed: Awaited<ReturnType<typeof tempDir>>
 let home: Awaited<ReturnType<typeof tempDir>>

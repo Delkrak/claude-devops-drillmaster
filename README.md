@@ -415,8 +415,9 @@ on different versions run side by side and know nothing of each other.
 | `work_item_deliver` | Delivers the work item with Agent's workflow post mortem, once every gate has passed. Its summary is the last accepted gate hand-in. |
 | `work_item_stop` | Stops work on the work item, with why: the session no longer holds it, and it stays open at its step for any session to resume. Agent decides it; no Owner words are needed. One session works on one work item at a time. |
 | `work_item_abandon` | Closes a work item early, by its key or its work item id, once Owner said in Owner's own words to abandon it, with Agent's reason and workflow post mortem. It keeps its key, counts in no measure and can't be resumed. |
-| `work_item_status` | Shows where a work item is, its labels and the labels it waits for, with its work reports, work traces, and what waits for Owner; reads Owner's words and records Owner's decisions. Names the work item by Agent's token, or by a key or work item id for any work item of the project, without taking it over. |
+| `work_item_status` | Shows where a work item is, its labels and the labels it waits for, its tokens and cost, its working time per step, its measures and Agent's post mortem, with its work reports, work traces, and what waits for Owner; reads Owner's words and records Owner's decisions. Names the work item by Agent's token, or by a key or work item id for any work item of the project, without taking it over. |
 | `work_item_find` | Lists the project's work items and finds them by `text`, `keys`, `states`, where they are (`at`), what they wait for (`waiting`) and `labels`, up to `limit`, without a token: the item Owner names by words, a ticket's earlier work, what waits for Owner. |
+| `query_logs` | Queries everything Drillmaster recorded, as records, without a token: hand-ins and verdicts, skips, reports, label checks, Owner's words, Agent's messages, tool calls, post mortems, judged measures, tokens, reviewer calls, workflow versions, staging and retrospectives. Filters by kind, work item, step, rule, version, session, time, words and a retrospective's window (`retro`) or items (`retro_items`); views `records`, `counts` and `measures`; answers in pages of at most 40,000 characters. With `artifact: {item, name}` it reads one artifact's content, when the project's committed `.drillmaster` has `"read_artifacts": true`. |
 | `viewer_open` | Opens the project's read-only viewer in Owner's browser, or with `system_browser: false` leaves that to Agent (Claude's browser pane), and gives its address, starting the project's server when it isn't running. |
 | `drillmaster_upgrade` | Moves the project's pin to the plugin's version when Owner's latest message is `/drillmaster:upgrade`; says what moved or what stands in the way. Answered by the plugin itself. |
 
@@ -634,6 +635,8 @@ projects. Its main branch is the source of truth.
 
 The work repository holds only `.drillmaster`, committed with the code:
 `{"drillmaster_repository": "<git url>", "folder": "<name>"}`. Without it a folder isn't traced.
+`"read_artifacts": true` in it lets Agent read artifacts' content with `query_logs`; only the
+committed value counts, and it is off by default. Owner decides it.
 
 Under `<folder>/` in the Drillmaster repository:
 

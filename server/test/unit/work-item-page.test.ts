@@ -42,10 +42,10 @@ describe('the work item page', () => {
     expect(bug.marks_no_step).toMatchObject([{ measure: 'process friction', why: expect.stringContaining('no step requires the evidence') }])
   })
 
-  it('adds what Drillmaster judged later at the retrospective to what its post mortem judged', () => {
+  it('adds nothing an old Drillmaster judged later to what its post mortem judged (round 31 D41)', () => {
     const id = idOf('#2')
     const late = { id: 'ev_late', at: '2026-11-20T23:00:00.000Z', type: 'late_measures_judged', work_item_id: id, through: 'ev_x', measured: [{ measure: 'policy friction', occurrences: [{ step_guid: stepOf(bug, '3.1').guid, events: [], why: 'again' }] }] } as DrillmasterEvent
-    expect(stepOf(workItemPageView([...fixture, late], id)!, '3.1').marks.map((mark) => mark.why)).toEqual([expect.stringContaining('Rule test 1.2'), 'again'])
+    expect(stepOf(workItemPageView([...fixture, late], id)!, '3.1').marks.map((mark) => mark.why)).toEqual([expect.stringContaining('Rule test 1.2')])
   })
 
   it('shows no old friction Drillmaster 0.3 judged, on a work item it did not judge the measures of (issue #66)', () => {
@@ -112,6 +112,30 @@ describe('the work item page', () => {
     const id = idOf('#2')
     const addedStep = { id: 'ev_added', at: '2026-11-20T18:58:00.000Z', type: 'work_reported', work_item_id: id, stage: null, step: null, kind: 'added_step', text: 'Showed the failing test output.', why: 'Owner asked to see it.' } as DrillmasterEvent
     expect(workItemPageView([...fixture, addedStep], id)!.delivered!.added_steps).toEqual([{ at: '2026-11-20T18:58:00.000Z', text: 'Showed the failing test output.', why: 'Owner asked to see it.' }])
+  })
+
+  it('gives the item, each stage and each step its working time, tokens and cost, by these exact names (round 31, D22)', () => {
+    expect(bug.working_seconds).toBeGreaterThan(0)
+    expect(bug.measures_judged).toBe(true)
+    for (const stage of bug.stages) {
+      expect(Object.keys(stage)).toEqual(expect.arrayContaining(['working_seconds', 'cost', 'tokens']))
+      expect(stage.working_seconds).toBe(stage.steps.reduce((sum, step) => sum + step.working_seconds, 0))
+      for (const step of stage.steps) {
+        expect(typeof step.working_seconds).toBe('number')
+        expect(step.tokens === null || typeof step.tokens === 'number').toBe(true)
+        expect(step.cost === null || typeof step.cost === 'number').toBe(true)
+      }
+    }
+    // The steps hold all of the delivered item's working time.
+    expect(bug.stages.reduce((sum, stage) => sum + stage.working_seconds, 0)).toBe(bug.working_seconds)
+  })
+
+  it('says the measures were judged only when a judgement gave a result: a failed one is no judgement (round 31, D22)', () => {
+    const id = idOf('#4')
+    const failed = { id: 'ev_failed', at: '2026-11-20T23:00:00.000Z', type: 'measures_judged', work_item_id: id, error: 'timeout' } as DrillmasterEvent
+    expect(workItemPageView([...fixture, failed], id)!.measures_judged).toBe(false)
+    const judged = { id: 'ev_judged', at: '2026-11-20T23:01:00.000Z', type: 'measures_judged', work_item_id: id, measured: [], judged_through: 'ev_x' } as DrillmasterEvent
+    expect(workItemPageView([...fixture, failed, judged], id)!.measures_judged).toBe(true)
   })
 
   it('has no page for a work item it does not know', () => {
