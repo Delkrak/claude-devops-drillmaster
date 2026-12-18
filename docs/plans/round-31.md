@@ -290,9 +290,9 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 
 ### Bounded answers
 
-- 🟧 **D9. Every answer is at most 40,000 characters of JSON** (about 10,000 tokens), well under
-  Claude Code's 25,000-token warning for one MCP result, so Agent can make several calls in one
-  turn.
+- 🟧 **D9. Every records answer is at most 40,000 characters of JSON**: Drillmaster's own page
+  size, so a query over a long log comes back in pages, as the issue asks. It is not tied to any
+  client's limits. An artifact read is not a records answer: it gives the file whole (D19).
   - `limit`: records (or measure rows) per page, 30 by default, at most 200, as
     `work_item_find`.
   - Each text field is cut to 500 characters, and the record says `"cut": {field: full length}`.
@@ -358,7 +358,7 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
     It is read per call from the call's folder, never from a cache by project key: two worktrees
     of one project can differ. `link` (setup) keeps any field `.drillmaster` already has instead
     of writing only its two. Tests set it by committing the file in a test work folder.
-  - The call: `query_logs({artifact: {item: "KEY or wi_...", name: "<name>"}, offset?})`, alone:
+  - The call: `query_logs({artifact: {item: "KEY or wi_...", name: "<name>"}})`, alone:
     with any other argument it is refused. One artifact per call, never inlined into records.
   - Off: refused, saying that `"read_artifacts": true` in `.drillmaster` turns it on and that
     Owner decides it; the tool's description says the same, and that records always show each
@@ -370,17 +370,16 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
     (one attached but not pushed yet lives only there), else the clone (`RepositoryPublisher.
     readArtifact`: main, the remote's, the item's branch). One this machine has neither of says
     so; no fetch is made. The type is the recorded `media_type`.
-  - Text (the text and source types of `artifacts.ts`, SVG included): its characters from
-    `offset` (0 by default), at most 40,000, with `total_chars` and the `offset` of the next part.
+  - The file is returned as it was uploaded, whole (Owner: "uploaded file is uploaded file"): no
+    cut, no paging, no size limit of its own beyond the 5 MB every artifact already has at upload
+    (`MAX_ARTIFACT_BYTES`). Agent knows the size from the record before it asks.
+  - Text (the text and source types of `artifacts.ts`, SVG included): a text content block with
+    the file's text.
   - Images (PNG, JPEG, GIF, WebP): returned as an MCP image content block
     (`{type: "image", data, mimeType}`) beside a short text block naming it and its size.
     `ToolResult` (`app.ts`) widens to allow it; the shim already passes results through as they
-    are. An image is returned only up to 3,750,000 bytes, so its base64 stays under the 5 MB the Claude
-    API takes per image (artifacts go up to 5 MB, `MAX_ARTIFACT_BYTES`); a bigger one is refused
-    with its size, never cut. SVG (`image/svg+xml`) is returned as text.
-  - The tool's description says an image costs Agent at most about 1,600 tokens of context, and
-    text about one token per four characters, so Agent can weigh a read by the size the record
-    gave.
+    are. SVG (`image/svg+xml`) is returned as text. Drillmaster sets no limit tied to a client
+    (Owner): what a client does with a large result is the client's matter.
 
 ### Additions to the existing tools
 
@@ -431,7 +430,8 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
   counts (Owner, after the review found Agent can edit the file). Weighed with Owner: a
   retrospective is mostly about the workflow, not the product; context cost; code has a better
   source in git; the clone read path; unredacted content. None forbids it; the cost ones are why
-  it is one artifact per call, and sizes show first.
+  it is one artifact per call, and sizes show first. Owner: no limits tied to Claude; an artifact
+  comes back whole, as uploaded.
 - 🟧 **Q5. Should a recorded analysis name the records it rests on?** Owner: out of scope, "we are
   not designing the retrospective. only exposing data for potential retrospective". D15 and D16
   are trimmed to that.
@@ -515,13 +515,12 @@ Sub-bullets and table rows are part of the item they sit under, and carry its sq
 - 🟧 **API, `retro-light.test.ts`:** `workflow_retrospective({})` returns `query` with its id; the
   note names `query_logs`.
 - 🟧 **API, `log-artifacts.test.ts`:** with the setting off, an artifact read is refused naming
-  the setting, and records still show name, type and size; with it on, a text artifact pages by
-  `offset` to its end with `total_chars`, an image comes back as an image block with its media
-  type, an image too big is refused with its size, an unknown name is refused listing the item's
+  the setting, and records still show name, type and size; with it on, a text artifact comes back
+  whole, byte for byte, also one over 40,000 characters, an image comes back whole as an image
+  block with its media type, also one near 5 MB, an unknown name is refused listing the item's
   artifacts, and `artifact` with any other argument is refused; the artifact is read from an item
   branch before its merge, from main after it, and from this machine's own copy before its first
-  push; a 3,750,000-byte image comes back and a larger one is refused with its size; an SVG comes back
-  as text; a key shared by two items is refused, listing them.
+  push; an SVG comes back as text; a key shared by two items is refused, listing them.
 - 🟧 **Unit, `projects.test.ts`:** committed `.drillmaster` with `read_artifacts` true, false,
   missing and not a boolean (off); true in the working file but not committed (off); a folder that
   is no git repository or has no commit (off); a work folder in a subfolder of its repository
