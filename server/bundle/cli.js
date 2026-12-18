@@ -219,7 +219,7 @@ import {
   workflowOfWorkItem,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-JDW7TXID.js";
+} from "./chunk-SRMTBD6Q.js";
 import {
   VERSION,
   __commonJS,
@@ -232,7 +232,7 @@ import {
   requestJson,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-7J7DCGYP.js";
+} from "./chunk-T7LFIQDG.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -13162,6 +13162,8 @@ var Drillmaster = class {
   repositoryProblemByProject = /* @__PURE__ */ new Map();
   /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
   pinByProject = /* @__PURE__ */ new Map();
+  /** The pin as last read or moved here. An import clears `pinByProject`, to have it read again, but not this. */
+  lastReadPinByProject = /* @__PURE__ */ new Map();
   /**
    * By project, the sessions whose start had no answer from the pin's read in time, each with
    * whether that read has finished: once it has, the session's next prompt tells the pin's notice.
@@ -13349,6 +13351,10 @@ var Drillmaster = class {
     );
     return thisChange;
   }
+  keepPin(projectKey2, pin) {
+    this.pinByProject.set(projectKey2, pin);
+    this.lastReadPinByProject.set(projectKey2, pin);
+  }
   /**
    * Why this server writes nothing to the project's Drillmaster repository now: a pin behind this
    * build (older builds can't read what it writes, and the pin invites them), newer than it, or not
@@ -13357,7 +13363,7 @@ var Drillmaster = class {
   async repositoryHoldOf(project2, publisher) {
     if (!this.pinByProject.has(project2.key)) {
       try {
-        this.pinByProject.set(project2.key, await publisher.readPin() ?? null);
+        this.keepPin(project2.key, await publisher.readPin() ?? null);
       } catch (error) {
         return { reason: `its pin could not be read (${error instanceof Error ? error.message : String(error)})`, problem: true };
       }
@@ -13379,13 +13385,14 @@ var Drillmaster = class {
     const read = this.runInBackground(
       () => this.inRepositoryChain(project2, async () => {
         try {
-          this.pinByProject.set(project2.key, await publisher.readPin() ?? null);
+          this.keepPin(project2.key, await publisher.readPin() ?? null);
         } catch {
           this.pinByProject.delete(project2.key);
+          this.lastReadPinByProject.delete(project2.key);
         }
       }).finally(() => {
         state.readDone = true;
-        const pin2 = this.pinByProject.get(project2.key);
+        const pin2 = this.lastReadPinByProject.get(project2.key);
         if (!(pin2 && heldBecause(pin2))) this.forgetFinishedMissedPinNotices(project2.key);
       })
     );
@@ -13414,7 +13421,7 @@ var Drillmaster = class {
     if (!state?.readDone) return void 0;
     missed.delete(sessionId);
     if (missed.size === 0) this.missedPinNoticeByProject.delete(project2.key);
-    const pin = this.pinByProject.get(project2.key);
+    const pin = this.lastReadPinByProject.get(project2.key);
     return pin && heldBecause(pin) ? pinNotice(pin) : void 0;
   }
   /** A failure is kept to tell Agent, and the next publish retries it; a pin that holds writes skips it quietly. */
@@ -13554,7 +13561,7 @@ var Drillmaster = class {
         throw new UserError(`${error instanceof Error ? error.message : String(error)} Nothing moved.`, 503);
       }) ?? null;
       if (from !== VERSION) await publisher.pushPin(VERSION);
-      this.pinByProject.set(project2.key, VERSION);
+      this.keepPin(project2.key, VERSION);
       let published = true;
       try {
         await publisher.publish(await this.logOf(project2.key).events(), (workItemId, name) => this.artifactBytes(project2, publisher, workItemId, name));
@@ -13733,7 +13740,7 @@ var Drillmaster = class {
         throw new UserError(`The Drillmaster repository ${place.url} does not take a push from Drillmaster: ${error instanceof Error ? error.message : String(error)}`);
       });
     }
-    if (publisher) this.pinByProject.set(candidate.key, VERSION);
+    if (publisher) this.keepPin(candidate.key, VERSION);
     const project2 = await this.ports.projects.link(projectDir, place);
     await this.withProjectLock(projectDir, () => this.appendEvent(project2, { type: "project_initialized", dir: path2.resolve(projectDir), workflow }));
     return { workflow, project: project2 };

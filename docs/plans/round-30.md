@@ -819,3 +819,19 @@ This replaces the earlier verification items (5 and 5 runs, the console-window c
   daemon.json take-over within the start's 15 s).
 - 🟩 The follow-up with main merged in (0.28.1): the project-server test file 5 times in a row and
   the full suite twice after the pid fix, every run passing (36 and 1213, 1 and 6 skipped).
+- 🟩 Found on Windows CI after #75 and #81, in a second follow-up (0.28.2):
+  - 🟩 T8's "a read held just under the server's wait" held 4 s of the 5 s, so the read itself had
+    1 s; a slow runner needed more, and the notice came at the next prompt, as designed. The read
+    is now held until the session start has answered: the server's whole wait always runs out,
+    the answer still comes within the hook's 10 s, and the notice comes at the next prompt. A
+    read in time is the test before it.
+  - 🟩 `pinByHand`'s clone failed once, in T13's 50 kills: "hardlink different from source". git
+    checks after each hard link that the file is still the one it listed (inode, size, mode,
+    owner). What changed the file is not known, and git 2.43 here has no such check, so it was
+    not reproduced. The helper now clones with `--no-hardlinks`, which skips the check.
+  - 🟩 Repeating T8 then found a real fault in D6: the late notice was lost when the import that a
+    session start begins, or a later sync, ended after the pin read. Both clear the cached pin to
+    have it read again, and the next prompt then found none and used up the missed notice. The
+    old fixed hold let the import end first. The server now keeps the last pin it read or moved
+    beside the cache, and the late notice goes by that. Test: "is still given when an import
+    finished after the read and cleared the known pin", failing first.
