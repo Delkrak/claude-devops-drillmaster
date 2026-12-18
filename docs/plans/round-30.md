@@ -1,6 +1,6 @@
-# Round 30: a stop waits for the server to exit; a killed server's git finishes its write; the pin notice is kept (follow-ups to PR #70)
+# Round 30: every stop is the server's own and waits for it to exit; a lock a killed git left is repaired; the pin notice is kept (follow-ups to PR #70)
 
-Legend: 🟥 not built, already in a version of the plan Owner has seen; 🟥 not built, new or
+Legend: 🟥 not built, already in a version of the plan Owner has seen; 🟧 not built, new or
 changed since the version Owner last saw; 🟩 built.
 
 ## What changes for you
@@ -8,18 +8,22 @@ changed since the version Owner last saw; 🟩 built.
 - **`drillmaster upgrade` waits until the project's server has exited**, not only until it stops
   answering, before it pushes the new pin. On Linux and macOS a server finishes its work after a
   stop (a publish, a measure being judged) and then removes its `daemon.json`; until now that
-  could overlap the pin push in the same clone. On Windows nothing changes: a stop ends the server
-  at once.
+  could overlap the pin push in the same clone.
+- **On Windows, a stop is now the server's own, as on Linux and macOS** (D5): Drillmaster asks the
+  server to stop, and it finishes its work and its git commands, removes its `daemon.json` and
+  exits. Until now a stop on Windows ended the server at once, in the middle of whatever it did.
 - **If the server is still busy after a minute** (judging measures, say), `drillmaster upgrade`
   moves nothing and asks you to run it again. It never kills the server: killing it would leave
   its git and reviewer processes writing.
 - **A session that replaces an older build's server waits for it to exit too**, up to 10 s as
   today, then starts the new one as today.
-- **On Windows, stopping a server no longer can break its project's clone.** A stop on Windows
-  ends the server at once, and until now the git command it was running with it. A git command
-  ended inside its write left a lock file in the clone, and from then on every fetch there failed:
-  Drillmaster silently read an old pin (`/drillmaster:upgrade` said "already pinned"), and imports
-  and publishes failed. Git commands now finish their own write when the server is ended.
+- **A server that is ended no longer breaks its project's clone for good.** A git command ended
+  inside its write (a server killed in Task Manager, a crash, a stop of a server of 0.26.0 or
+  before on Windows) leaves a lock file in the clone, and until now every later fetch there failed:
+  Drillmaster read an old pin, and imports and publishes failed. A lock no git command can still
+  hold (older than 2 minutes) is now removed, and the command tried again (D5).
+- **Moving a pin never works from an old view of it**: `/drillmaster:upgrade` and `drillmaster
+  upgrade` say where the pin moved from only after a fetch that worked.
 - **No other change you can see.** The rest is tests: the claim tests now fail when a server that
   stopped gracefully leaves a file beside `daemon.json`, and the shim's upgrade tests no longer
   fail under load.
@@ -126,10 +130,11 @@ per git process) and in `app.movePin`, in a copy of `shim.test.ts`:
 
 ### D2. A stop waits until the server's process has exited; it never kills it outright
 
-- 🟩 `stopProjectServer` sends the stop as today (`process.kill(pid)`: SIGTERM, which on Windows ends
-  the process at once), then waits until no process has the server's pid (`process.kill(pid, 0)`
-  failing with ESRCH, as `nodeClaimPorts.isProcess` does), not only until it stops answering. It
-  polls every 150 ms (`START_POLL_MS`). One deadline covers both, counted from the stop.
+- 🟧 `stopProjectServer` sends the stop (D5b: a request to a server of this build or later; a signal
+  to an older one, which on Windows ends it at once), then waits until no process has the server's
+  pid (`process.kill(pid, 0)` failing with ESRCH, as `nodeClaimPorts.isProcess` does), not only
+  until it stops answering. It polls every 150 ms (`START_POLL_MS`). One deadline covers both,
+  counted from the stop.
 - 🟩 No forced kill. A graceful stop waits for `app.idle()`: a publish, an import, or measures being
   judged by the reviewer (up to 180 s each, `MEASURES_TIMEOUT_MS`). A SIGKILL would end only the
   node process: its `git` children and its `claude` reviewer would run on, unbounded, and could
@@ -139,9 +144,10 @@ per git process) and in `app.movePin`, in a copy of `shim.test.ts`:
   - P does not answer, but a process P runs, and either the caller saw P answer (`onlyPid` is P,
     as the session's hook and its MCP server pass when they replace an older server at once) or
     the caller asks for it (`waitForSilent`, D2b): no signal, the wait. The second of two stops at
-    once thus finds the server already stopping and waits for it too. `waitForSilent` applies only
-    off Windows: a stop on Windows ends the process at once, so a silent pid there is never a
-    server still finishing, and could be one another program took over.
+    once thus finds the server already stopping and waits for it too. `waitForSilent` applies off
+    Windows, and on Windows when `daemon.json` has a `stopToken` (D5b): a signal on Windows ends an
+    older server at once, so a silent pid of one is never a server still finishing, and could be
+    one another program took over.
   - P does not answer otherwise: no signal, no wait, as today, so a pid another program took over is
     never signalled and never waited for.
   - Then, in every case: if no process P runs (after the wait, or found so), `daemon.json` is
@@ -192,11 +198,11 @@ per git process) and in `app.movePin`, in a copy of `shim.test.ts`:
     before its claim removes its `.tmp`, and on Linux SIGTERM ends a server at once until its stop
     handler is set. The handler is set in the same synchronous run after the claim resolves
     (`daemon/main.ts`), so once the `.tmp` is gone and a health check has gone back and forth, a
-    stop is graceful;
+    stop is graceful (with D5, on Windows too);
   - after `stopProjectServer` returns, it expects `exited` (D2) and no file at all beside
-    `daemon.json`, `daemon.json` included: this also catches a `.stale` the stopper itself left. On
-    Windows the server is ended at once, but its claim has ended and `stopProjectServer` removes
-    `daemon.json`, so the same check holds on every platform;
+    `daemon.json`, `daemon.json` included: this also catches a `.stale` the stopper itself left.
+    With D5 the server removes it itself on every platform, so the check holds on Windows too, and
+    there it now proves the server's own stop ran, not the stopper's clean-up;
   - these checks run only when a server of this build was running when it was called. With none
     (after a stand-in test, say, whose `daemon.json` may name a pid that is still exiting) it still
     calls `stopProjectServer(key, env)`, as today, and checks nothing;
@@ -216,36 +222,167 @@ per git process) and in `app.movePin`, in a copy of `shim.test.ts`:
   at 0.26.0. `origin/main` is merged into this round's branch (no rebase) and the PR is against
   main: package.json, package-lock.json, plugin.json, marketplace.json, the bundle.
 
-### D5. A killed server's git command finishes its own write
+### D5. Every stop is the server's own; a lock a killed git left is repaired
 
-- 🟩 `GitRepository` (`server/src/adapters/gitRepository.ts`) starts every git process through one
-  spawn helper, with `{ detached: process.platform === 'win32', windowsHide: true }`: both its
-  `git()` runner and #68's `cat-file --batch` reader. On Windows a git command is then not in the
-  server's job object and finishes when the server is ended. Only on Windows: on Linux and macOS a
-  killed parent never ended its children, and `detached` there would start a new session with no
-  terminal, so ssh could no longer ask Owner on the terminal (a passphrase, a new host key) when
-  `drillmaster upgrade` pushes, and Ctrl-C would no longer stop its git.
-- 🟩 `git()` keeps what `execFile` gave it, by hand: stdout and stderr collected (the same 64 MiB
-  limit, ending git and failing past it); its input written to stdin, with an `error` handler on
-  stdin (EPIPE when git exits before reading its input would otherwise crash the server); the
-  spawn's own `error` event (no git on PATH) failing the call once and clearing the timer; the
-  same `GIT_TIMEOUT_MS`, ending git when it runs past it; settling on `close`, not `exit`, so all
-  output is in; the same `GitError` text and `{ ok, stdout, stderr }` result.
-- 🟩 #68's `cat-file --batch` reader keeps its own timeout (`GIT_TIMEOUT_MS * 5`) and its kill on a
-  parse failure; only its start goes through the helper.
-- 🟩 A fetch that fails because a ref is locked ("cannot lock ref", "Unable to create '...lock':
-  File exists") is tried once more after 500 ms. With D5 a killed server's fetch may still be
-  running when the next fetch in the same clone starts (the next server's, or the shim's
-  `readPin`), and two fetches there can meet today too (the shim's read and the server's background
-  import). `readPin` swallows a failed fetch and answers with the pin as last fetched, the wrong
-  answer the shim test got; one retry covers a moment's lock. A lock that stays (a crash, or a
-  timeout ending git, still a TerminateProcess on Windows) is Q4's follow-up.
-- 🟩 Windows: a detached process has no console, and git starts helpers of its own:
-  `index-pack` and `upload-pack` for a local remote, `git-remote-https` and Git Credential Manager
-  for https, `ssh.exe` for ssh. That none of them opens a console window is checked, not assumed:
-  a fetch and a push from a detached server against an https remote and an ssh remote. Owner named
-  no repository (Q6), so Owner checks this by hand, from the test guide; if Owner names one later,
-  an automated check is added.
+What building the first D5 found (kept here as the reason for this one):
+
+- 🟧 The first D5 started git detached on Windows, so that a server ended there would not end its
+  git in the middle of a write. Built and tested, it left git processes behind that never ran: on
+  Windows, libuv creates a detached child suspended and resumes it a moment later, and a parent
+  killed in between leaves the child suspended for good, holding its working folder (the clone).
+  Measured: a node parent killed while it starts `git --version` every millisecond left 27
+  suspended git processes in 40 kills when detached, none when not. In the full test runs, such a
+  git held a sandbox's folder, and the sandbox script's `remove` failed in 3 of 4 runs. Detached
+  git is therefore dropped; the cause it was meant for, a stop that ends the server at once, is
+  removed instead.
+
+The design, in layers:
+
+- 🟧 **D5a. A stop is a request to the server, on every OS.**
+  - The server makes a random stop token (32 bytes, hex) when it starts and writes it into its
+    `daemon.json` (`stopToken`, beside port, pid, url and version; older readers parse the file as
+    plain JSON and ignore the field). Every file the claim writes (the `.tmp`, the exclusive open,
+    the copy put back) gets mode `0o600`, so on Linux and macOS no other user reads the token, even
+    where homes are `0755`; Windows profile folders are private already. `/health` never returns
+    the token and nothing logs it.
+  - `POST /stop` with `{ "token": ... }` (a body of at most 1 KiB) runs the one stop the server
+    already has for SIGTERM, SIGINT and a lost claim (`stopServer` in `daemon/main.ts`), after
+    answering 202. A missing, wrong or wrong-length token (lengths compared first, then
+    `crypto.timingSafeEqual`) gets 403; another method gets 405; neither changes anything. The
+    token keeps a web page or another user's process from stopping the server; no route needed
+    one before, as none stopped it.
+  - The stop is made whole first. Today `stopServer` closes the HTTP server, awaits `app.idle()`,
+    removes `daemon.json` and exits, but the 5-minute repository sync's timer
+    (`syncRepositoriesEvery`, whose clear function `main.ts` drops) keeps firing: a tick during
+    `idle()` makes the stop longer, and a tick after it starts a fetch that `process.exit` cuts
+    off, the kill inside a write this round removes. The app gets a stopping state (`app.stop()`):
+    from then on `runInBackground` starts nothing new (a task asked for is dropped, said in the
+    log), so `idle()` is the last work. `stopServer`'s order: (1) clear the sync timer; (2)
+    `server.close()`, which lets requests in flight (a tool call, a hook) finish and schedule
+    their work, a publish say; (3) `app.stop()`; (4) `app.idle()`; (5) remove `daemon.json` and
+    exit 0. SIGTERM and SIGINT keep running the same stop.
+- 🟧 **D5b. `stopProjectServer` asks first, and signals only an older build.**
+  - With a `stopToken` in `daemon.json` it posts the stop (a 2 s request). Without one (a server of
+    0.26.0 or before, replaced when its project's pin moves past it) it signals the process as
+    today, which on Windows still ends it at once.
+  - Only a network error or a timeout of the post (the server stopped answering meanwhile, or is
+    too busy to answer in 2 s) counts as a stop under way, waited for as in D2, up to the bound:
+    that wait is intended, as a busy server is one finishing work. A 403 or any other answer is
+    not: the stop fails with the server's answer, and `daemon.json` stays.
+  - A post that timed out may not have reached the server (an event loop busy under load). So
+    while the stopper waits, a server that still answers `/health` is asked again, at most once
+    per poll, with the same token: a second request is harmless, as the stop runs once.
+  - The wait for its exit is D2's, unchanged. `waitForSilent` (D2b) now applies on Windows too when
+    `daemon.json` has a `stopToken`: such a server, silent and still running, is one finishing its
+    work.
+- 🟧 **D5c. git is never detached.** The one spawn helper stays, without `detached`: every git
+  command and #68's `cat-file --batch` reader start through it as attached children. The runner's
+  details stay as built: output collected with the 64 MiB limit, stdin with its `error` handler,
+  the spawn's `error` event, the timeout, settling on `close`, or at `exit` for a command the
+  runner ended (a helper it started may hold its output open long after). The runner sets
+  `LC_ALL=C` and `LANGUAGE=C` for git, so its messages are the English ones D5d and the fetch
+  retry read, and `gc.autoDetach=false` (through `GIT_CONFIG_*`), so an automatic gc runs inside
+  the command that started it and within its bound, not in the background past it.
+- 🟧 **D5d. A lock left by an ended git is removed.**
+  - What makes a lock stale: git holds a lock file only for the moment of one update (a ref, the
+    packed refs, the config) and removes it on success, failure or a signal it can handle. Only a
+    git ended outright (TerminateProcess on Windows, SIGKILL, a crash, a power cut) leaves one.
+    Every git Drillmaster runs is bounded (the runner ends it at 60 s; with `gc.autoDetach=false`
+    none runs on in the background), and only Drillmaster's processes use its clones. So a lock
+    older than `STALE_LOCK_MS`, 2 minutes, is one an ended git left.
+  - What triggers it: only git's "Unable to create '<path>.lock': File exists", with its path. Any
+    other failure, "cannot lock ref 'X': is at A but expected B" included (a lost race, not a lock
+    file), never removes anything; a fetch failing on that is tried once more after 500 ms, as
+    built, and so is a fetch meeting a young lock.
+  - Which lock: only one inside the clone. Both paths are compared after `fs.realpathSync.native`
+    (git prints forward slashes; a temp folder or home can be an 8.3 short name, as GitHub's
+    `C:\Users\RUNNER~1`; the case can differ). A lock in a local remote, as tests and sandboxes
+    use, is never removed.
+  - Where its own files go: never under `refs/` (any file there that is not named `*.lock` is a
+    ref to git: `for-each-ref` would list it, `fetch --prune` delete it, and a probe there is a
+    broken ref). They go in the clone's own folder `drillmaster-locks/`, on the same volume as the
+    lock, so a rename works, and never read by git.
+  - How old: the lock's mtime is compared with that of a probe file the runner writes in
+    `drillmaster-locks/`, not with the clock, as a network home may skew mtimes (the claim does the
+    same).
+  - How it is removed, safely against another process doing the same: the lock is renamed to
+    `drillmaster-locks/<pid>-<random>`, and the renamed file is checked again: its age, and that it
+    is the file first looked at, by the claim's identity (inode, size and `mtimeNs` as bigints, as
+    `sameFile` in `claim.ts`), so a new lock written in the same millisecond with the same size is
+    not taken for the old one. If it is still stale it is removed. If not (another process removed
+    the old lock and its git took a new one meanwhile) it is put back with `link`, which fails with
+    EEXIST if a lock exists there again; where hard links don't work (EPERM, ENOTSUP: FAT, some
+    network or synced homes) it is put back as a copy with an exclusive create (`wx`), where EEXIST
+    still means another lock is there. The renamed file is removed only after that; then the
+    command fails as below. The claim's `removeIfStill` and `putBack` handle the same race for
+    `daemon.json`.
+  - Copies a remover left in `drillmaster-locks/` (ended between its rename and its removal) are
+    harmless to git; each removal also clears copies there older than `STALE_LOCK_MS`. A remover
+    whose renamed copy is gone at its re-check or removal (another process's clearing took it, as a
+    stale one) counts it as removed and tries the command again.
+  - A lock Windows refuses to rename (EACCES, EPERM or EBUSY: git for Windows opens its files
+    without delete sharing, so a git holding it, or a scanner reading it, makes the rename fail)
+    is in use: nothing is removed, and the command fails as for a young lock, at once, without a
+    loop.
+  - What is left, and accepted as the claim accepts its own: two removers and two gits
+    interleaving within a fraction of a millisecond right after a crash.
+  - Then the command is tried again, once. That is safe for every command the adapter runs: a fetch
+    is idempotent (`--prune` updates refs one by one, so some may have moved before the failing
+    one); a push may have updated the remote before its remote-tracking ref's lock failed, and
+    pushing again is a no-op there; `update-ref` with an old value is a compare-and-swap, so a
+    second attempt fails cleanly if the first got through; `update-ref -d`, `commit-tree`,
+    `hash-object -w`, `mktree` and the reads take no ref lock or are atomic; index locks are in
+    temporary index files under `os.tmpdir()` with random names, outside the clone.
+  - A young lock: the command fails as today, with git's message and a word that a lock left by an
+    ended git is removed once it is 2 minutes old.
+  - The threshold comes from the runner's options (`staleLockMs`), so tests need not wait.
+  - #68's `cat-file --batch` reader takes no locks and is not concerned.
+- 🟧 **D5e. A pin moves only from a fresh view.** `movePin` (`app.ts`) and `upgradeProject` read
+  "from" after `checkPin`, whose fetch must work, not before it with `readPin`, which falls back
+  to the pin as last fetched when its fetch fails. Other reads of the pin (session start, the
+  hold on publishes, the start of a server) keep that fallback: offline, a last known pin is the
+  right answer there.
+- 🟧 **D5f. The sandbox script stops a sandbox's server the same way**
+  (`server/scripts/sandbox.mjs`, `stop` and `remove`): through the build's own
+  `stopProjectServer` (`server/bundle/projectServer.js`), bounded at 30 s, instead of signalling the
+  process itself. Its own wait for the `.stale` file goes, as the server now removes `daemon.json`
+  before it exits on every OS.
+- 🟧 **D5g. The server and the viewer's browser start in a neutral folder.** The same libuv window
+  applies to the two detached processes Drillmaster starts: the project's server
+  (`projectServer.ts`) and the browser opener (`viewer.ts`). One left suspended holds its working
+  folder, which today is inherited: the project's work folder. Both now start with `cwd` set to
+  `os.tmpdir()`, not the Drillmaster home, which in a sandbox is inside the folder `remove`
+  deletes. The server's env gets `DRILLMASTER_HOME` as an absolute path, as `drillmasterHome`
+  resolves a relative one against the working folder. A loader named by a bare specifier would no
+  longer resolve from there (Node resolves `--import tsx` from the working folder): run from
+  sources, `serverCommandFor` passes `process.execArgv` on, which holds `--import tsx`, and the
+  tests' `fromSources` passes it too. So both resolve such a value to its absolute file URL before
+  the spawn (`import.meta.resolve`, for the value after `--import` or `--loader`, and for
+  `--import=...`); a relative path among them (`./x.mjs`, and the values of `--require`, `-r`,
+  `--env-file`) is resolved against the old working folder with `pathToFileURL(path.resolve(...))`
+  instead, as `import.meta.resolve` would take it from `projectServer.ts`'s own place. The bundle's
+  `execArgv` is empty and is unaffected. The real-server tests and
+  the shim tests, run from sources on both OSes, prove it. That they can be left suspended stays (a
+  hook or shim killed in that moment), now holding no folder of Owner's.
+- 🟧 What still ends a server at once:
+  - a crash, Task Manager, or Windows shutting down: D5d makes the lock such a kill may leave cost
+    at most 2 minutes of failing fetches (said in the tools' messages; readPin's fallback answers
+    meanwhile), instead of a clone broken until Owner removes the file by hand;
+  - a session of an older plugin (0.26.0 or before) that replaces this build's server, for
+    instance one whose pin it can serve: it signals, as before; D5d covers the same way;
+  - `stopOwnServer` in `findOrStartProjectServer`, which ends a server this start launched that
+    lost the race and has not claimed the project, so has not written to the clone.
+- 🟧 Smaller things left as they are, and said:
+  - with `gc.autoDetach=false`, an automatic gc runs inside its command's 60 s; a repack longer
+    than that would be ended each time and its fetch reported as failed: unlikely for Drillmaster's
+    small repositories;
+  - a claim of an older build that puts back a copy of `daemon.json` writes it with the default
+    mode, showing the token to other users on Linux and macOS until the next claim of this build.
+- 🟧 A consequence on Windows, as on Linux and macOS already: a session that replaces an older
+  build's server waits up to 10 s for it (D2), then starts the new one, which takes `daemon.json`
+  over after the claim's 5 s. If the old server still finishes its work then (judging measures),
+  both write to the clone for that time. That was already so off Windows; D5d and the fetch retry
+  cover the locks two git commands in one clone can meet.
 
 ### D6. The session-start pin notice is never dropped without a word
 
@@ -297,16 +434,18 @@ holds writes, and how to move it", gets no `systemMessage`.
   marker before `app.idle()`, and `waitForSilent` would wait only while it exists, so a pid another
   program took over never blocks an upgrade. More than this round needs while the refusal says what
   to do; a follow-up if Owner wants it.
-- 🟥 Repairing a lock a crash left (Q4): a lock older than `GIT_TIMEOUT_MS` is no git command's
-  of ours, and could be removed before a fetch tries again.
-- 🟥 `readPin` reading an old pin when its fetch fails: offline that is meant, but a fetch failing
-  for another reason (a lock) gives a wrong answer with no word of it. Telling the two apart is a
-  follow-up once D5 removes the cause seen here.
+- 🟧 `readPin` reading an old pin when its fetch fails, at session start and for the hold on
+  publishes: offline that is meant. With D5a and D5d a failing fetch there is rare and short; D5e
+  takes it out of every pin move.
 - 🟥 A stop during a server's claim on Linux and macOS: the SIGTERM handler is set only once the
   claim is won, so a stop just before kills the server outright and leaves its `.tmp` (later claims
   remove it once it is a minute old). Setting the handler first is a follow-up if Owner wants it.
 
 ## Owner's answers (2026-12-18)
+
+- 🟧 After building, D5 as first approved was found to leave suspended git processes behind on
+  Windows (see D5). Owner asked for a robust and reliable fix instead of a quick one: the revised
+  D5 above, put to Owner for approval with Q7 and Q8 below.
 
 - 🟩 Owner approved the plan with its recommendations for Q1, Q3, Q4 and Q5, and these changes:
   - Q2: #71 and #72 are merged and main is at 0.26.0, so the round merges `origin/main` and is
@@ -343,6 +482,9 @@ holds writes, and how to move it", gets no `systemMessage`.
   command may run (`GIT_TIMEOUT_MS`) removes it and tries once more, for a clone a crash or a power
   cut left locked. Otherwise: both now; or the lock repair only (it would not have helped here: the
   lock is a moment old when the next fetch fails).
+  🟧 Superseded by the revised D5: detached git is dropped; the stop that ended the server at once,
+  which left the lock a moment old, becomes the server's own stop (D5a, D5b), and the lock repair
+  for what a crash still leaves comes in this round (D5d).
 - 🟥 **Q5. The session-start pin notice: product or test?** Recommended: the product (D6). Session
   start's request to the server gets 10 s instead of 4 s, the server waits up to 5 s for the pin
   instead of 1.5 s, and a notice still missing then comes with that session's next message, once.
@@ -356,18 +498,33 @@ holds writes, and how to move it", gets no `systemMessage`.
   server; nothing of a real project is touched. Otherwise: https only, with a public repository
   read-only (fetch, no push).
 
+### Questions on the revised D5
+
+- 🟧 **Q7. How a stop reaches the server.** Recommended: `POST /stop` with the token from
+  `daemon.json` (D5a): it answers at once that the stop is under way, so the stopper knows the
+  server took it. Otherwise: a file the server watches (`daemon.json.<pid>.stop`), needing no
+  route, but slower and with nothing that says the server saw it.
+- 🟧 **Q8. When a lock counts as left behind.** Recommended: older than 2 minutes, twice the 60 s
+  any git command of Drillmaster may run. Shorter risks removing a lock a slow git still holds;
+  longer keeps a clone failing longer after a crash.
+
 ## Build order
 
 0. 🟩 Merge `origin/main` (0.26.0, with #71 and #72) into this round's branch; the PR is against
    main.
 1. 🟩 Tests first (see Tests), and watch them fail where they can: T1, T3 and T4 fail on Linux before
    D2, and T2 fails typecheck everywhere and at runtime on Linux (CI shows the Linux run of a first
-   commit with the tests alone); on Windows they pass before and after, as a stop there ends the
-   process at once.
+   commit with the tests alone); on Windows they passed before and after, as a stop there ended
+   the process at once. 🟧 With the revised D5 they go through the stop route and fail on Windows
+   too before it.
 2. 🟩 D2 in `server/src/projectServer.ts`.
 3. 🟩 D3 in `server/test/unit/project-server.test.ts`.
 4. 🟩 D1 in `server/test/mcp/shim.test.ts` and `server/test/repositoryTimeout.ts`.
-4b. 🟩 D5 in `server/src/adapters/gitRepository.ts` (T6, T7 first).
+4b. 🟩 The first D5 in `server/src/adapters/gitRepository.ts` (built, tested, found wrong: see D5).
+4d. 🟧 D5 as revised, tests first: T9 and D5a (`daemon/main.ts`, `daemon/http.ts`,
+    `projectLocator.ts`); T1 to T4b and D5b (`projectServer.ts`); T10 and D5c, T7 and D5d
+    (`gitRepository.ts`); T11 and D5e (`app.ts`, `projectServer.ts`); T12 and D5f
+    (`scripts/sandbox.mjs`); T6. Then the bundle again.
 4c. 🟩 D6 in `server/src/app.ts` and `scripts/hook.mjs` (T8 first).
 5. 🟥 D4, `npm run typecheck`, `npm test`, `npm run bundle`; this plan's row in
    `docs/plans/README.md` follows the status.
@@ -378,6 +535,11 @@ holds writes, and how to move it", gets no `systemMessage`.
 Stand-ins are `node -e` scripts like `standInServer`'s, answering `/health` as the project's server.
 Each sets its SIGTERM handler before it prints its port (`standInServer` resolves on that line),
 and keeps itself alive with a `setInterval`, so it exits only when it chooses to.
+
+- 🟧 With D5 the graceful stand-ins also write a `stopToken` into `daemon.json` and answer
+  `POST /stop` with that token as they answer SIGTERM, so T1 to T4 run the same on Windows: their
+  `WINDOWS` branches and T2's skip there go, and each asserts the stop came as a request (a
+  "stop requested" line in the marker), not a signal.
 
 - 🟩 **T1** (`project-server.test.ts`, "a stop waits until the server has exited, after it finished
   its work"): on SIGTERM the stand-in closes its HTTP server, waits 1.5 s, writes a marker file and
@@ -406,33 +568,79 @@ and keeps itself alive with a `setInterval`, so it exits only when it chooses to
   (`git show`) and writes it into its marker just before it exits. Where SIGTERM runs handlers, the
   marker holds the old pin. The 5 s is well past a pin push on CI (under a second there), so the
   test fails today on Linux.
+- 🟧 **T4b** ("stops a server of an older build, which has no stop token, with a signal, as
+  before"): a stand-in without `stopToken` in its `daemon.json` that exits on SIGTERM;
+  `stopProjectServer` signals it, never posts, and returns `{ stopped: true, exited: true }`.
 - 🟩 **T5**: `stopRealServer` as in D3 is used by every real-server test, so each of them checks
   that a graceful stop leaves nothing beside `daemon.json`.
 - 🟩 Changed to the new result: "stops no process that does not answer as the project's server"
   (`{ stopped: false }`, and the unrelated process is neither signalled nor waited for: it passes no
   `waitForSilent`) and "stops the same server twice at once" (each result is `exited: true`).
-- 🟩 **T6** (`git-repository.test.ts`, "a git command outlives a killed server and finishes its
-  write"): a detached node process, as the server is, runs a `GitRepository.fetch()` whose remote is
-  slow on purpose: an `ext::` remote running a node script that writes a "started" file, waits 2 s,
-  then serves the fetch with `git upload-pack` (the process's environment enables
-  `protocol.ext.allow` through `GIT_CONFIG_*`, which needs git 2.31 or later, as CI and this machine
-  have; the adapter's own arguments cannot carry a `-c`). The test kills that process once "started"
-  exists, waits, and then expects `refs/remotes/origin/main` fetched into the clone, no `.lock`
-  there, and a later fetch to succeed. It polls, bounded, until the ref has landed and the `ext::`
-  script has exited, and only then checks for locks and removes its folder (Windows refuses to
-  remove a folder a process still runs in). The `ext::` command quotes node's path (it may hold a
-  space, as `C:\Program Files\nodejs\node.exe` does; git runs it through its shell). Checked by hand
-  on this machine with both runners, twice each: with today's `execFile` the ref is never fetched
-  (git ended with the process; the script itself runs on, so the ref is what the test checks);
-  spawned detached, it is. So T6 fails today on Windows and passes elsewhere before and after.
-- 🟩 **T7** (`git-repository.test.ts`): the runner keeps its behaviour: a failing command's
-  `GitError` text, `allowFailure`, input on stdin, a command that exits before reading a large
-  input (no crash), git missing from PATH (one `GitError`), and the timeout ending a command that
-  runs too long (a slow `ext::` remote again, with a short timeout for the test). And a fetch whose
-  ref lock the test holds (a `refs/remotes/origin/main.lock` it creates) succeeds on its retry: a
-  test seam, an optional callback the retry calls before its wait, removes the lock there, and the
-  test asserts it was called once, so the retry is proven to run. A lock held for good fails with
-  git's message after the one retry.
+- 🟧 **T6** (`git-repository.test.ts` with a real server, "a stop lets the server's git command
+  finish its write"): replaces the first D5's "outlives a killed server". A real server of this
+  build serves a project whose clone's `origin` is a slow `ext::` remote (a node script that writes
+  "started", waits 2 s, then serves with `git upload-pack`; `protocol.ext.allow` through
+  `GIT_CONFIG_*`, git 2.31 or later; node's path written with `% ` for each space, as git splits
+  an `ext::` command at spaces). The fetch is started by a SessionStart hook sent to the server
+  (its import from the repository), and once "started" exists `stopProjectServer` is called. It
+  returns `exited: true` only after the fetch: `refs/remotes/origin/main` is in the clone, no
+  `.lock` there, nothing beside `daemon.json`. Fails on Windows against main's code (the stop ends
+  the server and its attached git; the ref is missing); this branch's first D5 may pass it, which
+  is why T10 exists.
+- 🟧 **T7** (`git-repository.test.ts`, the runner): as built (git's message in a `GitError`,
+  `allowFailure`, stdin, a command that exits before reading a large input, git missing from PATH,
+  the timeout ending a command whose helper holds its output open, a fetch retried once after a
+  young lock through the `beforeFetchRetry` seam, a lock held for good failing after one retry).
+  And for D5d:
+  - a lock older than 2 minutes (its mtime set back with `utimes`) in the clone is removed, and the
+    fetch succeeds at its first retry; the test also checks a push and an `update-ref` the same way;
+  - a young lock is kept, and a non-fetch command fails with git's message and the 2-minute word;
+  - a stale lock in the *remote* (a local bare repository) is never removed: the push fails;
+  - the threshold comes from the runner's options (`staleLockMs`), so tests do not wait 2 minutes.
+- 🟧 **T9** (`daemon` tests, "a stop request"): a real server: `POST /stop` without a token, with
+  a wrong one of the right length, with one of another length, with a body over 1 KiB, and
+  `GET /stop` get 403, 413 or 405, and the server still answers after each; with the token from
+  `daemon.json` it answers 202, then exits with code 0 once its background work is done, and its
+  `daemon.json` is gone. Its `daemon.json` holds a 64-hex-digit `stopToken`, has mode `0o600` off
+  Windows, and `/health` does not show the token.
+- 🟧 **T10** (`git-repository.test.ts`, Windows only: on Linux the children of a killed parent are
+  given to pid 1, so their parent says nothing): "no git is left behind by a process killed while
+  it starts one": a node process starting git commands through the runner, as fast as it can,
+  killed 20 times at random moments; each such process reports the pids it started on its stdout,
+  and 3 s after the last kill none of those pids runs (`Get-CimInstance Win32_Process`). Fails
+  with the first D5 (27 of 40 in the measurement above).
+- 🟧 **T11** ("moves a pin from the pin a fetch that worked shows"): the publisher's clone holds an
+  old pin as last fetched and the remote's pin is newer; a fetch that fails once (the
+  `beforeFetchRetry` seam, a lock held for good) makes `movePin` refuse with git's message, not
+  answer "already pinned" from the old view. The same for `upgradeProject`.
+- 🟧 **T13** (`shim.test.ts` or `project-server.test.ts`, "a clone a killed server left locked
+  works again"): a real server serving a project is killed outright (`process.kill`); the test
+  then puts a lock at `refs/remotes/origin/main.lock` in its clone, aged past a short
+  `staleLockMs` (the server's runner gets it through a test-only `DRILLMASTER_STALE_LOCK_MS`), and
+  a pin move through the shim works and says where the pin moved from.
+- 🟧 **T14** (`git-repository.test.ts`, "two processes removing the same stale lock"): through
+  seams, as `claim.test.ts` interleaves claims: B finds the lock stale, A removes it and puts a
+  fresh one there (a git's new lock), then B renames, re-checks, finds it young, puts it back with
+  `link` and fails. The fresh lock is still there, unchanged, and nothing is lost. Through the whole
+  removal, `for-each-ref` in the clone lists exactly the refs it listed before (nothing appears
+  under `refs/`).
+- 🟧 **T15** (`daemon` tests, "a stop during a sync tick starts nothing new"): a server with a short
+  sync interval (test-only), stopped while a sync's fetch runs: the fetch finishes, no new one
+  starts after the stop began (the runner's start count, through a seam), and the process exits 0.
+- 🟧 **T16** (Linux and macOS only, "SIGTERM still stops a real server gracefully"): a real server
+  of this build gets SIGTERM (as Ctrl-C or a shutdown send) while a slow publish runs; the publish
+  finishes, `daemon.json` is removed, exit code 0. Keeps the signal path tested now that T1 to T4
+  go through the route.
+- 🟧 **T7 additions** for D5d: a stale lock under an 8.3 short path of the clone (on Windows,
+  `fsutil` or `GetShortPathName` via PowerShell; skipped where short names are off) is found inside
+  the clone; a push whose remote-tracking ref lock is stale succeeds on the retry; a lock message
+  in another language is not produced, as the runner forces `LC_ALL=C` (asserted from the env git
+  gets, through a seam); on Windows, an aged lock the test holds open is kept (the rename is
+  refused) and the command fails at once with the young-lock message.
+- 🟧 **T12** (`sandbox-script.test.ts`): the existing "removes the sandbox, stopping its server
+  first" now says what `remove` printed when it fails, and passes in 10 runs in a row of the file
+  under the full suite's load; a new case starts a slow publish in the sandbox's server and checks
+  that `stop` waits for it.
 - 🟩 **T8** (`session-notice.test.ts` and `app` tests):
   - the late path: a server that knows no pin of the project yet (a fresh one), a pin behind this
     version, and the read held back past the wait (a test-only setting of the wait, short, with
@@ -443,10 +651,32 @@ and keeps itself alive with a `setInterval`, so it exits only when it chooses to
   - the limits: a read held just under the server's wait still gives the whole session-start
     answer (brief and notice) within the hook's SessionStart request limit, through
     `scripts/hook.mjs`.
-- 🟩 Kept as they are: the shim tests (D1 changes only their time) and the viewer test's
-  `stopProjectServer` call (`viewer-open.test.ts`), which ignores the result.
+- 🟧 The shim test "starts the project's server when it isn't running" (`shim.test.ts:143`) ends the
+  server with `process.kill` just before the upgrade tests: the kill that left the lock in the
+  measured failure. It stops it with `stopProjectServer` instead (it needs only no server
+  running). The kill outright becomes its own test, T13.
+- 🟧 The shim test "lists the tools and says at once what to do when no server here can serve the
+  pin" (`shim.test.ts:200`) also kills the server mid-file, "as Windows does", to leave a
+  `daemon.json` naming a dead server, and then needs a fetch that sees the newer pin. It stops the
+  server with `stopProjectServer` and writes its `daemon.json` back as it was, naming the now dead
+  pid: the same case, without a kill inside a write.
+- 🟧 The other outright kills are in `afterAll` teardowns, after every test of their file, and
+  stay: `shim.test.ts:47`, `plugin.test.ts:70`, `marketplace-install.test.ts:61`, and the
+  simulation's end (`test/sim/run.ts:305`).
+- 🟩 Kept as it is: the viewer test's `stopProjectServer` call (`viewer-open.test.ts`), which
+  ignores the result.
 
 ## Verification
+
+- 🟧 For the revised D5 (all on this machine, Windows): 10 full `npm test` runs without load and
+  10 under 16 busy loops, each counted with its failures (the shim upgrade tests' failures and
+  times named apart, as the original report was about them), and the sandbox script's test file 10
+  times in a row; after every run, no git process left whose parent is gone (the check of T10, over
+  the whole machine's git processes started since the run began). The probe again, as "300 stops
+  of a real server in the middle of a fetch: no lock left, every next fetch works", and a second
+  probe of D5d: 300 kills of the server process outright (Task Manager's way) in the middle of a
+  fetch, then the next fetch a little over 2 minutes later (the lock's age set back in the probe,
+  so it runs in minutes): it works every time.
 
 - 🟥 `npm run typecheck`, `npm test`, `npm run test:viewer` is not needed (the viewer does not
   change), `npm run bundle`.
@@ -457,19 +687,20 @@ and keeps itself alive with a `setInterval`, so it exits only when it chooses to
   cause"); 14 later full runs under 16 busy loops all passed, so the failure needs more load than
   this machine's busy loops alone (the failing run had other sessions' tests running too). The
   proof of D5 is therefore T6 and the probe, run again on the new adapter (300 kills under load,
-  no lock left), not the shim test's rate alone.
+  no lock left), not the shim test's rate alone. 🟧 Superseded by the first Verification item:
+  the revised D5's probes, and the shim test's failure rate counted again in the 20 runs.
 - 🟥 The shim test's total time in each loaded run after the fix, to show its margin to 60 s (the
   MCP client's own request timeout is 60 s too).
-- 🟥 Linux: the graceful-stop path runs only where SIGTERM runs handlers, so CI on ubuntu-latest
-  is its check: the CI log must show T1 to T4 ran there (not skipped) and passed, not only a green
-  result. On Windows they pass before and after, so they prove nothing here. WSL here has no Node,
-  and this round installs none.
+- 🟧 Linux and macOS: CI on ubuntu-latest must show T1 to T4, T9 and T16 ran there (not skipped)
+  and passed, not only a green result; windows-latest the same for T1 to T4, T6, T7, T9, T10 and
+  T13 (T7's short-path case runs there, where homes are `RUNNER~1`). WSL here has no Node, and
+  this round installs none.
 - 🟥 A sandbox (`server/scripts/sandbox.mjs`, `--reviewer claude`) on this build, and a test guide:
   start it, run `/drillmaster:upgrade` from a pin behind, and see the server stop and the pin move.
-  On Windows: no console window opens while a detached server fetches and pushes, over https and
-  over ssh (D5, Q6): a check Owner does by hand, with a repository of Owner's own, as the test
-  guide says.
+  🟧 With git no longer detached, the console-window check of the first D5 (Q6) is not needed;
+  the test guide asks Owner instead to stop the sandbox's server while it imports, and to see it
+  finish and go.
 - 🟥 On the merged base: the shim test's move times and git process count again, and the lock
-  probe again (300 kills under load through the new helper, no lock left); D1's comment cites the
+  probe again (now the two probes of the revised D5, above); D1's comment cites the
   numbers from that base, since #68 changes `movePin` and the publisher. T6 runs in every loaded
   full run.

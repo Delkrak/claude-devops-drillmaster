@@ -206,7 +206,7 @@ describe('server/scripts/sandbox.mjs', () => {
     const { url } = daemon()
     expect(await answers(url)).toBe(true)
     const removed = run('remove', sandbox)
-    expect(removed.failed).toBe(false)
+    expect(removed.failed, removed.out).toBe(false)
     expect(removed.out).toContain('Stopped the sandbox')
     expect(removed.out).toContain(`Removed the sandbox ${sandbox}.`)
     expect(existsSync(sandbox)).toBe(false)
