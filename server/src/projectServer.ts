@@ -1,13 +1,15 @@
 import { spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
+import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { RepositoryConflict, RepositoryPublisher } from './adapters/repositoryPublisher.js'
 import { removeInfoFileOf } from './daemon/claim.js'
 import { nodeClaimPorts } from './daemon/claimPorts.js'
 import { compareVersions, SEMVER } from './core/workflow.js'
 import { repositoryOptionsFromEnv } from './env.js'
 import type { DrillmasterRepositoryPlace } from './ports.js'
-import { projectServerInfoFile, projectToServe, readProjectServerInfo, runningProjectServerOf, type DaemonInfo, type ProjectToServe } from './projectLocator.js'
+import { drillmasterHome, projectServerInfoFile, projectToServe, readProjectServerInfo, runningProjectServerOf, type DaemonInfo, type ProjectToServe } from './projectLocator.js'
 import { pinStanding, UPGRADE_SKILL } from './pins.js'
 import { VERSION } from './version.js'
 
@@ -71,6 +73,34 @@ export async function pinnedVersion(key: string, place: DrillmasterRepositoryPla
   return (await RepositoryPublisher.forProject(projectsRoot, key, place, writer).readPinWithoutLock({ strict })) ?? VERSION
 }
 
+const isPathLike = (value: string) => value.startsWith('.') || path.isAbsolute(value)
+const URL_FLAGS = new Set(['--import', '--loader', '--experimental-loader'])
+const PATH_FLAGS = new Set(['--require', '-r', '--env-file'])
+
+/**
+ * Node's options among `args`, up to the script, resolved against `from`, the folder they were
+ * meant for, so they work in a process started in another folder. A loader (`--import`, `--loader`)
+ * becomes a file URL: a relative path against `from`, a bare specifier as Node resolves it from this
+ * module's place (where, run from the sources, the folder it ran in finds the same packages). A
+ * `--require` or `--env-file` becomes a plain absolute path. The rest is left as it is.
+ */
+export function nodeArgsFrom(args: readonly string[], from: string): string[] {
+  const asUrl = (value: string) => (isPathLike(value) ? pathToFileURL(path.resolve(from, value)).href : /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : import.meta.resolve(value))
+  const asPath = (flag: string, value: string) => (flag === '--env-file' || isPathLike(value) ? path.resolve(from, value) : createRequire(path.join(from, 'noop.js')).resolve(value))
+  const resolved: string[] = []
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!
+    if (!arg.startsWith('-')) return [...resolved, ...args.slice(index)]
+    const [flag, inline] = arg.includes('=') ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)] : [arg, undefined]
+    const resolve = URL_FLAGS.has(flag) ? asUrl : PATH_FLAGS.has(flag) ? (value: string) => asPath(flag, value) : undefined
+    if (!resolve) resolved.push(arg)
+    else if (inline !== undefined) resolved.push(`${flag}=${resolve(inline)}`)
+    else if (index + 1 < args.length) resolved.push(flag, resolve(args[++index]!))
+    else resolved.push(arg)
+  }
+  return resolved
+}
+
 export type StartCommand = (version: string, projectKeyOfServer: string) => { command: string; args: string[] }
 
 /**
@@ -87,7 +117,17 @@ export async function findOrStartProjectServer(project: ProjectToServe, env: Nod
   // replaced it already. The stop waits up to 10 s for it to exit; past that the start goes on, and
   // the new server takes daemon.json over once the old one has not answered for the claim's 5 s.
   if (running) await stopProjectServer(project.key, env, running.pid)
-  const server = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true, env })
+  // In a neutral folder: on Windows a detached process is created suspended and resumed a moment
+  // later, and one left suspended (this start ended in between) holds its folder for good, which
+  // would otherwise be Owner's work folder (round 30, D5g). So Node's options and the home are made
+  // absolute first, against the folder they were meant for.
+  const server = spawn(command, command === process.execPath ? nodeArgsFrom(args, process.cwd()) : args, {
+    cwd: os.tmpdir(),
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+    env: { ...env, DRILLMASTER_HOME: drillmasterHome(env) },
+  })
   let ended: string | undefined
   server.on('error', (error) => (ended = error.message))
   server.on('exit', (code, signal) => (ended = `it exited (${signal ?? `code ${code}`})`))

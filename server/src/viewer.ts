@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import os from 'node:os'
 import type { ToolDefinition } from './app.js'
 import { projectToServe, runningProjectServerOf } from './projectLocator.js'
 import { findOrStartProjectServer, type StartCommand } from './projectServer.js'
@@ -83,7 +84,8 @@ function serverChange(before: { url: string; version?: string } | undefined, ser
 export function openInBrowser(url: string) {
   const [opener, openerArgs] =
     process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]]
-  const browser = spawn(opener, openerArgs, { detached: true, stdio: 'ignore', windowsHide: true })
+  // In a neutral folder: one left suspended (Windows, see findOrStartProjectServer) holds no folder of Owner's.
+  const browser = spawn(opener, openerArgs, { cwd: os.tmpdir(), detached: true, stdio: 'ignore', windowsHide: true })
   // No browser opener here (a remote machine): the address is still given.
   browser.on('error', () => {})
   browser.unref()

@@ -8,14 +8,15 @@ import {
   projectServerInfoFile,
   projectToServe,
   readProjectServerInfo,
-  runningProjectServer,
   runningProjectServerOf
 } from "./chunk-WGH3UTI7.js";
 
 // src/projectServer.ts
 import { spawn as spawn3 } from "node:child_process";
+import { createRequire } from "node:module";
+import os3 from "node:os";
 import path7 from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // src/adapters/repositoryPublisher.ts
 import path2 from "node:path";
@@ -22772,13 +22773,16 @@ var artifactsOf = (events, workItemId) => events.flatMap(
 // src/adapters/gitRepository.ts
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 var GIT_TIMEOUT_MS = 6e4;
 var MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 var FETCH_RETRY_MS = 500;
-var REF_LOCKED = /cannot lock ref|Unable to create '[^']*\.lock': File exists/;
+var LOCK_FILE_EXISTS = /Unable to create '(.+\.lock)': File exists/;
+var REF_LOCKED = new RegExp(`cannot lock ref|${LOCK_FILE_EXISTS.source}`);
+var NO_DETACHED_HOUSEKEEPING = ["-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false"];
+var NO_HOUSEKEEPING = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
 var PUSH_ATTEMPTS = 3;
 var MAIN = "main";
 var MISSING_REF = "0".repeat(40);
@@ -22806,7 +22810,12 @@ var BatchReader = class {
     }
   }
 };
-var startGit = (args, options) => spawn("git", args, { ...options, detached: process.platform === "win32", windowsHide: true });
+var startGit = (args, options) => spawn("git", [...NO_DETACHED_HOUSEKEEPING, ...args], { ...options, env: { ...options.env, LC_ALL: "C", LANGUAGE: "C" }, windowsHide: true });
+function gitErrorOf(command, message) {
+  const lock = LOCK_FILE_EXISTS.exec(message)?.[1];
+  const word = lock ? ` ${path.normalize(lock)} is a lock file. If no Drillmaster server and no git runs for this project, it is left from a git that was ended (a crash, Task Manager, a shutdown): delete it, and the next command works.` : "";
+  return new GitError(`${command}: ${message}${word}`);
+}
 var GitRepository = class {
   constructor(cloneDir, remote, options = {}) {
     this.cloneDir = cloneDir;
@@ -22837,7 +22846,7 @@ var GitRepository = class {
         settled = true;
         clearTimeout(timer);
         const out = { ok, stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8") };
-        if (!ok && !allowFailure) reject(new GitError(`${command}: ${(out.stderr || why || "").trim()}`));
+        if (!ok && !allowFailure) reject(gitErrorOf(command, (out.stderr || why || "").trim()));
         else resolve(out);
       };
       const end = (why) => {
@@ -22859,6 +22868,20 @@ var GitRepository = class {
       });
       child.stdin.end(input2);
     });
+  }
+  /**
+   * Fetches main without writing any ref, so it takes no lock: only into `FETCH_HEAD`, and with no
+   * housekeeping. For the pin read at a session's start, in a process Claude Code may end at once.
+   * Returns main's commit as that file names it, or undefined when it names none (another fetch in
+   * the clone overwrote it meanwhile, or it is torn).
+   */
+  async fetchMainWithoutLock() {
+    await this.git({ args: [...NO_HOUSEKEEPING, "fetch", "--quiet", "--no-prune", "--no-tags", "--refmap=", "origin", `refs/heads/${MAIN}`] });
+    await this.options.afterLocklessFetch?.();
+    const fetchHead = await readFile(path.join(this.cloneDir, "FETCH_HEAD"), "utf8").catch(() => "");
+    const commit = fetchHead.split("\n").find((line) => line.includes(`	branch '${MAIN}' of `))?.split("	")[0];
+    if (!commit || !/^[0-9a-f]{40,64}$/.test(commit)) return void 0;
+    return await this.tip(commit) ?? void 0;
   }
   /** Clones beside the clone's place and moves it there, so processes that clone at once don't break each other. */
   async ensureClone() {
@@ -23008,14 +23031,14 @@ var GitRepository = class {
    * or a stopped server's git still finishing its write) is tried once more, a moment later.
    */
   async fetch() {
-    const fetch = () => this.git({ args: ["fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*"] });
+    const fetch2 = () => this.git({ args: ["fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*"] });
     try {
-      await fetch();
+      await fetch2();
     } catch (error62) {
       if (!(error62 instanceof GitError) || !REF_LOCKED.test(error62.message)) throw error62;
       await this.options.beforeFetchRetry?.();
       await new Promise((resolve) => setTimeout(resolve, FETCH_RETRY_MS));
-      await fetch();
+      await fetch2();
     }
   }
   /** The text of every `.jsonl` file under `folder`, on every local and fetched branch. */
@@ -23083,7 +23106,7 @@ var GitRepository = class {
       child.on("close", (code) => {
         clearTimeout(timer);
         if (failed) return reject(failed);
-        if (code !== 0 || reader.blobs.length !== ids.length) return reject(new GitError(`git cat-file --batch: ${Buffer.concat(errors).toString("utf8").trim() || `exit ${code}, ${reader.blobs.length} of ${ids.length} objects read`}`));
+        if (code !== 0 || reader.blobs.length !== ids.length) return reject(gitErrorOf("git cat-file --batch", `${Buffer.concat(errors).toString("utf8").trim() || `exit ${code}, ${reader.blobs.length} of ${ids.length} objects read`}`));
         resolve(reader.blobs);
       });
       child.stdin.end(ids.join("\n") + "\n");
@@ -23142,10 +23165,10 @@ var NoClone = class extends Error {
 };
 var pinJson = (pin) => JSON.stringify(pin, null, 2) + "\n";
 var RepositoryPublisher = class _RepositoryPublisher {
-  constructor(cloneDir, place, writer) {
+  constructor(cloneDir, place, writer, gitOptions = {}) {
     this.place = place;
     this.writer = writer;
-    this.git = new GitRepository(cloneDir, place.url);
+    this.git = new GitRepository(cloneDir, place.url, gitOptions);
   }
   place;
   writer;
@@ -23257,6 +23280,7 @@ var RepositoryPublisher = class _RepositoryPublisher {
    * Refuses a pin that moves back, one too old to know the repository's layout, or a repository this
    * Drillmaster doesn't know, writing nothing.
    */
+  /** Checks the pin may move to this version, from a fetch that worked; returns the pin it saw. */
   async checkPin(drillmasterVersion) {
     await this.git.ensureClone();
     await this.git.fetch();
@@ -23268,6 +23292,7 @@ var RepositoryPublisher = class _RepositoryPublisher {
     }
     const back = refusesPinMove(typeof pin.drillmaster_version === "string" ? pin.drillmaster_version : void 0, drillmasterVersion);
     if (back) throw new RepositoryConflict(back);
+    return typeof pin.drillmaster_version === "string" ? pin.drillmaster_version : void 0;
   }
   /** Pins a Drillmaster version, keeping the layout; never one too old to know the repository's layout. */
   async pushPin(drillmasterVersion) {
@@ -23280,6 +23305,26 @@ var RepositoryPublisher = class _RepositoryPublisher {
     await this.git.fetch().catch(() => {
     });
     const version2 = (await this.remotePin())?.drillmaster_version;
+    return typeof version2 === "string" ? version2 : void 0;
+  }
+  /**
+   * The pin on the remote's main, read without taking any lock: main is fetched only into
+   * `FETCH_HEAD` (round 30, D5h). For the pin reads at a session's start, which the hook and the MCP
+   * shim make in processes Claude Code may end at once. Not `strict`: when the fetch fails, or names
+   * no main, it is the pin as last fetched. `strict`: a failed fetch throws, and a fetch that names
+   * no main (another fetch overwrote `FETCH_HEAD` meanwhile) is run once more first.
+   */
+  async readPinWithoutLock({ strict = false } = {}) {
+    await this.git.ensureClone();
+    let commit;
+    try {
+      commit = await this.git.fetchMainWithoutLock() ?? (strict ? await this.git.fetchMainWithoutLock() : void 0);
+    } catch (error62) {
+      if (strict) throw error62;
+    }
+    if (!commit && strict) throw new GitError(`A fetch of main from ${this.place.url} worked, but named no commit of main, twice.`);
+    const text = await this.git.readFile(commit ?? REMOTE_MAIN, pinFile(this.place.folder));
+    const version2 = text ? JSON.parse(text).drillmaster_version : void 0;
     return typeof version2 === "string" ? version2 : void 0;
   }
   /**
@@ -23746,12 +23791,13 @@ import { watch } from "node:fs";
 import { link, open as open2, readdir, rename as rename2, unlink, writeFile as writeFile2 } from "node:fs/promises";
 function nodeClaimPorts(projectKeyOfServer) {
   return {
-    openExclusive: (file2) => open2(file2, "wx"),
+    // Owner only: daemon.json holds the stop token (round 30).
+    openExclusive: (file2) => open2(file2, "wx", 384),
     writeHandle: async (handle, content) => {
       await handle.writeFile(content);
     },
     closeHandle: (handle) => handle.close(),
-    writeFile: (file2, content) => writeFile2(file2, content),
+    writeFile: (file2, content) => writeFile2(file2, content, { mode: 384 }),
     link: (existing, newPath) => link(existing, newPath),
     rename: (from, to) => rename2(from, to),
     unlink: (file2) => unlink(file2),
@@ -23973,7 +24019,7 @@ var UnavailableReviewer = class {
 
 // src/adapters/artifacts.ts
 import { execFile } from "node:child_process";
-import { mkdir as mkdir2, readdir as readdir2, readFile, realpath, rm as rm2, rmdir, stat, writeFile as writeFile3 } from "node:fs/promises";
+import { mkdir as mkdir2, readdir as readdir2, readFile as readFile2, realpath, rm as rm2, rmdir, stat, writeFile as writeFile3 } from "node:fs/promises";
 import path4 from "node:path";
 var MAX_ARTIFACT_BYTES = 5 * 1024 * 1024;
 var IMAGE_TYPES = {
@@ -24014,7 +24060,7 @@ async function readArtifactFromWorkFolder(projectDir, requestedPath) {
   const { size } = await stat(file2);
   if (size > MAX_ARTIFACT_BYTES) throw new InvalidArtifact(`Artifact ${requestedPath} is ${size} bytes; the limit is ${MAX_ARTIFACT_BYTES}.`);
   if (await isGitIgnored(workFolder, relative)) throw new InvalidArtifact(`Artifact ${requestedPath} is ignored by git, so it may hold secrets.`);
-  return { relativePath: relative.split(path4.sep).join("/"), mediaType, bytes: await readFile(file2) };
+  return { relativePath: relative.split(path4.sep).join("/"), mediaType, bytes: await readFile2(file2) };
 }
 var artifactName = (relativePath) => relativePath.replace(/[^a-zA-Z0-9._-]/g, "_");
 var isArtifactName = (name) => name !== "" && name === artifactName(name) && name !== "." && name !== "..";
@@ -24035,7 +24081,7 @@ var FileArtifactStore = class {
   }
   async read(projectId, workItemId, name) {
     if (!isArtifactName(name) || !isArtifactName(workItemId)) return void 0;
-    return readFile(this.file(projectId, workItemId, name)).catch(() => void 0);
+    return readFile2(this.file(projectId, workItemId, name)).catch(() => void 0);
   }
   async list(projectId) {
     const root = path4.join(this.projectsRoot, projectId, "artifacts");
@@ -24056,7 +24102,7 @@ var FileArtifactStore = class {
 };
 
 // src/adapters/stores.ts
-import { appendFile, mkdir as mkdir3, open as open3, readdir as readdir3, readFile as readFile2, rename as rename3, rm as rm3, stat as stat2, writeFile as writeFile4 } from "node:fs/promises";
+import { appendFile, mkdir as mkdir3, open as open3, readdir as readdir3, readFile as readFile3, rename as rename3, rm as rm3, stat as stat2, writeFile as writeFile4 } from "node:fs/promises";
 import path5 from "node:path";
 var inTimeOrder = (events) => events.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
 var RENAME_ATTEMPTS = 5;
@@ -24107,7 +24153,7 @@ var JsonlStore = class {
     await this.appendQueueByProject.get(projectId);
     let jsonl;
     try {
-      jsonl = await readFile2(this.eventsFile(projectId), "utf8");
+      jsonl = await readFile3(this.eventsFile(projectId), "utf8");
     } catch (error62) {
       if (error62.code === "ENOENT") return [];
       throw error62;
@@ -24269,6 +24315,7 @@ var CannotServeProject = class extends Error {
 var START_POLL_MS = 150;
 var START_TIMEOUT_MS = 15e3;
 var STOP_TIMEOUT_MS = 1e4;
+var STOP_REQUEST_MS = 2e3;
 var UPGRADE_EXIT_WAIT_MS = 6e4;
 var AFTER_EXIT_GRACE_MS = 3e3;
 var FIRST_PROJECT_SERVER_VERSION = "0.3.0";
@@ -24297,9 +24344,28 @@ function serverCommandFor(version2, projectKeyOfServer) {
   if (reason) throw new CannotServeProject(reason);
   return { command: process.execPath, args: [...process.execArgv, ownCliCommand(), "daemon", "--key", projectKeyOfServer] };
 }
-async function pinnedVersion(key, place, env) {
+async function pinnedVersion(key, place, env, { strict = false } = {}) {
   const { writer, projectsRoot } = repositoryOptionsFromEnv(env);
-  return await RepositoryPublisher.forProject(projectsRoot, key, place, writer).readPin() ?? VERSION;
+  return await RepositoryPublisher.forProject(projectsRoot, key, place, writer).readPinWithoutLock({ strict }) ?? VERSION;
+}
+var isPathLike = (value) => value.startsWith(".") || path7.isAbsolute(value);
+var URL_FLAGS = /* @__PURE__ */ new Set(["--import", "--loader", "--experimental-loader"]);
+var PATH_FLAGS = /* @__PURE__ */ new Set(["--require", "-r", "--env-file"]);
+function nodeArgsFrom(args, from) {
+  const asUrl = (value) => isPathLike(value) ? pathToFileURL(path7.resolve(from, value)).href : /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : import.meta.resolve(value);
+  const asPath = (flag, value) => flag === "--env-file" || isPathLike(value) ? path7.resolve(from, value) : createRequire(path7.join(from, "noop.js")).resolve(value);
+  const resolved = [];
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (!arg.startsWith("-")) return [...resolved, ...args.slice(index)];
+    const [flag, inline] = arg.includes("=") ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)] : [arg, void 0];
+    const resolve = URL_FLAGS.has(flag) ? asUrl : PATH_FLAGS.has(flag) ? (value) => asPath(flag, value) : void 0;
+    if (!resolve) resolved.push(arg);
+    else if (inline !== void 0) resolved.push(`${flag}=${resolve(inline)}`);
+    else if (index + 1 < args.length) resolved.push(flag, resolve(args[++index]));
+    else resolved.push(arg);
+  }
+  return resolved;
 }
 async function findOrStartProjectServer(project, env = process.env, startCommand = serverCommandFor) {
   const running = await runningProjectServerOf(project.key, env);
@@ -24307,7 +24373,13 @@ async function findOrStartProjectServer(project, env = process.env, startCommand
   const version2 = await pinnedVersion(project.key, project.place, env);
   const { command, args } = startCommand(version2, project.key);
   if (running) await stopProjectServer(project.key, env, running.pid);
-  const server = spawn3(command, args, { detached: true, stdio: "ignore", windowsHide: true, env });
+  const server = spawn3(command, command === process.execPath ? nodeArgsFrom(args, process.cwd()) : args, {
+    cwd: os3.tmpdir(),
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+    env: { ...env, DRILLMASTER_HOME: drillmasterHome(env) }
+  });
   let ended;
   server.on("error", (error62) => ended = error62.message);
   server.on("exit", (code, signal) => ended = `it exited (${signal ?? `code ${code}`})`);
@@ -24346,13 +24418,30 @@ var processRuns = (pid) => {
     return error62.code === "EPERM";
   }
 };
+async function requestStop(info) {
+  let response;
+  try {
+    response = await fetch(`${info.url}/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: info.stopToken }), signal: AbortSignal.timeout(STOP_REQUEST_MS) });
+  } catch {
+    return "unreached";
+  }
+  const text = await response.text().catch(() => "");
+  return response.status === 202 ? "taken" : `${response.status} ${text}`.trim();
+}
 async function stopProjectServer(projectKeyOfServer, env = process.env, onlyPid, { exitWithinMs = STOP_TIMEOUT_MS, waitForSilent = false } = {}) {
   const deadline = Date.now() + exitWithinMs;
   const info = await readProjectServerInfo(projectKeyOfServer, env);
   if (!info || onlyPid !== void 0 && info.pid !== onlyPid) return { stopped: false, exited: true };
-  const answers = await runningProjectServer(projectKeyOfServer, env) !== void 0;
-  const stillStopping = !answers && processRuns(info.pid) && (onlyPid === info.pid || waitForSilent && process.platform !== "win32");
-  if (answers) {
+  const answersNow = async () => (await runningProjectServerOf(projectKeyOfServer, env))?.pid === info.pid;
+  const answers = await answersNow();
+  const token = typeof info.stopToken === "string" ? info.stopToken : void 0;
+  const stillStopping = !answers && processRuns(info.pid) && (onlyPid === info.pid || waitForSilent && (process.platform !== "win32" || token !== void 0));
+  let unreached = false;
+  if (answers && token !== void 0) {
+    const answer = await requestStop({ ...info, stopToken: token });
+    if (answer !== "taken" && answer !== "unreached") return { stopped: false, exited: false, pid: info.pid, refused: answer };
+    unreached = answer === "unreached";
+  } else if (answers) {
     try {
       process.kill(info.pid);
     } catch (error62) {
@@ -24360,7 +24449,10 @@ async function stopProjectServer(projectKeyOfServer, env = process.env, onlyPid,
     }
   }
   const stopped = answers || stillStopping;
-  if (stopped) while (Date.now() < deadline && processRuns(info.pid)) await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
+  while (stopped && Date.now() < deadline && processRuns(info.pid)) {
+    await new Promise((resolve) => setTimeout(resolve, START_POLL_MS));
+    if (unreached && token !== void 0 && await answersNow()) unreached = await requestStop({ ...info, stopToken: token }) !== "taken";
+  }
   const exited = !processRuns(info.pid);
   if (exited) await removeInfoFileOf(projectServerInfoFile(projectKeyOfServer, env), info.pid, nodeClaimPorts(projectKeyOfServer), process.pid);
   return { stopped, exited, pid: info.pid };
@@ -24370,16 +24462,19 @@ async function upgradeProject(projectDir, env = process.env, { exitWithinMs = UP
   if (!project) throw new CannotServeProject(`${projectDir} is not a Drillmaster project: it has no .drillmaster file.`);
   const { writer, projectsRoot } = repositoryOptionsFromEnv(env);
   const publisher = RepositoryPublisher.forProject(projectsRoot, project.key, project.place, writer);
-  const from = await publisher.readPin();
-  await publisher.checkPin(VERSION).catch((error62) => {
-    throw new CannotServeProject(`${error62 instanceof Error ? error62.message : String(error62)} This plugin is ${VERSION}: update it as the Drillmaster README says ("Upgrading").`);
+  const from = await publisher.checkPin(VERSION).catch((error62) => {
+    if (error62 instanceof RepositoryConflict) throw new CannotServeProject(`${error62.message} This plugin is ${VERSION}: update it as the Drillmaster README says ("Upgrading").`);
+    throw new CannotServeProject(`${error62 instanceof Error ? error62.message : String(error62)} Nothing moved.`);
   });
-  const { stopped, exited, pid } = await stopProjectServer(project.key, env, void 0, { exitWithinMs, waitForSilent: true });
-  if (stopped && !exited) {
-    throw new CannotServeProject(
-      `The project's server (pid ${pid}, named in ${projectServerInfoFile(project.key, env)}) has not exited; it may still be finishing its work (a publish, or measures being judged). Nothing moved. Run drillmaster upgrade again in a few minutes, with no Claude Code session open in this project: a session would start another server beside it. If pid ${pid} is not a Drillmaster server (one that crashed leaves its daemon.json, and another program may get its pid), remove that daemon.json and run it again.`
-    );
-  }
+  const infoFile = projectServerInfoFile(project.key, env);
+  const { stopped, exited, pid, refused } = await stopProjectServer(project.key, env, void 0, { exitWithinMs, waitForSilent: true });
+  if (refused !== void 0) throw new CannotServeProject(`The project's server (pid ${pid}, named in ${infoFile}) refused to stop: ${refused}. Nothing moved.`);
+  const notExited = (serverPid) => new CannotServeProject(
+    `The project's server (pid ${serverPid}, named in ${infoFile}) has not exited; it may still be finishing its work (a publish, or measures being judged). Nothing moved. Run drillmaster upgrade again in a few minutes, with no Claude Code session open in this project: a session would start another server beside it. If pid ${serverPid} is not a Drillmaster server (one that crashed leaves its daemon.json, and another program may get its pid), remove that daemon.json and run it again.`
+  );
+  if (stopped && !exited) throw notExited(pid);
+  const now = await readProjectServerInfo(project.key, env);
+  if (now && now.pid !== pid && processRuns(now.pid)) throw notExited(now.pid);
   await publisher.pushPin(VERSION);
   return { project, from: from ?? null, version: VERSION, stopped };
 }
@@ -24603,6 +24698,7 @@ export {
   cannotServeReason,
   serverCommandFor,
   pinnedVersion,
+  nodeArgsFrom,
   findOrStartProjectServer,
   stopProjectServer,
   upgradeProject

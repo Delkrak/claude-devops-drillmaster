@@ -58,6 +58,11 @@ upgrade --project <work folder>` also moves the pin, after stopping the project'
 waiting, up to a minute, until it has finished its work and exited. A server still busy then (judging
 measures, say) keeps the pin where it is: run the command again a few minutes later.
 
+A server crash, Task Manager or a shutdown can end a git command in the middle of its write, which
+leaves a lock file in the project's clone, and every later fetch there then fails. A pin move says
+so, and names the file: delete it while no Drillmaster server and no git runs for the project, and
+the next command works.
+
 ## Moving from devops-drillmaster
 
 Before 0.16.0 the plugin was `devops-drillmaster`, from the marketplace `claude-devops-drillmaster`

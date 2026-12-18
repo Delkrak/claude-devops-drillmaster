@@ -10,7 +10,7 @@ import { GitRepository } from '../../src/adapters/gitRepository.js'
 import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { workflowZero } from '../../src/core/workflow.js'
 import { projectServerInfoFile, runningProjectServerOf } from '../../src/projectLocator.js'
-import { CannotServeProject, findOrStartProjectServer, ownBuildServes, pinnedVersion, pinStanding, serverCommandFor, stopProjectServer, upgradeProject, type StartCommand } from '../../src/projectServer.js'
+import { CannotServeProject, findOrStartProjectServer, nodeArgsFrom, ownBuildServes, pinnedVersion, pinStanding, serverCommandFor, stopProjectServer, upgradeProject, type StartCommand } from '../../src/projectServer.js'
 import { VERSION } from '../../src/version.js'
 import { Drillmaster } from '../../src/app.js'
 import { fromSources, OBJECTIVE, pinByHand, tempDir, testPorts } from '../helpers.js'
@@ -141,8 +141,8 @@ async function removeLeftoversOf(pid: number) {
  * beside daemon.json. A server answers once it has linked daemon.json, a moment before its claim
  * removes its .tmp, and on Linux SIGTERM ends it at once until its stop handler is set, right after
  * the claim: so the stop waits for the claim to end, and is then graceful. The stop returns once the
- * process has exited, and a graceful stop removes all it wrote: on Linux and macOS the server
- * removes daemon.json itself; on Windows, where a stop ends it at once, stopProjectServer does.
+ * process has exited, and a graceful stop removes all it wrote: on every OS the server is asked to
+ * stop and removes daemon.json itself.
  */
 async function stopRealServer() {
   const running = await runningProjectServerOf(key, env)
@@ -733,5 +733,23 @@ describe('the pin read at a session start, which takes no lock', () => {
     expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: '0.3.0' })
     await rm(mainLock())
     expect(await upgradeProject(work, env)).toMatchObject({ from: '0.3.0', version: VERSION })
+  })
+})
+
+describe("the server's start in a neutral folder", () => {
+  it("resolves Node's loader and file flags against the folder it was started from", () => {
+    // The server's folder, as the tests run from it: bare specifiers resolve from there.
+    const from = SERVER_DIR
+    const args = nodeArgsFrom(['--import', 'tsx', '--import=./x.mjs', '--loader', './y.mjs', '-r', './z.cjs', '-r', 'tsx', '--env-file', '.env', '--no-warnings', '/abs/cli.js', 'daemon'], from)
+    expect(args[0]).toBe('--import')
+    // A bare specifier, as Node resolves it from this module's place, which the folder it ran in shares.
+    expect(args[1]).toMatch(/^file:\/\/.*tsx/)
+    expect(args[2]).toBe(`--import=${pathToFileURL(path.join(from, 'x.mjs')).href}`)
+    expect(args.slice(3, 5)).toEqual(['--loader', pathToFileURL(path.join(from, 'y.mjs')).href])
+    // --require and --env-file take paths, not URLs.
+    expect(args.slice(5, 7)).toEqual(['-r', path.join(from, 'z.cjs')])
+    expect(args[7]).toBe('-r')
+    expect(path.isAbsolute(args[8]!)).toBe(true)
+    expect(args.slice(9)).toEqual(['--env-file', path.join(from, '.env'), '--no-warnings', '/abs/cli.js', 'daemon'])
   })
 })
