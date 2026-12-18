@@ -103,6 +103,12 @@ const processRuns = (pid: number) => {
   }
 }
 
+/**
+ * Whether the child the test started has exited, by its own handle, within a moment: after the stop
+ * saw its pid gone, Windows may give that pid to a new process (a git the pin push starts) at once.
+ */
+const exitedBy = (exit: Promise<unknown>) => Promise.race([exit.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2_000))])
+
 /** Waits until no process has this pid, for at most `ms`; whether it is gone. */
 async function processGone(pid: number, ms = 15_000) {
   const deadline = Date.now() + ms
@@ -413,7 +419,7 @@ describe('a stop of the project\'s server waits until its process has exited', (
   it('waits for a server that finishes its work after the stop, and removes nothing until it exited', async () => {
     const server = await stoppingStandIn()
     expect(await stopProjectServer(key, env)).toEqual({ stopped: true, exited: true, pid: server.pid })
-    expect(processRuns(server.pid)).toBe(false)
+    expect(await exitedBy(server.exit)).toBe(true)
     // Asked, on every OS, and its own stop ran to the end: not ended by a signal, nor killed past a bound.
     expect(await server.markerLines()).toEqual(['stop requested', 'done'])
     expect(await server.exit).toEqual({ code: 0, signal: null })
@@ -490,7 +496,7 @@ describe('drillmaster upgrade', () => {
     // 5 s of work: far longer than a pin push takes, so a push that didn't wait would land first.
     const server = await stoppingStandIn({ workMs: 5_000, pinOf: place.url })
     expect(await upgradeProject(work, env)).toMatchObject({ from: '0.3.0', version: VERSION, stopped: true })
-    expect(processRuns(server.pid)).toBe(false)
+    expect(await exitedBy(server.exit)).toBe(true)
     expect(await server.markerLines()).toEqual(['stop requested', 'pin 0.3.0', 'done'])
     expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: VERSION })
   }, 60_000)
@@ -517,18 +523,23 @@ describe('drillmaster upgrade', () => {
 
   it('moves no pin when another server took the project over while it waited for the old one', async () => {
     await pin('0.3.0')
-    const server = await stoppingStandIn({ workMs: 3_000 })
-    // A session's hook starts a server during the wait: here, a stand-in that claims daemon.json.
+    // Its work outlasts the other's start, a node process that takes seconds under load.
+    const server = await stoppingStandIn({ workMs: 10_000 })
+    // A session's hook starts a server during the wait: here, a stand-in that claims daemon.json once
+    // the upgrade has asked the old one to stop (under load, the upgrade's pin check alone takes seconds).
     let other: Awaited<ReturnType<typeof stoppingStandIn>> | undefined
     const takeOver = (async () => {
-      await until(async () => (await runningProjectServerOf(key, env)) === undefined, 5_000)
+      if (!(await until(async () => (await server.markerLines()).includes('stop requested'), 50_000))) throw new Error('The upgrade never asked the old server to stop.')
       other = await stoppingStandIn({ workMs: 100 })
     })()
     try {
       await expect(upgradeProject(work, env)).rejects.toThrow(/no Claude Code session open in this project.*Nothing moved|Nothing moved.*no Claude Code session open/s)
       expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: '0.3.0' })
-    } finally {
       await takeOver
+    } finally {
+      await takeOver.catch(() => {})
+      // An upgrade that failed otherwise may have left it running: the test fails with its own error.
+      if (processRuns(server.pid)) server.standIn.kill('SIGKILL')
       await server.exit
       if (other) {
         expect(await stopProjectServer(key, env)).toMatchObject({ exited: true })
@@ -644,18 +655,22 @@ if (slow) appendFileSync(${JSON.stringify(files.log)}, 'served ' + Date.now() + 
   }, 90_000)
 
   it('starts no sync after a stop began, and lets the one running finish', async () => {
-    const server = await startRealServer({ ...withExt(env), DRILLMASTER_SYNC_INTERVAL_MS: '1000' })
+    // The server's own record of its sync ticks and its stop, in the order it ran them: the slow
+    // remote's clock can't tell, as under load a fetch a tick began before the stop reaches it late.
+    const syncLog = path.join(root.dir, `sync-${Date.now()}.log`)
+    const server = await startRealServer({ ...withExt(env), DRILLMASTER_SYNC_INTERVAL_MS: '1000', DRILLMASTER_TEST_SYNC_LOG: syncLog })
     const slow = await slowRemote(1_500)
     git(cloneOf(), 'remote', 'set-url', 'origin', slow.url)
     await sessionStart(server.url, 't15')
     await writeFile(slow.flag, '')
-    // A sync tick's fetch.
-    expect(await until(() => slow.count('started') > 0, 30_000)).toBe(true)
+    const record = () => (existsSync(syncLog) ? readFileSync(syncLog, 'utf8').split('\n').filter(Boolean) : [])
+    // A sync tick began and a fetch is held by the remote (the session start's own import may be the
+    // first to reach it; a tick's fetch then waits behind it or runs beside it).
+    expect(await until(() => record().includes('tick') && slow.count('started') > 0, 30_000)).toBe(true)
     expect((await postStop(server.url, JSON.stringify({ token: server.token }))).status).toBe(202)
-    const stopAt = Date.now()
     expect(await server.exit).toEqual({ code: 0, signal: null })
-    await new Promise((resolve) => setTimeout(resolve, 2_500))
-    expect(slow.lines().filter(([kind, at]) => kind === 'started' && Number(at) > stopAt + 200)).toEqual([])
+    expect(record().filter((line) => line === 'stop')).toEqual(['stop'])
+    expect(record().slice(record().indexOf('stop'))).toEqual(['stop'])
     expect(slow.count('served')).toBe(slow.count('started'))
     expect(await infoFilesNow()).toEqual([])
   }, 90_000)

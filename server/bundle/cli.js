@@ -219,7 +219,7 @@ import {
   workflowOfWorkItem,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-YQNAHMTU.js";
+} from "./chunk-JDW7TXID.js";
 import {
   VERSION,
   __commonJS,
@@ -232,7 +232,7 @@ import {
   requestJson,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-EHDEPNK7.js";
+} from "./chunk-7J7DCGYP.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -7461,6 +7461,7 @@ import { parseArgs } from "node:util";
 
 // src/daemon/main.ts
 import { randomBytes } from "node:crypto";
+import { appendFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path4 from "node:path";
 
@@ -13571,8 +13572,9 @@ var Drillmaster = class {
     });
   }
   /** Fetches what other machines pushed, for every project this server has seen, every `intervalMs`. */
-  syncRepositoriesEvery(intervalMs) {
+  syncRepositoriesEvery(intervalMs, onTick) {
     const timer = setInterval(() => {
+      onTick?.();
       for (const projectDir of this.projectDirsSeen) {
         this.runInBackground(async () => {
           const project2 = this.resolve(projectDir);
@@ -15460,7 +15462,10 @@ async function runDaemon(projectKeyOfServer, env = process.env) {
   }
   holdsClaim = true;
   if (env.DRILLMASTER_TEST_HOLD_AFTER_CLAIM_MS) await new Promise((resolve) => setTimeout(resolve, Number(env.DRILLMASTER_TEST_HOLD_AFTER_CLAIM_MS)));
-  const stopSyncing = app.syncRepositoriesEvery(Number(env.DRILLMASTER_SYNC_INTERVAL_MS) || REPOSITORY_SYNC_INTERVAL_MS);
+  const syncLog = env.DRILLMASTER_TEST_SYNC_LOG;
+  const noteForTest = (what) => syncLog && appendFileSync(syncLog, `${what}
+`);
+  const stopSyncing = app.syncRepositoriesEvery(Number(env.DRILLMASTER_SYNC_INTERVAL_MS) || REPOSITORY_SYNC_INTERVAL_MS, syncLog ? () => noteForTest("tick") : void 0);
   console.error(`Drillmaster ${VERSION} serves project ${projectKeyOfServer} at ${server.url}.`);
   let stopping = false;
   let stopWatching = () => {
@@ -15469,6 +15474,7 @@ async function runDaemon(projectKeyOfServer, env = process.env) {
     if (stopping) return;
     stopping = true;
     holdsClaim = false;
+    noteForTest("stop");
     stopSyncing();
     stopWatching();
     await server.close();

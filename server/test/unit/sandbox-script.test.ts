@@ -20,6 +20,8 @@ let root: Awaited<ReturnType<typeof tempDir>>
 let sandbox: string
 
 const run = (...args: string[]) => runWith({}, ...args)
+/** For a test that stops a real server through the script: its stop waits up to 30 s for the server's work. */
+const REAL_STOP_TEST_MS = 60_000
 const runWith = (env: NodeJS.ProcessEnv, ...args: string[]) => {
   try {
     return { out: execFileSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, ...env } }), failed: false }
@@ -197,7 +199,7 @@ describe('server/scripts/sandbox.mjs', () => {
     expect(doneStopping(pid)).toBe(true)
     expect(await answers(url)).toBe(false)
     expect(run('stop', sandbox).out).toContain("The sandbox's Drillmaster server isn't running.")
-  })
+  }, REAL_STOP_TEST_MS)
 
   describe('with a server still finishing its work', () => {
     let other: string
@@ -292,5 +294,5 @@ describe('server/scripts/sandbox.mjs', () => {
     expect(removed.out).toContain(`Removed the sandbox ${sandbox}.`)
     expect(existsSync(sandbox)).toBe(false)
     expect(await answers(url)).toBe(false)
-  })
+  }, REAL_STOP_TEST_MS)
 })

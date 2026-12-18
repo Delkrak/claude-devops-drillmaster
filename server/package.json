@@ -1,6 +1,6 @@
 {
   "name": "drillmaster",
-  "version": "0.28.0",
+  "version": "0.28.1",
   "description": "The Drillmaster server: stores work traces, work reports and the workflow, and runs the work gates, for the drillmaster Claude Code plugin.",
   "license": "MIT",
   "author": "delkrak",

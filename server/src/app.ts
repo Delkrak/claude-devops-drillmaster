@@ -1293,8 +1293,9 @@ export class Drillmaster {
   }
 
   /** Fetches what other machines pushed, for every project this server has seen, every `intervalMs`. */
-  syncRepositoriesEvery(intervalMs: number) {
+  syncRepositoriesEvery(intervalMs: number, onTick?: () => void) {
     const timer = setInterval(() => {
+      onTick?.()
       for (const projectDir of this.projectDirsSeen) {
         this.runInBackground(async () => {
           const project = this.resolve(projectDir)

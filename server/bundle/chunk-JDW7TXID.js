@@ -9,7 +9,7 @@ import {
   projectToServe,
   readProjectServerInfo,
   runningProjectServerOf
-} from "./chunk-EHDEPNK7.js";
+} from "./chunk-7J7DCGYP.js";
 
 // src/projectServer.ts
 import { spawn as spawn3 } from "node:child_process";
