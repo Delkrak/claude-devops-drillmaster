@@ -532,8 +532,9 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
 - 🟧 **Q8. Does a gate left waiting overnight count as working time?** Gemini: yes, while a session
   holds the item. Recommendation: yes, as Gemini's viewer expects; a stop (or switching items)
   pauses it, so a parked item does not count. Owner's waits stay visible in the records.
-- 🟧 **Q9. Where does the clock end after a crash with no stop?** Recommendation: at the item's
-  last event in that holding (a trace, a report, a verdict), not at the next take-up.
+- 🟧 **Q9. Where does the clock end after a crash with no stop?** Recommendation: at the holding
+  session's SessionEnd when there is one, else at its last own event on the item (its traces and
+  Drillmaster calls, not background records), not at the next take-up.
 - 🟧 **Q10. Where do replies and time go that are on no step?** Before the item's start the
   session is on no item: not counted, as #69 decided. After the last gate passed and before
   delivery, and after delivery: in the item's total only. Recommendation: as written; Gemini's
