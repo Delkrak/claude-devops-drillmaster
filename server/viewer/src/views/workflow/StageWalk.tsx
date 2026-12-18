@@ -438,7 +438,7 @@ export function StageStepsRows({
       {stage.steps.map((step, index) => {
         const spec = trackSpecs[index]!
         const kind = stopKindOf(step)
-        const stopTip = step.when ? `${STOP_TIPS[kind]}: ${hashCondition(step.when)}` : STOP_TIPS[kind]
+        const stopTip = step.when ? `${STOP_TIPS[kind]}: ${hashCondition(step.when, step.process.labels)}` : STOP_TIPS[kind]
         const waitingIds = new Set((step.waiting_here ?? []).map((item) => item.work_item_id))
         const active = step.here_now.filter((item) => !waitingIds.has(item.work_item_id))
         const isMain = spec.mode === 'main' || spec.mode === 'removed'
@@ -446,7 +446,7 @@ export function StageStepsRows({
         const isForkTop = spec.mode === 'alt-first' || spec.mode === 'alt-mid'
         const isBranch = spec.mode === 'alt-first' || spec.mode === 'alt-mid' || spec.mode === 'alt-last'
         const condTokens = conditionTokensOf(step, isBranch)
-        const condTip = step.when ? `only when ${hashCondition(step.when)}` : undefined
+        const condTip = step.when ? `only when ${hashCondition(step.when, step.process.labels)}` : undefined
         const stepPills = pillsOf(measures, step.marks ?? [], 'at this step', openItems)
         const openStep = onOpenStep ? () => onOpenStep(step) : undefined
 

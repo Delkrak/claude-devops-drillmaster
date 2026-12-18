@@ -883,9 +883,10 @@ export function stepMarksOf(step: ShownStep): string[] {
 
 function factsOf(process: StepProcess, coveredCondition?: string | null): { kind: FactKind; label: string; tip: string }[] {
   const facts: { kind: FactKind; label: string; tip: string }[] = []
-  const extraLabels = coveredCondition
-    ? process.labels.filter((label) => !new RegExp(`(?<![\\w])${label.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\w)`).test(coveredCondition))
-    : process.labels
+  // The condition is in the server's words, which write a label `user_visible` as "user visible".
+  const named = (condition: string, name: string) =>
+    [name, name.replace(/[_-]+/g, ' ')].some((form) => new RegExp(`(?<![\\w])${form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\w)`).test(condition))
+  const extraLabels = coveredCondition ? process.labels.filter((label) => !named(coveredCondition, label.name)) : process.labels
   if (extraLabels.length) {
     const names = extraLabels.map((label) => hashLabel(label.name)).join(', ')
     facts.push({ kind: 'label', label: names, tip: readsLabelsTip(extraLabels) })
@@ -952,9 +953,9 @@ function ruleEntriesOf(process: StepProcess, before: StepProcess | null): RuleEn
   return entries
 }
 
-function gateSummary(gate: StepProcess['gate'], when: string | null): string {
+function gateSummary(gate: StepProcess['gate'], when: string | null, labels: StepProcess['labels']): string {
   const base = STOP_TIPS[stopKindOf(gate, when)]
-  return when ? `${base} (only when ${hashCondition(when)})` : base
+  return when ? `${base} (only when ${hashCondition(when, labels)})` : base
 }
 
 function skipSummary(skippable: StepProcess['skippable']): string {
@@ -970,7 +971,7 @@ function stepMetaDiffsOf(step: ShownStep): StepMetaDiff[] {
     diffs.push({ label: 'Name', was: before.name, now: step.name })
   }
   if (before.gate !== step.gate || before.when !== step.process.when) {
-    diffs.push({ label: 'Gate', was: gateSummary(before.gate, before.when), now: gateSummary(step.gate, step.process.when) })
+    diffs.push({ label: 'Gate', was: gateSummary(before.gate, before.when, before.labels), now: gateSummary(step.gate, step.process.when, step.process.labels) })
   }
   if (before.skippable !== step.process.skippable) {
     diffs.push({ label: 'Skippable', was: skipSummary(before.skippable), now: skipSummary(step.process.skippable) })
@@ -1623,6 +1624,8 @@ export function StageSteps({
   const stageGuids = steps.map((step) => step.guid)
   const allOpen = stageGuids.length > 0 && stageGuids.every((guid) => openSteps.has(guid))
   const stageWas = stage.mark === 'changed' ? stage.was ?? null : null
+  // A step's labels include those its stage's condition reads.
+  const stageLabels = steps.flatMap((step) => step.process.labels)
   const stageNameChanged = Boolean(stageWas && stageWas.name !== stage.name)
   const stagePurposeChanged = Boolean(stageWas && stageWas.purpose !== stage.purpose)
   const stageWhenChanged = Boolean(stageWas && stageWas.when !== stage.when)
@@ -1670,18 +1673,18 @@ export function StageSteps({
             (stage.purpose || stage.when) && (
               <p {...stylex.props(styles.stagePurpose)} data-testid="stage-purpose">
                 {stage.purpose && <InlineMarkdown text={stage.purpose} allowLinks highlight={highlight} />}
-                {stage.when && !stageWhenChanged && <span {...stylex.props(styles.stageWhen)}> Only when {hashCondition(stage.when)}.</span>}
+                {stage.when && !stageWhenChanged && <span {...stylex.props(styles.stageWhen)}> Only when {hashCondition(stage.when, stageLabels)}.</span>}
               </p>
             )
           )}
           {stageWhenChanged && stageWas && (
             <div {...stylex.props(styles.metaDiffRow)} data-testid="stage-diff">
               <span {...stylex.props(styles.metaDiffLabel)}>Condition</span>
-              <span {...stylex.props(styles.metaDiffOld)}>{stageWas.when ? `only when ${hashCondition(stageWas.when)}` : 'always'}</span>
+              <span {...stylex.props(styles.metaDiffOld)}>{stageWas.when ? `only when ${hashCondition(stageWas.when, stageLabels)}` : 'always'}</span>
               <span {...stylex.props(styles.metaDiffArrow)} aria-hidden>
                 →
               </span>
-              <span {...stylex.props(styles.metaDiffNew)}>{stage.when ? `only when ${hashCondition(stage.when)}` : 'always'}</span>
+              <span {...stylex.props(styles.metaDiffNew)}>{stage.when ? `only when ${hashCondition(stage.when, stageLabels)}` : 'always'}</span>
             </div>
           )}
         </div>
@@ -1846,6 +1849,7 @@ function StepRow({
                   tip={step.process.labels.length ? readsLabelsTip(step.process.labels) : undefined}
                   highlight={highlight}
                   size="md"
+                  testId="step-note"
                 />
               )}
               {marks.map((label) => (

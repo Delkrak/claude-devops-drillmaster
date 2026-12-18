@@ -159,6 +159,8 @@ if (waiting) {
           ]
         : []),
     ]
+    const visitedGuids = [...new Set(events.filter((e) => e.work_item_id === wid && typeof e.step_guid === 'string' && e.step_guid).map((e) => e.step_guid))]
+    const partStepGuid = visitedGuids[visitedGuids.length - 1] ?? null
     events.push(
       mk({
         type: 'tokens_used',
@@ -166,7 +168,7 @@ if (waiting) {
         transcript: 'session',
         read: { from: 0, offset: 3000 + idx * 400, inode: 10 + idx, size: 3000 + idx * 400 },
         work_item_id: wid,
-        parts: [{ work_item_id: wid, closed: false, first_at: started.at, last_at: tAt, usage }],
+        parts: [{ work_item_id: wid, closed: false, step_guid: partStepGuid, first_at: started.at, last_at: tAt, usage }],
       }),
     )
     if (idx % 2 === 0) {
@@ -175,6 +177,7 @@ if (waiting) {
           type: 'reviewer_used',
           kind: 'gate',
           work_item_ids: [wid],
+          step_guid: partStepGuid,
           usage: [
             {
               model: 'claude-sonnet-5-5',
@@ -196,52 +199,87 @@ if (waiting) {
   })
 }
 
-// Seed realistic 0.26.0 token usage + reviewer calls for every delivered fixture item (#1-#8)
-// so Work Item detail, Measures, and Work Items list all show realistic pricing in dev preview.
+// Seed realistic 0.27.0 token usage + reviewer calls for every delivered fixture item (#1-#8)
+// so Work Item detail, Measures, and Work Items list all show realistic per-step pricing in dev preview.
 const fixtureStarts = events.filter((event) => event.type === 'work_item_started' && !event.work_item_id.startsWith('wi_demo_'))
 fixtureStarts.forEach((started, idx) => {
-  started.drillmaster_version = '0.26.0'
+  started.drillmaster_version = '0.27.0'
   const wid = started.work_item_id
   const delivered = events.find((event) => event.type === 'work_item_delivered' && event.work_item_id === wid)
   const closeAt = delivered?.at ?? started.at
   const afterAt = new Date(Date.parse(closeAt) + 95_000).toISOString()
   const scale = 0.65 + ((idx * 5 + 2) % 9) * 0.12
+  const visitedGuids = [...new Set(events.filter((e) => e.work_item_id === wid && typeof e.step_guid === 'string' && e.step_guid).map((e) => e.step_guid))]
+  const stepParts =
+    visitedGuids.length > 0
+      ? visitedGuids.map((stepGuid, sIdx) => {
+          const share = (1 + ((sIdx + idx) % 3) * 0.45) / visitedGuids.length
+          return {
+            work_item_id: wid,
+            closed: false,
+            step_guid: stepGuid,
+            first_at: started.at,
+            last_at: closeAt,
+            usage: [
+              {
+                model: 'claude-opus-5-5',
+                speed: 'standard',
+                replies: Math.max(1, Math.round(9 * scale * share)),
+                input: Math.round(1900 * scale * share),
+                output: Math.round(9600 * scale * share),
+                cache_read: Math.round(265_000 * scale * share),
+                cache_write_5m: Math.round(24_000 * scale * share),
+                cache_write_1h: 0,
+                web_search_requests: 0,
+              },
+              ...(sIdx % 2 === 0
+                ? [
+                    {
+                      model: 'claude-haiku-5-5',
+                      speed: 'standard',
+                      replies: Math.max(1, Math.round(3 * scale * share)),
+                      input: Math.round(780 * scale * share),
+                      output: Math.round(1320 * scale * share),
+                      cache_read: Math.round(31_000 * scale * share),
+                      cache_write_5m: Math.round(3_600 * scale * share),
+                      cache_write_1h: 0,
+                      web_search_requests: 0,
+                    },
+                  ]
+                : []),
+            ],
+          }
+        })
+      : [
+          {
+            work_item_id: wid,
+            closed: false,
+            step_guid: null,
+            first_at: started.at,
+            last_at: closeAt,
+            usage: [
+              {
+                model: 'claude-opus-5-5',
+                speed: 'standard',
+                replies: Math.max(4, Math.round(9 * scale)),
+                input: Math.round(1900 * scale),
+                output: Math.round(9600 * scale),
+                cache_read: Math.round(265_000 * scale),
+                cache_write_5m: Math.round(24_000 * scale),
+                cache_write_1h: 0,
+                web_search_requests: 0,
+              },
+            ],
+          },
+        ]
   const parts = [
-    {
-      work_item_id: wid,
-      closed: false,
-      first_at: started.at,
-      last_at: closeAt,
-      usage: [
-        {
-          model: 'claude-opus-5-5',
-          speed: 'standard',
-          replies: Math.max(4, Math.round(9 * scale)),
-          input: Math.round(1900 * scale),
-          output: Math.round(9600 * scale),
-          cache_read: Math.round(265_000 * scale),
-          cache_write_5m: Math.round(24_000 * scale),
-          cache_write_1h: 0,
-          web_search_requests: 0,
-        },
-        {
-          model: 'claude-haiku-5-5',
-          speed: 'standard',
-          replies: Math.max(2, Math.round(3 * scale)),
-          input: Math.round(780 * scale),
-          output: Math.round(1320 * scale),
-          cache_read: Math.round(31_000 * scale),
-          cache_write_5m: Math.round(3_600 * scale),
-          cache_write_1h: 0,
-          web_search_requests: 0,
-        },
-      ],
-    },
+    ...stepParts,
     ...(idx === fixtureStarts.length - 1
       ? [
           {
             work_item_id: wid,
             closed: true,
+            step_guid: null,
             first_at: afterAt,
             last_at: afterAt,
             usage: [
@@ -251,6 +289,7 @@ fixtureStarts.forEach((started, idx) => {
         ]
       : []),
   ]
+  const gateStepGuid = visitedGuids[visitedGuids.length - 1] ?? null
   events.push(
     {
       id: `demo_tokens_${idx + 1}_agent`,
@@ -268,6 +307,7 @@ fixtureStarts.forEach((started, idx) => {
       type: 'reviewer_used',
       kind: 'gate',
       work_item_ids: [wid],
+      step_guid: gateStepGuid,
       usage: [
         {
           model: 'claude-sonnet-5-5',
@@ -290,6 +330,7 @@ fixtureStarts.forEach((started, idx) => {
       type: 'reviewer_used',
       kind: 'measures',
       work_item_ids: [wid],
+      step_guid: null,
       usage: [
         {
           model: 'claude-haiku-5-5',

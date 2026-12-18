@@ -24,6 +24,8 @@ export interface PipelineStepItem {
   if: string | null
   when: string | null
   alternative: { input: string; value: string } | null
+  /** The labels its condition reads, so its words tag `user visible` as `#user_visible`. */
+  labels?: readonly { name: string }[]
   /** Work-item progression state. Omit on Overview (always lit). */
   status?: 'passed' | 'skipped' | 'here' | 'ahead'
   statusNote?: { text: string; tone?: 'dim' | 'sand' } | null
@@ -775,13 +777,13 @@ export function PipelineBoard({
             {stage.steps.map((step, index) => {
               const spec = trackSpecs[index]!
               const kind = stopKindOf(step)
-              const stopTip = step.when ? `${STOP_TIPS[kind]}: ${hashCondition(step.when)}` : STOP_TIPS[kind]
+              const stopTip = step.when ? `${STOP_TIPS[kind]}: ${hashCondition(step.when, step.labels)}` : STOP_TIPS[kind]
               const isMain = spec.mode === 'main' || spec.mode === 'removed'
               const isSiding = spec.mode === 'siding'
               const isForkTop = spec.mode === 'alt-first' || spec.mode === 'alt-mid'
               const isBranch = spec.mode === 'alt-first' || spec.mode === 'alt-mid' || spec.mode === 'alt-last'
               const condTokens = conditionTokensOf(step, isBranch)
-              const condTip = step.when ? `only when ${hashCondition(step.when)}` : undefined
+              const condTip = step.when ? `only when ${hashCondition(step.when, step.labels)}` : undefined
               const isSkipped = step.status === 'skipped'
               const isAhead = step.status === 'ahead'
 

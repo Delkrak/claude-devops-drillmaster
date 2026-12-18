@@ -1,4 +1,4 @@
-import type { TokenLine, TokenTotals } from '../types'
+import type { TokenLine, TokenTotals } from '../types.js'
 
 /** A token count in words: "812 tokens", "12.3k tokens", "1.2M tokens" (issue #69). */
 export const tokensInWords = (tokens: number) =>

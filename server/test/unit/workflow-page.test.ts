@@ -306,6 +306,37 @@ describe("every step's process and rules, and the workflow after the staged chan
     expect(removed).toMatchObject({ key_pattern: 'KEE-\\d+', after: { key_pattern: null } })
   })
 
+  it("lists the workflow's measures, shown and hidden, and marks those a staged change adds, changes or takes out", () => {
+    const retries = { name: 'retries', short: 'R', color: 'sky', definition: 'Agent ran the same command again.', show: false }
+    const friction = { name: 'policy friction', short: 'PF', color: 'orange', definition: 'Owner caught what a rule should have caught.', show: true }
+    const withMeasures = { ...init, workflow: migrateWorkflow({ ...WORKFLOW, measures: [retries, friction] } as never) } as DrillmasterEvent
+    const now = workflowPageView([withMeasures])!.workflow_measures
+    expect(now.slice(0, 2)).toEqual([retries, friction])
+    const page = workflowPageView([
+      withMeasures,
+      staged('s1', null, 'measure lint', [
+        { op: 'add_measure', measure: { name: 'lint misses', short: 'LM', color: 'sky', definition: 'Owner caught a lint error.', show: true } },
+        { op: 'change_measure', measure: 'retries', show: true },
+        { op: 'remove_measure', measure: 'policy friction' },
+      ]),
+    ])!
+    expect(page.workflow_measures).toEqual(now)
+    const after = (name: string) => page.after!.workflow_measures.find((measure) => measure.name === name)
+    expect(after('retries')).toEqual({ ...retries, show: true, mark: 'changed', was: retries })
+    expect(after('lint misses')).toEqual({ name: 'lint misses', short: 'LM', color: 'sky', definition: 'Owner caught a lint error.', show: true, mark: 'new', was: null })
+    expect(after('policy friction')).toBeUndefined()
+    // A measure the change leaves alone carries no mark.
+    expect(page.after!.workflow_measures.filter((measure) => measure.mark === null).map((measure) => measure.name)).toEqual(now.slice(2).map((measure) => measure.name))
+    expect(page.after!.removed_measures).toEqual([friction])
+  })
+
+  it('gives a changed stage its fields as they are now, and no others', () => {
+    const page = workflowPageView([init, staged('s1', null, 'rename build', [{ op: 'change_stage', stage: '1', name: 'make', purpose: 'it is made' }])])!
+    expect(page.after!.stages[0]).toMatchObject({ name: 'make', purpose: 'it is made', mark: 'changed', was: { name: 'build', purpose: 'it works', when: null } })
+    const untouched = workflowPageView([init, staged('s1', null, 'test twice', [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }])])!
+    expect(untouched.after!.stages[0]).toMatchObject({ mark: null, was: null })
+  })
+
   it("names a waiting edit of one change as the patch it is (issue #39)", () => {
     const first = staged('s1', null, 'lint first', [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }])
     const asked = { id: 'a1', at: '2026-11-20T09:05:00Z', type: 'stage_asked', staging: { action: 'amend', n: 1, purpose: 'Owner fixed lint' }, key: 'amend-1-x', ask: 'Do you want to change the staged change "lint first": its purpose?', on_version: '1.0.0' } as DrillmasterEvent

@@ -296,6 +296,7 @@ export function Overview({
           if: step.if,
           when: step.when,
           alternative: step.alternative,
+          labels: step.process.labels,
           onClick: onOpenStep ? () => onOpenStep(stage, step) : undefined,
           leftBadges: (
             <>

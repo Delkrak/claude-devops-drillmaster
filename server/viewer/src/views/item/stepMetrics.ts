@@ -2,8 +2,8 @@
 // Reads canonical backend fields (`working_seconds`, `cost`, `tokens`) automatically once populated;
 // until then, provides a clean frontend preview estimate from timestamps and item token totals.
 
-import type { ProjectTokens, WorkflowPage, WorkItemPage, WorkItemPageStep } from '../../types'
-import { costInWords } from '../tokenWords'
+import type { ProjectTokens, WorkflowPage, WorkItemPage, WorkItemPageStep } from '../../types.js'
+import { costInWords } from '../tokenWords.js'
 
 export interface StepMetric {
   workingSeconds: number | null
@@ -154,7 +154,7 @@ export function itemMetricsOf(page: WorkItemPage): ItemMetrics {
       let stepCost: number | null = null
       let costEstimated = false
       if (hasBackendStepCost) {
-        stepCost = step.cost ?? null
+        stepCost = step.cost != null && step.cost > 0 ? step.cost : null
       } else if (!skippedOrAhead && itemKnownCost !== null && itemKnownCost > 0) {
         costEstimated = true
         if (totalStepSecs > 0 && stepTime !== null && stepTime > 0) {
@@ -183,7 +183,7 @@ export function itemMetricsOf(page: WorkItemPage): ItemMetrics {
       anyTime = true
     }
 
-    const resolvedStageCost = hasBackendStepCost ? (stage.cost ?? null) : stageHasCost ? stageCostSum : null
+    const resolvedStageCost = hasBackendStepCost ? (stage.cost != null && stage.cost > 0 ? stage.cost : null) : stageHasCost ? stageCostSum : null
     byStage.set(stage.guid, {
       workingSeconds: resolvedStageSeconds !== null && resolvedStageSeconds > 0 ? resolvedStageSeconds : null,
       cost: resolvedStageCost,

@@ -20,16 +20,17 @@ export const hashLabelList = (csv: string | null): string | null => {
   return parts.length > 0 ? parts.join(', ') : null
 }
 
-/** Prefix label names inside a plain-word condition (`"bug"`, `"not bug"`, `"if bug and user_visible"`) with `#`. */
+/**
+ * Prefix label names inside a plain-word condition (`"bug"`, `"not bug"`, `"if bug and user_visible"`) with `#`.
+ * The server words a label `user_visible` as "user visible": given the labels, that reads `#user_visible` again.
+ */
 export function hashCondition(expr: string, knownLabels?: readonly { name: string }[]): string {
   if (knownLabels && knownLabels.length > 0) {
-    const names = [...new Set(knownLabels.map((l) => l.name).filter(Boolean))].sort((a, b) => b.length - a.length)
-    let out = expr
-    for (const name of names) {
-      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      out = out.replace(new RegExp(`(?<![#\\w])${escaped}(?!\\w)`, 'g'), `#${name}`)
-    }
-    return out
+    const forms = [...new Set(knownLabels.map((l) => l.name).filter(Boolean))].flatMap((name) => [...new Set([name, name.replace(/[_-]+/g, ' ')])].map((form) => ({ form, name })))
+    const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const pattern = new RegExp(`(?<![#\\w])(${forms.sort((a, b) => b.form.length - a.form.length).map(({ form }) => escape(form)).join('|')})(?!\\w)`, 'g')
+    const nameOf = new Map(forms.map(({ form, name }) => [form, name]))
+    return expr.replace(pattern, (form) => `#${nameOf.get(form)!}`)
   }
   return expr.replace(/(?<![#\w])([A-Za-z_][A-Za-z0-9_-]*)(?!\w)/g, (word) =>
     CONDITION_KEYWORDS.has(word.toLowerCase()) ? word : `#${word}`,
