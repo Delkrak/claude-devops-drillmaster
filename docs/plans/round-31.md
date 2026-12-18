@@ -452,7 +452,8 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
     condition skip is recorded gets those seconds.
   - Past the last step (`done`, `next.stage` null) until delivery: counted on the item's last
     step (Owner, Q10). The last step is the one whose passing verdict or skip ended the route;
-    for an abandoned item, the step it stopped at.
+    for an abandoned item, the step it stopped at, or its last passed or skipped step when it was
+    abandoned past the last step (`stage` and `step` null).
   - Rolled up per step (revisits included), per stage (the sum of its steps), and for the item,
     in whole seconds: `working_seconds`. Computed from the events alone, so it holds for every
     item, old ones included.
@@ -479,7 +480,10 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
     past the last step and after delivery or abandon (Owner, Q10): Agent's replies then
     (`step_guid: null`, or `closed`) and Drillmaster's measures judgement. What stays on no step,
     in the item total only: a start's labels check, and Owner-words reviews (one booked to two
-    items stays unplaced on both). The item total is the sum over its steps plus those. `tokens` is the sum of every kind of token (`totalsOf`);
+    items stays unplaced on both). The item total is the sum over its steps plus those. That total
+    includes Agent's replies after delivery, which the measures (`agent_tokens_per_item`) and
+    `itemTokensView.agent` leave out (#69, Owner's Q1 there): a page's sum over steps can exceed
+    the measure's value. Both are right; neither is changed to match the other. `tokens` is the sum of every kind of token (`totalsOf`);
     `cost` the list-price cost as #69 defines it, null when any model's price is unknown.
 - 🟧 **D22. The `WorkItemPage` contract, additive** (`server/src/core/workItemPage.ts`, the server
   side of the viewer's page; Gemini's viewer reads these exact names):
