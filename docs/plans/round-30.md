@@ -406,7 +406,7 @@ The design, in layers:
 - 🟩 What still ends a server at once:
   - `stopOwnServer` in `findOrStartProjectServer`, which ends a server this start launched that
     lost the race and has not claimed the project, so has not written to the clone.
-    🟧 Found in verification: under load it can be inside its claim, with its `.tmp` written, which
+    🟩 Found in verification: under load it can be inside its claim, with its `.tmp` written, which
     it then leaves beside `daemon.json` (a later claim removes it once a minute old). The start now
     waits up to 5 s for it to exit and removes that process's own claim files (`.tmp`, `.stale`,
     probes; never `daemon.json`, nothing while the pid runs): `removeOwnFilesOf` in `claim.ts`.
@@ -583,9 +583,11 @@ holds writes, and how to move it", gets no `systemMessage`.
     and D5g; T12 and D5f
     (`scripts/sandbox.mjs`); T6. Then the bundle again.
 4c. 🟩 D6 in `server/src/app.ts` and `scripts/hook.mjs` (T8 first).
-5. 🟥 D4, `npm run typecheck`, `npm test`, `npm run bundle`; this plan's row in
+5. 🟩 D4, `npm run typecheck`, `npm test`, `npm run bundle`; this plan's row in
    `docs/plans/README.md` follows the status.
-6. 🟧 Verification, then the PR against main, with a test guide and a sandbox.
+6. 🟩 Verification, then the PR against main (#75, merged), with a test guide and a sandbox.
+7. 🟩 The tests verification found holding only on a quiet machine, in a follow-up PR (0.27.1):
+   see "What verification found" below.
 
 ## Tests
 
@@ -751,25 +753,69 @@ and keeps itself alive with a `setInterval`, so it exits only when it chooses to
 
 This replaces the earlier verification items (5 and 5 runs, the console-window check).
 
-- 🟧 `npm run typecheck`, `npm test`, `npm run bundle`; `npm run test:viewer` is not needed, as the
+- 🟩 `npm run typecheck`, `npm test`, `npm run bundle`; `npm run test:viewer` is not needed, as the
   viewer does not change.
-- 🟧 The proofs of the fixes, on this machine (Windows), under 16 busy loops:
+- 🟩 The proofs of the fixes, on this machine (Windows), under 16 busy loops:
   - the shim test's cause (a killed server's git leaving a lock): the shim tests no longer kill a
     server (`:143` and `:200` become stops), and T6 shows a stop lets the server's git finish;
   - no suspended git left behind: T10;
   - the probe again, run against this build: 300 stops of a real server in the middle of a fetch,
     no lock left and every next fetch works.
-- 🟧 No regression (these runs cannot prove the shim fix by its failure rate: before the fix it
+- 🟩 No regression (these runs cannot prove the shim fix by its failure rate: before the fix it
   failed 1 in 3 runs, then 0 in 14 under the same busy loops): 10 full `npm test` runs without
   load and 10 under 16 busy loops, each counted with its failures, the shim upgrade tests' times
   named apart (their margin to 60 s, the MCP client's own timeout); the sandbox script's test file
   10 times in a row; after every run, no git process left whose parent is gone (T10's check over
   the machine's git processes started since the run began). Other build sessions on this machine
   are named in the result.
-- 🟧 CI: ubuntu-latest must show T1 to T4, T9, T15 and T16 ran there (not skipped) and passed;
+- 🟩 CI: ubuntu-latest must show T1 to T4, T9, T15 and T16 ran there (not skipped) and passed;
   windows-latest the same for T1 to T4, T6, T7, T9, T10, T13 and T15. WSL here has no Node, and
   this round installs none.
 - 🟧 A sandbox (`server/scripts/sandbox.mjs`, `--reviewer claude`) on this build, and a test guide:
   run `/drillmaster:upgrade` from a pin behind and see the server stop and the pin move; stop the
   sandbox's server while it imports and see it finish and go; put a lock file in its clone and see
   a pin move name it.
+
+### What verification found
+
+- 🟩 Without load: 10 full runs on ec04edd, then 5 on the follow-up, every one 1057 passed and 6
+  skipped. The sandbox script's test file 10 times in a row, 13 of 13 each time.
+- 🟩 The probe: 300 stops of a real bundled server in the middle of a fetch, under 16 busy loops:
+  every stop waited for the exit, no lock left, every next fetch worked.
+- 🟩 CI on ec04edd (#75's head): green on ubuntu-latest and windows-latest; on ubuntu the stop
+  tests ran, SIGTERM's (T16) among them.
+- 🟩 Under 16 busy loops, main (6f39a72) and this build alternating, 5 runs each: main failed 2 to
+  16 tests a run, this build 0 to 11, most of them the same tests on both sides (the local buffer,
+  old history, project log, git repository, viewer opening and session notice tests, by timeouts).
+  So most failures under that load come from the busy machine, not from this round. The ones only
+  this build showed, each traced to its cause:
+  - 🟩 A start that ends its own server because another answered left that server's
+    `daemon.json.<pid>.tmp` (fixed in #75: `removeOwnFilesOf`).
+  - 🟩 The shim test's stop waited 10 s (fixed in #75: 60 s, as the upgrade).
+  - 🟩 "starts no sync after a stop began" judged by the slow remote's clock, and under load a
+    fetch a tick began before the stop reaches it late; and the fetch it waited for was sometimes
+    the session start's own import, with no tick yet. Now, as T15 said, through a seam: the
+    server writes each sync tick and its stop, in order, to `DRILLMASTER_TEST_SYNC_LOG`
+    (test-only), and the test waits for a tick before the stop and finds none after it.
+  - 🟩 "moves no pin when another server took the project over" raced itself: under load the
+    upgrade's pin check takes seconds, the other stand-in took `daemon.json` over before the old
+    one was asked to stop, the upgrade stopped the newcomer, and the teardown waited for the old
+    one for good (60 s timeout). The other now starts once the old one logged the stop request,
+    the old one's work (10 s) outlasts that start, and a failed upgrade ends the old one.
+  - 🟩 The sandbox tests that stop a real server through the script had vitest's 20 s, under the
+    script's own 30 s wait: 60 s now.
+  - 🟩 Found once without load, after merging main: "pushes the pin only once the old server has
+    finished its work and exited" found the stand-in's pid running after the upgrade, whose stop
+    had seen it gone: Windows gave the freed pid to a new process (a git of the pin push). The
+    two checks that a stand-in has exited now ask its own child handle, not its pid.
+  - 🟩 Not reproduced: "fails within seconds when the started server exits" took 15 and 19 s (8 s
+    allowed) in 2 of 31 runs under load, the two heaviest (its neighbours 3 to 6 times slower
+    than usual). Timed in 8 more full runs under 16 and 24 loops: the pin read, the spawn and the
+    exit took under a second each, the test 3.5 to 4.6 s, and no poll of the start's loop was
+    slow. The test is unchanged; the times are kept here.
+- 🟩 The follow-up's three fixes, 8 runs in a row under load: each passed every time. Full runs
+  under 16 loops on the follow-up: 4 runs, 0 to 15 failed, every failing test one that main also
+  fails under load or one with the same timing pressure on main (its sandbox creation, its
+  daemon.json take-over within the start's 15 s).
+- 🟩 The follow-up with main merged in (0.27.1): the project-server test file 5 times in a row and
+  the full suite twice after the pid fix, every run passing (36 and 1213, 1 and 6 skipped).

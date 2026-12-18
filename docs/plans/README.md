@@ -33,5 +33,5 @@ phase's commit when the phase is done, and the status below follows.
 | 27 | [round-27.md](round-27.md): measures per workflow version, a lighter retrospective and short post mortems (issue #66) | built, in review (0.24.0) | |
 | 28 | [round-28.md](round-28.md): the Drillmaster repository is the only store; the local log buffers what isn't pushed yet (issue #68) | built, PR against main (0.25.0) | |
 | 29 | [round-29.md](round-29.md): token usage and cost per work item, for Agent and for Drillmaster (issue #69) | built (0.26.0), PR against #68's branch | |
-| 30 | [round-30.md](round-30.md): every stop is the server's own and waits for it to exit; a lock a killed git left is repaired; the pin notice is kept (follow-ups to PR #70) | built, PR #75; D5 revised after building, in review (0.26.1) | |
+| 30 | [round-30.md](round-30.md): every stop is the server's own and waits for it to exit; a lock a killed git left is named (its repair is issue #76); the pin notice is kept (follow-ups to PR #70) | merged, PR #75 (0.26.1); tests that held only on a quiet machine, follow-up PR (0.27.1) | |
 | 31 | [round-31.md](round-31.md): everything Drillmaster records can be queried by Agent, for the retrospective (issue #74) and working time and tokens per step | built (0.27.0), PR stacked on #75 | |

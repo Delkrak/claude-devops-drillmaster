@@ -103,6 +103,12 @@ const processRuns = (pid: number) => {
   }
 }
 
+/**
+ * Whether the child the test started has exited, by its own handle, within a moment: after the stop
+ * saw its pid gone, Windows may give that pid to a new process (a git the pin push starts) at once.
+ */
+const exitedBy = (exit: Promise<unknown>) => Promise.race([exit.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2_000))])
+
 /** Waits until no process has this pid, for at most `ms`; whether it is gone. */
 async function processGone(pid: number, ms = 15_000) {
   const deadline = Date.now() + ms
@@ -413,7 +419,7 @@ describe('a stop of the project\'s server waits until its process has exited', (
   it('waits for a server that finishes its work after the stop, and removes nothing until it exited', async () => {
     const server = await stoppingStandIn()
     expect(await stopProjectServer(key, env)).toEqual({ stopped: true, exited: true, pid: server.pid })
-    expect(processRuns(server.pid)).toBe(false)
+    expect(await exitedBy(server.exit)).toBe(true)
     // Asked, on every OS, and its own stop ran to the end: not ended by a signal, nor killed past a bound.
     expect(await server.markerLines()).toEqual(['stop requested', 'done'])
     expect(await server.exit).toEqual({ code: 0, signal: null })
@@ -490,7 +496,7 @@ describe('drillmaster upgrade', () => {
     // 5 s of work: far longer than a pin push takes, so a push that didn't wait would land first.
     const server = await stoppingStandIn({ workMs: 5_000, pinOf: place.url })
     expect(await upgradeProject(work, env)).toMatchObject({ from: '0.3.0', version: VERSION, stopped: true })
-    expect(processRuns(server.pid)).toBe(false)
+    expect(await exitedBy(server.exit)).toBe(true)
     expect(await server.markerLines()).toEqual(['stop requested', 'pin 0.3.0', 'done'])
     expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: VERSION })
   }, 60_000)
