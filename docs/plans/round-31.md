@@ -450,7 +450,9 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
     the time survives renumbering. A step without a GUID (before GUIDs, the built-in 0.1) is
     counted under its stage and step numbers. A step the item sits on for the moment before its
     condition skip is recorded gets those seconds.
-  - Past the last step (`done`, `next.stage` null) until delivery: the item's total only (Q10).
+  - Past the last step (`done`, `next.stage` null) until delivery: counted on the item's last
+    step (Owner, Q10). The last step is the one whose passing verdict or skip ended the route;
+    for an abandoned item, the step it stopped at.
   - Rolled up per step (revisits included), per stage (the sum of its steps), and for the item,
     in whole seconds: `working_seconds`. Computed from the events alone, so it holds for every
     item, old ones included.
@@ -465,17 +467,19 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   - `reviewer_used` gets `step_guid?` for the reviews of one step: a gate review
     (`GATE_REVIEW_KIND`) and a skip review (`SKIP_REVIEW_KIND`), from the step they judge; and a
     labels check made at a gate or skip, at that step. Owner-words, measures and stage reviews get
-    `step_guid: null`, written out (0.27 writes the field on every part and reviewer call): they count in the item total only, as do Agent's replies after delivery (`closed`).
+    `step_guid: null`, written out (0.27 writes the field on every part and reviewer call). What is
+    recorded stays as it happened; Q10 places it when the page and the status roll it up.
   - No migration. An item with any `tokens_used` part or `reviewer_used` written by a
     Drillmaster before 0.27.0 (by the event's `drillmaster_version`) gets `cost: null` and
     `tokens: null` on all its stages and steps, never guessed; its item total stays as it is. So
     an item that a second machine still on 0.26 worked on also comes out null, as it should. On
     0.27 events a missing `step_guid` is an error in the build, and `null` means "no step".
   - A step's `tokens` and `cost`: Agent's replies at the step plus Drillmaster's reviews of that
-    step (gate, skip, and labels checks at it). The item total is the sum over its steps, plus
-    what is on no step (replies past the last step, a start's labels check, Owner-words and
-    measures reviews; an Owner-words review booked to two items stays unplaced on both), plus
-    Agent's replies after closing. `tokens` is the sum of every kind of token (`totalsOf`);
+    step (gate, skip, and labels checks at it). The item's last step (D20) also takes what came
+    past the last step and after delivery or abandon (Owner, Q10): Agent's replies then
+    (`step_guid: null`, or `closed`) and Drillmaster's measures judgement. What stays on no step,
+    in the item total only: a start's labels check, and Owner-words reviews (one booked to two
+    items stays unplaced on both). The item total is the sum over its steps plus those. `tokens` is the sum of every kind of token (`totalsOf`);
     `cost` the list-price cost as #69 defines it, null when any model's price is unknown.
 - 🟧 **D22. The `WorkItemPage` contract, additive** (`server/src/core/workItemPage.ts`, the server
   side of the viewer's page; Gemini's viewer reads these exact names):
@@ -531,16 +535,13 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   allready have". The step minutes and Owner waits are out of the plan; time shows as the
   records' own `at`, and minutes per item as already counted.
 
-- 🟧 **Q8. Does a gate left waiting overnight count as working time?** Gemini: yes, while a session
-  holds the item. Recommendation: yes, as Gemini's viewer expects; a stop (or switching items)
-  pauses it, so a parked item does not count. Owner's waits stay visible in the records.
-- 🟧 **Q9. Where does the clock end after a crash with no stop?** Recommendation: at the holding
-  session's SessionEnd when there is one, else at its last own event on the item (its traces and
-  Drillmaster calls, not background records), not at the next take-up.
-- 🟧 **Q10. Where do replies and time go that are on no step?** Before the item's start the
-  session is on no item: not counted, as #69 decided. After the last gate passed and before
-  delivery, and after delivery: in the item's total only. Recommendation: as written; Gemini's
-  contract has no field for "delivery".
+- 🟧 **Q8. Does a gate left waiting overnight count as working time?** Owner: yes, while a session
+  holds the item; a stop, a switch or closing the session pauses it.
+- 🟧 **Q9. Where does the clock end after a crash with no stop?** Owner: at the holding session's
+  SessionEnd when there is one, else at its last own event on the item, not at the next take-up.
+- 🟧 **Q10. Where do replies and time go that are on no step?** Owner: on the item's last step,
+  both past the last step before delivery and after delivery. Before the item's start nothing
+  counts, as #69 decided.
 
 ## Build order
 
@@ -638,15 +639,17 @@ and reviewer calls (recorded), and `working_seconds` per item, stage and step (d
   session still open counts; a resume by the holding session opens no second interval; positions
   from numbers-only events map to GUIDs in the item's version, before and after an update; a revisited step
   (rejection, `goes_back`) sums; a step renumbered by `work_item_updated` keeps its time by GUID;
-  time after the last gate passed counts in the item only; stages sum their steps; the item total
+  time after the last gate passed counts on the last step, and on the step it stopped at for an
+  abandoned item; stages sum their steps; the item total
   equals the held intervals.
 - 🟧 **Unit, `token-booking.test.ts`:** replies before, at and after a gate verdict split into parts
-  of the right steps; a reply after the last gate and before delivery gets `step_guid: null`; a
-  gate review and a skip review record their step, a measures review none; a subagent's replies
+  of the right steps; a reply after the last gate and before delivery gets `step_guid: null` and
+  counts on the last step, as do replies after delivery and the measures review; a start's labels
+  check and an Owner-words review stay on no step; a gate review and a skip review record their
+  step; a subagent's replies
   split by step; an item with any token event written by a Drillmaster before 0.27.0 (also by a
   second machine) gives `cost: null` and `tokens: null` per stage and step and keeps its item
-  total; the item total equals the sum over steps, plus what is on no step, plus what came
-  after closing; `measures_judged` is false after a failed judgement.
+  total; the item total equals the sum over steps plus what stays on no step; `measures_judged` is false after a failed judgement.
 - 🟧 **Unit, `test/unit/work-item-page.test.ts`, and API `viewer-api.test.ts`:** the page JSON has `working_seconds`
   and `measures_judged` on the item, and `working_seconds`, `cost`, `tokens` on every stage and
   step, with these exact names; `work_item_status` has `working_seconds` and `steps`.
