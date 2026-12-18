@@ -16,6 +16,8 @@ export class CannotServeProject extends Error {}
 const START_POLL_MS = 150
 const START_TIMEOUT_MS = 15_000
 const STOP_TIMEOUT_MS = 10_000
+/** How long `drillmaster upgrade` waits for the project's server to finish its work and exit (Q1 of round 30). */
+const UPGRADE_EXIT_WAIT_MS = 60_000
 /** How long another start may take to announce itself after the server started here exited. */
 const AFTER_EXIT_GRACE_MS = 3_000
 /** The first Drillmaster that runs one server per project, which every pin must be at least. */
@@ -74,7 +76,9 @@ export async function findOrStartProjectServer(project: ProjectToServe, env: Nod
   if (running?.version === VERSION) return running.url
   const version = await pinnedVersion(project.key, project.place, env)
   const { command, args } = startCommand(version, project.key)
-  // Only the server seen here: another start (the session's hook beside its MCP server) may have replaced it already.
+  // Only the server seen here: another start (the session's hook beside its MCP server) may have
+  // replaced it already. The stop waits up to 10 s for it to exit; past that the start goes on, and
+  // the new server takes daemon.json over once the old one has not answered for the claim's 5 s.
   if (running) await stopProjectServer(project.key, env, running.pid)
   const server = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true, env })
   let ended: string | undefined
@@ -111,15 +115,52 @@ export async function findOrStartProjectServer(project: ProjectToServe, env: Nod
   throw new CannotServeProject(`Drillmaster ${VERSION} did not start as the server of this project within ${START_TIMEOUT_MS / 1000}s (${[command, ...args].join(' ')}).`)
 }
 
+const processRuns = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // EPERM: it runs, as another user's.
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+export interface StopOptions {
+  /** How long to wait for the server's process to exit, counted from the stop. */
+  exitWithinMs?: number
+  /**
+   * Wait also for a server that no longer answers but still runs, as one does after a stop while it
+   * finishes its work. Not on Windows, where a stop ends a server at once: a silent pid there is
+   * never a server still finishing, and could be another program's.
+   */
+  waitForSilent?: boolean
+}
+
+export interface StopOutcome {
+  /** Whether a stop was sent, or found under way and waited for. */
+  stopped: boolean
+  /** Whether no process has the server's pid at the end; true also when there was nothing to stop. */
+  exited: boolean
+  /** The pid daemon.json named, when it named one this stop looked at. */
+  pid?: number
+}
+
 /**
- * Stops the project's running server. Only a process that answers as that project's server is
- * stopped, and with `onlyPid`, only that one; a file left by one that stopped is removed.
+ * Stops the project's running server and waits, up to `exitWithinMs`, until its process has exited:
+ * on SIGTERM (not on Windows) a server stops answering at once, then finishes its work (a publish, an
+ * import, measures being judged) and removes its daemon.json, and only then exits. It is never killed
+ * outright: its git and reviewer processes would run on and could still write. Only a process that
+ * answers as that project's server is stopped, and with `onlyPid`, only that one. One that no longer
+ * answers but still runs is waited for when the caller saw it answer (`onlyPid`: a second stop at
+ * once), or asks for it (`waitForSilent`). daemon.json is removed once no process has its pid.
  */
-export async function stopProjectServer(projectKeyOfServer: string, env: NodeJS.ProcessEnv = process.env, onlyPid?: number) {
+export async function stopProjectServer(projectKeyOfServer: string, env: NodeJS.ProcessEnv = process.env, onlyPid?: number, { exitWithinMs = STOP_TIMEOUT_MS, waitForSilent = false }: StopOptions = {}): Promise<StopOutcome> {
+  const deadline = Date.now() + exitWithinMs
   const info = await readProjectServerInfo(projectKeyOfServer, env)
-  if (!info || (onlyPid !== undefined && info.pid !== onlyPid)) return false
-  const running = await runningProjectServer(projectKeyOfServer, env)
-  if (running) {
+  if (!info || (onlyPid !== undefined && info.pid !== onlyPid)) return { stopped: false, exited: true }
+  const answers = (await runningProjectServer(projectKeyOfServer, env)) !== undefined
+  const stillStopping = !answers && processRuns(info.pid) && (onlyPid === info.pid || (waitForSilent && process.platform !== 'win32'))
+  if (answers) {
     try {
       process.kill(info.pid)
     } catch (error) {
@@ -127,21 +168,25 @@ export async function stopProjectServer(projectKeyOfServer: string, env: NodeJS.
       // process is gone at once, so the second kill finds none. That is the stop asked for.
       if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
     }
-    const deadline = Date.now() + STOP_TIMEOUT_MS
-    while (Date.now() < deadline && (await runningProjectServer(projectKeyOfServer, env))) await new Promise((resolve) => setTimeout(resolve, START_POLL_MS))
   }
-  // Only while it still names the server stopped here: another start may have claimed it since.
-  await removeInfoFileOf(projectServerInfoFile(projectKeyOfServer, env), info.pid, nodeClaimPorts(projectKeyOfServer), process.pid)
-  return running !== undefined
+  const stopped = answers || stillStopping
+  if (stopped) while (Date.now() < deadline && processRuns(info.pid)) await new Promise((resolve) => setTimeout(resolve, START_POLL_MS))
+  const exited = !processRuns(info.pid)
+  // Only once its process is gone, and while it still names it: another start may have claimed it
+  // since. A server still finishing its work removes daemon.json itself when it exits.
+  if (exited) await removeInfoFileOf(projectServerInfoFile(projectKeyOfServer, env), info.pid, nodeClaimPorts(projectKeyOfServer), process.pid)
+  return { stopped, exited, pid: info.pid }
 }
 
 /**
  * Pins this build's version for the project, from the CLI. The pin is checked first, reading only
  * (never back, never below the repository's layout), so a refused pin leaves the server running.
- * Then the running server stops, so nothing else writes to the project's clone; the next session or
- * tool call starts this build.
+ * Then the running server stops, and the pin is pushed only once its process has exited, so nothing
+ * else writes to the project's clone; the next session or tool call starts this build. A server that
+ * has not exited within `exitWithinMs` (it may be judging measures) is waited for again on the next
+ * run, and nothing moves meanwhile.
  */
-export async function upgradeProject(projectDir: string, env: NodeJS.ProcessEnv = process.env) {
+export async function upgradeProject(projectDir: string, env: NodeJS.ProcessEnv = process.env, { exitWithinMs = UPGRADE_EXIT_WAIT_MS }: { exitWithinMs?: number } = {}) {
   const project = projectToServe(projectDir)
   if (!project) throw new CannotServeProject(`${projectDir} is not a Drillmaster project: it has no .drillmaster file.`)
   const { writer, projectsRoot } = repositoryOptionsFromEnv(env)
@@ -150,7 +195,12 @@ export async function upgradeProject(projectDir: string, env: NodeJS.ProcessEnv 
   await publisher.checkPin(VERSION).catch((error: unknown) => {
     throw new CannotServeProject(`${error instanceof Error ? error.message : String(error)} This plugin is ${VERSION}: update it as the Drillmaster README says ("Upgrading").`)
   })
-  const stopped = await stopProjectServer(project.key, env)
+  const { stopped, exited, pid } = await stopProjectServer(project.key, env, undefined, { exitWithinMs, waitForSilent: true })
+  if (stopped && !exited) {
+    throw new CannotServeProject(
+      `The project's server (pid ${pid}, named in ${projectServerInfoFile(project.key, env)}) has not exited; it may still be finishing its work (a publish, or measures being judged). Nothing moved. Run drillmaster upgrade again in a few minutes, with no Claude Code session open in this project: a session would start another server beside it. If pid ${pid} is not a Drillmaster server (one that crashed leaves its daemon.json, and another program may get its pid), remove that daemon.json and run it again.`,
+    )
+  }
   await publisher.pushPin(VERSION)
   return { project, from: from ?? null, version: VERSION, stopped }
 }

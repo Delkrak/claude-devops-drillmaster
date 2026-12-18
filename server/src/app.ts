@@ -150,6 +150,8 @@ export interface DrillmasterOptions {
    * false once it stops or another server claims the project. Default: always.
    */
   mayTrim?: () => boolean
+  /** How long a session start waits for the read of the project's pin. Default: 5 s (tests make it short). */
+  pinReadAtSessionStartMs?: number
 }
 
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
@@ -801,8 +803,23 @@ const waitingForOwner = (state: ProjectState, questions: readonly OwnerQuestion[
     return { header: waiting.header, question: waiting.question, decides_on: waiting.decides_on, ...(why ? { still_waiting_because: why } : {}) }
   })
 
-/** How long a session start waits for a first read of the project's pin. */
-const PIN_READ_AT_SESSION_START_MS = 1500
+/** A prompt's hook answer with the pin notice its session's start missed: shown to Owner, and told to Agent. */
+function withLatePinNotice(output: { systemMessage?: string; hookSpecificOutput?: { additionalContext?: string } } | undefined, notice: string) {
+  return {
+    ...output,
+    systemMessage: [output?.systemMessage, notice].filter(Boolean).join('\n\n'),
+    hookSpecificOutput: { ...output?.hookSpecificOutput, hookEventName: 'UserPromptSubmit', additionalContext: [output?.hookSpecificOutput?.additionalContext, `${notice} Tell Owner.`].filter(Boolean).join('\n') },
+  }
+}
+
+/**
+ * How long a session start waits for the read of the project's pin, a fetch queued behind any
+ * publish already running. The hook (scripts/hook.mjs) gives its SessionStart request 10 s, which
+ * leaves 5 s for the rest of the answer. A notice the wait misses comes with the session's next prompt.
+ */
+const PIN_READ_AT_SESSION_START_MS = 5_000
+/** The most sessions per project kept to be told a pin notice their start missed. */
+const MAX_SESSIONS_MISSING_PIN_NOTICE = 50
 
 export class Drillmaster {
   private readonly lockByProject = new Map<string, Promise<unknown>>()
@@ -811,6 +828,11 @@ export class Drillmaster {
   private readonly repositoryProblemByProject = new Map<string, string>()
   /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
   private readonly pinByProject = new Map<string, string | null>()
+  /**
+   * By project, the sessions whose start had no answer from the pin's read in time, each with
+   * whether that read has finished: once it has, the session's next prompt tells the pin's notice.
+   */
+  private readonly missedPinNoticeByProject = new Map<string, Map<string, { readDone: boolean }>>()
   /** By project: the events the buffer keeps that this writer can't push (issue #68). */
   private readonly keptOnMachineByProject = new Map<string, number>()
   /** What the last import from the repository couldn't do; kept apart, so a publish doesn't clear it. */
@@ -1043,20 +1065,56 @@ export class Drillmaster {
 
   /**
    * What session start tells Owner about the project's pin, when it holds this server's writes. The
-   * read of the pin (a fetch) gets a moment; one that takes longer is told at the next session.
+   * pin is read afresh, and the read (a fetch) gets a moment. The last known pin stands until a read
+   * has finished, so a slow read still tells one known before; a session that gets no answer in time
+   * is told at its next prompt once the read is done (`missedPinNoticeOf`).
    */
-  private async pinNoticeOf(project: ProjectRef) {
+  private async pinNoticeOf(project: ProjectRef, sessionId: string | undefined) {
     const publisher = this.publisherFor(project)
     if (!publisher) return undefined
-    // Read afresh at each session start, in the repository chain: the read runs git on the project's
-    // clone, as publishes do.
+    const state = { readDone: false }
+    // In the repository chain: the read runs git on the project's clone, as publishes do.
     const read = this.runInBackground(() =>
-      this.inRepositoryChain(project, () => {
-        this.pinByProject.delete(project.key)
-        return this.repositoryHoldOf(project, publisher)
+      this.inRepositoryChain(project, async () => {
+        try {
+          this.pinByProject.set(project.key, (await publisher.readPin()) ?? null)
+        } catch {
+          // Not known now: the next publish reads it again, and says why if it still can't.
+          this.pinByProject.delete(project.key)
+        }
+      }).finally(() => {
+        state.readDone = true
+        const pin = this.pinByProject.get(project.key)
+        if (!(pin && heldBecause(pin))) this.forgetFinishedMissedPinNotices(project.key)
       }),
     )
-    await Promise.race([read, new Promise((resolve) => setTimeout(resolve, PIN_READ_AT_SESSION_START_MS).unref())])
+    await Promise.race([read, new Promise((resolve) => setTimeout(resolve, this.options.pinReadAtSessionStartMs ?? PIN_READ_AT_SESSION_START_MS).unref())])
+    const pin = this.pinByProject.get(project.key)
+    const notice = pin && heldBecause(pin) ? pinNotice(pin) : undefined
+    if (!state.readDone && !notice && sessionId) {
+      const missed = this.missedPinNoticeByProject.get(project.key) ?? new Map<string, { readDone: boolean }>()
+      missed.set(sessionId, state)
+      for (const oldest of missed.keys()) if (missed.size > MAX_SESSIONS_MISSING_PIN_NOTICE) missed.delete(oldest)
+      this.missedPinNoticeByProject.set(project.key, missed)
+    }
+    return notice
+  }
+
+  /** Forgets the sessions whose pin read has finished, once the pin no longer holds writes. */
+  private forgetFinishedMissedPinNotices(projectKey: string) {
+    const missed = this.missedPinNoticeByProject.get(projectKey)
+    if (!missed) return
+    for (const [sessionId, state] of missed) if (state.readDone) missed.delete(sessionId)
+    if (missed.size === 0) this.missedPinNoticeByProject.delete(projectKey)
+  }
+
+  /** The pin's notice a session's start missed, once, at its first prompt after the read finished. */
+  private missedPinNoticeOf(project: ProjectRef, sessionId: string | undefined) {
+    const missed = sessionId === undefined ? undefined : this.missedPinNoticeByProject.get(project.key)
+    const state = missed?.get(sessionId!)
+    if (!state?.readDone) return undefined
+    missed!.delete(sessionId!)
+    if (missed!.size === 0) this.missedPinNoticeByProject.delete(project.key)
     const pin = this.pinByProject.get(project.key)
     return pin && heldBecause(pin) ? pinNotice(pin) : undefined
   }
@@ -1421,7 +1479,9 @@ export class Drillmaster {
     // A folder without .drillmaster isn't traced.
     const resolved = this.resolve(projectDir)
     if (!resolved) return { stored: 0, output: undefined }
-    const notice = hookEvent === 'SessionStart' ? await this.pinNoticeOf(resolved) : undefined
+    const sessionId = (payload as HookPayload).session_id
+    const notice = hookEvent === 'SessionStart' ? await this.pinNoticeOf(resolved, typeof sessionId === 'string' ? sessionId : undefined) : undefined
+    const lateNotice = hookEvent === 'UserPromptSubmit' && typeof sessionId === 'string' ? this.missedPinNoticeOf(resolved, sessionId) : undefined
     const log = this.logOf(resolved.key)
     await log.events()
     // A log that couldn't read the clone tries again at a session's start, cloning if it must (issue #68).
@@ -1444,11 +1504,10 @@ export class Drillmaster {
       for (const event of outcome.events) await this.appendEvent(project, event)
       // A project not imported here yet has no brief, but the pin's notice still reaches Owner.
       const output = notice && !outcome.output ? { systemMessage: notice, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${notice} Tell Owner.` } } : outcome.output
-      return { stored: outcome.events.length, output }
+      return { stored: outcome.events.length, output: lateNotice ? withLatePinNotice(output, lateNotice) : output }
     })
     // Once the hook's events are stored, apart from its answer (issue #69): the tokens the session's
     // replies used, and at a session's start any transcript a crash or a stopped server left unread.
-    const sessionId = (payload as HookPayload).session_id
     if (typeof sessionId === 'string' && TRANSCRIPT_READ_HOOKS.has(hookEvent)) this.runInBackground(async () => this.readTranscriptsOf(resolved, sessionId))
     if (hookEvent === 'SessionStart') this.runInBackground(async () => this.sweepTranscripts(resolved))
     return answer
