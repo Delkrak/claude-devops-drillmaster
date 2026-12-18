@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { RepositoryConflict, RepositoryPublisher } from './adapters/repositoryPublisher.js'
-import { removeInfoFileOf } from './daemon/claim.js'
+import { removeInfoFileOf, removeOwnFilesOf } from './daemon/claim.js'
 import { nodeClaimPorts } from './daemon/claimPorts.js'
 import { compareVersions, SEMVER } from './core/workflow.js'
 import { repositoryOptionsFromEnv } from './env.js'
@@ -17,6 +17,8 @@ export class CannotServeProject extends Error {}
 
 const START_POLL_MS = 150
 const START_TIMEOUT_MS = 15_000
+/** How long a start waits for a server of its own it ended to exit, before removing what its claim left. */
+const OWN_SERVER_EXIT_WAIT_MS = 5_000
 const STOP_TIMEOUT_MS = 10_000
 /** How long the stop request may take: a server busy under load may not answer at once. */
 const STOP_REQUEST_MS = 2_000
@@ -132,15 +134,21 @@ export async function findOrStartProjectServer(project: ProjectToServe, env: Nod
   server.on('error', (error) => (ended = error.message))
   server.on('exit', (code, signal) => (ended = `it exited (${signal ?? `code ${code}`})`))
   server.unref()
+  const exit = new Promise<void>((resolve) => server.once('exit', () => resolve()))
   // A server this start launched that isn't the one serving: left running, it would announce itself
   // once the one serving stops, as a server nobody started (a slow loser of a race between two starts).
-  const stopOwnServer = () => {
-    if (server.pid === undefined || server.exitCode !== null || server.signalCode !== null) return
+  // It has not claimed the project, so has not written to the clone; it may be inside its claim,
+  // though, with its .tmp written: once it has exited, what its claim left is removed.
+  const stopOwnServer = async () => {
+    const pid = server.pid
+    if (pid === undefined || server.exitCode !== null || server.signalCode !== null) return
     try {
-      process.kill(server.pid)
+      process.kill(pid)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
     }
+    const exited = await Promise.race([exit.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), OWN_SERVER_EXIT_WAIT_MS).unref())])
+    if (exited) await removeOwnFilesOf(projectServerInfoFile(project.key, env), pid, nodeClaimPorts(project.key)).catch(() => {})
   }
   let deadline = Date.now() + START_TIMEOUT_MS
   let endedAt: number | undefined
@@ -148,7 +156,7 @@ export async function findOrStartProjectServer(project: ProjectToServe, env: Nod
     await new Promise((resolve) => setTimeout(resolve, START_POLL_MS))
     const started = await runningProjectServerOf(project.key, env)
     if (started) {
-      if (started.pid !== server.pid) stopOwnServer()
+      if (started.pid !== server.pid) await stopOwnServer()
       return started.url
     }
     // One that lost the race to another start exits; the winner may announce itself a moment later.
@@ -158,7 +166,7 @@ export async function findOrStartProjectServer(project: ProjectToServe, env: Nod
     }
   }
   if (ended) throw new CannotServeProject(`Drillmaster ${VERSION} could not start as the server of this project (${[command, ...args].join(' ')}): ${ended}.`)
-  stopOwnServer()
+  await stopOwnServer()
   throw new CannotServeProject(`Drillmaster ${VERSION} did not start as the server of this project within ${START_TIMEOUT_MS / 1000}s (${[command, ...args].join(' ')}).`)
 }
 

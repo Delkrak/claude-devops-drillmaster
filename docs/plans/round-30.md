@@ -406,6 +406,12 @@ The design, in layers:
 - 🟩 What still ends a server at once:
   - `stopOwnServer` in `findOrStartProjectServer`, which ends a server this start launched that
     lost the race and has not claimed the project, so has not written to the clone.
+    🟧 Found in verification: under load it can be inside its claim, with its `.tmp` written, which
+    it then leaves beside `daemon.json` (a later claim removes it once a minute old). The start now
+    waits up to 5 s for it to exit and removes that process's own claim files (`.tmp`, `.stale`,
+    probes; never `daemon.json`, nothing while the pid runs): `removeOwnFilesOf` in `claim.ts`.
+    Tests: a stand-in own server that writes its `.tmp` while another answers
+    (`project-server.test.ts`), and the removal's limits in `daemon-claim.test.ts`.
 - 🟩 Smaller things left as they are, and said:
   - a claim of an older build that puts back a copy of `daemon.json` writes it with the default
     mode, showing the token to other users on Linux and macOS until the next claim of this build;

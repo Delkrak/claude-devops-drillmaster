@@ -25,8 +25,14 @@ const text = (result: Awaited<ReturnType<Client['callTool']>>) =>
 const key = () => projectKey({ url: drillmasterRepository, folder: 'shim' })
 const serverInfoFile = () => path.join(home.dir, 'projects', key(), 'daemon.json')
 const cloneDir = () => path.join(home.dir, 'projects', key(), 'repository.git')
-/** Stops the project's server as `drillmaster upgrade` does: it finishes its work and its git commands first. */
-const stopServer = () => stopProjectServer(key(), { ...process.env, DRILLMASTER_HOME: home.dir })
+/**
+ * Stops the project's server as `drillmaster upgrade` does: it finishes its work and its git commands
+ * first, which under load takes longer than the 10 s a session start waits, so up to the minute the
+ * upgrade waits.
+ */
+const stopServer = () => stopProjectServer(key(), { ...process.env, DRILLMASTER_HOME: home.dir }, undefined, { exitWithinMs: 60_000, waitForSilent: true })
+/** A test that stops the server: the stop's minute, and the test's own work after it. */
+const STOP_TEST_TIMEOUT_MS = 120_000
 
 beforeAll(async () => {
   home = await tempDir('home')
@@ -52,7 +58,7 @@ afterAll(async () => {
   await stopServer().catch(() => {})
   await project.remove()
   await home.remove()
-})
+}, STOP_TEST_TIMEOUT_MS)
 
 describe('stdio MCP shim', () => {
   it('lists the tools in a folder that is no project yet, where only setup works', async () => {
@@ -161,7 +167,7 @@ describe('stdio MCP shim', () => {
     expect(text(result)).toContain(`Drillmaster viewer of this project: ${after.url}/\nThe project's server wasn't running, so Drillmaster started it.`)
     const workflow = await client.callTool({ name: 'workflow_get', arguments: {} })
     expect(JSON.parse(text(workflow))).toMatchObject({ kind: 'overview', version: '0.0.0' })
-  })
+  }, STOP_TEST_TIMEOUT_MS)
 })
 
 describe("the upgrade tool, answered by the plugin's own shim", () => {
@@ -209,7 +215,7 @@ describe("the upgrade tool, answered by the plugin's own shim", () => {
     expect(Date.now() - started).toBeLessThan(10_000)
     expect((await client.listTools()).tools.map((t) => t.name)).toContain('drillmaster_upgrade')
     await pin(VERSION)
-  })
+  }, STOP_TEST_TIMEOUT_MS)
 
   it('says it could not read the pin, and moves nothing, when the fetch fails: never "already pinned" from an old view', async () => {
     await pin('0.4.0')
