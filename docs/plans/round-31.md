@@ -829,14 +829,20 @@ retrospective summary (a change to `retroSummary`, its own issue).
   and 155 ms sorted by `working_seconds` (each item's working time reads only its own events, indexed
   once per log). The heap grows by at most 95 MB over the loaded log (target 100 MB), most of it the
   appended traces' snapshot rather than the query. The first query after the load takes 110 ms.
-- 🟥 After D25 to D30: `npm run typecheck`, `npm test`, the viewer tests and `npm run bundle`
+- 🟩 After D25 to D30: `npm run typecheck`, `npm test`, the viewer tests and `npm run bundle`
   again, and Agent's queries from the pressure test rerun in the sandbox: the questions on #3
   are found, the four filter examples and the gate verdict cost sum are refused with the kinds
   named, `{tools: ["Bash"]}` answers the calls, `{items: ["#3"], kinds: ["owner_question"],
   steps: [...]}` finds the reading by its step, a default page of `{kinds: ["tool_call"]}` shows
   `capture_found_nothing` and `output_tail` (not `output_may_be_shortened`) on the stand-in test
   runs, and the retrospective skill's workflow query
-  shows the edits.
+  shows the edits. Result: typecheck clean; `npm test` 1,190 passed (two earlier full runs beside
+  other sessions' load timed out in git-heavy files, each of which passed alone, `sandbox-script`
+  3 of 3); viewer tests 56 passed; bundle rebuilt. In the sandbox each query answered or was
+  refused as above; it has no `tokens` records, so a mixed `sum` shows only the `null` row there
+  (the unit test covers both). The bench, back to back with the sources before D25 to D30, is as
+  fast: 55 ms gate verdicts, 165 ms Owner's words, 108 ms tool call counts, 121 and 150 ms
+  measures.
 - 🟩 A sandbox for Owner: `node server/scripts/sandbox.mjs create <dir> --seed --history 12
   --reviewer claude`. Owner runs `/drillmaster:retrospective` and checks that Agent can read the
   records behind the summary's numbers with `query_logs`.
