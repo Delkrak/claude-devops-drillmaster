@@ -1,11 +1,21 @@
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { gitBlobId } from '../core/repositoryLayout.js'
 
 const GIT_TIMEOUT_MS = 60_000
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+/** A fetch that met a ref another git process held is tried once more after this. */
+const FETCH_RETRY_MS = 500
+/** git's message for a lock file that exists; the path runs to the last `.lock'`, so one with an apostrophe matches. */
+const LOCK_FILE_EXISTS = /Unable to create '(.+\.lock)': File exists/
+const REF_LOCKED = new RegExp(`cannot lock ref|${LOCK_FILE_EXISTS.source}`)
+/** Before every command: git's own housekeeping runs inside the command, never left running past it. */
+const NO_DETACHED_HOUSEKEEPING = ['-c', 'gc.autoDetach=false', '-c', 'maintenance.autoDetach=false']
+/** The pin read at a session's start: no housekeeping, which takes locks, in a process Claude Code may end at once. */
+const NO_HOUSEKEEPING = ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0']
 const PUSH_ATTEMPTS = 3
 const MAIN = 'main'
 const MISSING_REF = '0'.repeat(40)
@@ -21,7 +31,7 @@ export interface RefFile {
 
 /**
  * Parses `git cat-file --batch` output as it streams in: `<id> <type> <size>\n<bytes>\n` per
- * object, or `<id> missing\n`. No buffer limit applies, unlike execFile's maxBuffer.
+ * object, or `<id> missing\n`. No output limit applies, unlike the git runner's.
  */
 class BatchReader {
   private pending: Buffer = Buffer.alloc(0)
@@ -47,6 +57,32 @@ class BatchReader {
   }
 }
 
+export interface GitRepositoryOptions {
+  /** How long one git command may run before it is ended (tests make it short). */
+  timeoutMs?: number
+  /** Called once when a fetch met a locked ref, before it is tried again (a test seam). */
+  beforeFetchRetry?: () => void | Promise<void>
+  /** Called between the lock-free fetch of main and its read of `FETCH_HEAD` (a test seam). */
+  afterLocklessFetch?: () => void | Promise<void>
+}
+
+/**
+ * Starts git, attached: never detached, as on Windows libuv starts a detached child suspended and
+ * resumes it a moment later, and a parent ended in between leaves it suspended for good, holding its
+ * folder (round 30). A stop no longer ends the server inside a git command: it finishes its work and
+ * its git commands first. git's messages are the English ones (`LC_ALL=C`), which the fetch retry and
+ * the lock word read.
+ */
+const startGit = (args: string[], options: { cwd?: string; env: NodeJS.ProcessEnv }) =>
+  spawn('git', [...NO_DETACHED_HOUSEKEEPING, ...args], { ...options, env: { ...options.env, LC_ALL: 'C', LANGUAGE: 'C' }, windowsHide: true })
+
+/** git's error, with a word on a lock file it met: one left by a git that was ended stays until removed. */
+function gitErrorOf(command: string, message: string) {
+  const lock = LOCK_FILE_EXISTS.exec(message)?.[1]
+  const word = lock ? ` ${path.normalize(lock)} is a lock file. If no Drillmaster server and no git runs for this project, it is left from a git that was ended (a crash, Task Manager, a shutdown): delete it, and the next command works.` : ''
+  return new GitError(`${command}: ${message}${word}`)
+}
+
 interface GitRun {
   args: string[]
   input?: string | Buffer
@@ -62,6 +98,7 @@ export class GitRepository {
   constructor(
     private readonly cloneDir: string,
     private readonly remote: string,
+    private readonly options: GitRepositoryOptions = {},
   ) {}
 
   private gitEnv(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -75,23 +112,61 @@ export class GitRepository {
 
   private git({ args, input, env, allowFailure }: GitRun): Promise<{ ok: boolean; stdout: string; stderr: string }> {
     return new Promise((resolve, reject) => {
-      const child = execFile(
-        'git',
-        args,
-        {
-          cwd: existsSync(this.cloneDir) ? this.cloneDir : undefined,
-          env: this.gitEnv(env),
-          timeout: GIT_TIMEOUT_MS,
-          maxBuffer: 64 * 1024 * 1024,
-          windowsHide: true,
-        },
-        (error, stdout, stderr) => {
-          if (error && !allowFailure) reject(new GitError(`git ${args.join(' ')}: ${(stderr || error.message).trim()}`))
-          else resolve({ ok: !error, stdout: stdout.toString(), stderr: stderr.toString() })
-        },
-      )
-      if (input !== undefined) child.stdin?.end(input)
+      const command = `git ${args.join(' ')}`
+      const child = startGit(args, { cwd: existsSync(this.cloneDir) ? this.cloneDir : undefined, env: this.gitEnv(env) })
+      const stdout: Buffer[] = []
+      const stderr: Buffer[] = []
+      let size = 0
+      let failure: string | undefined
+      let settled = false
+      const settle = (ok: boolean, why?: string) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        const out = { ok, stdout: Buffer.concat(stdout).toString('utf8'), stderr: Buffer.concat(stderr).toString('utf8') }
+        if (!ok && !allowFailure) reject(gitErrorOf(command, (out.stderr || why || '').trim()))
+        else resolve(out)
+      }
+      const end = (why: string) => {
+        failure ??= why
+        child.kill()
+      }
+      const timer = setTimeout(() => end(`timed out after ${(this.options.timeoutMs ?? GIT_TIMEOUT_MS) / 1000}s`), this.options.timeoutMs ?? GIT_TIMEOUT_MS)
+      const collect = (into: Buffer[]) => (chunk: Buffer) => {
+        size += chunk.length
+        if (size > MAX_OUTPUT_BYTES) return end(`its output passed ${MAX_OUTPUT_BYTES} bytes`)
+        into.push(chunk)
+      }
+      child.stdout.on('data', collect(stdout))
+      child.stderr.on('data', collect(stderr))
+      // No git on PATH, say: `close` may not follow.
+      child.on('error', (error) => settle(false, error.message))
+      // On `close`, not `exit`: all its output is in. One ended here settles at its exit: a helper it
+      // started (ssh, a remote helper) may hold its output open long after.
+      child.on('exit', () => failure && settle(false, failure))
+      child.on('close', (code, signal) => settle(code === 0 && !failure, failure ?? `exit ${signal ?? `code ${code}`}`))
+      // A git that exits before reading its input (EPIPE) fails on its own; the write must not crash the server.
+      child.stdin.on('error', () => {})
+      child.stdin.end(input)
     })
+  }
+
+  /**
+   * Fetches main without writing any ref, so it takes no lock: only into `FETCH_HEAD`, and with no
+   * housekeeping. For the pin read at a session's start, in a process Claude Code may end at once.
+   * Returns main's commit as that file names it, or undefined when it names none (another fetch in
+   * the clone overwrote it meanwhile, or it is torn).
+   */
+  async fetchMainWithoutLock(): Promise<string | undefined> {
+    await this.git({ args: [...NO_HOUSEKEEPING, 'fetch', '--quiet', '--no-prune', '--no-tags', '--refmap=', 'origin', `refs/heads/${MAIN}`] })
+    await this.options.afterLocklessFetch?.()
+    const fetchHead = await readFile(path.join(this.cloneDir, 'FETCH_HEAD'), 'utf8').catch(() => '')
+    const commit = fetchHead
+      .split('\n')
+      .find((line) => line.includes(`\tbranch '${MAIN}' of `))
+      ?.split('\t')[0]
+    if (!commit || !/^[0-9a-f]{40,64}$/.test(commit)) return undefined
+    return (await this.tip(commit)) ?? undefined
   }
 
   /** Clones beside the clone's place and moves it there, so processes that clone at once don't break each other. */
@@ -253,8 +328,20 @@ export class GitRepository {
     await this.git({ args: ['push', '--quiet', 'origin', '--delete', branch], allowFailure: true })
   }
 
+  /**
+   * Fetches every branch. A fetch that met a ref another git process held (two fetches in one clone,
+   * or a stopped server's git still finishing its write) is tried once more, a moment later.
+   */
   async fetch() {
-    await this.git({ args: ['fetch', '--quiet', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'] })
+    const fetch = () => this.git({ args: ['fetch', '--quiet', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'] })
+    try {
+      await fetch()
+    } catch (error) {
+      if (!(error instanceof GitError) || !REF_LOCKED.test(error.message)) throw error
+      await this.options.beforeFetchRetry?.()
+      await new Promise((resolve) => setTimeout(resolve, FETCH_RETRY_MS))
+      await fetch()
+    }
   }
 
   /** The text of every `.jsonl` file under `folder`, on every local and fetched branch. */
@@ -309,7 +396,7 @@ export class GitRepository {
   readBlobs(ids: readonly string[]): Promise<(Buffer | undefined)[]> {
     if (ids.length === 0) return Promise.resolve([])
     return new Promise((resolve, reject) => {
-      const child = spawn('git', ['cat-file', '--batch'], { cwd: this.cloneDir, env: this.gitEnv(), windowsHide: true })
+      const child = startGit(['cat-file', '--batch'], { cwd: this.cloneDir, env: this.gitEnv() })
       const reader = new BatchReader()
       const errors: Buffer[] = []
       let failed: unknown
@@ -330,7 +417,7 @@ export class GitRepository {
       child.on('close', (code) => {
         clearTimeout(timer)
         if (failed) return reject(failed)
-        if (code !== 0 || reader.blobs.length !== ids.length) return reject(new GitError(`git cat-file --batch: ${Buffer.concat(errors).toString('utf8').trim() || `exit ${code}, ${reader.blobs.length} of ${ids.length} objects read`}`))
+        if (code !== 0 || reader.blobs.length !== ids.length) return reject(gitErrorOf('git cat-file --batch', `${Buffer.concat(errors).toString('utf8').trim() || `exit ${code}, ${reader.blobs.length} of ${ids.length} objects read`}`))
         resolve(reader.blobs)
       })
       child.stdin.end(ids.join('\n') + '\n')

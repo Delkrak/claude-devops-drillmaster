@@ -307,6 +307,12 @@ export interface TokensUsedPart {
   closed: boolean
   first_at: string
   last_at: string
+  /**
+   * The step the item was at when these replies were made (round 31): null when at no step, such as
+   * past the last step before the delivery, or after it. Written on every part from 0.27.0; a part
+   * without it is from before, when the step was not recorded.
+   */
+  step_guid?: string | null
   usage: UsageBucket[]
 }
 
@@ -341,6 +347,12 @@ export interface ReviewerUsed extends EventEnvelope {
   /** Attempts whose usage is not known: a timeout or a crash. */
   unknown_attempts: number
   failed: boolean
+  /**
+   * The step the call judged (round 31): a gate's or a skip's, and a labels check made at a gate or a
+   * skip. Null for a call of no step: a start's labels check, Owner's words, the measures, a staged
+   * change. Written on every call from 0.27.0; a call without it is from before.
+   */
+  step_guid?: string | null
 }
 
 export interface WorkItemStarted extends EventEnvelope {

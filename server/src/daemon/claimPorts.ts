@@ -6,12 +6,13 @@ import type { ClaimPorts, WatchPorts } from './claim.js'
 /** The claim's ports on this machine: Node's filesystem, the server's /health and real time. */
 export function nodeClaimPorts(projectKeyOfServer: string): ClaimPorts {
   return {
-    openExclusive: (file) => open(file, 'wx'),
+    // Owner only: daemon.json holds the stop token (round 30).
+    openExclusive: (file) => open(file, 'wx', 0o600),
     writeHandle: async (handle, content) => {
       await (handle as FileHandle).writeFile(content)
     },
     closeHandle: (handle) => (handle as FileHandle).close(),
-    writeFile: (file, content) => writeFile(file, content),
+    writeFile: (file, content) => writeFile(file, content, { mode: 0o600 }),
     link: (existing, newPath) => link(existing, newPath),
     rename: (from, to) => rename(from, to),
     unlink: (file) => unlink(file),

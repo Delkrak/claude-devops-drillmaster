@@ -35,7 +35,8 @@ const isActingDrillmasterTool = (tool: string) => /(?:^|__)(work_\w+|workflow_\w
 /** The call that stops work on a work item (issue #54): it settles no input, as the take-up after it may. */
 const STOP_TOOL = tracedToolPattern(['work_item_stop'])
 /** Tools that change the work, so an input after delivery that one follows corrected it. */
-const WORK_CHANGING_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell)$/
+/** The calls that change the work: file edits only, since a shell call may only read (round 31 D42). */
+const WORK_CHANGING_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit)$/
 
 interface Open {
   input: OwnerInput

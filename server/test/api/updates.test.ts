@@ -7,7 +7,7 @@ import { VERSION } from '../../src/version.js'
 import { FINDINGS, ownerDecides, seedWorkflow, stageAndApply, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
-const textOf = (result: { content: { text: string }[] }) => result.content[0]!.text
+const textOf = (result: { content: { text?: string }[] }) => result.content[0]!.text ?? ''
 
 /** WORKFLOW_3 with an update setting on step 2.1, Owner's review, and any other step changes. */
 const withStep21 = (update: UpdateLevel | undefined, extra: (workflow: WorkflowDocument) => void = () => {}) => {

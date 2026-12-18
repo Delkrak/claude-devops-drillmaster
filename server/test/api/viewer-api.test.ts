@@ -53,6 +53,27 @@ describe('viewer API', () => {
     expect((await get(`/api/projects/${ID}/work-items?at=yesterday`)).status).toBe(400)
   })
 
+  it("gives a work item's working time, tokens and cost on its page, and in work_item_status for Agent (round 31, D22, D23)", async () => {
+    const [item] = (await get(`/api/projects/${ID}/work-items`)).body.items
+    const page = (await get(`/api/projects/${ID}/work-items/${item.work_item_id}`)).body
+    expect(page).toMatchObject({ working_seconds: expect.any(Number), measures_judged: false })
+    expect(page.working_seconds).toBeGreaterThan(0)
+    for (const stage of page.stages) {
+      expect(stage).toMatchObject({ working_seconds: expect.any(Number), cost: 0, tokens: 0 })
+      for (const step of stage.steps) expect(step).toMatchObject({ working_seconds: expect.any(Number), cost: 0, tokens: 0 })
+    }
+    const [first, second] = page.stages[0].steps
+    expect(first.working_seconds + second.working_seconds).toBe(page.working_seconds)
+
+    const status = (await app.callTool(DIR, 'work_item_status', { work_item_id: item.work_item_id })).structuredContent as Record<string, unknown>
+    expect(status.working_seconds).toBe(page.working_seconds)
+    expect(status.steps).toEqual([
+      { stage: '1', name: 'build', working_seconds: page.stages[0].working_seconds, tokens: 0, cost: 0 },
+      { step: '1.1', name: 'run the tests', working_seconds: first.working_seconds, tokens: 0, cost: 0 },
+      { step: '1.2', name: 'say what the pull request changes', working_seconds: second.working_seconds, tokens: 0, cost: 0 },
+    ])
+  })
+
   it('serves its one project, with its summary, and no other', async () => {
     expect((await get('/api/served')).body).toEqual({ project: ID })
     expect((await get(`/api/projects/${ID}`)).body.summary).toMatchObject({ id: ID, dir: DIR, workflow_version: '3.0.0', work_items: 1, active: 1 })

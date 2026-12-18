@@ -25,7 +25,7 @@ import { foldState } from '../core/state.js'
 import { compareVersions, refusesPinMove, toSemver } from '../core/versions.js'
 import type { WorkflowDocument } from '../core/workflow.js'
 import type { DrillmasterRepositoryPlace } from '../ports.js'
-import { GitRepository } from './gitRepository.js'
+import { GitError, GitRepository, type GitRepositoryOptions } from './gitRepository.js'
 
 const MAIN = 'main'
 const REMOTE_MAIN = `refs/remotes/origin/${MAIN}`
@@ -81,8 +81,9 @@ export class RepositoryPublisher {
     cloneDir: string,
     private readonly place: DrillmasterRepositoryPlace,
     private readonly writer: string,
+    gitOptions: GitRepositoryOptions = {},
   ) {
-    this.git = new GitRepository(cloneDir, place.url)
+    this.git = new GitRepository(cloneDir, place.url, gitOptions)
   }
 
   static forProject(projectsRoot: string, projectKey: string, place: DrillmasterRepositoryPlace, writer: string) {
@@ -206,7 +207,8 @@ export class RepositoryPublisher {
    * Refuses a pin that moves back, one too old to know the repository's layout, or a repository this
    * Drillmaster doesn't know, writing nothing.
    */
-  async checkPin(drillmasterVersion: string) {
+  /** Checks the pin may move to this version, from a fetch that worked; returns the pin it saw. */
+  async checkPin(drillmasterVersion: string): Promise<string | undefined> {
     // Only reads: the project's server may still be writing to the clone's main.
     await this.git.ensureClone()
     await this.git.fetch()
@@ -218,6 +220,7 @@ export class RepositoryPublisher {
     }
     const back = refusesPinMove(typeof pin.drillmaster_version === 'string' ? pin.drillmaster_version : undefined, drillmasterVersion)
     if (back) throw new RepositoryConflict(back)
+    return typeof pin.drillmaster_version === 'string' ? pin.drillmaster_version : undefined
   }
 
   /** Pins a Drillmaster version, keeping the layout; never one too old to know the repository's layout. */
@@ -231,6 +234,27 @@ export class RepositoryPublisher {
     await this.git.ensureClone()
     await this.git.fetch().catch(() => {})
     const version = (await this.remotePin())?.drillmaster_version
+    return typeof version === 'string' ? version : undefined
+  }
+
+  /**
+   * The pin on the remote's main, read without taking any lock: main is fetched only into
+   * `FETCH_HEAD` (round 30, D5h). For the pin reads at a session's start, which the hook and the MCP
+   * shim make in processes Claude Code may end at once. Not `strict`: when the fetch fails, or names
+   * no main, it is the pin as last fetched. `strict`: a failed fetch throws, and a fetch that names
+   * no main (another fetch overwrote `FETCH_HEAD` meanwhile) is run once more first.
+   */
+  async readPinWithoutLock({ strict = false }: { strict?: boolean } = {}): Promise<string | undefined> {
+    await this.git.ensureClone()
+    let commit: string | undefined
+    try {
+      commit = (await this.git.fetchMainWithoutLock()) ?? (strict ? await this.git.fetchMainWithoutLock() : undefined)
+    } catch (error) {
+      if (strict) throw error
+    }
+    if (!commit && strict) throw new GitError(`A fetch of main from ${this.place.url} worked, but named no commit of main, twice.`)
+    const text = await this.git.readFile(commit ?? REMOTE_MAIN, pinFile(this.place.folder))
+    const version = text ? (JSON.parse(text) as Pin).drillmaster_version : undefined
     return typeof version === 'string' ? version : undefined
   }
 

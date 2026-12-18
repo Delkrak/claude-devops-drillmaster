@@ -139,10 +139,24 @@ describe('the delivered work items waiting for their measures', () => {
     expect(itemsWaitingForMeasures(events)).toEqual(['wi_1'])
   })
 
-  it('still adds what an old Drillmaster judged later, so the values match the pages', () => {
-    const delivered = deliveredItem('wi_1', '0.4.0', [{ measure: 'policy friction', occurrences: [] }])
-    const late = event({ type: 'late_measures_judged', work_item_id: 'wi_1', through: delivered.at(-1)!.id, measured: [{ measure: 'process friction', occurrences: [{ step_guid: null, events: [], why: 'not what Owner wanted' }] }] })
-    expect(measureDeliveredItems([init(), ...delivered, late])[0]!.values).toMatchObject({ 'policy friction': 0, 'process friction': 1 })
+  it('counts nothing an old Drillmaster judged later, in the values, the marks and the scoreboard (round 31 D41)', () => {
+    const delivered = deliveredItem('wi_1', '0.4.0', [{ measure: 'policy friction', occurrences: [{ step_guid: testsStep!.guid, events: [], why: 'at delivery' }] }])
+    const late = event({
+      type: 'late_measures_judged',
+      work_item_id: 'wi_1',
+      through: delivered.at(-1)!.id,
+      measured: [
+        { measure: 'policy friction', occurrences: [{ step_guid: testsStep!.guid, events: [], why: 'again, later' }] },
+        { measure: 'process friction', occurrences: [{ step_guid: null, events: [], why: 'not what Owner wanted' }] },
+      ],
+    })
+    const events = [init(), ...delivered, late]
+    expect(measureDeliveredItems(events)[0]!.values['policy friction']).toBe(1)
+    expect(measureDeliveredItems(events)[0]!.values['process friction'] ?? 0).toBe(0)
+    expect(marksOf(events, workflow).marks.map((mark) => mark.why)).not.toContain('again, later')
+    // The same board, but for its time: the late event is the log's newest.
+    const board = (log: DrillmasterEvent[]) => JSON.stringify({ ...scoreboardOf(log, workflow.version)!, at: undefined })
+    expect(board(events)).toBe(board([init(), ...delivered]))
   })
 })
 

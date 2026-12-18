@@ -6,8 +6,8 @@ import type { DrillmasterEvent, TokensUsed } from '../../src/core/events.js'
 import { eventFolder } from '../../src/core/repositoryLayout.js'
 import { buildMeasuresPrompt } from '../../src/core/retro.js'
 import { workItemPageView, workItemsListView } from '../../src/core/workItemPage.js'
-import { workflowZero } from '../../src/core/workflow.js'
-import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, tempDir, testPorts } from '../helpers.js'
+import { workflowZero, type WorkflowDocument } from '../../src/core/workflow.js'
+import { EMPTY_POST_MORTEM, OBJECTIVE, ownerDecides, seedWorkflow, tempDir, testPorts, WORKFLOW_DM } from '../helpers.js'
 
 const DIR = '/projects/tokens'
 const SESSION = '4e9f8906-aaaa-bbbb-cccc-000000000001'
@@ -134,5 +134,84 @@ describe("Agent's tokens, read from the session's transcripts (issue #69)", () =
     await app.hook(DIR, 'Stop', { session_id: 'bad-session', transcript_path: transcript })
     await app.idle()
     expect((await app.events(DIR)).filter((event) => event.type === 'tokens_used' && event.session_id === 'bad-session')).toEqual([])
+  })
+})
+
+describe('tokens per step (round 31, D21)', () => {
+  /** WORKFLOW_DM, whose step 1.1 Drillmaster may let Agent skip: a skip review at 1.1, a gate review at 1.2, an Owner gate at 2.1. */
+  const WORKFLOW: WorkflowDocument = { ...WORKFLOW_DM, stages: WORKFLOW_DM.stages.map((stage) => (stage.n === 1 ? { ...stage, steps: stage.steps.map((step) => (step.n === 1 ? { ...step, skippable: 'drillmaster' as const } : step)) } : stage)) }
+  const [STEP_1_1, STEP_1_2] = WORKFLOW.stages[0]!.steps.map((step) => step.guid)
+  const STEP_2_1 = WORKFLOW.stages[1]!.steps[0]!.guid
+
+  it("records each part's step and each reviewer call's step, null where the call judged no step, and puts them on the item's page", async () => {
+    const temp = await tempDir('step-tokens')
+    cleanup = temp.remove
+    const transcript = path.join(temp.dir, `${SESSION}.jsonl`)
+    await writeFile(transcript, `${JSON.stringify({ type: 'user', message: { content: 'do issue #1' } })}\n`)
+    const ports = testPorts({
+      skip: [{ accepted: false, why: 'Run the tests.' }],
+      gate: [{ accepted: true, rule: null, why: 'The PR says what it changes.' }],
+    })
+    await seedWorkflow(ports, DIR, WORKFLOW)
+    const app = new Drillmaster(ports)
+    const hook = async (name: string, payload: Record<string, unknown> = {}) => {
+      await app.hook(DIR, name, { session_id: SESSION, transcript_path: transcript, ...payload })
+      await app.idle()
+    }
+    const lastAt = async () => (await app.events(DIR)).at(-1)!.at
+    const say = async (id: string, output: number) => appendFile(transcript, replyLines(id, later(await lastAt()), output))
+
+    await hook('SessionStart', { source: 'startup' })
+    const started = await app.callTool(DIR, 'work_item_start', { key: '#1', title: 'the work item under test', description: 'CSV export' })
+    await hook('PostToolUse', { tool_name: START, tool_response: started.content })
+    const { agent_token: token } = started.structuredContent as { agent_token: string }
+    await say('msg_11', 1)
+    await app.callTool(DIR, 'work_item_skip', { token, step: '1.1', why: 'small change' })
+    await app.callTool(DIR, 'work_item_gate', { token, step: '1.1', self_check_report: [{ rule: 'test 1.1', accepted: true, evidence: 'green' }], text: 'green' })
+    await say('msg_12', 2)
+    const subagents = path.join(temp.dir, SESSION, 'subagents')
+    await mkdir(subagents, { recursive: true })
+    await writeFile(path.join(subagents, 'agent-a1.jsonl'), replyLines('msg_sub', later(await lastAt()), 4, { isSidechain: true }))
+    await hook('Stop')
+    await app.callTool(DIR, 'work_item_gate', { token, step: '1.2', self_check_report: [{ rule: 'pr 1.1', accepted: true, evidence: 'PR body' }], text: 'adds CSV export' })
+    await app.callTool(DIR, 'work_item_gate', { token, step: '2.1', text: 'PR #40' })
+    await ownerDecides(app, DIR, () => 'Approve', SESSION)
+    await say('msg_past', 8)
+    await app.callTool(DIR, 'work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM })
+    await app.idle()
+    await say('msg_after', 16)
+    await hook('SessionEnd', { reason: 'exit' })
+
+    const events = await app.events(DIR)
+    const parts = events.flatMap((event) => (event.type === 'tokens_used' ? event.parts.map((part) => [event.transcript, part.step_guid, part.closed, part.usage[0]!.output]) : []))
+    expect(parts).toEqual([
+      ['session', STEP_1_1, false, 1],
+      ['session', STEP_1_2, false, 2],
+      ['agent-a1', STEP_1_2, false, 4],
+      ['session', null, false, 8],
+      ['session', null, true, 16],
+    ])
+    const reviews = events.flatMap((event) => (event.type === 'reviewer_used' ? [[event.kind, event.step_guid]] : []))
+    expect(reviews).toEqual(expect.arrayContaining([
+      ['skip', STEP_1_1],
+      ['gate', STEP_1_2],
+      ['owner_words', null],
+      ['measures', null],
+    ]))
+    // Every reviewer call writes its step out, null included.
+    expect(events.filter((event) => event.type === 'reviewer_used').every((event) => 'step_guid' in event)).toBe(true)
+
+    const page = workItemPageView(events, 'wi_1')!
+    const tokensOf = (stage: number, step: number) => page.stages[stage - 1]!.steps[step - 1]!.tokens
+    expect([tokensOf(1, 1), tokensOf(1, 2), tokensOf(2, 1)]).toEqual([1 + 3 + 100, (2 + 3 + 100) + (4 + 3 + 100), (8 + 3 + 100) + (16 + 3 + 100)])
+    expect(page.stages[0]!.tokens).toBe(tokensOf(1, 1)! + tokensOf(1, 2)!)
+    expect(page.stages.every((stage) => stage.cost !== null && stage.steps.every((step) => step.cost !== null))).toBe(true)
+    const status = (await app.callTool(DIR, 'work_item_status', { work_item_id: 'wi_1' })).structuredContent as { steps: { step?: string; tokens: number }[] }
+    expect(status.steps.filter((entry) => entry.step).map((entry) => [entry.step, entry.tokens])).toEqual([
+      ['1.1', tokensOf(1, 1)],
+      ['1.2', tokensOf(1, 2)],
+      ['2.1', tokensOf(2, 1)],
+    ])
+    expect(STEP_2_1).toBeTruthy()
   })
 })

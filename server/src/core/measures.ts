@@ -110,34 +110,24 @@ export const eventsOfWorkItem = (events: readonly DrillmasterEvent[], workItemId
 
 /**
  * The events that judged a work item's measures: Drillmaster's post mortem with its judgement
- * (before 0.24), its judgement of what happened after it (before 0.24), and measures_judged with a
- * judgement (issue #66). marksOf and judgedMeasuresOf both read these.
+ * (before 0.24), and measures_judged with a judgement (issue #66). marksOf and judgedMeasuresOf
+ * both read these. A judgement of what happened after delivery (late_measures_judged, before 0.24)
+ * counts nowhere (round 31 D41): it judged again what was judged, and words of sessions that had
+ * moved on, as 0.24 and later never do.
  */
 export const measureJudgementEventsOf = (events: readonly DrillmasterEvent[]) =>
   events.filter(
-    (event): event is Extract<DrillmasterEvent, { type: 'post_mortem_written' | 'late_measures_judged' | 'measures_judged' }> & { measured: MeasureJudgement[] } =>
-      (event.type === 'post_mortem_written' && event.author === 'drillmaster' && event.measured !== undefined) ||
-      event.type === 'late_measures_judged' ||
-      (event.type === 'measures_judged' && event.measured !== undefined),
+    (event): event is Extract<DrillmasterEvent, { type: 'post_mortem_written' | 'measures_judged' }> & { measured: MeasureJudgement[] } =>
+      (event.type === 'post_mortem_written' && event.author === 'drillmaster' && event.measured !== undefined) || (event.type === 'measures_judged' && event.measured !== undefined),
   )
 
 /**
- * Each delivered work item's judged measures: its post mortem's or measures_judged's, with the
- * occurrences Drillmaster judged later added. A work item whose measures were never judged has none.
+ * Each delivered work item's judged measures: its post mortem's or measures_judged's, the latest
+ * one. A work item whose measures were never judged has none; a late judgement adds nothing (D41).
  */
 export function judgedMeasuresOf(events: readonly DrillmasterEvent[]) {
   const judgementsByItemId = new Map<string, MeasureJudgement[]>()
-  for (const event of measureJudgementEventsOf(events)) {
-    if (event.type !== 'late_measures_judged') {
-      judgementsByItemId.set(event.work_item_id, event.measured)
-      continue
-    }
-    const judgements = judgementsByItemId.get(event.work_item_id)
-    if (!judgements) continue
-    const merged = judgements.map((judgement) => ({ ...judgement, occurrences: [...judgement.occurrences, ...(event.measured.find((late) => late.measure === judgement.measure)?.occurrences ?? [])] }))
-    const newlyJudged = event.measured.filter((late) => !judgements.some((judgement) => judgement.measure === late.measure))
-    judgementsByItemId.set(event.work_item_id, [...merged, ...newlyJudged])
-  }
+  for (const event of measureJudgementEventsOf(events)) judgementsByItemId.set(event.work_item_id, event.measured)
   return judgementsByItemId
 }
 
@@ -205,7 +195,8 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
         if (event.accepted && event.step_guid) item.passedSteps.push(event.step_guid)
         if (!event.accepted) item.counts.gate_rejections_per_item++
         if (!event.accepted) item.rejectionsByStep[event.step_guid ?? STEP_NOT_RECORDED] = (item.rejectionsByStep[event.step_guid ?? STEP_NOT_RECORDED] ?? 0) + 1
-        if (!event.accepted && event.rule) for (const rule of event.rule.split(', ')) item.rejectionsByRule[rule] = (item.rejectionsByRule[rule] ?? 0) + 1
+        // An Owner verdict names its step's rules, not failed ones: it counts by step only (D34).
+        if (!event.accepted && event.rule && event.by !== 'owner') for (const rule of event.rule.split(', ')) item.rejectionsByRule[rule] = (item.rejectionsByRule[rule] ?? 0) + 1
         break
       case 'work_item_delivered':
         // A delivery after the item was abandoned changes nothing (issue #44): the item counts in no measure.
